@@ -1,0 +1,16 @@
+{
+  "providers": {
+    "cad-models": {
+      "path": "../example-libraries/cad-models",
+      "contracts": {
+        "catalogue-lookup": 1
+      }
+    }
+  },
+  "projects": {
+    "example-machine": "../example-projects/machine"
+  },
+  "collections": {
+    "reference-library": "../example-collections/references"
+  }
+}

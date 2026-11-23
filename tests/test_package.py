@@ -1,0 +1,111 @@
+"""Qualify package resolution and its local CAD catalogue binding in two layouts."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDER = Path(os.environ.get('CAD_MODELS_ROOT', ROOT.parent / 'cad-models')).resolve()
+
+
+def invoke(root, cwd, *args, error=None):
+    run = subprocess.run([sys.executable, '-B', str(root / 'scripts/package.py'), *map(str, args)],
+                         cwd=cwd, capture_output=True, text=True)
+    if error is not None:
+        if run.returncode != 2 or error not in run.stderr:
+            raise AssertionError((run.returncode, run.stderr, error))
+        return
+    if run.returncode:
+        raise AssertionError(run.stderr)
+    return json.loads(run.stdout)
+
+
+def save(path, obj):
+    path.write_text(json.dumps(obj))
+
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.install = self.work / 'installed'
+        self.archive = self.work / 'release.zip'
+        invoke(ROOT, self.work, 'build', self.archive)
+        self.manifest = json.loads((ROOT / 'engineering-package.json').read_text())
+        with ZipFile(self.archive) as archive:
+            self.assertEqual(sorted(archive.namelist()), sorted(self.manifest['files']))
+            for name in archive.namelist():
+                self.assertFalse({'_local','.git','__pycache__'}.intersection(Path(name).parts))
+                self.assertNotIn(str(ROOT.parent).encode(), archive.read(name))
+            archive.extractall(self.install)
+
+    def test_all_bundled_components_and_independent_location_mappings(self):
+        for entry in self.manifest['components']:
+            if entry['kind'] == 'operation':
+                continue
+            args = ['resolve', entry['id']]
+            result = invoke(self.install, self.work, *args)
+            self.assertEqual(result, invoke(ROOT, self.work, *args))
+            if entry['kind'] == 'profile':
+                self.assertEqual(result['content'].splitlines()[0], '## ' + entry['heading'])
+                self.assertEqual(result['content'].count('\n## '), 0)
+        config = self.work / 'config.json'
+        for group in ['projects','collections']:
+            location = self.work / group
+            location.mkdir()
+            save(config, {group:{'demo': group}})
+            resolved = invoke(self.install, self.work, '--config', config, 'location', group, 'demo')
+            self.assertEqual(Path(resolved['path']), location)
+
+    def test_lookup_in_relocated_provider(self):
+        sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
+        op = json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())
+        relocated = self.work / 'external' / 'catalogue'
+        for filename in [op['entry'], op['guide'], *op['data']]:
+            dest = relocated / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(PROVIDER / filename, dest)
+        first = None
+        for root, provider in [(ROOT, PROVIDER),(self.install, relocated)]:
+            config = self.work / 'settings.json'
+            save(config, {'providers':{'cad-models':{'path':os.path.relpath(provider,config.parent),
+                                                     'contracts':{'catalogue-lookup':1}}}})
+            result = invoke(root, self.work, '--config', config, 'resolve', 'catalogue-lookup')
+            actual = Path(result.pop('provider_root'))
+            self.assertEqual(actual, provider)
+            if first is None:
+                first = result
+            self.assertEqual(first, result)
+            output = subprocess.check_output([sys.executable, '-B', actual / op['entry'],
+                                              '--data', actual / 'data', sample['query'], '--limit','1'],
+                                             cwd=self.work, text=True)
+            row, = json.loads(output)
+            self.assertEqual((row['id'],row['exact']), (sample['id'],sample['exact']))
+            records = json.loads((actual / 'data/catalogue.json').read_text())
+            asset, = [r for r in records if r['id'] == row['id']]
+            self.assertTrue(asset['package_assets'] or asset['file'])
+        for mapping, diagnostic in [
+            ({}, 'providers.cad-models'),
+            ({'cad-models':{'path':str(relocated),'contracts':{'catalogue-lookup':2}}},
+             'compatible version 1')
+        ]:
+            save(config, {'providers':mapping})
+            invoke(self.install,self.work,'--config',config,'resolve','catalogue-lookup',error=diagnostic)
+            invoke(self.install,self.work,'--config',config,'resolve','mechanical-engineer')
+
+    def test_ambiguous_id_and_broken_heading(self):
+        path = self.install / 'engineering-package.json'
+        entry = self.manifest['components'][0]
+        self.manifest['components'].append(entry)
+        save(path,self.manifest)
+        invoke(self.install,self.work,'resolve',entry['id'],error='ambiguous component')
+        self.manifest['components'].pop()
+        entry['heading'] = 'Missing section'
+        save(path,self.manifest)
+        invoke(self.install,self.work,'resolve',entry['id'],error='expected one heading')

@@ -1,0 +1,15 @@
+{
+  "id": "catalogue-lookup",
+  "provider": "cad-models",
+  "version": 1,
+  "input": "Part designation as a string",
+  "output": "Ranked JSON array of catalogue IDs, names, attributes and exact-match flags. Use the returned ID to find asset references in data/catalogue.json.",
+  "check": "Confirm the identifier and variant in the catalogue record before choosing geometry.",
+  "entry": "scripts/search.py",
+  "guide": "skills/cad-catalogue-search/SKILL.md",
+  "data": [
+    "data/catalogue.sqlite",
+    "data/catalogue.json"
+  ],
+  "verified_entry_sha256": "d9c1fe2197008bec2ae5b5e06e285584c8b435ddf4cd48ebefbbe0d713ebc380"
+}

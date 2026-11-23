@@ -2,6 +2,10 @@
 
 This repository owns engineering personas, discipline procedures and the contracts used to request research, CAD, simulation and review. Start with the [12-profile catalogue](profiles/README.md) and [implementation plan](PLAN.md).
 
+## Package structure and local resolution
+
+The [package manifest](engineering-package.json) identifies the bundled profiles, skill and external catalogue operation. Use the [package commands and configuration](contracts/package.md) to resolve a component or build a local distribution. The [configuration example](contracts/config.example.json) maps providers, projects and evidence collections.
+
 ## Load a profile
 
 From a chat with this checkout open, use the following instruction.
@@ -9,6 +13,10 @@ From a chat with this checkout open, use the following instruction.
 > Read only “1. Mechanical engineer” in profiles/disciplines.md. Adopt that role and its described skills for this chat. Reply “Mechanical engineer profile loaded” and wait.
 
 The profiles are Markdown specifications. Installable profile selection and executable engineering procedures are development items in the plan.
+
+## Engineering skills in this checkout
+
+[Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and checks scalar observations against sourced limits.
 
 ## Existing skills in sibling repositories
 
