@@ -27,6 +27,8 @@ Working design, 23 November 2026. The first development objective is a mechanica
 4. **Specify an executable skill by its contract.** Give the skill a readable name, activation condition, required input and source revisions, units or coordinate frame where relevant, procedure, output, check and failure behavior. Define required software or MCP operations at the skill level. This lets a persona discuss the work even when the software is absent.
 5. **Delegate a question with a return condition.** One agent can load several skills in sequence. For a swarm, the originating profile supplies the decision, artifact revision, exact question, permitted action, inputs and expected evidence. The receiving specialist returns an answer with its conditions and checks. The originating profile reconciles the findings, identifies disagreement and presents the decision to the author.
 
+For work involving a feature tolerance, load [Feature tolerances](../skills/feature-tolerances/SKILL.md). The project retains each requirement, proposal and observation.
+
 ## Development sequence and checks
 
 | Stage | Work product | Demonstration for the stage |

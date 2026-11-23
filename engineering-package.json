@@ -1,0 +1,135 @@
+{
+  "id": "engineering-skills",
+  "version": "0.1.0",
+  "format_version": 1,
+  "files": [
+    "LICENSE",
+    "engineering-package.json",
+    "contracts/package.md",
+    "contracts/catalogue-lookup.json",
+    "contracts/config.example.json",
+    "scripts/package.py",
+    "profiles/README.md",
+    "profiles/disciplines.md",
+    "profiles/specialists.md",
+    "profiles/evidence.md",
+    "skills/feature-tolerances/SKILL.md",
+    "skills/feature-tolerances/scripts/assess.py"
+  ],
+  "components": [
+    {
+      "id": "mechanical-engineer",
+      "name": "Mechanical engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "1. Mechanical engineer"
+    },
+    {
+      "id": "architect",
+      "name": "Architect",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "2. Architect"
+    },
+    {
+      "id": "civil-engineer",
+      "name": "Civil engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "3. Civil engineer"
+    },
+    {
+      "id": "structural-engineer",
+      "name": "Structural engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "4. Structural engineer"
+    },
+    {
+      "id": "electrical-engineer",
+      "name": "Electrical engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "5. Electrical engineer"
+    },
+    {
+      "id": "electronics-engineer",
+      "name": "Electronics engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "6. Electronics engineer"
+    },
+    {
+      "id": "building-construction-engineer",
+      "name": "Building construction engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "7. Building construction engineer"
+    },
+    {
+      "id": "cad-expert",
+      "name": "CAD expert",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/specialists.md",
+      "heading": "CAD expert",
+      "on_request": [
+        "catalogue-lookup"
+      ]
+    },
+    {
+      "id": "simulation-expert",
+      "name": "Simulation expert",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/specialists.md",
+      "heading": "Simulation expert"
+    },
+    {
+      "id": "independent-technical-reviewer",
+      "name": "Independent technical reviewer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/specialists.md",
+      "heading": "Independent technical reviewer"
+    },
+    {
+      "id": "research-clerk",
+      "name": "Research clerk",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/evidence.md",
+      "heading": "Research clerk"
+    },
+    {
+      "id": "knowledge-base-curator",
+      "name": "Knowledge-base curator",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/evidence.md",
+      "heading": "Knowledge-base curator"
+    },
+    {
+      "id": "feature-tolerances",
+      "name": "Feature tolerances",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/feature-tolerances/SKILL.md"
+    },
+    {
+      "id": "catalogue-lookup",
+      "name": "CAD catalogue lookup",
+      "kind": "operation",
+      "owner": "cad-models",
+      "path": "contracts/catalogue-lookup.json",
+      "contract_version": 1
+    }
+  ]
+}
