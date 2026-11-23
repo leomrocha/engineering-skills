@@ -1,0 +1,39 @@
+# Python tooling, packaging and environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Build products and dependency directories
+/build/
+/dist/
+/target/
+node_modules/
+.cache/
+coverage/
+
+# Local configuration, project data and generated indexes
+.env
+.env.*
+!.env.example
+/_local/
+/.codex/
+/.aws/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
