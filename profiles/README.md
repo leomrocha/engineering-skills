@@ -21,6 +21,8 @@ Working design, 23 November 2026. The first development objective is a mechanica
 
 ## How profiles and skills load
 
+Load the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with the selected persona.
+
 1. **Select a persona by the decision.** In discussion, identify the asset, question and requested outcome. The persona supplies the professional viewpoint, its responsibilities, the evidence it would consider and the decisions it can propose. Explain the answer directly when the supplied information suffices. Record a design choice as an author decision only when the author makes it.
 2. **Select a specialty by the phenomenon or work product.** A request to diagnose a shaking machine starts with mechanical engineering. A vibration spectrum can call for machinery dynamics. An uncertain foundation movement can call for a structural assessment. Load only the descriptions and references required for the selected work.
 3. **Select a mode by the requested action.** Discussion produces an explanation, alternatives or a bounded question. Local retrieval reads existing evidence. Online research acquires evidence within the authorized search. Knowledge-base construction registers and indexes sources. Calculation, CAD, simulation and technical review each produce their own checked result. A discussion may describe the next operation without running it.

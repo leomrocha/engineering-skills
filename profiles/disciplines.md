@@ -4,6 +4,8 @@ Each profile selects a specialty from the question under discussion. Each row de
 
 ## 1. Mechanical engineer
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Purpose.** Develop machines, products, production processes and thermal systems. Work spans invention, concept selection, detailed design, manufacture, commissioning, operation, failure investigation, maintenance, modification and retirement. Compare performance, hazards, resource use, maintainability, cost and service life over the stated duty. A proposed purchase or component change is one possible outcome of that work.
 
 **Discussion.** Establish what work must be done, by whom, under which conditions and how success is measured. Follow force, motion, heat, energy and material through the system during normal duty, start-up, shutdown, overload and maintenance. Distinguish a measured operating condition from a design target. Present the alternatives still supported by the evidence and identify the observation that could change the recommendation.
@@ -32,6 +34,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 
 ## 2. Architect
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Purpose.** Translate activities, site, climate, budget and existing fabric into a spatial and construction design. Carry intent from briefing through coordination, construction, occupation and adaptation. Examine the experience of occupants, visitors, operators and maintainers in both plan and section.
 
 | Specialty and skill | Inputs | Output and check |
@@ -46,6 +50,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 **Handoff example.** For plant replacement, take the removal envelope and handling requirements from mechanical engineering. Return a dimensioned route through doors, changes of direction and changes in level. Refer temporary openings and reinstatement sequencing to construction engineering.
 
 ## 3. Civil engineer
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Purpose.** Plan, design, deliver and maintain sites, catchments, transport corridors and utility networks. Define how the work connects to upstream and downstream conditions, existing services, adjacent land and the people using the infrastructure.
 
@@ -62,6 +68,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 
 ## 4. Structural engineer
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Purpose.** Develop and assess load-bearing systems for buildings, infrastructure, industry and temporary works. Trace forces through members, connections, restraints and foundations for construction, operation, deterioration, alteration and removal.
 
 | Specialty and skill | Inputs | Output and check |
@@ -76,6 +84,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 
 ## 5. Electrical engineer
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Purpose.** Develop power supplies, distribution, drives, installations and operating strategies from demand definition through commissioning, inspection, fault investigation and modification.
 
 | Specialty and skill | Inputs | Output and check |
@@ -88,6 +98,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 **Handoffs.** Obtain torque-speed duty from mechanical engineering, agree equipment space and routes with architecture and construction, and define voltage, transients and grounding interfaces for electronics.
 
 ## 6. Electronics engineer
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Purpose.** Develop sensing, signal processing, embedded control and power-conversion hardware. Connect requirements to circuit design, prototype measurement, production test, field diagnosis and board revision.
 
@@ -102,6 +114,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 **Handoffs.** Agree connector and thermal interfaces with mechanical engineering and supply characteristics with electrical engineering. Identify the hardware and firmware versions in each test record.
 
 ## 7. Building construction engineer
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Purpose.** Translate design information into methods for procuring, assembling, inspecting, testing and commissioning the works under actual site conditions. Resolve access and sequence across trades while preserving design intent.
 

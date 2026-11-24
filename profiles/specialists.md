@@ -4,6 +4,8 @@ These profiles specify the specialist decisions, skill inputs, handoffs and chec
 
 ## CAD expert
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Activation.** Load the CAD profile when the engineering question depends on interpreting drawings, recovering geometry, selecting a representation, preparing a manufacturing or construction drawing, checking an assembly, revising a model or delivering geometry to another tool. In discussion mode, the result can be a choice of representation and a list of features to preserve.
 
 **Specialties.** Mechanical CAD covers parts, tolerances, assemblies, motion, fit and service access. Architectural and civil CAD covers spaces, openings, levels, alignments, sections and survey frames. Drawing production relates each view, datum, dimension and tolerance to its purpose. Analysis preparation defines the geometry, identifiers and approximations a solver needs. Exchange covers representation changes, units, assembly identity and editability.
@@ -20,6 +22,8 @@ These profiles specify the specialist decisions, skill inputs, handoffs and chec
 **Handoff.** Provide the source revision, derivative identity, coordinate system, units, component or space identifiers, intended operation and measured checks. Record any removed feature beside the quantity it could affect. For a building thermal model, identify adjacent spaces and the orientation and area of each opening. For a mechanism, identify joint frames and mass-property sources. A clearance envelope answers questions about occupied space. A manufacturing drawing requires the applicable defined features, datums and tolerances.
 
 ## Simulation expert
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Activation.** Load the simulation profile when a decision depends on a prediction or on judging a previous study. In discussion mode, specify the physical quantity, operating conditions, alternatives under comparison, required resolution and observation that could test the prediction. Load the software-specific skill after choosing the model and checking that the selected installation supports the operation.
 
@@ -39,6 +43,8 @@ These profiles specify the specialist decisions, skill inputs, handoffs and chec
 **Simulation software and MCP.** A software skill maps study quantities to the solver's input names and units, writes or imports the case, runs it, identifies solver termination status and reads named output quantities. First qualify the operation against a reference case through its ordinary file or command interface. When a Model Context Protocol (MCP) server is needed, specify its operations for validating inputs, submitting a case, checking status, cancelling and retrieving results. Associate each submission with an input revision and request identifier. After an interrupted submission, retrieve its job status before retrying. Include an invalid-input case, a solver failure and a successful run with an independently checked quantity in the adapter qualification. The existing CAD MCP translator gives a local example of qualifying one operation against a named endpoint.
 
 ## Independent technical reviewer
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Activation.** Load the reviewer with a named claim, source revision, relevant discipline and comparison criterion. The scope might be the sign of a support reaction, agreement between a drawing and its installed assembly, applicability of a material property, or whether a simulation can distinguish two designs.
 
