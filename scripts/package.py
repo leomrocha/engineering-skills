@@ -87,6 +87,12 @@ def resolve(m, key, config):
     result = dict(item, package_version=m['version'])
     if item['kind'] != 'operation':
         result['content'] = section(path, item) if 'heading' in item else path.read_text()
+        if item['kind'] == 'profile':
+            procedure = m['profile_procedure']
+            if procedure not in m['files']:
+                raise ValueError(f"{key}: discussion procedure missing from distribution")
+            instructions = inside(ROOT, procedure).read_text()
+            result['content'] += '\n' + instructions
         return result
     op = read(path)
     provider = item['owner']

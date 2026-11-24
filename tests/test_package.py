@@ -54,7 +54,10 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(result, invoke(ROOT, self.work, *args))
             if entry['kind'] == 'profile':
                 self.assertEqual(result['content'].splitlines()[0], '## ' + entry['heading'])
-                self.assertEqual(result['content'].count('\n## '), 0)
+                shared = (self.install / 'skills/engineering-discussion/SKILL.md').read_text()
+                self.assertTrue(result['content'].endswith(shared))
+                role = result['content'][:-len(shared)]
+                self.assertEqual(role.count('\n## '), 0)
         config = self.work / 'config.json'
         for group in ['projects','collections']:
             location = self.work / group

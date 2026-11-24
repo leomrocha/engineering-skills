@@ -1,6 +1,6 @@
 {
   "id": "engineering-skills",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "format_version": 1,
   "files": [
     "LICENSE",
@@ -14,7 +14,9 @@
     "profiles/specialists.md",
     "profiles/evidence.md",
     "skills/feature-tolerances/SKILL.md",
-    "skills/feature-tolerances/scripts/assess.py"
+    "skills/feature-tolerances/scripts/assess.py",
+    "skills/engineering-discussion/SKILL.md",
+    "skills/engineering-discussion/references/practice.md"
   ],
   "components": [
     {
@@ -130,6 +132,14 @@
       "owner": "cad-models",
       "path": "contracts/catalogue-lookup.json",
       "contract_version": 1
+    },
+    {
+      "id": "engineering-discussion",
+      "name": "Engineering discussion",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/engineering-discussion/SKILL.md"
     }
-  ]
+  ],
+  "profile_procedure": "skills/engineering-discussion/SKILL.md"
 }

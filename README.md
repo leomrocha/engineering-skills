@@ -10,9 +10,11 @@ The [package manifest](engineering-package.json) identifies the bundled profiles
 
 From a chat with this checkout open, use the following instruction.
 
-> Read only “1. Mechanical engineer” in profiles/disciplines.md. Adopt that role and its described skills for this chat. Reply “Mechanical engineer profile loaded” and wait.
+> Read skills/engineering-discussion/SKILL.md and “1. Mechanical engineer” in profiles/disciplines.md. Adopt that role and its described skills for this chat. Reply “Mechanical engineer profile loaded” and wait.
 
 The profiles are Markdown specifications. Installable profile selection and executable engineering procedures are development items in the plan.
+
+The package resolver includes the shared discussion procedure in each returned profile. For manual loading, read both documents in the instruction above.
 
 ## Engineering skills in this checkout
 

@@ -4,6 +4,8 @@ These proposed skills serve the discipline that requested the information. A cle
 
 ## Research clerk
 
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
 **Activation.** Load the local records specialty for a question about material already held. Load the online research specialty for an authorized external search. A commission names the question, decision it informs, product or asset identity, operating conditions, date or revision of interest, permitted sources, exclusions and expected evidence. Return the finding to the requesting persona once it can distinguish the applicable case.
 
 | Skill | Inputs and action | Result and check |
@@ -17,6 +19,8 @@ These proposed skills serve the discipline that requested the information. A cle
 For delegated searches, the coordinating agent assigns each searcher a bounded question, permitted sources, exclusions and an output location. It checks the original locators, units and identity before using the returned evidence. Project-wide research can retain its plan, source register, idea register and original links in the owning project. A single lookup can cite one passage directly.
 
 ## Knowledge-base curator
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Activation.** Load the curator when evidence must survive the discussion, several disciplines share a source, or a source revision changes. The requesting engineer supplies the source or research result, its intended collection and its permitted use.
 
