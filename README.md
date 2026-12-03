@@ -14,66 +14,60 @@ Choose the skills and AI agent in the installer.
 
 Then tell your agent to use those skills.
 
-For work that uses the profile catalogue, package resolver or knowledge database, use the [full checkout](#use-the-full-checkout). Those resources live at the repository root.
-
 ## License
 
 [MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
 
-## Load a profile
+## Profiles
 
-Start with the [12-profile catalogue](profiles/README.md). From a chat with this checkout open, use the following instruction.
+Choose a role from the [12-profile catalogue](profiles/README.md).
 
-> Read skills/engineering-discussion/SKILL.md and “1. Mechanical engineer” in profiles/disciplines.md. Adopt that role and its described skills for this chat. Reply “Mechanical engineer profile loaded” and wait.
+1. **Load a role.** “Load the mechanical engineer profile and wait.”
+2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
+3. **Retrieve local knowledge.** “Use the mechanical engineer profile and Knowledge Search to find the procedure for this verification question.”
 
-The package resolver includes the shared discussion procedure in each returned profile. For manual loading, read both documents in the instruction above.
+For direct profile routing from the repository root, use `python3 -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md) and [implementation plan](PLAN.md).
 
-## Examples
-
-1. **Investigate a conveyor stop.** “Use the mechanical engineer profile. The belt stops intermittently. Which observations would distinguish belt slip from a drive trip?” The agent can use shaft speed, pulley motion and the trip record to identify what to measure next. [Mechanical engineer profile](profiles/disciplines.md)
-2. **Check a bore against a drawing.** “Use the feature tolerances skill. Compare the measured bore diameter with the limits on this drawing revision. Leave the position tolerance undefined if the drawing gives none.” The result records the feature, units, limits, source and observation. [Tolerance record and checker](skills/feature-tolerances/SKILL.md#scalar-record-and-operation)
-3. **Review a requirement.** “Show the source for this requirement and distinguish the stated limit from our proposed change.” Use the knowledge search skill to locate the source record and engineering format to write the requirement. [Knowledge search](skills/knowledge-search/SKILL.md) · [Requirement templates](skills/engineering-format/SKILL.md)
-
-## Engineering skills in this checkout
+## Skills
 
 1. [Engineering discussion](skills/engineering-discussion/SKILL.md) investigates a question with the selected profile and identifies the evidence needed for a decision.
 2. [Engineering writing](skills/engineering-writing/SKILL.md) gives the shared format for plans, reports, summaries and technical replies.
 3. [Engineering format](skills/engineering-format/SKILL.md) renders records such as requirements, decisions and verification reports from templates.
 4. [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and checks scalar observations against sourced limits.
-5. [Knowledge search](skills/knowledge-search/SKILL.md) retrieves versioned engineering resources and their applicable procedures from a local collection.
-6. [Knowledge curation](skills/knowledge-curation/SKILL.md) registers approved publisher material and checks a proposed local knowledge snapshot.
-7. [Verified improvement](skills/verified-improvement/SKILL.md) replays a reviewed change to role selection on a clean package.
+5. [Knowledge search](skills/knowledge-search/SKILL.md) finds versioned procedures and checklists, then evaluates project observations against their source records.
+6. [Knowledge curation](skills/knowledge-curation/SKILL.md) registers approved publisher material and builds and checks candidate snapshots for local use.
+7. [Verified improvement](skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
 
-## Use the full checkout
+The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 
-Use a local checkout of this repository and Python 3.9 or later for the package resolver. From the repository root, run:
+## Examples
 
-```sh
-python3 scripts/package.py route mechanical-engineer
-```
+### Check a bore diameter
 
-The result identifies the profile and returns `mode: wait`. To load its discussion procedure for a question, run:
+1. **Input.** Synthetic inspection value of `20.03 mm` and drawing limits of `19.95–20.05 mm`, inclusive.
+2. **Instruction.** “Use Feature Tolerances to record the drawing limits and inspection value, then run the scalar comparison.”
+3. **Expected result.** `WITHIN` for the supplied diameter. [Scalar record and checker](skills/feature-tolerances/SKILL.md#scalar-record-and-operation)
 
-```sh
-python3 scripts/package.py route mechanical-engineer --mode discussion
-```
+### Review verification readiness
 
-The [package manifest](engineering-package.json) lists the distributed files. The [package commands and configuration](contracts/package.md) explain how to resolve an operation or build a local distribution. The [configuration example](contracts/config.example.json) maps providers, projects and evidence collections. See the [implementation plan](PLAN.md) for planned work.
+1. **Input.** NASA verification preparation checklist `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`. Synthetic facts are article `unit A`, plan `VP-9/3`, and article availability `true`.
+2. **Instruction.** “Use Knowledge Search to evaluate the pinned checklist for product verification preparation with these facts.”
+3. **Expected result.** `UNKNOWN` at `procedure_approved`. Request the procedure approval record. [Encoded procedure example](skills/knowledge-search/SKILL.md)
+
+### Record a test in a private project logbook
+
+1. **Input.** An initialized private logbook and a synthetic test result.
+2. **Command.** From the directory containing the skill files and the initialized `project-log`, append the result:
+
+   ```sh
+   echo '{"kind":"test","author":"tester","project":"project-A","case":"case-1","component":"intake","text":"Synthetic replay passed.","outcome":"pass"}' |
+     python3 -B skills/verified-improvement/logbook.py project-log append
+   ```
+
+3. **Expected result.** A stable `segment:ordinal` reference to the saved test record. [Logbook setup and commands](skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)
 
 ## Related projects
 
 Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for reusable parts, assemblies and drawings. Use the [3D CAD Modeling guides](https://leomrocha.github.io/3d-cad-modeling/) to inspect drawings, build geometry or translate model files.
-
-| Operation | Owning skill |
-|---|---|
-| Find a reusable part, assembly or drawing | [CAD catalogue search](https://github.com/leomrocha/cad-models/blob/master/skills/cad-catalogue-search/SKILL.md) |
-| Register source inputs and revisions | [CAD source intake](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-source-intake/SKILL.md) |
-| Interpret a drawing or sketch | [CAD drawing inspection](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-drawing-inspection/SKILL.md) |
-| Create, revise and check engineering geometry | [OpenCADStudio engineering](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-ocs-engineering/SKILL.md) |
-| Organize parts, occurrences and model navigation | [CAD model navigation](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-model-navigation/SKILL.md) |
-| Correct a source-linked feature or model metadata | [CAD model repair](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-model-repair/SKILL.md) |
-| Convert CAD formats or translate editable model code | [CAD format translator](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-format-translator/SKILL.md) |
-| Adapt an operation to a selected CAD application endpoint | [CAD MCP translator](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-mcp-translator/SKILL.md) |
-| Prepare an interpreter for image inspection | [Optional OpenCV setup](https://github.com/leomrocha/3d-cad-modeling/blob/master/skills/cad-opencv-setup/SKILL.md) |
 
 [Engineering skills website](https://leomrocha.github.io/engineering-skills/)
