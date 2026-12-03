@@ -1,0 +1,138 @@
+{
+  "evidence": [
+    {
+      "id": "THERM-WEATHER-RUN",
+      "issuer": "EnergyPlus",
+      "title": "Input Output Reference",
+      "revision": "v24.1.0",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex",
+      "type": "software reference",
+      "locator": "SimulationControl / Inputs / Field: Run Simulation for Weather File Run Periods",
+      "scope": "EnergyPlus v24.1.0 weather-file-periods requested",
+      "limits": "Specific to the identified edition, case and output. A desk review gives no application or design qualification.",
+      "claim": "Enabling the weather-file run flag in EnergyPlus v24.1.0 runs the included RunPeriod environments; each has its own warmup convergence.",
+      "status": "active",
+      "statement_kind": "recommendation",
+      "acquisition": "Pinned source inspected directly on 2026-12-03."
+    },
+    {
+      "id": "THERM-OS-FRACTION",
+      "issuer": "OpenStudio",
+      "title": "Measure Writer’s Reference Guide",
+      "revision": "Documentation commit 3eeeaeb8cab918c71f32356feffa2ac6d9b70fb0",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/OpenStudio-user-documentation/3eeeaeb8cab918c71f32356feffa2ac6d9b70fb0/reference/measure_writing_guide/index.html",
+      "type": "SDK author guide",
+      "locator": "Input Validation / fractional argument v1 example",
+      "scope": "OpenStudio guide example v1 dimensionless fraction",
+      "limits": "Specific to the identified edition, case and output. A desk review gives no application or design qualification.",
+      "claim": "The guide’s example rejects a fractional argument outside inclusive zero to one after checking the argument’s type.",
+      "status": "active",
+      "statement_kind": "recommendation",
+      "acquisition": "Pinned source inspected directly on 2026-12-03."
+    },
+    {
+      "id": "THERM-B9-OUTPUTS",
+      "issuer": "ASHRAE",
+      "title": "Standard Method of Test for the Evaluation of Building Energy Analysis Computer Programs: Addendum a",
+      "revision": "ANSI/ASHRAE Addendum a to Standard 140-2017",
+      "url": "https://www.ashrae.org/file%20library/technical%20resources/standards%20and%20guidelines/standards%20addenda/140_2017_a_galley_20200812.pdf",
+      "type": "standard addendum, informative annex",
+      "locator": "Informative Annex B9.2.4, printed p. 117",
+      "scope": "ASHRAE 140-2017 Addendum a B9 diagnostic output review",
+      "limits": "Specific to the identified edition, case and output. A desk review gives no application or design qualification.",
+      "claim": "The annex recommends comparing the available specified output types a program can produce. Disagreement in one output can justify investigation.",
+      "status": "active",
+      "statement_kind": "recommendation",
+      "acquisition": "Pinned source inspected directly on 2026-12-03."
+    },
+    {
+      "id": "THERM-EX-AIRSEAL",
+      "issuer": "NREL",
+      "title": "Building Energy Simulation Test for Existing Homes (BESTEST-EX): Instructions for Implementing the Test Procedure, Calibration Test Reference Results, and Example Acceptance-Range Criteria",
+      "revision": "NREL/TP-5500-52414, August 2011",
+      "url": "https://www.osti.gov/servlets/purl/1025059",
+      "type": "calibration benchmark report",
+      "locator": "Table 1, printed p. 10, scenario C1H, L200 minus L210EXC1H air-sealing row",
+      "scope": "BESTEST-EX Table 1 C1H L200 minus L210 air sealing",
+      "limits": "Specific to the identified edition, case and output. A desk review gives no application or design qualification.",
+      "claim": "The example compares annual gas savings from air sealing. The three reference programs reported 20.28, 18.93 and 18.15 million Btu/y. Example acceptance bounds are 12.43 and 24.16 million Btu/y.",
+      "status": "active",
+      "statement_kind": "reported_result",
+      "acquisition": "Pinned source inspected directly on 2026-12-03."
+    },
+    {
+      "id": "THERM-LBL-STANDARD",
+      "issuer": "Lawrence Berkeley National Laboratory",
+      "title": "Modelica Buildings: ThermalZones.Detailed.Validation.BESTEST",
+      "revision": "Buildings library v6.0.0",
+      "url": "https://simulationresearch.lbl.gov/modelica/releases/v6.0.0/help/Buildings_ThermalZones_Detailed_Validation_BESTEST.html",
+      "type": "library documentation",
+      "locator": "Information / paragraph before comparison quantity list",
+      "scope": "Buildings v6.0.0 BESTEST documented plotting script",
+      "limits": "Specific to the identified edition, case and output. A desk review gives no application or design qualification.",
+      "claim": "Buildings v6.0.0 describes plotting annual case results against the minimum, mean and maximum given in Standard 140-2007. The described comparison uses the 2007 edition.",
+      "status": "active",
+      "statement_kind": "recommendation",
+      "acquisition": "Pinned source inspected directly on 2026-12-03."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "THERM-WEATHER-RUN",
+      "model-input"
+    ],
+    [
+      "THERM-OS-FRACTION",
+      "model-input"
+    ],
+    [
+      "THERM-B9-OUTPUTS",
+      "building-benchmark"
+    ],
+    [
+      "THERM-B9-OUTPUTS",
+      "workflow-prerequisite"
+    ],
+    [
+      "THERM-EX-AIRSEAL",
+      "building-benchmark"
+    ],
+    [
+      "THERM-LBL-STANDARD",
+      "building-benchmark"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "THERM-WEATHER-RUN",
+      "architecture"
+    ],
+    [
+      "THERM-OS-FRACTION",
+      "software engineering"
+    ],
+    [
+      "THERM-B9-OUTPUTS",
+      "architecture"
+    ],
+    [
+      "THERM-EX-AIRSEAL",
+      "architecture"
+    ],
+    [
+      "THERM-LBL-STANDARD",
+      "architecture"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-5da91963a2822ab58a853e4e",
+      "url": "https://docs.nlr.gov/docs/fy11osti/52414.pdf",
+      "sha256": "34ded5d7896e244a594f782da2b7501d632f10ba77e9ee59d12a9ad6fc18cc31",
+      "bytes": 711626,
+      "retrieved": "2026-12-03",
+      "content_type": "application/pdf"
+    }
+  ]
+}

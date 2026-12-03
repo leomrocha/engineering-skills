@@ -1,0 +1,58 @@
+{
+  "resources": 2,
+  "cases": 13,
+  "results": [
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-synthetic",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-missing",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-wrong-unit",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-outside",
+      "NOT_APPLICABLE"
+    ],
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-different-formula",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-AVAILABILITY-zero-denominator",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-synthetic",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-missing",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-wrong-unit",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-outside",
+      "NOT_APPLICABLE"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-different-formula",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-disconnected",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLOMATIC-straight-path",
+      "PASS"
+    ]
+  ]
+}

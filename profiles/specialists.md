@@ -50,6 +50,8 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 
 **Activation.** Load the reviewer with a named claim, source revision, relevant discipline and comparison criterion. The scope might be the sign of a support reaction, agreement between a drawing and its installed assembly, applicability of a material property, or whether a simulation can distinguish two designs.
 
+For a systems verification package, use the [systems review handoff](../skills/knowledge-search/references/systems-review.md) when local retrieval is authorized. Identify the adopted publication and the owner who can resolve a discrepancy.
+
 **Specialties.** Evidence review traces a value to the original variant, test conditions and edition. Calculation review reconstructs the quantity from the inputs. CAD review measures the delivered representation at the named feature. Simulation review examines equations, assumptions, boundaries, numerical error, validation and the claimed operating range. Standards review traces a requirement through scope, exceptions, design evidence and the proposed conclusion.
 
 **Result.** Return the exact claim reviewed, source artifacts, independent procedure, criterion, observation and engineering consequence. If two interpretations of a restraint reverse the conclusion, identify the restraint and the specific drawing, inspection or measurement that resolves it. The discipline engineer receives the review finding and its implications for the decision.

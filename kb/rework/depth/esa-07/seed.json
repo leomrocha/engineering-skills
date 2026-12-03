@@ -1,0 +1,161 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-SR-PRACTICE-ORIGIN-HIST",
+      "locator": "§1.2, Overview, printed p. 1, PDF p. 7",
+      "statement_kind": "recommendation",
+      "claim": "The guide repeats practices from PSS-05-0 with their identifiers. It introduces no new mandatory practices.",
+      "scope": "Historical ESA SR phase, practice origin",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf"
+    },
+    {
+      "id": "ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "locator": "§2.5, System Test Planning, printed p. 17, PDF p. 23",
+      "statement_kind": "recommendation",
+      "claim": "The SR phase prepares the system test plan in SVVP/ST. The plan connects the SRD verification requirements with test scope, approach and resources.",
+      "scope": "Historical ESA SR phase, test plan handoff",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf"
+    },
+    {
+      "id": "ESA-SR-NEXT-PHASE-SET-HIST",
+      "locator": "§2.7, Planning The Architectural Design Phase, printed p. 18, PDF p. 24",
+      "statement_kind": "recommendation",
+      "claim": "Prepare the four management plans for AD during SR. Keep their target and preparation phase distinct.",
+      "scope": "Historical ESA SR phase, next phase set",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf"
+    },
+    {
+      "id": "ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "locator": "§6.1, Introduction, printed p. 49, PDF p. 55",
+      "statement_kind": "recommendation",
+      "claim": "Use the four active SR plans defined in UR. Project management monitors progress and records it periodically.",
+      "scope": "Historical ESA SR phase, active plan baseline",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf"
+    },
+    {
+      "id": "ESA-AD-PRACTICE-ORIGIN-HIST",
+      "locator": "§1.2, Overview, printed p. 1, PDF p. 9",
+      "statement_kind": "recommendation",
+      "claim": "The guide repeats practices from PSS-05-0 with their identifiers. It introduces no new mandatory practices.",
+      "scope": "Historical ESA AD phase, practice origin",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-04_1_1%20-%20Guide%20to%20the%20software%20architectural%20design%20phase.pdf"
+    },
+    {
+      "id": "ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "locator": "§2.5, Integration Test Planning, printed p. 30, PDF p. 38",
+      "statement_kind": "recommendation",
+      "claim": "The AD phase prepares the integration test plan in SVVP/IT. The plan connects the SRD verification requirements with test scope, approach and resources.",
+      "scope": "Historical ESA AD phase, test plan handoff",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-04_1_1%20-%20Guide%20to%20the%20software%20architectural%20design%20phase.pdf"
+    },
+    {
+      "id": "ESA-AD-NEXT-PHASE-SET-HIST",
+      "locator": "§2.6, Planning The Detailed Design Phase, printed p. 30, PDF p. 38",
+      "statement_kind": "recommendation",
+      "claim": "Prepare the four management plans for DD during AD. Keep their target and preparation phase distinct.",
+      "scope": "Historical ESA AD phase, next phase set",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-04_1_1%20-%20Guide%20to%20the%20software%20architectural%20design%20phase.pdf"
+    },
+    {
+      "id": "ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "locator": "§6.1, Introduction, printed p. 61, PDF p. 69",
+      "statement_kind": "recommendation",
+      "claim": "Use the four active AD plans defined in SR. Project management monitors progress and records it periodically.",
+      "scope": "Historical ESA AD phase, active plan baseline",
+      "limits": "Historical ESA guidance; project applicability requires separate confirmation.",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "status": "active",
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-04_1_1%20-%20Guide%20to%20the%20software%20architectural%20design%20phase.pdf"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ESA-SR-PRACTICE-ORIGIN-HIST",
+      "software"
+    ],
+    [
+      "ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "software"
+    ],
+    [
+      "ESA-SR-NEXT-PHASE-SET-HIST",
+      "software"
+    ],
+    [
+      "ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "software"
+    ],
+    [
+      "ESA-AD-PRACTICE-ORIGIN-HIST",
+      "software"
+    ],
+    [
+      "ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "software"
+    ],
+    [
+      "ESA-AD-NEXT-PHASE-SET-HIST",
+      "software"
+    ],
+    [
+      "ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "software"
+    ]
+  ],
+  "statement_discipline": [],
+  "source_representations": []
+}

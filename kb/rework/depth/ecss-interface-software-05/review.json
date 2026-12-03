@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "bdbcfeffb2a9610965e32c9b99b226a7556805a07508a22fea2b1a558831df24",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "2adeacd5913e412476e230edeefb205ff62edcb2ea39e0804141d8b7304d1cfc",
+  "parent": "statistics-01",
+  "reviewed_at": "2026-12-03T19:48:42+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-interface-software-05",
+  "source_seed_sha256": "23bca4cbea3ba1d884580dc99146ab27a8c7aa75ccb20f2ec2d758f5d07953aa"
+}

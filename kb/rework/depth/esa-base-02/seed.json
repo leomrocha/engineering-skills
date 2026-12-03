@@ -1,0 +1,285 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-SR-REPLACEMENT-MODEL",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.3.1, Demarco/Ssadm, printed p. 22",
+      "scope": "Historical ESA software requirements definition / replacement model",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For a replacement system using DeMarco/SSADM, distinguish the present physical solution from its essential behavior, then use documented user changes to construct the required logical model.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-EVENT-RESPONSE-MODEL",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.3.2, Ward/Mellor, printed p. 23",
+      "scope": "Historical ESA software requirements definition / event response model",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For the Ward/Mellor approach, characterize the environment before tracing how the system responds to its stimuli. Leave the definitive implementation model to architectural design.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-SADT-BOUNDARY",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.3.3, Sadt, printed p. 23",
+      "scope": "Historical ESA software requirements definition / sadt boundary",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "When using SADT, establish external interfaces in a context diagram before progressively decomposing functions and their data.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-OMT-EVENT-TRACE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.4.2, Omt, printed p. 26",
+      "scope": "Historical ESA software requirements definition / omt event trace",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "In the OMT dynamic view, use observed event sequences to define the state transitions and actions of affected objects.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-DOMAIN-ANALYSIS",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.4.3, Shlaer-Mellor, printed p. 27",
+      "scope": "Historical ESA software requirements definition / domain analysis",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "In the Shlaer–Mellor approach, identify distinct problem domains and describe their information, state and processing views separately.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "5.2.2, Consistency, printed p. 40",
+      "scope": "Historical ESA software requirements definition / terminology consistency",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Review terms used for different meanings and alternative names used for a single thing when checking a requirements specification for inconsistencies.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-FEATURE-PROTOTYPE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.4, Prototyping, printed p. 24",
+      "scope": "Historical ESA software architectural design / feature prototype",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Select a partial-system prototype when the open architectural question is the feasibility of a particular design feature.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-SYSTEM-PROTOTYPE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.4, Prototyping, printed p. 24",
+      "scope": "Historical ESA software architectural design / system prototype",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Select a whole-system prototype when the question concerns interactions across the design, for example competition for a shared resource.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-CONTROL-PATH",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.3, Definition Of Control Flow, printed p. 27",
+      "scope": "Historical ESA software architectural design / control path",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Describe control from initialization through termination and identify which mechanism carries control between components.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-LANGUAGE-REVIEW",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.5, Selection Of The Programming Language, printed p. 29",
+      "scope": "Historical ESA software architectural design / language review",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Review the initial language choice alongside the design method, then revisit compatibility once the architecture has been defined.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-OMT-ALLOCATION",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.3.4, Omt, printed p. 41",
+      "scope": "Historical ESA software architectural design / omt allocation",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "In OMT system design, identify potential concurrency before assigning subsystems to processors and specifying how shared resources will be accessed.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "5.6, Content, printed p. 51",
+      "scope": "Historical ESA software architectural design / design document readiness",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Before the historical design review, resolve outstanding TBD/TBC entries and explain sections for which there is no applicable content while preserving their numbering.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ESA-SR-REPLACEMENT-MODEL",
+      "software"
+    ],
+    [
+      "ESA-SR-EVENT-RESPONSE-MODEL",
+      "software"
+    ],
+    [
+      "ESA-SR-SADT-BOUNDARY",
+      "software"
+    ],
+    [
+      "ESA-SR-OMT-EVENT-TRACE",
+      "software"
+    ],
+    [
+      "ESA-SR-DOMAIN-ANALYSIS",
+      "software"
+    ],
+    [
+      "ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "software"
+    ],
+    [
+      "ESA-AD-FEATURE-PROTOTYPE",
+      "software"
+    ],
+    [
+      "ESA-AD-SYSTEM-PROTOTYPE",
+      "software"
+    ],
+    [
+      "ESA-AD-CONTROL-PATH",
+      "software"
+    ],
+    [
+      "ESA-AD-LANGUAGE-REVIEW",
+      "software"
+    ],
+    [
+      "ESA-AD-OMT-ALLOCATION",
+      "software"
+    ],
+    [
+      "ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "software"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "ESA-SR-REPLACEMENT-MODEL",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-EVENT-RESPONSE-MODEL",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-SADT-BOUNDARY",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-OMT-EVENT-TRACE",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-DOMAIN-ANALYSIS",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-FEATURE-PROTOTYPE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-SYSTEM-PROTOTYPE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-CONTROL-PATH",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-LANGUAGE-REVIEW",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-OMT-ALLOCATION",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "software engineering"
+    ]
+  ]
+}

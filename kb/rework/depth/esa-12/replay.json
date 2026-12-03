@@ -1,0 +1,349 @@
+{
+  "snapshot": "esa-12",
+  "sha256": "bc14bc6ef19d34f683a8f1364dd128d1fedf12d5fa187d6204685e386669ea68",
+  "database_bytes": 8740864,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-1-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-1",
+      "section": "sec-f39d9919e1c8792ba5d71229"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-1-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-1",
+      "section": "sec-f39d9919e1c8792ba5d71229"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-1-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-1",
+      "section": "sec-f39d9919e1c8792ba5d71229"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-7-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-7",
+      "section": "sec-45dc27ee492208268159b504"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-7-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-7",
+      "section": "sec-45dc27ee492208268159b504"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-7-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-7",
+      "section": "sec-45dc27ee492208268159b504"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-13-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-13",
+      "section": "sec-bcff9fd025a32c37c2b6bd2c"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-13-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-13",
+      "section": "sec-bcff9fd025a32c37c2b6bd2c"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRACTICE-13-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PRACTICE-13",
+      "section": "sec-bcff9fd025a32c37c2b6bd2c"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-1-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CASE-1",
+      "section": "sec-7f5bea99258f7eafd86a596e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-1-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CASE-1",
+      "section": "sec-7f5bea99258f7eafd86a596e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-1-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CASE-1",
+      "section": "sec-7f5bea99258f7eafd86a596e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-15-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CASE-15",
+      "section": "sec-d3c169832807174fdcef8077"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-15-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CASE-15",
+      "section": "sec-d3c169832807174fdcef8077"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-15-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CASE-15",
+      "section": "sec-d3c169832807174fdcef8077"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-29-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CASE-29",
+      "section": "sec-9408b012d95a17971535ad29"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-29-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CASE-29",
+      "section": "sec-9408b012d95a17971535ad29"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-29-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CASE-29",
+      "section": "sec-9408b012d95a17971535ad29"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CHECKING-MODE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CHECKING-MODE",
+      "section": "sec-11899a139678c43c33f14a9e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CHECKING-MODE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CHECKING-MODE",
+      "section": "sec-11899a139678c43c33f14a9e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CHECKING-MODE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CHECKING-MODE",
+      "section": "sec-11899a139678c43c33f14a9e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MATRIX-FORM-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-MATRIX-FORM",
+      "section": "sec-32cd4087794a31f8089b6f5a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MATRIX-FORM-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-MATRIX-FORM",
+      "section": "sec-32cd4087794a31f8089b6f5a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MATRIX-FORM-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-MATRIX-FORM",
+      "section": "sec-32cd4087794a31f8089b6f5a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OUTLINE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-OUTLINE",
+      "section": "sec-298d7f18b9367ca311b57eb7"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OUTLINE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-OUTLINE",
+      "section": "sec-298d7f18b9367ca311b57eb7"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OUTLINE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-OUTLINE",
+      "section": "sec-298d7f18b9367ca311b57eb7"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-1-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-1",
+      "section": "sec-769df148ed56511a8b5ab27d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-1-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-1",
+      "section": "sec-769df148ed56511a8b5ab27d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-1-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-1",
+      "section": "sec-769df148ed56511a8b5ab27d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-7-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-7",
+      "section": "sec-6bb1c85356aed18eac35692e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-7-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-7",
+      "section": "sec-6bb1c85356aed18eac35692e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-7-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-7",
+      "section": "sec-6bb1c85356aed18eac35692e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-13-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-13",
+      "section": "sec-85d53166ed260337e28e0b7e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-13-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-13",
+      "section": "sec-85d53166ed260337e28e0b7e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-13-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-13",
+      "section": "sec-85d53166ed260337e28e0b7e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-19-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-19",
+      "section": "sec-ced1dbe4ae25459784b674fc"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-19-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-19",
+      "section": "sec-ced1dbe4ae25459784b674fc"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PRACTICE-19-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-PRACTICE-19",
+      "section": "sec-ced1dbe4ae25459784b674fc"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-1-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CASE-1",
+      "section": "sec-a209f78501f2515d18e253d2"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-1-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CASE-1",
+      "section": "sec-a209f78501f2515d18e253d2"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-1-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CASE-1",
+      "section": "sec-a209f78501f2515d18e253d2"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-15-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CASE-15",
+      "section": "sec-90e6a28313fc924b3681c216"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-15-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CASE-15",
+      "section": "sec-90e6a28313fc924b3681c216"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-15-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CASE-15",
+      "section": "sec-90e6a28313fc924b3681c216"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-29-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CASE-29",
+      "section": "sec-4654ccd203d1ff7eabbd352f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-29-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CASE-29",
+      "section": "sec-4654ccd203d1ff7eabbd352f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CASE-29-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CASE-29",
+      "section": "sec-4654ccd203d1ff7eabbd352f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHECKING-MODE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CHECKING-MODE",
+      "section": "sec-63483398c2d59c8b499c60bd"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHECKING-MODE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CHECKING-MODE",
+      "section": "sec-63483398c2d59c8b499c60bd"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHECKING-MODE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CHECKING-MODE",
+      "section": "sec-63483398c2d59c8b499c60bd"
+    },
+    {
+      "case": "ESA-AD-ITEMS-MATRIX-FORM-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-MATRIX-FORM",
+      "section": "sec-a72bafb58e3ff5d59928daab"
+    },
+    {
+      "case": "ESA-AD-ITEMS-MATRIX-FORM-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-MATRIX-FORM",
+      "section": "sec-a72bafb58e3ff5d59928daab"
+    },
+    {
+      "case": "ESA-AD-ITEMS-MATRIX-FORM-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-MATRIX-FORM",
+      "section": "sec-a72bafb58e3ff5d59928daab"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OUTLINE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-OUTLINE",
+      "section": "sec-f9c0bd778acac32b605af57d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OUTLINE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-OUTLINE",
+      "section": "sec-f9c0bd778acac32b605af57d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OUTLINE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-OUTLINE",
+      "section": "sec-f9c0bd778acac32b605af57d"
+    }
+  ]
+}

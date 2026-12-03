@@ -1,0 +1,234 @@
+{
+  "resources": 19,
+  "cases": 57,
+  "results": [
+    [
+      "ESA-SR-ITEMS-TREE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-TREE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-TREE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-FLOW-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-FLOW-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-FLOW-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-TREE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-TREE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-TREE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-FLOW-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-FLOW-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-FLOW-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CLASS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CLASS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CLASS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-MTBF-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-MTBF-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-MTBF-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_FUNCTIONS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_FUNCTIONS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_FUNCTIONS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_FUNCTIONS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_FUNCTIONS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_FUNCTIONS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_FUNCTIONS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_FUNCTIONS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_FUNCTIONS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_ENTITIES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_ENTITIES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-IDENTIFY_ENTITIES-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_ENTITIES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_ENTITIES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-ORGANISE_ENTITIES-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_ENTITIES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_ENTITIES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-STRUCT-SPECIFY_ENTITIES-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-FORMAL-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-FORMAL-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-FORMAL-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-JSD-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-JSD-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-JSD-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-METRIC-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-METRIC-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-METRIC-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLO-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLO-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CYCLO-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-LAYERS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-LAYERS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-LAYERS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-YOURDON-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-YOURDON-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-YOURDON-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-JSD-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-JSD-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-JSD-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

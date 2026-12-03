@@ -1,0 +1,180 @@
+"""Local CLI and shared read interface for engineering resources."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+
+from resource_rules import contract, replay
+from resource_model import evaluate
+from resource_private import run as private_run
+from resource_store import ROOT, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common
+
+
+def checked_args(args,allowed):
+    require(isinstance(args,dict) and set(args)<=set(allowed.split()),'unknown query input')
+
+
+def decision(db,resource,args):
+    proof=None
+    rule=resource.get('rule')
+    if rule:
+        proof=replay(db,resource,args)
+    answer=evaluate(resource,args,proof)
+    if proof and args.get('scope')=='conflict':
+        answer.update(outcome='CONFLICT',next_action=resource.get('branches',{}).get('CONFLICT','reconcile applicability'))
+    if args.get('as_of'):
+        temporal=applicability_dates(resource['dates'],args['as_of'])
+        answer['date_applicability']=temporal
+        if temporal!='inside' and answer['outcome']!='NOT_APPLICABLE':
+            answer['outcome']='UNKNOWN' if temporal=='unknown' else 'NOT_APPLICABLE'
+            answer['next_action']=resource.get('branches',{}).get(answer['outcome'],'check applicability dates')
+            if temporal=='unknown':answer['missing_facts'].append('applicability dates')
+            answer['calculation']=None
+    if proof:
+        if proof['applicability']=='applicable':
+            answer['missing_facts']=sorted(set(answer['missing_facts']) |
+                {k for k,v in proof['primitive_observations'].items() if not v})
+    return answer
+
+
+def query(db,op,args):
+    public_only(db)
+    search='term method kind goal scope publisher edition source subject snapshot history as_of'
+    if op=='discover':
+        checked_args(args,search)
+        return discover(db,args)
+    if op=='select':
+        checked_args(args,search+' facts')
+        require(all(isinstance(args.get(k),str) and args[k].strip() for k in ('kind','scope','goal')),'selection requires kind, scope and goal')
+        filters={k:v for k,v in args.items() if k!='facts'}
+        comparisons=[]
+        for hit in discover(db,filters):
+            candidate=get(db,hit['id'],hit['rev'],args.get('snapshot'))
+            result=decision(db,candidate,args)
+            covered={name for check in result['comparisons'] for name in check['observations']}
+            if result['rule_proof']:
+                covered.update(result['rule_proof']['primitive_observations'])
+            if result['calculation']:covered.update(result['calculation']['inputs'])
+            unknown=sorted(args.get('facts',{}).keys()-covered)
+            result['unmodeled_constraints']=unknown
+            if unknown and result['outcome']=='PASS':
+                result['outcome']='UNKNOWN'
+                result['next_action']='obtain a criterion for each uncovered constraint'
+            comparisons.append(dict(result,selected_because=filters))
+        return comparisons
+    checked_args(args,'id rev snapshot'+(' scope facts as_of' if op=='evaluate' else ''))
+    r=get(db,args['id'],args.get('rev'),args.get('snapshot'))
+    if op=='get':
+        if r.get('rule'):
+            r['rule_contract']=contract(db,r)
+        return r
+    if op=='evaluate':return decision(db,r,args)
+    if op=='source':
+        passage=db.execute('SELECT statement_text FROM source_statement WHERE statement_id=?',(r['source'],)).fetchone()[0]
+        return dict(citation=r['citation'],indexed_paraphrase=passage,original_url=r['citation'].get('section_access_url',r['citation']['url']))
+    raise ValueError('unknown operation')
+
+
+def document(r):
+    c=r['citation']
+    lines=[f"# {r['title']}",'',f"Resource `{r['id']}`, revision {r['rev']}.",'',r['goal'],'',f"Scope: {r['scope']}",'']
+    for k in ('stage','prerequisites','exceptions','stop','output','acceptance'):
+        if r.get(k):lines.extend([k.capitalize()+': '+r[k],''])
+    for i,item in enumerate(r['checklist'],1):
+        lines.extend([f"{i}. **{item['id']}** {item['action']}",'',
+            '   Applies when: '+(item['condition'] or r['scope']),'','   Input: '+item['input'],'',
+            '   Complete when: '+item['criterion'],'','   Linked step or source: '+(item['step'] or r['source']),''])
+    for k,v in r['details'].items():lines.extend([f'{k}: {v}',''])
+    lines.append(f"Source: {c['issuer']}, {c['title']}, {c['revision']}, {c['locator']}. {c.get('section_access_url',c['url'])}")
+    return '\n'.join(lines)+'\n'
+
+
+def render(db,destination):
+    require(not destination.exists(),'output directory exists')
+    rows=db.execute("""SELECT resource_id,revision FROM resource_checklist UNION
+                       SELECT resource_id,revision FROM resource_revision WHERE kind='tool' ORDER BY 1,2""").fetchall()
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        stage=Path(tmp)/'docs'
+        stage.mkdir()
+        for key,rev in rows:
+            (stage/f'{key}-v{rev}.md').write_text(document(get(db,key,rev)),encoding='utf-8')
+        stage.rename(destination)
+    return dict(files=len(rows))
+
+
+def build(source,dest,input_path,review_path,source_seed=None):
+    require(not dest.exists(),'snapshot destination exists')
+    data=input_path.read_bytes()
+    review=parse_json(review_path.read_bytes())
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        stage=Path(temp)/'new.sqlite3'
+        with contextlib.closing(dbopen(source)) as old, contextlib.closing(dbopen(stage,'rwc')) as db:
+            verify_common(old)
+            old.backup(db)
+            with source.open('rb') as f:
+                base_hash=hashlib.file_digest(f,'sha256').hexdigest()
+            if source_seed is not None:
+                from relational import build as import_statements
+                seed_bytes=source_seed.read_bytes()
+                require(hashlib.sha256(seed_bytes).hexdigest()==review.get('source_seed_sha256'),
+                        'source seed digest differs from review')
+                require(review.get('scope')=='COMMON' and all(review.get(k) is True for k in
+                        ('content_checked','rights_checked','dependencies_checked')),
+                        'source seed requires COMMON content, rights and dependency review')
+                seed=parse_json(seed_bytes)
+                import_statements(db,seed)
+                representations=seed.get('source_representations',[])
+                if representations:
+                    from relational import insert
+                    db.execute((ROOT/'source_representation.sql').read_text())
+                    fields=('edition_id','url','sha256','bytes','content_type','retrieved')
+                    with db:
+                        for item in representations:
+                            require(set(item)==set(fields),'unrecognized representation fields')
+                            require(all(c in '0123456789abcdef' for c in item['sha256']),'invalid SHA-256')
+                            insert(db,'source_representation',tuple(item[k] for k in fields))
+            elif 'source_seed_sha256' in review:
+                raise ValueError('review requires the pinned source seed')
+            result=import_reviewed(db,data,review,base_hash)
+            require(db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' and not db.execute('PRAGMA foreign_key_check').fetchall(),'snapshot integrity failed')
+        os.link(stage,dest)
+    return result
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--db',type=Path,default=ROOT/'engineering.sqlite3')
+    sub=parser.add_subparsers(dest='op',required=True)
+    make=sub.add_parser('build')
+    for name in ('destination','input','review'):make.add_argument(name,type=Path)
+    make.add_argument('--source-seed',type=Path,help='Append reviewed source records to the new snapshot before linking resources')
+    sub.add_parser('markdown').add_argument('destination',type=Path)
+    for name in ('private-init','private-add','private-list','private-impact'):
+        sub.add_parser(name).add_argument('private_file',type=Path)
+    for name in ('discover','get','evaluate','select','source','mcp'):sub.add_parser(name)
+    a=parser.parse_args()
+    if a.op=='build':
+        result=build(a.db,a.destination,a.input,a.review,a.source_seed)
+    else:
+        with contextlib.closing(dbopen(a.db)) as db:
+            verify_common(db)
+            if a.op=='mcp':
+                from resource_mcp import serve
+                serve(db,query)
+                return
+            if a.op=='markdown':result=render(db,a.destination)
+            elif a.op.startswith('private-'):
+                result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
+            else:result=query(db,a.op,parse_json(sys.stdin.read()))
+    print(json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False))
+
+
+if __name__=='__main__':
+    try:main()
+    except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as e:
+        sys.exit(str(e))

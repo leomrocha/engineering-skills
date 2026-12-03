@@ -1,0 +1,15 @@
+{
+  "author": "integration-author",
+  "base_sha256": "d3a04b5de9adb234cb6ddca491ef4cb8bbceb6ea269021040ee2b38cfa2aa8d6",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "ccf84f6e754bfa8e426f9c2c44c56a53683f32db3505bc0ed97c147a3e4ebdf0",
+  "parent": "ecss-interface-software-05",
+  "reviewed_at": "2026-12-03T19:49:51+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "thermal-outputs-02",
+  "source_seed_sha256": "de0ea54a1347de2fcb2755fa92f2e6c7e3d7a1521e968b53f32a5703ec1c83ed"
+}

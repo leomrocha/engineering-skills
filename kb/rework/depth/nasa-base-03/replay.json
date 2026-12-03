@@ -1,0 +1,133 @@
+{
+  "snapshot": "nasa-base-03",
+  "sha256": "81cc17633ec6ba546c4942fb82393d712ee1d4e92def73da1476d1965dc84e33",
+  "database_bytes": 1937408,
+  "decisions": [
+    {
+      "case": "SEH-VERIFY-ROUTE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VERIFY-ROUTE",
+      "section": "sec-c3e22092329c80fe33317d1b"
+    },
+    {
+      "case": "SEH-VERIFY-ROUTE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VERIFY-ROUTE",
+      "section": "sec-c3e22092329c80fe33317d1b"
+    },
+    {
+      "case": "R-SEH-VERIFY-ROUTE-stakeholder-purpose",
+      "outcome": "FAIL",
+      "resource": "R-SEH-VERIFY-ROUTE",
+      "section": "sec-c3e22092329c80fe33317d1b"
+    },
+    {
+      "case": "R-SEH-VERIFY-ROUTE-contradictory-basis",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-VERIFY-ROUTE",
+      "section": "sec-c3e22092329c80fe33317d1b"
+    },
+    {
+      "case": "R-SEH-VERIFY-ROUTE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-VERIFY-ROUTE",
+      "section": "sec-c3e22092329c80fe33317d1b"
+    },
+    {
+      "case": "SEH-HERITAGE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-HERITAGE",
+      "section": "sec-ddf55d0d6f75c35ba19bfb01"
+    },
+    {
+      "case": "SEH-HERITAGE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-HERITAGE",
+      "section": "sec-ddf55d0d6f75c35ba19bfb01"
+    },
+    {
+      "case": "R-SEH-HERITAGE-carry-forward-9",
+      "outcome": "FAIL",
+      "resource": "R-SEH-HERITAGE",
+      "section": "sec-ddf55d0d6f75c35ba19bfb01"
+    },
+    {
+      "case": "R-SEH-HERITAGE-unchanged-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-HERITAGE",
+      "section": "sec-ddf55d0d6f75c35ba19bfb01"
+    },
+    {
+      "case": "SEH-SYSTEM-TRL-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-SYSTEM-TRL",
+      "section": "sec-b4203ee9709fd694ca2f3b7d"
+    },
+    {
+      "case": "SEH-SYSTEM-TRL-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-SYSTEM-TRL",
+      "section": "sec-b4203ee9709fd694ca2f3b7d"
+    },
+    {
+      "case": "R-SEH-SYSTEM-TRL-unsupported-level",
+      "outcome": "FAIL",
+      "resource": "R-SEH-SYSTEM-TRL",
+      "section": "sec-b4203ee9709fd694ca2f3b7d"
+    },
+    {
+      "case": "R-SEH-SYSTEM-TRL-invalid-level",
+      "outcome": "FAIL",
+      "resource": "R-SEH-SYSTEM-TRL",
+      "section": "sec-b4203ee9709fd694ca2f3b7d"
+    },
+    {
+      "case": "SEH-REQ-TESTABLE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-REQ-TESTABLE",
+      "section": "sec-51158c9469f924492b8f81be"
+    },
+    {
+      "case": "SEH-REQ-TESTABLE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-REQ-TESTABLE",
+      "section": "sec-51158c9469f924492b8f81be"
+    },
+    {
+      "case": "R-SEH-REQ-TESTABLE-wrong-level",
+      "outcome": "FAIL",
+      "resource": "R-SEH-REQ-TESTABLE",
+      "section": "sec-51158c9469f924492b8f81be"
+    },
+    {
+      "case": "SEH-PHASE-E-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-PHASE-E",
+      "section": "sec-51f873121b73e75dfaae9043"
+    },
+    {
+      "case": "SEH-PHASE-E-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-PHASE-E",
+      "section": "sec-51f873121b73e75dfaae9043"
+    },
+    {
+      "case": "SEH-PHASE-E-trained-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-PHASE-E",
+      "section": "sec-51f873121b73e75dfaae9043"
+    },
+    {
+      "case": "SEH-HSI-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-HSI",
+      "section": "sec-03303e60f18d3dd1205868b3"
+    },
+    {
+      "case": "SEH-HSI-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-HSI",
+      "section": "sec-03303e60f18d3dd1205868b3"
+    }
+  ]
+}

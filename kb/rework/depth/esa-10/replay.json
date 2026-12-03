@@ -1,0 +1,247 @@
+{
+  "snapshot": "esa-10",
+  "sha256": "a2a199d04cdf5439b5c1233611353aa515bb1e1962953a960e0432a8de5a1e29",
+  "database_bytes": 7237632,
+  "decisions": [
+    {
+      "case": "ESA-SR-DETAIL-RANGE-DISPOSITION-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DETAIL-RANGE-DISPOSITION",
+      "section": "sec-491061445e4dd7f91f62e171"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RANGE-DISPOSITION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DETAIL-RANGE-DISPOSITION",
+      "section": "sec-491061445e4dd7f91f62e171"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RANGE-DISPOSITION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-DETAIL-RANGE-DISPOSITION",
+      "section": "sec-491061445e4dd7f91f62e171"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RANGE-DISPOSITION-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DETAIL-RANGE-DISPOSITION",
+      "section": "sec-491061445e4dd7f91f62e171"
+    },
+    {
+      "case": "ESA-SR-DETAIL-EXTERNAL-ICD-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DETAIL-EXTERNAL-ICD",
+      "section": "sec-86109248e8df93bb07fd4f74"
+    },
+    {
+      "case": "ESA-SR-DETAIL-EXTERNAL-ICD-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DETAIL-EXTERNAL-ICD",
+      "section": "sec-86109248e8df93bb07fd4f74"
+    },
+    {
+      "case": "ESA-SR-DETAIL-EXTERNAL-ICD-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-DETAIL-EXTERNAL-ICD",
+      "section": "sec-86109248e8df93bb07fd4f74"
+    },
+    {
+      "case": "ESA-SR-DETAIL-EXTERNAL-ICD-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DETAIL-EXTERNAL-ICD",
+      "section": "sec-86109248e8df93bb07fd4f74"
+    },
+    {
+      "case": "ESA-SR-DETAIL-OPERATOR-CONSTRAINT-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT",
+      "section": "sec-24bb22803f349595b631aaac"
+    },
+    {
+      "case": "ESA-SR-DETAIL-OPERATOR-CONSTRAINT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT",
+      "section": "sec-24bb22803f349595b631aaac"
+    },
+    {
+      "case": "ESA-SR-DETAIL-OPERATOR-CONSTRAINT-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT",
+      "section": "sec-24bb22803f349595b631aaac"
+    },
+    {
+      "case": "ESA-SR-DETAIL-OPERATOR-CONSTRAINT-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DETAIL-OPERATOR-CONSTRAINT",
+      "section": "sec-24bb22803f349595b631aaac"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RESOURCE-CEILING-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DETAIL-RESOURCE-CEILING",
+      "section": "sec-c3a4a3f9a84002640b7a3626"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RESOURCE-CEILING-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DETAIL-RESOURCE-CEILING",
+      "section": "sec-c3a4a3f9a84002640b7a3626"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RESOURCE-CEILING-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-DETAIL-RESOURCE-CEILING",
+      "section": "sec-c3a4a3f9a84002640b7a3626"
+    },
+    {
+      "case": "ESA-SR-DETAIL-RESOURCE-CEILING-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DETAIL-RESOURCE-CEILING",
+      "section": "sec-c3a4a3f9a84002640b7a3626"
+    },
+    {
+      "case": "ESA-SR-DETAIL-READER-PROFILE-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DETAIL-READER-PROFILE",
+      "section": "sec-8dc87dce4f65575bc463b2fd"
+    },
+    {
+      "case": "ESA-SR-DETAIL-READER-PROFILE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DETAIL-READER-PROFILE",
+      "section": "sec-8dc87dce4f65575bc463b2fd"
+    },
+    {
+      "case": "ESA-SR-DETAIL-READER-PROFILE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-DETAIL-READER-PROFILE",
+      "section": "sec-8dc87dce4f65575bc463b2fd"
+    },
+    {
+      "case": "ESA-SR-DETAIL-READER-PROFILE-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DETAIL-READER-PROFILE",
+      "section": "sec-8dc87dce4f65575bc463b2fd"
+    },
+    {
+      "case": "ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION",
+      "section": "sec-6fc75267747d3485fccde6d5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION",
+      "section": "sec-6fc75267747d3485fccde6d5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION",
+      "section": "sec-6fc75267747d3485fccde6d5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-MEANINGFUL-AGGREGATION-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DETAIL-MEANINGFUL-AGGREGATION",
+      "section": "sec-6fc75267747d3485fccde6d5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-OPERATOR-DESIGN-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DETAIL-OPERATOR-DESIGN",
+      "section": "sec-638940fbbb4cb252d2e980fe"
+    },
+    {
+      "case": "ESA-AD-DETAIL-OPERATOR-DESIGN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DETAIL-OPERATOR-DESIGN",
+      "section": "sec-638940fbbb4cb252d2e980fe"
+    },
+    {
+      "case": "ESA-AD-DETAIL-OPERATOR-DESIGN-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DETAIL-OPERATOR-DESIGN",
+      "section": "sec-638940fbbb4cb252d2e980fe"
+    },
+    {
+      "case": "ESA-AD-DETAIL-OPERATOR-DESIGN-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DETAIL-OPERATOR-DESIGN",
+      "section": "sec-638940fbbb4cb252d2e980fe"
+    },
+    {
+      "case": "ESA-AD-DETAIL-EXTERNAL-SIMULATOR-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR",
+      "section": "sec-fc64d0734a4319bd660d89a5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-EXTERNAL-SIMULATOR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR",
+      "section": "sec-fc64d0734a4319bd660d89a5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-EXTERNAL-SIMULATOR-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR",
+      "section": "sec-fc64d0734a4319bd660d89a5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-EXTERNAL-SIMULATOR-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DETAIL-EXTERNAL-SIMULATOR",
+      "section": "sec-fc64d0734a4319bd660d89a5"
+    },
+    {
+      "case": "ESA-AD-DETAIL-PORTABILITY-EXCEPTION-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION",
+      "section": "sec-d379c6ab11d4a1c10a4e3e06"
+    },
+    {
+      "case": "ESA-AD-DETAIL-PORTABILITY-EXCEPTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION",
+      "section": "sec-d379c6ab11d4a1c10a4e3e06"
+    },
+    {
+      "case": "ESA-AD-DETAIL-PORTABILITY-EXCEPTION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION",
+      "section": "sec-d379c6ab11d4a1c10a4e3e06"
+    },
+    {
+      "case": "ESA-AD-DETAIL-PORTABILITY-EXCEPTION-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DETAIL-PORTABILITY-EXCEPTION",
+      "section": "sec-d379c6ab11d4a1c10a4e3e06"
+    },
+    {
+      "case": "ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW",
+      "section": "sec-ba2979d6ceb2bb142c54b211"
+    },
+    {
+      "case": "ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW",
+      "section": "sec-ba2979d6ceb2bb142c54b211"
+    },
+    {
+      "case": "ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW",
+      "section": "sec-ba2979d6ceb2bb142c54b211"
+    },
+    {
+      "case": "ESA-AD-DETAIL-REUSE-QUALITY-REVIEW-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DETAIL-REUSE-QUALITY-REVIEW",
+      "section": "sec-ba2979d6ceb2bb142c54b211"
+    }
+  ]
+}

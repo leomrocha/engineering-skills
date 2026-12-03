@@ -1,0 +1,164 @@
+{"new_verified_decisions": [], "printed_page": 53, "remaining": "subsection not evaluated in increment 05", "section": "4.1.1", "title": "Process Description"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-FLOWDOWN"], "printed_page": 53, "remaining": "remaining example and narrative detail", "section": "4.1.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 54, "remaining": "subsection not evaluated in increment 05", "section": "4.1.1.2", "title": "Process Activities"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-LAYER-CUSTOMER"], "printed_page": 54, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.1", "title": "Identify Stakeholders"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-EXPECTATION-RECONCILE"], "printed_page": 55, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.2", "title": "Understand Stakeholder Expectations"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-NEED-VS-TARGET"], "printed_page": 57, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.3", "title": "Identify Needs, Goals, and Objectives"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-SCENARIO-GAP"], "printed_page": 58, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.4", "title": "Establish Concept of Operations and Support Strategies"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-EXPECTATION-ENTRY"], "printed_page": 60, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.5", "title": "Define Stakeholder Expectations in Acceptable Statements"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-SUCCESS-MEASURE"], "printed_page": 61, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.6", "title": "Analyze Expectations Statements for Measures of Effectiveness"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-EXPECTATION-SOURCE"], "printed_page": 61, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.7", "title": "Validate That Defined Expectation Statements Reflect Bidirectional"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY"], "printed_page": 61, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.8", "title": "Obtain Stakeholder Commitments to the Validated Set of Expectations"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-POSTBASELINE-PARTIES"], "printed_page": 61, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.9", "title": "Baseline Stakeholder Expectations"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-DECISION-CAPTURE"], "printed_page": 62, "remaining": "remaining example and narrative detail", "section": "4.1.1.2.10", "title": "Capture Work Products"}
+{"new_verified_decisions": ["SEH-NTRS-DETAIL-HUMAN-OUTPUT"], "printed_page": 62, "remaining": "remaining example and narrative detail", "section": "4.1.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 63, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 64, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 65, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 65, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.1", "title": "Define Constraints, Functional and Behavioral Expectations"}
+{"new_verified_decisions": [], "printed_page": 65, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.2", "title": "Define Requirements"}
+{"new_verified_decisions": [], "printed_page": 68, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.3", "title": "Define Requirements in Acceptable Statements"}
+{"new_verified_decisions": [], "printed_page": 70, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.4", "title": "Validate Technical Requirements"}
+{"new_verified_decisions": [], "printed_page": 71, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.5", "title": "Define MOPs and TPMs"}
+{"new_verified_decisions": [], "printed_page": 72, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.6", "title": "Establish Technical Requirement Baseline"}
+{"new_verified_decisions": [], "printed_page": 72, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.2.7", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 72, "remaining": "subsection not evaluated in increment 05", "section": "4.2.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 73, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 74, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 74, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 74, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.2.1", "title": "Define One or More Logical Decomposition Models"}
+{"new_verified_decisions": [], "printed_page": 75, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.2.2", "title": "Allocate Technical Requirements, Resolve Conflicts, and Baseline"}
+{"new_verified_decisions": [], "printed_page": 76, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.2.3", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 76, "remaining": "subsection not evaluated in increment 05", "section": "4.3.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 77, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 77, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 78, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 78, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.1", "title": "Define Alternative Design Solutions"}
+{"new_verified_decisions": [], "printed_page": 80, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.2", "title": "Create Alternative Design Concepts"}
+{"new_verified_decisions": [], "printed_page": 81, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.3", "title": "Analyze Each Alternative Design Solution"}
+{"new_verified_decisions": [], "printed_page": 82, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.4", "title": "Select the Best Design Solution Alternative"}
+{"new_verified_decisions": [], "printed_page": 84, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.5", "title": "Increase the Resolution of the Design"}
+{"new_verified_decisions": [], "printed_page": 85, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.6", "title": "Fully Describe the Design Solution"}
+{"new_verified_decisions": [], "printed_page": 85, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.7", "title": "Verify the Design Solution"}
+{"new_verified_decisions": [], "printed_page": 86, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.8", "title": "Validate the Design Solution"}
+{"new_verified_decisions": [], "printed_page": 86, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.9", "title": "Identify Enabling Products"}
+{"new_verified_decisions": [], "printed_page": 87, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.2.10", "title": "Baseline the Design Solution"}
+{"new_verified_decisions": [], "printed_page": 87, "remaining": "subsection not evaluated in increment 05", "section": "4.4.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 91, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 92, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 92, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 92, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.2.1", "title": "Prepare to Conduct Implementation"}
+{"new_verified_decisions": [], "printed_page": 93, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.2.2", "title": "Purchase, Make, or Reuse the Product"}
+{"new_verified_decisions": [], "printed_page": 95, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.2.3", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 95, "remaining": "subsection not evaluated in increment 05", "section": "5.1.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 98, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 99, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 99, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 100, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.1", "title": "Prepare to Conduct Product Integration"}
+{"new_verified_decisions": [], "printed_page": 100, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.2", "title": "Obtain Lower-Level Products for Assembly and Integration"}
+{"new_verified_decisions": [], "printed_page": 100, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.3", "title": "Confirm That Received Products Have Been Validated"}
+{"new_verified_decisions": [], "printed_page": 100, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.4", "title": "Prepare the Integration Environment for Assembly and Integration"}
+{"new_verified_decisions": [], "printed_page": 101, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.5", "title": "Assemble and Integrate the Received Products into the Desired End"}
+{"new_verified_decisions": [], "printed_page": 101, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.6", "title": "Prepare Appropriate Product Support Documentation"}
+{"new_verified_decisions": [], "printed_page": 101, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.2.7", "title": "Capture Product Integration Work Products"}
+{"new_verified_decisions": [], "printed_page": 101, "remaining": "subsection not evaluated in increment 05", "section": "5.2.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 104, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 105, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 106, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 107, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.2.1", "title": "Product Verification Preparation"}
+{"new_verified_decisions": [], "printed_page": 110, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.2.2", "title": "Perform Product Verification"}
+{"new_verified_decisions": [], "printed_page": 113, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.2.3", "title": "Analyze Product Verification Results and Report"}
+{"new_verified_decisions": [], "printed_page": 114, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.2.4", "title": "Capture Product Verification Work Products"}
+{"new_verified_decisions": [], "printed_page": 114, "remaining": "subsection not evaluated in increment 05", "section": "5.3.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 116, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 116, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 117, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 118, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.2.1", "title": "Product Validation Preparation"}
+{"new_verified_decisions": [], "printed_page": 119, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.2.2", "title": "Perform Product Validation"}
+{"new_verified_decisions": [], "printed_page": 120, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.2.3", "title": "Analyze Product Validation Results"}
+{"new_verified_decisions": [], "printed_page": 122, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.2.4", "title": "Prepare Report and Capture Product Validation Work Products"}
+{"new_verified_decisions": [], "printed_page": 123, "remaining": "subsection not evaluated in increment 05", "section": "5.4.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 124, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 125, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 127, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 127, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2.1", "title": "Prepare to Conduct Transition"}
+{"new_verified_decisions": [], "printed_page": 128, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2.2", "title": "Prepare the Site to Receive the Product"}
+{"new_verified_decisions": [], "printed_page": 128, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2.3", "title": "Prepare the Product for Transition"}
+{"new_verified_decisions": [], "printed_page": 129, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2.4", "title": "Transition the Product"}
+{"new_verified_decisions": [], "printed_page": 129, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.2.5", "title": "Capture Product Transition Work Products"}
+{"new_verified_decisions": [], "printed_page": 129, "remaining": "subsection not evaluated in increment 05", "section": "5.5.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 132, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 132, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 134, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 135, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.1", "title": "Technical Planning Preparation"}
+{"new_verified_decisions": [], "printed_page": 138, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.2", "title": "Define the Technical Work"}
+{"new_verified_decisions": [], "printed_page": 139, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.3", "title": "Schedule, Organize, and Budget the Technical Effort"}
+{"new_verified_decisions": [], "printed_page": 141, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.4", "title": "Prepare the SEMP and Other Technical Plans"}
+{"new_verified_decisions": [], "printed_page": 147, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.5", "title": "Obtain Stakeholder Commitments to Technical Plans"}
+{"new_verified_decisions": [], "printed_page": 148, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.6", "title": "Issue Technical Work Directives"}
+{"new_verified_decisions": [], "printed_page": 148, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.2.7", "title": "Capture Technical Planning Work Products"}
+{"new_verified_decisions": [], "printed_page": 148, "remaining": "subsection not evaluated in increment 05", "section": "6.1.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 150, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 151, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 152, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 152, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.1", "title": "Prepare to Conduct Requirements Management"}
+{"new_verified_decisions": [], "printed_page": 152, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.2", "title": "Conduct Requirements Management"}
+{"new_verified_decisions": [], "printed_page": 152, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.3", "title": "Conduct Expectations and Requirements Traceability"}
+{"new_verified_decisions": [], "printed_page": 153, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.4", "title": "Managing Expectations and Requirement Changes"}
+{"new_verified_decisions": [], "printed_page": 153, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.5", "title": "Key Issues for Requirements Management"}
+{"new_verified_decisions": [], "printed_page": 155, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.2.6", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 155, "remaining": "subsection not evaluated in increment 05", "section": "6.2.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 156, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 157, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2.1", "title": "Prepare or Update Interface Management Procedures"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2.2", "title": "Conduct Interface Management during System Design Activities"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2.3", "title": "Conduct Interface Management during Product Integration"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2.4", "title": "Conduct Interface Control"}
+{"new_verified_decisions": [], "printed_page": 158, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.2.5", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 159, "remaining": "subsection not evaluated in increment 05", "section": "6.3.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 163, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1", "title": "Risk Management Process Description"}
+{"new_verified_decisions": [], "printed_page": 163, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 164, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2", "title": "Activities"}
+{"new_verified_decisions": [], "printed_page": 164, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.1", "title": "Prepare a Strategy to Conduct Technical Risk Management"}
+{"new_verified_decisions": [], "printed_page": 164, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.2", "title": "Identify Technical Risks"}
+{"new_verified_decisions": [], "printed_page": 164, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.3", "title": "Conduct Technical Risk Assessment"}
+{"new_verified_decisions": [], "printed_page": 165, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.4", "title": "Prepare for Technical Risk Mitigation"}
+{"new_verified_decisions": [], "printed_page": 165, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.5", "title": "Monitor the Status of Each Technical Risk Periodically"}
+{"new_verified_decisions": [], "printed_page": 165, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.6", "title": "Implement Technical Risk Mitigation and Contingency Action Plans as"}
+{"new_verified_decisions": [], "printed_page": 165, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.2.7", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 166, "remaining": "subsection not evaluated in increment 05", "section": "6.4.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 167, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 168, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 168, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 169, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.2.1", "title": "Prepare a Strategy to Conduct CM"}
+{"new_verified_decisions": [], "printed_page": 169, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.2.2", "title": "Identify Baseline to be Under Configuration Control"}
+{"new_verified_decisions": [], "printed_page": 171, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.2.3", "title": "Manage Configuration Change Control"}
+{"new_verified_decisions": [], "printed_page": 172, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.2.4", "title": "Maintain the Status of Configuration Documentation"}
+{"new_verified_decisions": [], "printed_page": 174, "remaining": "subsection not evaluated in increment 05", "section": "6.5.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 175, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 176, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 176, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 177, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.2.1", "title": "Prepare for Technical Data Management Implementation"}
+{"new_verified_decisions": [], "printed_page": 179, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.2.2", "title": "Collect and Store Data"}
+{"new_verified_decisions": [], "printed_page": 180, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.2.3", "title": "Provide Data to Authorized Parties"}
+{"new_verified_decisions": [], "printed_page": 182, "remaining": "subsection not evaluated in increment 05", "section": "6.6.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 183, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 184, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 185, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 185, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.2.1", "title": "Prepare Strategy for Conducting Technical Assessments"}
+{"new_verified_decisions": [], "printed_page": 186, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.2.2", "title": "Assess Technical Work Productivity and Product Quality and Conduct"}
+{"new_verified_decisions": [], "printed_page": 192, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.2.3", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 192, "remaining": "subsection not evaluated in increment 05", "section": "6.7.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 193, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1", "title": "Process Description"}
+{"new_verified_decisions": [], "printed_page": 196, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.1", "title": "Inputs"}
+{"new_verified_decisions": [], "printed_page": 196, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2", "title": "Process Activities"}
+{"new_verified_decisions": [], "printed_page": 197, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.1", "title": "Define the Criteria for Evaluating Alternative Solutions"}
+{"new_verified_decisions": [], "printed_page": 197, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.2", "title": "Identify Alternative Solutions to Address Decision Issues"}
+{"new_verified_decisions": [], "printed_page": 198, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.3", "title": "Select Evaluation Methods and Tools"}
+{"new_verified_decisions": [], "printed_page": 198, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.4", "title": "Evaluate Alternative Solutions with the Established Criteria and Selected"}
+{"new_verified_decisions": [], "printed_page": 199, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.5", "title": "Select Recommended Solutions from the Alternatives Based on the"}
+{"new_verified_decisions": [], "printed_page": 199, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.6", "title": "Report Analysis Results"}
+{"new_verified_decisions": [], "printed_page": 199, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.2.7", "title": "Capture Work Products"}
+{"new_verified_decisions": [], "printed_page": 200, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.3", "title": "Outputs"}
+{"new_verified_decisions": [], "printed_page": 200, "remaining": "subsection not evaluated in increment 05", "section": "6.8.1.3.1", "title": "Alternative Selection and Decision Support Recommendations and"}

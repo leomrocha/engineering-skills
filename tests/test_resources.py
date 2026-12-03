@@ -1,0 +1,203 @@
+"""Public entry-point tests use synthetic observations and an isolated publisher seed."""
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+KB=Path(__file__).resolve().parents[1]/'kb'
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+class Resources(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder=Path(tmp.name)
+        self.base=self.folder/'base.sqlite3'
+        seed=json.loads((KB/'seed.json').read_text())
+        seed['evidence'].append(dict(id='SYNTHETIC-FIELDS',title='Disposable fixture specification',
+             issuer='Synthetic test publisher',revision='test edition A',url='urn:fixture:properties',
+             locator='Fixture data only',type='software fixture',claim='The test defines synthetic fields.',
+             scope='fixture',limits='No engineering design authority.',status='active',acquisition='Generated fixture'))
+        seedfile=self.folder/'seed.json';seedfile.write_text(json.dumps(seed))
+        self.cli('knowledge',self.base,'build','--seed',seedfile)
+        self.common=self.folder/'v1.sqlite3'
+        self.rows=[
+            dict(id='FixtureProtocol',rev=1,kind='protocol',title='Fixture verification',scope='fixture',goal='review',
+                 source='FHWA-METHOD',steps=[dict(id='S1',action='Inspect method',input='method',criterion='named',fields=['method'])],
+                 checklist=[dict(id='I1',step='S1',action='Identify method',input='requirement',criterion='named',condition='during review')],
+                 checks=[dict(field='method',type='text',op='present')],branches={'UNKNOWN':'request method'}),
+            dict(id='FixtureDefinition',rev=1,kind='definition',title='Fixture term',goal='explain',scope='fixture',source='FHWA-TRACE')]
+        self.build(self.base,self.common,self.rows,'v1')
+
+    def cli(self,tool,db,*args,data=None,ok=True,raw=False):
+        r=subprocess.run([sys.executable,'-B',KB/(tool+'.py'),'--db',db,*args],input=json.dumps(data) if data!=None else '',
+                         capture_output=True,text=True,cwd=self.folder)
+        self.assertEqual(r.returncode==0,ok,r.stdout+r.stderr)
+        if not ok:return r.stderr
+        if raw:return r.stdout
+        return json.loads(r.stdout)
+
+    def build(self,base,dest,rows,name,parent=None,override=None,ok=True):
+        data=b''.join((json.dumps(r)+'\n').encode() for r in rows)
+        src=self.folder/'rows';src.write_bytes(data)
+        receipt=dict(snapshot=name,parent=parent,author='fixture-author',reviewer='fixture-reviewer',scope='COMMON',
+                     reviewed_at='2026-12-03T00:00:00+00:00',content_checked=True,rights_checked=True,dependencies_checked=True,
+                     rights_basis='Only synthetic test data and original descriptions.',input_sha256=sha(data),base_sha256=sha(base.read_bytes()))
+        review=self.folder/'review';review.write_text(json.dumps(dict(receipt,**(override or {}))))
+        return self.cli('resources',base,'build',dest,src,review,ok=ok)
+
+    def q(self,op,**args):
+        return self.cli('resources',self.common,op,data=args)
+
+    def test_append_reviewed_source_to_successor_only(self):
+        old_digest=sha(self.common.read_bytes())
+        new=self.folder/'successor.sqlite3'
+        seed=self.folder/'source-seed.json'
+        seed.write_text(json.dumps(dict(evidence=[dict(id='SYN-REVIEWED',issuer='Synthetic publisher',
+            title='Synthetic manual',revision='Test A',type='software fixture',url='urn:fixture:manual',
+            locator='Test section',claim='A fixture source.',scope='fixture',limits='Test only.',
+            status='active',acquisition='Synthetic')],rules=[])))
+        pin=sha(seed.read_bytes())
+        items=[dict(id='NewReference',rev=1,kind='reference',title='Read the new section',
+                    scope='fixture',goal='review',source='SYN-REVIEWED')]
+        self.build(self.common,new,items,'v2','v1',override=dict(source_seed_sha256=pin),ok=False)
+        args=['build',new,self.folder/'rows',self.folder/'review','--source-seed',seed]
+        seed.write_text(seed.read_text()+' ')
+        self.assertIn('digest differs',self.cli('resources',self.common,*args,ok=False))
+        self.assertFalse(new.exists())
+        seed.write_text(seed.read_text()[:-1])
+        self.cli('resources',self.common,*args)
+        self.assertEqual(self.cli('resources',new,'get',data=dict(id='NewReference'))['source'],'SYN-REVIEWED')
+        self.assertEqual(sha(self.common.read_bytes()),old_digest)
+        self.assertEqual(self.cli('resources',self.common,'discover',data=dict(term='NewReference')),[])
+
+    def test_protocol_and_markdown(self):
+        cases=[({'method':'inspection'},'fixture','PASS'),({},'fixture','UNKNOWN'),
+               ({'method':['inspection','test']},'fixture','CONFLICT'),({},'outside','NOT_APPLICABLE')]
+        for facts,scope,expected in cases:
+            a=self.q('evaluate',id='FixtureProtocol',scope=scope,facts=facts)
+            self.assertEqual(a['outcome'],expected)
+            self.assertEqual(a['next_step'],None if expected in ('PASS','NOT_APPLICABLE') else 'S1')
+            self.assertIn('Table 5',a['source']['locator'])
+            self.assertTrue(a['source']['statement_text'])
+        hits=self.q('discover',term='verification',kind='checklist')
+        self.assertEqual([(r['id'],r['kind']) for r in hits],[('FixtureProtocol','protocol')])
+        output=self.folder/'md';self.cli('resources',self.common,'markdown',output)
+        doc=(output/'FixtureProtocol-v1.md').read_text()
+        item=self.q('get',id='FixtureProtocol')['checklist'][0]
+        for field in ('id','action','input','criterion','condition','step'):
+            self.assertIn(item[field],doc)
+        self.assertNotIn('table_info',self.q('source',id='FixtureProtocol'))
+
+    def test_private_isolation_and_selective_replay(self):
+        local=self.folder/'local.db'
+        self.cli('resources',self.common,'private-init',local)
+        for i,k in enumerate(('FixtureProtocol','FixtureDefinition')):
+            for scope in ('PRIVATE','PROJECT'):
+                self.cli('resources',self.common,'private-add',local,data=dict(id=scope+str(i),rev=1,access_scope=scope,kind='decision',
+                    content='secret-marker',references=[dict(id=k,rev=1,snapshot='v1')]))
+        v2=self.folder/'next.db'
+        self.build(self.common,v2,[dict(self.rows[0],rev=2,goal='revised fixture')],'v2','v1')
+        rows=self.cli('resources',v2,'private-impact',local,data={'snapshot':'v2','access_scope':'PROJECT'})
+        self.assertEqual([(r['id'],r['disposition']) for r in rows],[('PROJECT0','reopen'),('PROJECT1','carry')])
+        self.assertEqual(self.cli('resources',v2,'get',data={'id':'FixtureProtocol','snapshot':'v1'})['rev'],1)
+        self.assertEqual(self.cli('resources',v2,'get',data={'id':'FixtureProtocol','snapshot':'v2'})['rev'],2)
+        self.assertEqual(self.q('get',id='FixtureProtocol')['citation'],self.cli('resources',v2,'get',data={'id':'FixtureProtocol'})['citation'])
+        self.assertIn('expected a common',self.cli('catalog',local,'jsonl',ok=False))
+        self.assertIn('expected a common',self.cli('resources',local,'discover',data={},ok=False))
+        self.assertNotIn('secret-marker',self.cli('catalog',v2,'jsonl',raw=True))
+        self.assertNotIn('secret-marker',self.cli('catalog',v2,'triples',raw=True))
+
+    def test_review_restore_and_integrity(self):
+        dest=self.folder/'bad.db'
+        for change in ({'rights_checked':False},{'scope':'PRIVATE'},{'input_sha256':'wrong'}):
+            self.build(self.base,dest,self.rows,'bad',override=change,ok=False)
+            self.assertFalse(dest.exists())
+        self.build(self.base,dest,[dict(self.rows[0],source='DBP-SE',kind='definition')],'bad',ok=False)
+        self.build(self.base,dest,[dict(self.rows[0],links=[dict(relation='uses',target='private-secret',rev=1)])],'bad',ok=False)
+        exchange=self.cli('catalog',self.common,'jsonl',raw=True)
+        stream=self.folder/'exchange.jsonl';stream.write_text(exchange)
+        self.cli('catalog',dest,'restore',stream,raw=True)
+        self.assertEqual(self.cli('catalog',dest,'jsonl',raw=True),exchange)
+        triples=self.cli('catalog',dest,'triples',raw=True)
+        self.assertIn('snapshot_member',triples)
+        self.assertEqual(triples,self.cli('catalog',self.common,'triples',raw=True))
+        with sqlite3.connect(dest) as db:db.execute("UPDATE resource_revision SET title='private inserted after review'")
+        self.assertIn('differ from reviewed',self.cli('catalog',dest,'jsonl',ok=False))
+
+    def test_material_component_tolerance_and_calculation(self):
+        base=dict(rev=1,scope='fixture',source='SYNTHETIC-FIELDS',goal='fixture goal')
+        def row(key,kind,checks,**other):return dict(base,id=key,title='Synthetic '+key,kind=kind,checks=checks,**other)
+        number=lambda key,op,val,u:dict(field=key,type='number',op=op,value=val,unit=u)
+        rows=[row('FixtureLoad','component',[number('load','le',10,'N')],details={'interface':'synthetic A','part_number':'synthetic part'}),
+              row('FixtureGrade','material',[dict(field='grade',type='text',op='eq',value='fixture B')],details={'grade':'fixture B'}),
+              row('Fine','tolerance',[number('size','le',2,'mm')]),row('Coarse','tolerance',[number('size','le',3,'mm')]),
+              row('Product','equation',[dict(field='valid_conditions',type='boolean',op='eq',value=True)],
+                  calculation=dict(op='product',factor=0.001,unit='µm',output='change',inputs=[
+                      {'field':'length','unit':'mm'},{'field':'alpha','unit':'10^-6/°C'},{'field':'temp','unit':'°C'}]))]
+        rows[3]['goal']='different fixture goal'
+        for r in rows:r['details']=dict(r.get('details',{}),basis='Synthetic software fixture only.')
+        db=self.folder/'types.db';self.build(self.common,db,rows,'v2','v1')
+        def select(kind,facts,goal='fixture goal'):
+            return self.cli('resources',db,'select',data=dict(kind=kind,goal=goal,scope='fixture',facts=facts))[0]
+        for val,expected in [(7,'PASS'),(20,'FAIL')]:
+            self.assertEqual(select('component',{'load':{'value':val,'unit':'N'}})['outcome'],expected)
+        self.assertEqual(select('component',{'load':7})['outcome'],'UNKNOWN')
+        self.assertEqual(select('component',{'load':{'value':7,'unit':'N'},'surge_rating':4})['outcome'],'UNKNOWN')
+        self.assertEqual(select('material',{'grade':['fixture B','fixture C']})['outcome'],'CONFLICT')
+        self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}})['outcome'],'FAIL')
+        self.assertEqual(select('tolerance',{'size':{'value':2.5,'unit':'mm'}},'different fixture goal')['outcome'],'PASS')
+        v=dict(length={'value':100,'unit':'mm'},alpha={'value':10,'unit':'10^-6/°C'},temp={'value':2,'unit':'°C'})
+        def calc(ok):return self.cli('resources',db,'evaluate',data=dict(id='Product',scope='fixture',facts=dict(v,valid_conditions=ok)))
+        self.assertEqual(calc(True)['calculation']['value'],2)
+        self.assertIsNone(calc(False)['calculation']['value'])
+        with sqlite3.connect(db) as con:
+            self.assertEqual(con.execute("SELECT part_number FROM component_specification WHERE resource_id='FixtureLoad'").fetchone()[0],'synthetic part')
+
+    def test_mcp_exchange(self):
+        msgs=[dict(id=1,method='initialize',params=dict(protocolVersion='2025-06-18',capabilities={},clientInfo=dict(name='test',version='1'))),
+              dict(method='notifications/initialized'),dict(id=2,method='tools/list')]
+        args=dict(id='FixtureProtocol',scope='fixture',facts={'method':'inspection'})
+        for i,name,a in ((3,'evaluate',args),(4,'discover',{'private_file':'not allowed'}),(5,'source',{'id':'FixtureProtocol'})):
+            msgs.append(dict(id=i,method='tools/call',params=dict(name=name,arguments=a)))
+        out=subprocess.check_output([sys.executable,'-B',KB/'resources.py','--db',self.common,'mcp'],
+             input=''.join(json.dumps(dict(jsonrpc='2.0',**m))+'\n' for m in msgs),text=True)
+        replies=[json.loads(line)['result'] for line in out.splitlines()]
+        self.assertEqual(replies[0]['protocolVersion'],'2025-06-18')
+        self.assertEqual({t['name'] for t in replies[1]['tools']},{'source','evaluate','get','discover','select'})
+        self.assertEqual(replies[2]['structuredContent']['result'],self.q('evaluate',**args))
+        self.assertTrue(replies[3]['isError'])
+        self.assertTrue(replies[4]['structuredContent']['result']['original_url'].startswith('https://'))
+
+    def test_dates_operators_and_input_validation(self):
+        base=dict(rev=1,scope='fixture',source='SYNTHETIC-FIELDS',goal='fixture condition',kind='reasoning_check')
+        rows=[dict(base,id='DateCheck',title='Synthetic calendar format',dates=dict(applicable_from='2019-01-01',applicable_until='2030-01-01'),
+                   checks=[dict(field='start',type='text',op='yyyymmdd'),dict(field='end',type='text',op='eq_field',value='start')]),
+              dict(base,id='DiffCheck',title='Synthetic comparison',checks=[
+                   dict(field='first',type='number',op='abs_diff_le',value='second',limit_field='owner_limit',unit='mm')]),
+              dict(base,id='Interval',title='Synthetic time interval',calculation=dict(op='reciprocal',output='interval',unit='min',
+                   inputs=[dict(field='steps',unit='steps/h')],factor=60))]
+        db=self.folder/'dates.db';self.build(self.common,db,rows,'v2','v1')
+        def check(key,facts,**extra):
+            return self.cli('resources',db,'evaluate',data=dict(id=key,scope='fixture',facts=facts,**extra))
+        self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2025-01-01')['outcome'],'PASS')
+        self.assertEqual(check('DateCheck',{'start':'20240229','end':'20240229'},as_of='2031-01-01')['outcome'],'NOT_APPLICABLE')
+        self.assertEqual(check('DateCheck',{'start':'20230229','end':'20230229'})['outcome'],'FAIL')
+        self.assertEqual(check('Interval',{'steps':{'value':6,'unit':'steps/h'}})['calculation']['value'],10)
+        self.assertEqual(check('Interval',{'steps':{'value':0,'unit':'steps/h'}})['outcome'],'UNKNOWN')
+        values={k:{'value':v,'unit':'mm'} for k,v in [('first',10),('second',12),('owner_limit',2)]}
+        self.assertEqual(check('DiffCheck',values)['outcome'],'PASS')
+        self.assertEqual(check('DiffCheck',values,as_of='2026-01-01')['outcome'],'UNKNOWN')
+        values['owner_limit']['value']=1
+        self.assertEqual(check('DiffCheck',values)['outcome'],'FAIL')
+        for raw in ['{"id":"DateCheck","id":"Interval"}','{"id":"DateCheck","facts":{"x":NaN}}']:
+            result=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,'evaluate'],input=raw,text=True,capture_output=True)
+            self.assertNotEqual(result.returncode,0)

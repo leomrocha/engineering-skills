@@ -1,0 +1,189 @@
+{
+  "evidence": [
+    {
+      "id": "GB-TABLE-CTE",
+      "locator": "3.3.1, Table 3.2, p. 26",
+      "statement_kind": "reported_result",
+      "claim": "At 20 °C the handbook lists linear expansion coefficients of 4.5 for tungsten carbide and 9.2 for ceramic (zirconia) gauge blocks, in units of 10^-6/°C.",
+      "scope": "material-screen-20C",
+      "limits": "Typical tabulated coefficients for dimensional metrology. Unknown product grade and batch properties.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    },
+    {
+      "id": "GB-TABLE-GRADE",
+      "locator": "2.2.3, Table 2.1a, p. 13",
+      "statement_kind": "scope_description",
+      "claim": "For a 2 inch nominal block the handbook lists grade 1 length deviations of ±4 microinches and grade 2 deviations from -4 to +8 microinches.",
+      "scope": "historic-2in-block",
+      "limits": "Historical summary of U.S. grade tables. Raw length deviation only. Table 2.2 treats measurement uncertainty separately. No present-day certification decision.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    },
+    {
+      "id": "GB-LINEAR-EXPANSION",
+      "locator": "3.3, equation (3.3), p. 23",
+      "statement_kind": "definition",
+      "claim": "For small temperature changes where a constant coefficient is adequate, multiply original length, coefficient of linear expansion and temperature change to estimate the change in length.",
+      "scope": "small-change",
+      "limits": "Use consistent units. Coefficients can vary with temperature.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    },
+    {
+      "id": "GB-THERMAL-EXAMPLE",
+      "locator": "3.3.1, numerical example, p. 24",
+      "statement_kind": "reported_result",
+      "claim": "The handbook illustrates a 100 mm steel block with coefficient 11.5 × 10^-6/°C. Raising its temperature by 1 °C gives a calculated growth of 1.15 µm.",
+      "scope": "published-example",
+      "limits": "Calculated illustration with stated assumptions. No project measurement was performed.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    },
+    {
+      "id": "GB-POINT",
+      "locator": "2.2.2, Fig. 2.2 and following paragraph, pp. 11–12",
+      "statement_kind": "scope_description",
+      "claim": "In this handbook a rectangular block uses its face center as the gauging point. For a square block with a center hole the point is halfway between the hole edge and the block edge nearest the size mark.",
+      "scope": "gage-point-layout",
+      "limits": "Geometry-specific reference points for this comparison. No model, load, serial number or part qualification is stated.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    },
+    {
+      "id": "GB-52100",
+      "locator": "3.1, Materials, p. 17",
+      "statement_kind": "scope_description",
+      "claim": "The handbook describes hardened 52100 steel as a common gauge-block material in its period. Long-term length stability motivated investigation of steel and hardening processes.",
+      "scope": "historic-gauge-block-material",
+      "limits": "Historical family and condition. No guaranteed drift limit, heat lot or material certificate.",
+      "issuer": "NIST",
+      "title": "The Gage Block Handbook",
+      "revision": "Monograph 180, publisher copy 820735",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "type": "technical handbook",
+      "status": "active",
+      "receipt": {
+        "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+        "bytes": 1280916,
+        "sha256": "900f5c364545f07665b7933c08a2de4cdb4be1eca2ece859c4097c624aba5f4e",
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      },
+      "acquisition": "CP07 publisher PDF verified against its acquisition digest. Selected passages inspected 2026-12-03. Original summaries."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "GB-TABLE-CTE",
+      "gage-block"
+    ],
+    [
+      "GB-TABLE-GRADE",
+      "gage-block"
+    ],
+    [
+      "GB-LINEAR-EXPANSION",
+      "gage-block"
+    ],
+    [
+      "GB-THERMAL-EXAMPLE",
+      "gage-block"
+    ],
+    [
+      "GB-POINT",
+      "gage-block"
+    ],
+    [
+      "GB-52100",
+      "gage-block"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "GB-TABLE-CTE",
+      "mechanical engineering"
+    ],
+    [
+      "GB-TABLE-GRADE",
+      "mechanical engineering"
+    ],
+    [
+      "GB-LINEAR-EXPANSION",
+      "mechanical engineering"
+    ],
+    [
+      "GB-THERMAL-EXAMPLE",
+      "mechanical engineering"
+    ],
+    [
+      "GB-POINT",
+      "mechanical engineering"
+    ],
+    [
+      "GB-52100",
+      "mechanical engineering"
+    ]
+  ]
+}

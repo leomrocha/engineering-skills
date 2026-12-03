@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "98b78e16abe7f8a8d857cb6d676c678e12d653664dc1653c390920790515d596",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "ffbbbfe95a32cf5582627b150435cb7016b8f77a73a1888982c6f0c68c3260c9",
+  "parent": "design-handoff-02",
+  "reviewed_at": "2026-12-03T19:41:28+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "systems-reviews-02",
+  "source_seed_sha256": "8747a6357e333484227fc2082f80ecca36a7ad056c743e16c51c748c2208262f"
+}

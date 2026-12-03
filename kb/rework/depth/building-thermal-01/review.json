@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "f43232c71f2482588f072528599809d7baaa991408cfb74172b1ff26f858f51b",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "84a33487d42c9ab48acfc7124f23681c3155c261b1f27f916994e3a2a0470e59",
+  "parent": "building-program-01",
+  "reviewed_at": "2026-12-03T19:35:53+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "building-thermal-01",
+  "source_seed_sha256": "d2b4608626ad76f31797884e976f0b6ca01772d24420a3d9982fb05d3fdd09d0"
+}

@@ -1,0 +1,79 @@
+{
+  "snapshot": "thermal-outputs-02",
+  "sha256": "d99bbbb3eb31de669b0f4af576fa4289f65b87fc447b13d848569371cd6455cc",
+  "database_bytes": 4861952,
+  "decisions": [
+    {
+      "case": "EP-OUTPUT-RDD-match",
+      "outcome": "PASS",
+      "resource": "R-EP-OUTPUT-RDD",
+      "section": "sec-7a9f616f7a45973106cd3a93"
+    },
+    {
+      "case": "EP-OUTPUT-RDD-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-EP-OUTPUT-RDD",
+      "section": "sec-7a9f616f7a45973106cd3a93"
+    },
+    {
+      "case": "EP-OUTPUT-RDD-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP-OUTPUT-RDD",
+      "section": "sec-7a9f616f7a45973106cd3a93"
+    },
+    {
+      "case": "EP-OUTPUT-RDD-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP-OUTPUT-RDD",
+      "section": "sec-7a9f616f7a45973106cd3a93"
+    },
+    {
+      "case": "EP-OUTPUT-TIMESTEP-match",
+      "outcome": "PASS",
+      "resource": "R-EP-OUTPUT-TIMESTEP",
+      "section": "sec-c34568ab15b59aa9e243b3e1"
+    },
+    {
+      "case": "EP-OUTPUT-TIMESTEP-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-EP-OUTPUT-TIMESTEP",
+      "section": "sec-c34568ab15b59aa9e243b3e1"
+    },
+    {
+      "case": "EP-OUTPUT-TIMESTEP-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP-OUTPUT-TIMESTEP",
+      "section": "sec-c34568ab15b59aa9e243b3e1"
+    },
+    {
+      "case": "EP-OUTPUT-TIMESTEP-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP-OUTPUT-TIMESTEP",
+      "section": "sec-c34568ab15b59aa9e243b3e1"
+    },
+    {
+      "case": "EP-OUTPUT-CUMULATIVE-match",
+      "outcome": "PASS",
+      "resource": "R-EP-OUTPUT-CUMULATIVE",
+      "section": "sec-e9f53831570a73645b6b5374"
+    },
+    {
+      "case": "EP-OUTPUT-CUMULATIVE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-EP-OUTPUT-CUMULATIVE",
+      "section": "sec-e9f53831570a73645b6b5374"
+    },
+    {
+      "case": "EP-OUTPUT-CUMULATIVE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP-OUTPUT-CUMULATIVE",
+      "section": "sec-e9f53831570a73645b6b5374"
+    },
+    {
+      "case": "EP-OUTPUT-CUMULATIVE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP-OUTPUT-CUMULATIVE",
+      "section": "sec-e9f53831570a73645b6b5374"
+    }
+  ]
+}

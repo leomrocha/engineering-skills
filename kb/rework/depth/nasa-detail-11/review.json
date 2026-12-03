@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "bc14bc6ef19d34f683a8f1364dd128d1fedf12d5fa187d6204685e386669ea68",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "6c2f64856e56288a1b924d5ff794b00f0bd7e27865114531250212244fae4e2c",
+  "parent": "esa-12",
+  "reviewed_at": "2026-12-03T20:22:21+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-detail-11",
+  "source_seed_sha256": "de92e2c65668723f91b63e148eb4dfa3458d823b825a9ddd9db2a8285e7d3abb"
+}

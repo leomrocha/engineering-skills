@@ -1,0 +1,81 @@
+"""Offline MCP tools over newline-delimited JSON-RPC on stdin/stdout."""
+import json
+import sqlite3
+import sys
+
+from resource_store import parse_json
+
+VERSION='2025-06-18'
+SCHEMAS={
+    'discover':('Discover common resources by text, ID, kind, subject, source, or edition.',
+                'term method kind goal scope publisher edition source subject snapshot history as_of',''),
+    'select':('Compare candidates against the requested goal, scope and typed observations.',
+              'kind goal scope facts term method publisher edition source subject snapshot history as_of','kind goal scope'),
+    'get':('Read an encoded common resource, steps, checklist and source pins.',
+           'id rev snapshot','id'),
+    'evaluate':('Evaluate typed conditions for a common resource in memory.',
+                'id rev snapshot scope facts as_of','id'),
+    'source':('Return the indexed paraphrase, exact locator and original publication URL.',
+              'id rev snapshot','id')
+}
+
+
+def tools_list():
+    result=[]
+    for name,(description,keys,required) in SCHEMAS.items():
+        props={k:{'type':{'rev':'integer','facts':'object','history':'boolean'}.get(k,'string')} for k in keys.split()}
+        result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
+                          additionalProperties=False,required=required.split()),
+                          annotations=dict(readOnlyHint=True,openWorldHint=False)))
+    return result
+
+
+def serve(db,query,instream=None,outstream=None):
+    inp=instream or sys.stdin
+    out=outstream or sys.stdout
+    initialized=False
+    ready=False
+    for line in inp:
+        request=None
+        ident=None
+        try:
+            request=parse_json(line)
+            if not isinstance(request,dict) or request.get('jsonrpc')!='2.0' or not isinstance(request.get('method'),str):
+                raise ValueError('invalid JSON-RPC request')
+            method=request['method']
+            params=request.get('params',{})
+            if 'id' not in request:
+                if method=='notifications/initialized' and initialized:
+                    ready=True
+                continue
+            ident=request['id']
+            if (type(ident) not in (str,int)) or not isinstance(params,dict):
+                raise ValueError('invalid id or parameters')
+            if method=='initialize':
+                if initialized or not isinstance(params.get('protocolVersion'),str):
+                    raise ValueError('invalid initialize parameters or duplicate initialize')
+                initialized=True
+                response=dict(protocolVersion=VERSION,capabilities={'tools':{}},
+                              serverInfo=dict(name='engineering-resource-reader',version='1'))
+            elif method=='ping':
+                response={}
+            elif not ready:
+                raise ValueError('initialize and notify initialized before using tools')
+            elif method=='tools/list':
+                response=dict(tools=tools_list())
+            elif method=='tools/call':
+                name=params.get('name')
+                if name not in SCHEMAS:raise ValueError('unknown tool')
+                try:
+                    data=query(db,name,params.get('arguments',{}))
+                    response=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
+                                  structuredContent={'result':data},isError=False)
+                except (ValueError,TypeError,KeyError,sqlite3.Error) as exc:
+                    response=dict(content=[dict(type='text',text=str(exc))],isError=True)
+            else:
+                raise LookupError('method not found')
+            msg=dict(jsonrpc='2.0',id=ident,result=response)
+        except (ValueError,KeyError,TypeError,LookupError) as exc:
+            code=-32700 if request is None else (-32601 if type(exc) is LookupError else -32602)
+            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=str(exc)))
+        print(json.dumps(msg,ensure_ascii=False,allow_nan=False),file=out,flush=True)

@@ -1,0 +1,595 @@
+{
+  "snapshot": "ecss-general-03",
+  "sha256": "d4d8e46e88d129c6f007c09e737907a37dac761725d443a9eef5f98ff9ec88c1",
+  "database_bytes": 4345856,
+  "decisions": [
+    {
+      "case": "E10-PLAN-ALIGN-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-PLAN-ALIGN",
+      "section": "sec-3c9c066df495f810a511f260"
+    },
+    {
+      "case": "E10-PLAN-ALIGN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-PLAN-ALIGN",
+      "section": "sec-3c9c066df495f810a511f260"
+    },
+    {
+      "case": "E10-PLAN-ALIGN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-PLAN-ALIGN",
+      "section": "sec-3c9c066df495f810a511f260"
+    },
+    {
+      "case": "E10-PLAN-ALIGN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-PLAN-ALIGN",
+      "section": "sec-3c9c066df495f810a511f260"
+    },
+    {
+      "case": "E10-PLAN-ALIGN-negative",
+      "outcome": "FAIL",
+      "resource": "R-E10-PLAN-ALIGN",
+      "section": "sec-3c9c066df495f810a511f260"
+    },
+    {
+      "case": "E10-SPEC-ALLOCATION-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-SPEC-ALLOCATION",
+      "section": "sec-3962389ea3959fc051d02ec8"
+    },
+    {
+      "case": "E10-SPEC-ALLOCATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-SPEC-ALLOCATION",
+      "section": "sec-3962389ea3959fc051d02ec8"
+    },
+    {
+      "case": "E10-SPEC-ALLOCATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-SPEC-ALLOCATION",
+      "section": "sec-3962389ea3959fc051d02ec8"
+    },
+    {
+      "case": "E10-SPEC-ALLOCATION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-SPEC-ALLOCATION",
+      "section": "sec-3962389ea3959fc051d02ec8"
+    },
+    {
+      "case": "E10-SPEC-ALLOCATION-negative",
+      "outcome": "FAIL",
+      "resource": "R-E10-SPEC-ALLOCATION",
+      "section": "sec-3962389ea3959fc051d02ec8"
+    },
+    {
+      "case": "E10-FUNCTIONAL-DESIGN-BASIS-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-FUNCTIONAL-DESIGN-BASIS",
+      "section": "sec-09fb6c8f1b7b5875d846f013"
+    },
+    {
+      "case": "E10-FUNCTIONAL-DESIGN-BASIS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-FUNCTIONAL-DESIGN-BASIS",
+      "section": "sec-09fb6c8f1b7b5875d846f013"
+    },
+    {
+      "case": "E10-FUNCTIONAL-DESIGN-BASIS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-FUNCTIONAL-DESIGN-BASIS",
+      "section": "sec-09fb6c8f1b7b5875d846f013"
+    },
+    {
+      "case": "E10-FUNCTIONAL-DESIGN-BASIS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-FUNCTIONAL-DESIGN-BASIS",
+      "section": "sec-09fb6c8f1b7b5875d846f013"
+    },
+    {
+      "case": "E10-TECH-BUDGET-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-TECH-BUDGET",
+      "section": "sec-b2d2b9ff7a8bc05fc9a1802a"
+    },
+    {
+      "case": "E10-TECH-BUDGET-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-TECH-BUDGET",
+      "section": "sec-b2d2b9ff7a8bc05fc9a1802a"
+    },
+    {
+      "case": "E10-TECH-BUDGET-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-TECH-BUDGET",
+      "section": "sec-b2d2b9ff7a8bc05fc9a1802a"
+    },
+    {
+      "case": "E10-TECH-BUDGET-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-TECH-BUDGET",
+      "section": "sec-b2d2b9ff7a8bc05fc9a1802a"
+    },
+    {
+      "case": "E10-TECH-BUDGET-negative",
+      "outcome": "FAIL",
+      "resource": "R-E10-TECH-BUDGET",
+      "section": "sec-b2d2b9ff7a8bc05fc9a1802a"
+    },
+    {
+      "case": "E10-ASSEMBLY-HIERARCHY-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-ASSEMBLY-HIERARCHY",
+      "section": "sec-f171a0b329ddf3ce9ad86dcb"
+    },
+    {
+      "case": "E10-ASSEMBLY-HIERARCHY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-ASSEMBLY-HIERARCHY",
+      "section": "sec-f171a0b329ddf3ce9ad86dcb"
+    },
+    {
+      "case": "E10-ASSEMBLY-HIERARCHY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-ASSEMBLY-HIERARCHY",
+      "section": "sec-f171a0b329ddf3ce9ad86dcb"
+    },
+    {
+      "case": "E10-ASSEMBLY-HIERARCHY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-ASSEMBLY-HIERARCHY",
+      "section": "sec-f171a0b329ddf3ce9ad86dcb"
+    },
+    {
+      "case": "E10-ASSEMBLY-HIERARCHY-negative",
+      "outcome": "FAIL",
+      "resource": "R-E10-ASSEMBLY-HIERARCHY",
+      "section": "sec-f171a0b329ddf3ce9ad86dcb"
+    },
+    {
+      "case": "E10-VERIFICATION-BOUNDARY-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-VERIFICATION-BOUNDARY",
+      "section": "sec-2f63758c5fa53aafb8ab27ff"
+    },
+    {
+      "case": "E10-VERIFICATION-BOUNDARY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-VERIFICATION-BOUNDARY",
+      "section": "sec-2f63758c5fa53aafb8ab27ff"
+    },
+    {
+      "case": "E10-VERIFICATION-BOUNDARY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-VERIFICATION-BOUNDARY",
+      "section": "sec-2f63758c5fa53aafb8ab27ff"
+    },
+    {
+      "case": "E10-VERIFICATION-BOUNDARY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-VERIFICATION-BOUNDARY",
+      "section": "sec-2f63758c5fa53aafb8ab27ff"
+    },
+    {
+      "case": "E10-ENGINEERING-DATA-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-ENGINEERING-DATA",
+      "section": "sec-ba57c9f0c96229dfb020387c"
+    },
+    {
+      "case": "E10-ENGINEERING-DATA-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-ENGINEERING-DATA",
+      "section": "sec-ba57c9f0c96229dfb020387c"
+    },
+    {
+      "case": "E10-ENGINEERING-DATA-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-ENGINEERING-DATA",
+      "section": "sec-ba57c9f0c96229dfb020387c"
+    },
+    {
+      "case": "E10-ENGINEERING-DATA-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-ENGINEERING-DATA",
+      "section": "sec-ba57c9f0c96229dfb020387c"
+    },
+    {
+      "case": "E10-ENGINEERING-DATA-negative",
+      "outcome": "FAIL",
+      "resource": "R-E10-ENGINEERING-DATA",
+      "section": "sec-ba57c9f0c96229dfb020387c"
+    },
+    {
+      "case": "E10-COORDINATE-UNITS-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-COORDINATE-UNITS",
+      "section": "sec-a76af0676ea5f38df6e5cb5a"
+    },
+    {
+      "case": "E10-COORDINATE-UNITS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-COORDINATE-UNITS",
+      "section": "sec-a76af0676ea5f38df6e5cb5a"
+    },
+    {
+      "case": "E10-COORDINATE-UNITS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-COORDINATE-UNITS",
+      "section": "sec-a76af0676ea5f38df6e5cb5a"
+    },
+    {
+      "case": "E10-COORDINATE-UNITS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-COORDINATE-UNITS",
+      "section": "sec-a76af0676ea5f38df6e5cb5a"
+    },
+    {
+      "case": "E10-CHANGE-ASSESSMENT-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-CHANGE-ASSESSMENT",
+      "section": "sec-89b3812bb0b9d24451b0d3f6"
+    },
+    {
+      "case": "E10-CHANGE-ASSESSMENT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-CHANGE-ASSESSMENT",
+      "section": "sec-89b3812bb0b9d24451b0d3f6"
+    },
+    {
+      "case": "E10-CHANGE-ASSESSMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-CHANGE-ASSESSMENT",
+      "section": "sec-89b3812bb0b9d24451b0d3f6"
+    },
+    {
+      "case": "E10-CHANGE-ASSESSMENT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-CHANGE-ASSESSMENT",
+      "section": "sec-89b3812bb0b9d24451b0d3f6"
+    },
+    {
+      "case": "E10-MISSION-SPEC-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-MISSION-SPEC",
+      "section": "sec-07263ec6df16d985b606b2f9"
+    },
+    {
+      "case": "E10-MISSION-SPEC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-MISSION-SPEC",
+      "section": "sec-07263ec6df16d985b606b2f9"
+    },
+    {
+      "case": "E10-MISSION-SPEC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-MISSION-SPEC",
+      "section": "sec-07263ec6df16d985b606b2f9"
+    },
+    {
+      "case": "E10-MISSION-SPEC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-MISSION-SPEC",
+      "section": "sec-07263ec6df16d985b606b2f9"
+    },
+    {
+      "case": "E10-CONCEPT-REPORT-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-CONCEPT-REPORT",
+      "section": "sec-3841e98e96abba8c58046e92"
+    },
+    {
+      "case": "E10-CONCEPT-REPORT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-CONCEPT-REPORT",
+      "section": "sec-3841e98e96abba8c58046e92"
+    },
+    {
+      "case": "E10-CONCEPT-REPORT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-CONCEPT-REPORT",
+      "section": "sec-3841e98e96abba8c58046e92"
+    },
+    {
+      "case": "E10-CONCEPT-REPORT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-CONCEPT-REPORT",
+      "section": "sec-3841e98e96abba8c58046e92"
+    },
+    {
+      "case": "E10-PLAN-PURPOSE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-PLAN-PURPOSE",
+      "section": "sec-ae85675fb6e0ccab37d1b8a6"
+    },
+    {
+      "case": "E10-PLAN-PURPOSE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-PLAN-PURPOSE",
+      "section": "sec-ae85675fb6e0ccab37d1b8a6"
+    },
+    {
+      "case": "E10-PLAN-PURPOSE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-PLAN-PURPOSE",
+      "section": "sec-ae85675fb6e0ccab37d1b8a6"
+    },
+    {
+      "case": "E10-PLAN-PURPOSE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-PLAN-PURPOSE",
+      "section": "sec-ae85675fb6e0ccab37d1b8a6"
+    },
+    {
+      "case": "E10-TECHNOLOGY-PLAN-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-TECHNOLOGY-PLAN",
+      "section": "sec-a7ddfa01bf3c73ed1b61ad0b"
+    },
+    {
+      "case": "E10-TECHNOLOGY-PLAN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-TECHNOLOGY-PLAN",
+      "section": "sec-a7ddfa01bf3c73ed1b61ad0b"
+    },
+    {
+      "case": "E10-TECHNOLOGY-PLAN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-TECHNOLOGY-PLAN",
+      "section": "sec-a7ddfa01bf3c73ed1b61ad0b"
+    },
+    {
+      "case": "E10-TECHNOLOGY-PLAN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-TECHNOLOGY-PLAN",
+      "section": "sec-a7ddfa01bf3c73ed1b61ad0b"
+    },
+    {
+      "case": "E10-TECH-FUNCTION-MAP-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-TECH-FUNCTION-MAP",
+      "section": "sec-087df952561fd14a3daae4e3"
+    },
+    {
+      "case": "E10-TECH-FUNCTION-MAP-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-TECH-FUNCTION-MAP",
+      "section": "sec-087df952561fd14a3daae4e3"
+    },
+    {
+      "case": "E10-TECH-FUNCTION-MAP-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-TECH-FUNCTION-MAP",
+      "section": "sec-087df952561fd14a3daae4e3"
+    },
+    {
+      "case": "E10-TECH-FUNCTION-MAP-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-TECH-FUNCTION-MAP",
+      "section": "sec-087df952561fd14a3daae4e3"
+    },
+    {
+      "case": "E10-DEFINITION-BASIS-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-DEFINITION-BASIS",
+      "section": "sec-b5b457e39aee3f1fd2092695"
+    },
+    {
+      "case": "E10-DEFINITION-BASIS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-DEFINITION-BASIS",
+      "section": "sec-b5b457e39aee3f1fd2092695"
+    },
+    {
+      "case": "E10-DEFINITION-BASIS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-DEFINITION-BASIS",
+      "section": "sec-b5b457e39aee3f1fd2092695"
+    },
+    {
+      "case": "E10-DEFINITION-BASIS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-DEFINITION-BASIS",
+      "section": "sec-b5b457e39aee3f1fd2092695"
+    },
+    {
+      "case": "E10-FUNCTION-TREE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-FUNCTION-TREE",
+      "section": "sec-854756aad72a40703ffc884d"
+    },
+    {
+      "case": "E10-FUNCTION-TREE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-FUNCTION-TREE",
+      "section": "sec-854756aad72a40703ffc884d"
+    },
+    {
+      "case": "E10-FUNCTION-TREE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-FUNCTION-TREE",
+      "section": "sec-854756aad72a40703ffc884d"
+    },
+    {
+      "case": "E10-FUNCTION-TREE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-FUNCTION-TREE",
+      "section": "sec-854756aad72a40703ffc884d"
+    },
+    {
+      "case": "E10-BUDGET-NONCONFORMANCE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-BUDGET-NONCONFORMANCE",
+      "section": "sec-cd9532ad912e75492f515a92"
+    },
+    {
+      "case": "E10-BUDGET-NONCONFORMANCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-BUDGET-NONCONFORMANCE",
+      "section": "sec-cd9532ad912e75492f515a92"
+    },
+    {
+      "case": "E10-BUDGET-NONCONFORMANCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-BUDGET-NONCONFORMANCE",
+      "section": "sec-cd9532ad912e75492f515a92"
+    },
+    {
+      "case": "E10-BUDGET-NONCONFORMANCE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-BUDGET-NONCONFORMANCE",
+      "section": "sec-cd9532ad912e75492f515a92"
+    },
+    {
+      "case": "E10-SPEC-TREE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-SPEC-TREE",
+      "section": "sec-6a5bb86522b198de625fd8a0"
+    },
+    {
+      "case": "E10-SPEC-TREE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-SPEC-TREE",
+      "section": "sec-6a5bb86522b198de625fd8a0"
+    },
+    {
+      "case": "E10-SPEC-TREE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-SPEC-TREE",
+      "section": "sec-6a5bb86522b198de625fd8a0"
+    },
+    {
+      "case": "E10-SPEC-TREE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-SPEC-TREE",
+      "section": "sec-6a5bb86522b198de625fd8a0"
+    },
+    {
+      "case": "E10-QUALIFICATION-GAP-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-QUALIFICATION-GAP",
+      "section": "sec-f3b1c8ee3b16beae6af187c7"
+    },
+    {
+      "case": "E10-QUALIFICATION-GAP-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-QUALIFICATION-GAP",
+      "section": "sec-f3b1c8ee3b16beae6af187c7"
+    },
+    {
+      "case": "E10-QUALIFICATION-GAP-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-QUALIFICATION-GAP",
+      "section": "sec-f3b1c8ee3b16beae6af187c7"
+    },
+    {
+      "case": "E10-QUALIFICATION-GAP-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-QUALIFICATION-GAP",
+      "section": "sec-f3b1c8ee3b16beae6af187c7"
+    },
+    {
+      "case": "E10-ALTERNATIVE-RISKS-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-ALTERNATIVE-RISKS",
+      "section": "sec-fd5aed3c4c4f57cbb465ecd5"
+    },
+    {
+      "case": "E10-ALTERNATIVE-RISKS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-ALTERNATIVE-RISKS",
+      "section": "sec-fd5aed3c4c4f57cbb465ecd5"
+    },
+    {
+      "case": "E10-ALTERNATIVE-RISKS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-ALTERNATIVE-RISKS",
+      "section": "sec-fd5aed3c4c4f57cbb465ecd5"
+    },
+    {
+      "case": "E10-ALTERNATIVE-RISKS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-ALTERNATIVE-RISKS",
+      "section": "sec-fd5aed3c4c4f57cbb465ecd5"
+    },
+    {
+      "case": "E10-TRACE-ID-MATCH-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-TRACE-ID-MATCH",
+      "section": "sec-5303f69eb2304917db185610"
+    },
+    {
+      "case": "E10-TRACE-ID-MATCH-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-TRACE-ID-MATCH",
+      "section": "sec-5303f69eb2304917db185610"
+    },
+    {
+      "case": "E10-TRACE-ID-MATCH-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-TRACE-ID-MATCH",
+      "section": "sec-5303f69eb2304917db185610"
+    },
+    {
+      "case": "E10-TRACE-ID-MATCH-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-TRACE-ID-MATCH",
+      "section": "sec-5303f69eb2304917db185610"
+    },
+    {
+      "case": "E10-REQUIREMENT-RATIONALE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-REQUIREMENT-RATIONALE",
+      "section": "sec-85c65cdc145effe039da2270"
+    },
+    {
+      "case": "E10-REQUIREMENT-RATIONALE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-REQUIREMENT-RATIONALE",
+      "section": "sec-85c65cdc145effe039da2270"
+    },
+    {
+      "case": "E10-REQUIREMENT-RATIONALE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-REQUIREMENT-RATIONALE",
+      "section": "sec-85c65cdc145effe039da2270"
+    },
+    {
+      "case": "E10-REQUIREMENT-RATIONALE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-REQUIREMENT-RATIONALE",
+      "section": "sec-85c65cdc145effe039da2270"
+    },
+    {
+      "case": "E10-USER-MANUAL-LIFECYCLE-documented",
+      "outcome": "PASS",
+      "resource": "R-E10-USER-MANUAL-LIFECYCLE",
+      "section": "sec-5e9f5f82bd3db0d5d4b1ed66"
+    },
+    {
+      "case": "E10-USER-MANUAL-LIFECYCLE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-E10-USER-MANUAL-LIFECYCLE",
+      "section": "sec-5e9f5f82bd3db0d5d4b1ed66"
+    },
+    {
+      "case": "E10-USER-MANUAL-LIFECYCLE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-E10-USER-MANUAL-LIFECYCLE",
+      "section": "sec-5e9f5f82bd3db0d5d4b1ed66"
+    },
+    {
+      "case": "E10-USER-MANUAL-LIFECYCLE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-E10-USER-MANUAL-LIFECYCLE",
+      "section": "sec-5e9f5f82bd3db0d5d4b1ed66"
+    },
+    {
+      "case": "E10-DIFFERENT-REQUIREMENTS",
+      "outcome": "FAIL",
+      "resource": "R-E10-TRACE-ID-MATCH",
+      "section": "sec-5303f69eb2304917db185610"
+    }
+  ]
+}

@@ -1,0 +1,249 @@
+{
+  "evidence": [
+    {
+      "id": "ECSS-ANALYSIS-EXCHANGE",
+      "locator": "5.3.4(a–e), printed p. 30",
+      "statement_kind": "requirement",
+      "claim": "In the systems engineering plan, identify the analysis methods, tools, models and data exchanges. Where the parties agree to an exchange, check that the tools support it.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / ECSS-ANALYSIS-EXCHANGE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-VERIFICATION-NCR",
+      "locator": "5.3.1(c–d), printed p. 22",
+      "statement_kind": "requirement",
+      "claim": "When a verification nonconformity is detected, the supplier raises the applicable nonconformance record and sends verification results to the control board for review.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / ECSS-VERIFICATION-NCR",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "ECSS-TEST-REPORT-TASK",
+      "locator": "5.3.2.1(a,d), printed p. 22",
+      "statement_kind": "requirement",
+      "claim": "Each planned test verification task has a test report. After completion, submit the report to the verification control board within the period agreed with the customer.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / ECSS-TEST-REPORT-TASK",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "ECSS-HB-REVERIFICATION",
+      "locator": "5.4.3, printed pp. 54–55, re-verification discussion",
+      "statement_kind": "recommendation",
+      "claim": "The handbook discusses setting the scope of re-verification after a change and keeping affected requirements open pending the agreed close-out.",
+      "scope": "informative ECSS verification handbook example / ECSS-HB-REVERIFICATION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    },
+    {
+      "id": "ECSS-INTERFACE-DISPOSITION",
+      "locator": "5.5(b–c), ECSS-E-ST-10-24_1290021 and 1290022, printed p. 27",
+      "statement_kind": "requirement",
+      "claim": "Manage an interface definition change through a change request and communicate the decision and rationale to all involved actors.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / ECSS-INTERFACE-DISPOSITION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "ECSS-CM-FUNCTIONAL-SRR",
+      "locator": "5.3.4.1(a), printed p. 42",
+      "statement_kind": "requirement",
+      "claim": "At the system requirements review, check the functional configuration definition against the mission objectives.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / ECSS-CM-FUNCTIONAL-SRR",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "ECSS-SW-PU-BUDGET-METHOD",
+      "locator": "5.3.8.2(a), ECSS-E-ST-40_0860050, printed p. 51",
+      "statement_kind": "requirement",
+      "claim": "For processing-unit load, the customer and supplier agree how to calculate the technical budget and its margin. The note gives alternative margin conventions.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / ECSS-SW-PU-BUDGET-METHOD",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "ECSS-SW-MEMORY-MARGIN",
+      "locator": "5.3.8.2(b), ECSS-E-ST-40_0860732, printed p. 51",
+      "statement_kind": "requirement",
+      "claim": "For the identified software memory budget, memory margin is the free size divided by total size.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / ECSS-SW-MEMORY-MARGIN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "NASA-MS-UNMET-CRITERIA",
+      "locator": "4.3.8.1(a) [M&S 32], printed pp. 35–36",
+      "statement_kind": "requirement",
+      "claim": "When a results report includes an unmet acceptance criterion, provide an explicit warning and at least a qualitative estimate of its effect.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / NASA-MS-UNMET-CRITERIA",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MIT-ASSIGNMENT-HANDOFF",
+      "locator": "Assignments / A4–A5, Fall 2015",
+      "statement_kind": "recommendation",
+      "claim": "The listed group assignments distinguish the trade-space and concept-selection submission from the preliminary design review package and presentation.",
+      "scope": "MIT Fall 2015 course exercise / MIT-ASSIGNMENT-HANDOFF",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "MIT course assignment list inspected. SHA-256 4e56575add8effac50be7301213e191be49bd7e7421e34e8ea72c35a8a843e5a"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ECSS-ANALYSIS-EXCHANGE",
+      "systems"
+    ],
+    [
+      "ECSS-VERIFICATION-NCR",
+      "verification"
+    ],
+    [
+      "ECSS-TEST-REPORT-TASK",
+      "verification"
+    ],
+    [
+      "ECSS-HB-REVERIFICATION",
+      "commissioning"
+    ],
+    [
+      "ECSS-HB-REVERIFICATION",
+      "verification"
+    ],
+    [
+      "ECSS-INTERFACE-DISPOSITION",
+      "interface-record"
+    ],
+    [
+      "ECSS-CM-FUNCTIONAL-SRR",
+      "configuration-control"
+    ],
+    [
+      "ECSS-SW-PU-BUDGET-METHOD",
+      "software-test-plan"
+    ],
+    [
+      "ECSS-SW-MEMORY-MARGIN",
+      "software-test-plan"
+    ],
+    [
+      "NASA-MS-UNMET-CRITERIA",
+      "model-use"
+    ],
+    [
+      "MIT-ASSIGNMENT-HANDOFF",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "ECSS-ANALYSIS-EXCHANGE",
+      "systems engineering"
+    ],
+    [
+      "ECSS-VERIFICATION-NCR",
+      "systems engineering"
+    ],
+    [
+      "ECSS-TEST-REPORT-TASK",
+      "systems engineering"
+    ],
+    [
+      "ECSS-HB-REVERIFICATION",
+      "space systems"
+    ],
+    [
+      "ECSS-INTERFACE-DISPOSITION",
+      "systems engineering"
+    ],
+    [
+      "ECSS-CM-FUNCTIONAL-SRR",
+      "software engineering"
+    ],
+    [
+      "ECSS-SW-PU-BUDGET-METHOD",
+      "software engineering"
+    ],
+    [
+      "ECSS-SW-MEMORY-MARGIN",
+      "software engineering"
+    ],
+    [
+      "NASA-MS-UNMET-CRITERIA",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/pages/assignments/",
+      "sha256": "4e56575add8effac50be7301213e191be49bd7e7421e34e8ea72c35a8a843e5a",
+      "bytes": 58594,
+      "retrieved": "2026-12-03",
+      "content_type": "text/html"
+    }
+  ]
+}

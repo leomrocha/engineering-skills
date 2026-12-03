@@ -1,0 +1,223 @@
+{
+  "snapshot": "nasa-detail-12",
+  "counts": [
+    {
+      "snapshot": "esa-07",
+      "resources": 8,
+      "types": {
+        "protocol": 8
+      },
+      "distinct_locator_pins": 8,
+      "test_cases": 32,
+      "original_source_lookups": 8,
+      "database_sha256": "773653db9e654278e8f39eed84d33806173f69de4e4fffe18458d4769a35eb89"
+    },
+    {
+      "snapshot": "nasa-detail-01",
+      "resources": 7,
+      "types": {
+        "protocol": 7
+      },
+      "distinct_locator_pins": 6,
+      "test_cases": 28,
+      "original_source_lookups": 7,
+      "database_sha256": "48637adf88dbcd2fc722c64d53c8da1749c5a98acbb3783f46ba2611a269f082"
+    },
+    {
+      "snapshot": "nasa-detail-02",
+      "resources": 13,
+      "types": {
+        "protocol": 13
+      },
+      "distinct_locator_pins": 8,
+      "test_cases": 52,
+      "original_source_lookups": 13,
+      "database_sha256": "cfb3f1efd248d4c87b5de4442c2ce5f8066c8aa31126540bf2712577597c4546"
+    },
+    {
+      "snapshot": "nasa-detail-03",
+      "resources": 14,
+      "types": {
+        "protocol": 14
+      },
+      "distinct_locator_pins": 14,
+      "test_cases": 56,
+      "original_source_lookups": 14,
+      "database_sha256": "50b20502560bf2033989e478d0cc1d2f22af15681e7fa97a21726bf40f0a9fe6"
+    },
+    {
+      "snapshot": "nasa-detail-04",
+      "resources": 4,
+      "types": {
+        "protocol": 4
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 16,
+      "original_source_lookups": 4,
+      "database_sha256": "1cea31b1acf321896ba2abcc96ff4066eb2714c887cad522677c6a26b242325c"
+    },
+    {
+      "snapshot": "nasa-detail-05",
+      "resources": 12,
+      "types": {
+        "protocol": 12
+      },
+      "distinct_locator_pins": 12,
+      "test_cases": 48,
+      "original_source_lookups": 12,
+      "database_sha256": "74327b02706d70d1cc1182aa96dc9de9a83b480a647ef39e9b392a1506cdf1e6"
+    },
+    {
+      "snapshot": "esa-08",
+      "resources": 45,
+      "types": {
+        "concept": 21,
+        "protocol": 24
+      },
+      "distinct_locator_pins": 45,
+      "test_cases": 96,
+      "original_source_lookups": 45,
+      "database_sha256": "5d8df2a412234d37f0f2ff56461ab2732f58ea9994b1a10dc1eae0a7eb676ded"
+    },
+    {
+      "snapshot": "esa-09",
+      "resources": 8,
+      "types": {
+        "protocol": 8
+      },
+      "distinct_locator_pins": 8,
+      "test_cases": 32,
+      "original_source_lookups": 8,
+      "database_sha256": "1b2a58d55b88fde7c59781775d9835ed599891daa892acc63ffbed736e1e3c36"
+    },
+    {
+      "snapshot": "nasa-detail-06",
+      "resources": 26,
+      "types": {
+        "protocol": 26
+      },
+      "distinct_locator_pins": 26,
+      "test_cases": 104,
+      "original_source_lookups": 26,
+      "database_sha256": "31cef8d9a2b0867e1ea862e5c89bd92857905ed89605482ad8cc80aab2ca748a"
+    },
+    {
+      "snapshot": "esa-10",
+      "resources": 10,
+      "types": {
+        "protocol": 10
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 40,
+      "original_source_lookups": 10,
+      "database_sha256": "a2a199d04cdf5439b5c1233611353aa515bb1e1962953a960e0432a8de5a1e29"
+    },
+    {
+      "snapshot": "nasa-detail-07",
+      "resources": 27,
+      "types": {
+        "protocol": 27
+      },
+      "distinct_locator_pins": 27,
+      "test_cases": 108,
+      "original_source_lookups": 27,
+      "database_sha256": "ee221ce0ff0517bf509b8ab612efc8c337b6d36cc58436383e4861f456851c3b"
+    },
+    {
+      "snapshot": "nasa-detail-08",
+      "resources": 61,
+      "types": {
+        "protocol": 61
+      },
+      "distinct_locator_pins": 61,
+      "test_cases": 244,
+      "original_source_lookups": 61,
+      "database_sha256": "05f883fd45a7a86498225b6d907eeb2156886546d64175228ce40ad1cf0c8bf7"
+    },
+    {
+      "snapshot": "nasa-detail-09",
+      "resources": 21,
+      "types": {
+        "protocol": 21
+      },
+      "distinct_locator_pins": 20,
+      "test_cases": 84,
+      "original_source_lookups": 21,
+      "database_sha256": "0d6a9886f7e2832c7c1b0b44542abe9da1d10df2c97e17bb25c4bf654bf90ed5"
+    },
+    {
+      "snapshot": "nasa-detail-10",
+      "resources": 4,
+      "types": {
+        "protocol": 4
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 16,
+      "original_source_lookups": 4,
+      "database_sha256": "30295c61eaa7258c841d6e5e82b53f3d7f70c01c6a5d783086d4480dc8fa0333"
+    },
+    {
+      "snapshot": "esa-11",
+      "resources": 19,
+      "types": {
+        "checklist": 15,
+        "worked_example": 4
+      },
+      "distinct_locator_pins": 19,
+      "test_cases": 57,
+      "original_source_lookups": 19,
+      "database_sha256": "80e20fdf5f4b2c23c10226c1d495474e2d17c2c0f60439153fc80560705ff60a"
+    },
+    {
+      "snapshot": "esa-12",
+      "resources": 19,
+      "types": {
+        "checklist": 19
+      },
+      "distinct_locator_pins": 19,
+      "test_cases": 57,
+      "original_source_lookups": 19,
+      "database_sha256": "bc14bc6ef19d34f683a8f1364dd128d1fedf12d5fa187d6204685e386669ea68"
+    },
+    {
+      "snapshot": "nasa-detail-11",
+      "resources": 22,
+      "types": {
+        "protocol": 22
+      },
+      "distinct_locator_pins": 21,
+      "test_cases": 92,
+      "original_source_lookups": 22,
+      "database_sha256": "0fd18b485fc04a8dcef05a98ea78a795bc2d6d302966ff7f7a69767849f21ea3"
+    },
+    {
+      "snapshot": "esa-13",
+      "resources": 2,
+      "types": {
+        "equation": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 13,
+      "original_source_lookups": 2,
+      "database_sha256": "011c4e9604f87d3618a727ccb19d8dbce98c1548b6cf8ec6f7a985d0ce13f772"
+    },
+    {
+      "snapshot": "nasa-detail-12",
+      "resources": 10,
+      "types": {
+        "protocol": 10
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 40,
+      "original_source_lookups": 10,
+      "database_sha256": "42ed4639c13b483cc00fc730a84c1191301144a5ea5bc5d2fd6241f419e41c26"
+    }
+  ],
+  "resource_count": 332,
+  "new_case_count": 1215,
+  "original_source_checks": 332,
+  "access_blocked_publisher_pdfs": 0,
+  "inspected_publisher_pdfs": 3,
+  "esa_copyright_notices": 2,
+  "redistributed_originals": 0
+}

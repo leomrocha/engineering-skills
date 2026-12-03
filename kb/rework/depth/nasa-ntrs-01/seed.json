@@ -1,0 +1,180 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-PHASE-PRE-A",
+      "locator": "\u00a73.3, printed pp. 24\u201325 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Compare candidate concepts against the constraints and stakeholder expectations before referring a feasible concept for development.",
+      "scope": "NASA handbook spaceflight project concept studies record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-A",
+      "locator": "\u00a73.4, printed pp. 26\u201327 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Develop the proposed architecture, identify supporting technology needs and relate it to requirements and project resources.",
+      "scope": "NASA handbook spaceflight project concept and technology development record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-B",
+      "locator": "\u00a73.5, printed pp. 29 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the preliminary design against requirements and assess consistency among the technical, cost and schedule baselines.",
+      "scope": "NASA handbook spaceflight project preliminary design record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-C",
+      "locator": "\u00a73.6, printed pp. 31 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Record the detailed product design and its relationship to requirements before preparing the products for integration.",
+      "scope": "NASA handbook spaceflight project detailed design record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-D",
+      "locator": "\u00a73.7, printed pp. 33 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Bring integration and verification results, operating procedures and personnel preparation to the readiness review.",
+      "scope": "NASA handbook spaceflight project assembly and system readiness record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-E",
+      "locator": "\u00a73.8, printed pp. 35 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Compare the performance of the operating system with the intended need and assess whether changed operating circumstances need engineering support.",
+      "scope": "NASA handbook spaceflight project operations and sustainment record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-F",
+      "locator": "\u00a73.9, printed pp. 37 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review decommissioning and disposal planning and identify the technical information to archive for closeout.",
+      "scope": "NASA handbook spaceflight project closeout record review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SEH-NTRS-PHASE-PRE-A",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-A",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-B",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-C",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-D",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-E",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-F",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SEH-NTRS-PHASE-PRE-A",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-A",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-B",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-C",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-D",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-E",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-F",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-77c03d3f587b97b31348706e",
+      "url": "https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf",
+      "sha256": "3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e",
+      "bytes": 4122125,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

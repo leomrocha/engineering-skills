@@ -1,0 +1,157 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-VERIFY-ROUTE",
+      "locator": "\u00a72.4, Distinctions between Product Verification and Product Validation, p. 11",
+      "statement_kind": "recommendation",
+      "claim": "Verification compares the product with its specified requirements; stakeholder purpose and intended use environment are the basis for validation.",
+      "scope": "planning a comparison against specified product requirements",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-HERITAGE",
+      "locator": "Appendix G, \u00a7G.4, Figure G.4-2 and Heritage Systems, p. 212",
+      "statement_kind": "recommendation",
+      "claim": "In the handbook's assessment flow, an identical previously operated unit used with changed architecture or environment starts at TRL 5 pending evaluation of differences. Further assessment can change the result.",
+      "scope": "heritage hardware under changed architecture or environment",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-SYSTEM-TRL",
+      "locator": "Appendix G, \u00a7G.4, Formal Process for Determining TRLs and Figure G.4-3, p. 213",
+      "statement_kind": "recommendation",
+      "claim": "The handbook uses a system containing a TRL 2 element to illustrate the limiting element. It also warns that missing integration might reduce unit maturity further and requires engineering judgment.",
+      "scope": "initial system maturity review with a known TRL 2 element",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-REQ-TESTABLE",
+      "locator": "Appendix C, C.4 Requirements Validation Checklist, Verifiability/Testability, p. 200",
+      "statement_kind": "recommendation",
+      "claim": "Assess whether a test, analysis, inspection or demonstration can verify the requirement at the level at which it is stated and specify a success criterion.",
+      "scope": "requirement verifiability review at its stated product level",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-PHASE-E",
+      "locator": "Appendix T, \u00a7T.1 Overview, p. 254",
+      "statement_kind": "recommendation",
+      "claim": "The handbook calls for tools, processes, products and trained personnel to work together as an operational capability.",
+      "scope": "Phase E mission operations readiness review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-HSI",
+      "locator": "Appendix R, \u00a7R.1 HSI Plan Overview, p. 244",
+      "statement_kind": "recommendation",
+      "claim": "The HSI plan identifies roles, goals, deliverables and review entry/exit criteria with metrics across phases.",
+      "scope": "human systems integration phase plan review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SEH-VERIFY-ROUTE",
+      "systems"
+    ],
+    [
+      "SEH-HERITAGE",
+      "systems"
+    ],
+    [
+      "SEH-SYSTEM-TRL",
+      "systems"
+    ],
+    [
+      "SEH-REQ-TESTABLE",
+      "systems"
+    ],
+    [
+      "SEH-PHASE-E",
+      "systems"
+    ],
+    [
+      "SEH-HSI",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SEH-VERIFY-ROUTE",
+      "systems engineering"
+    ],
+    [
+      "SEH-HERITAGE",
+      "systems engineering"
+    ],
+    [
+      "SEH-SYSTEM-TRL",
+      "systems engineering"
+    ],
+    [
+      "SEH-REQ-TESTABLE",
+      "systems engineering"
+    ],
+    [
+      "SEH-PHASE-E",
+      "systems engineering"
+    ],
+    [
+      "SEH-HSI",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-77c03d3f587b97b31348706e",
+      "url": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf",
+      "sha256": "8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688",
+      "bytes": 3773440,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

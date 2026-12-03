@@ -77,7 +77,7 @@ def mapping(config, group, key):
     return path, value
 
 
-def resolve(m, key, config):
+def resolve(m, key, config, *, include_procedure=True):
     item = next((e for e in m['components'] if e['id'] == key), None)
     if item is None:
         raise ValueError(f"unknown component {key}")
@@ -87,7 +87,7 @@ def resolve(m, key, config):
     result = dict(item, package_version=m['version'])
     if item['kind'] != 'operation':
         result['content'] = section(path, item) if 'heading' in item else path.read_text()
-        if item['kind'] == 'profile':
+        if item['kind'] == 'profile' and include_procedure:
             procedure = m['profile_procedure']
             if procedure not in m['files']:
                 raise ValueError(f"{key}: discussion procedure missing from distribution")
@@ -111,6 +111,112 @@ def resolve(m, key, config):
     return dict(result, provider_root=str(root), contract=op)
 
 
+def route(m, role, mode):
+    """Select instructions for a caller-owned session without consulting providers."""
+    if not any(e['kind'] == 'profile' and e['id'] == role for e in m['components']):
+        raise ValueError(f"unknown profile {role}")
+    profile = resolve(m, role, None, include_procedure=False)
+    result = {'role': role, 'mode': mode, 'profile': profile['content']}
+    if mode == 'discussion':
+        entry = next((e for e in m['components'] if e['kind'] == 'skill'
+                      and e['path'] == m['profile_procedure']), None)
+        if entry is None:
+            raise ValueError("discussion procedure missing")
+        result['procedure'] = resolve(m, entry['id'], None)
+    if mode == 'local-retrieval':
+        result['procedure'] = resolve(m, 'knowledge-search', None)
+    return result
+
+
+def intake(record_path):
+    """Reopen project-local UTF-8 passages and return the original handoff with checks."""
+    record = read(record_path)
+    for field in ('question', 'owner', 'conditions', 'applicability'):
+        if not isinstance(record[field], str) or not record[field].strip():
+            raise ValueError(f"missing {field}")
+    if not isinstance(record['evidence'], list) or not record['evidence']:
+        raise ValueError("expected evidence rows")
+    checks = []
+    for row in record['evidence']:
+        for field in ('title', 'revision', 'path', 'variant', 'units', 'use', 'claim'):
+            if not isinstance(row[field], str) or not row[field].strip():
+                raise ValueError(f"missing evidence {field}")
+        source = inside(record_path.resolve().parent, row['path'])
+        if not source.is_file():
+            status = 'MISSING'
+        else:
+            data = source.read_bytes()
+            line = row['line']
+            if hashlib.sha256(data).hexdigest() != row['sha256']:
+                status = 'REVISION_MISMATCH'
+            elif type(line) != int or not 1 <= line <= len(data.decode().splitlines()):
+                status = 'INVALID_LINE'
+            elif data.decode().splitlines()[line - 1] != row['passage']:
+                status = 'PASSAGE_MISMATCH'
+            else:
+                status = 'MATCH'
+        checks.append(status)
+    return {'record': record, 'checks': checks, 'decision': 'OPEN'}
+
+
+def review_case(record):
+    """Compare observed resource use with the owner's decision conditions."""
+    for key in ('case', 'stage', 'owner', 'decision'):
+        if not isinstance(record[key], str) or not record[key].strip():
+            raise ValueError(f'missing {key}')
+    inputs = record['inputs']
+    if not isinstance(inputs, dict):
+        raise ValueError('expected named inputs')
+    assessments = []
+    for resource in record['resources']:
+        if type(resource['severe']) is not bool or not resource['needed_detail']:
+            raise ValueError('expected severity and required detail')
+        net_minutes = None
+        if 'avoided_rework_minutes' in resource and 'cost_minutes' in resource:
+            values = [resource[key] for key in ('avoided_rework_minutes', 'cost_minutes')]
+            if any(type(v) not in (int, float) or not (0 <= v < float('inf')) for v in values):
+                raise ValueError('expected finite nonnegative minutes')
+            net_minutes = values[0] - values[1]
+        conditions = resource['when']
+        if not isinstance(conditions, dict) or not conditions:
+            raise ValueError('expected explicit use conditions')
+        known = [key for key in conditions if key in inputs and inputs[key] is not None]
+        applies = 'applicable'
+        if any(inputs[key] != conditions[key] for key in known):
+            applies = 'inapplicable'
+        elif len(known) != len(conditions):
+            applies = 'unknown'
+        use = resource['observed']
+        if use not in ('unused', 'on_time', 'early', 'late'):
+            raise ValueError('invalid observed timing')
+        finding = 'consistent'
+        if applies == 'unknown':
+            finding = 'resolve conditions'
+        elif applies == 'inapplicable' and use != 'unused':
+            finding = 'unnecessary'
+        elif applies == 'applicable':
+            if use == 'unused':
+                finding = 'missed'
+            elif use != 'on_time':
+                finding = use
+            elif resource.get('observed_detail') != resource['needed_detail']:
+                finding = 'wrong detail'
+        assessments.append(dict(resource=resource['id'], applicability=applies,
+                                finding=finding, net_minutes=net_minutes, investigate_now=resource['severe'] is True
+                                and finding != 'consistent'))
+    decisions = []
+    for item in record['prior_decisions']:
+        pinned = item['input_versions']
+        if not isinstance(pinned, dict) or not pinned:
+            raise ValueError('expected decision dependency pins')
+        changed = [key for key, value in pinned.items()
+                   if value is None or key not in inputs or inputs[key] != value]
+        decisions.append(dict(id=item['id'], disposition='reopen' if changed else 'carry',
+                              changed_inputs=changed))
+    return dict(classification='PROJECT', record=record, resources=assessments,
+                prior_decisions=decisions)
+
+
 def build(m, destination):
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
@@ -130,6 +236,11 @@ def main():
     parser.add_argument('--config', type=Path, default=ROOT / '_local/config.json')
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('resolve').add_argument('id')
+    routing = commands.add_parser('route', help='Select a role and optional discussion procedure')
+    routing.add_argument('role')
+    routing.add_argument('--mode', choices=['wait', 'discussion', 'local-retrieval'], default='wait')
+    commands.add_parser('intake').add_argument('record', type=Path)
+    commands.add_parser('review-case').add_argument('record', type=Path)
     loc = commands.add_parser('location')
     loc.add_argument('group', choices=['projects','collections'])
     loc.add_argument('id')
@@ -139,6 +250,12 @@ def main():
         m = manifest()
         if args.action == 'build':
             result = build(m, args.archive)
+        elif args.action == 'review-case':
+            result = review_case(read(args.record))
+        elif args.action == 'intake':
+            result = intake(args.record)
+        elif args.action == 'route':
+            result = route(m, args.role, args.mode)
         elif args.action == 'location':
             path, _ = mapping(args.config, args.group, args.id)
             result = {'id':args.id, 'path':str(path)}

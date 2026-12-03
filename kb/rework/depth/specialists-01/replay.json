@@ -1,0 +1,259 @@
+{
+  "snapshot": "specialists-01",
+  "sha256": "7a13d3f3822e8403747ab89eeebfe75dd0cb571cfe8b9e2f28625cf752fc1a13",
+  "database_bytes": 3694592,
+  "decisions": [
+    {
+      "case": "SPEC-25-DENSITY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-DENSITY",
+      "section": "sec-9f3238576345e8f19516515e"
+    },
+    {
+      "case": "SPEC-25-DENSITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-DENSITY",
+      "section": "sec-9f3238576345e8f19516515e"
+    },
+    {
+      "case": "SPEC-25-DENSITY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-DENSITY",
+      "section": "sec-9f3238576345e8f19516515e"
+    },
+    {
+      "case": "SPEC-25-DENSITY-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-25-DENSITY",
+      "section": "sec-9f3238576345e8f19516515e"
+    },
+    {
+      "case": "SPEC-26-COVERAGE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-26-COVERAGE",
+      "section": "sec-1808bbd5f761a0e62e932169"
+    },
+    {
+      "case": "SPEC-26-COVERAGE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-26-COVERAGE",
+      "section": "sec-1808bbd5f761a0e62e932169"
+    },
+    {
+      "case": "SPEC-26-COVERAGE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-26-COVERAGE",
+      "section": "sec-1808bbd5f761a0e62e932169"
+    },
+    {
+      "case": "SPEC-27-METHOD-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-27-METHOD",
+      "section": "sec-16d44c35dc3e0422242a9387"
+    },
+    {
+      "case": "SPEC-27-METHOD-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-27-METHOD",
+      "section": "sec-16d44c35dc3e0422242a9387"
+    },
+    {
+      "case": "SPEC-27-METHOD-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-27-METHOD",
+      "section": "sec-16d44c35dc3e0422242a9387"
+    },
+    {
+      "case": "SPEC-28-ANGLE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-28-ANGLE",
+      "section": "sec-e5d260b2724ca6d6385bc914"
+    },
+    {
+      "case": "SPEC-28-ANGLE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-28-ANGLE",
+      "section": "sec-e5d260b2724ca6d6385bc914"
+    },
+    {
+      "case": "SPEC-28-ANGLE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-28-ANGLE",
+      "section": "sec-e5d260b2724ca6d6385bc914"
+    },
+    {
+      "case": "SPEC-28-ANGLE-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-28-ANGLE",
+      "section": "sec-e5d260b2724ca6d6385bc914"
+    },
+    {
+      "case": "SPEC-29-RANGE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-29-RANGE",
+      "section": "sec-fc6156d39686f8a3a08d9899"
+    },
+    {
+      "case": "SPEC-29-RANGE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-29-RANGE",
+      "section": "sec-fc6156d39686f8a3a08d9899"
+    },
+    {
+      "case": "SPEC-29-RANGE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-29-RANGE",
+      "section": "sec-fc6156d39686f8a3a08d9899"
+    },
+    {
+      "case": "SPEC-30-PISTON-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-30-PISTON",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-PISTON-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-30-PISTON",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-PISTON-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-30-PISTON",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-PISTON-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-30-PISTON",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-BORE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-30-BORE",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-BORE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-30-BORE",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-BORE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-30-BORE",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-30-BORE-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-30-BORE",
+      "section": "sec-425962a9e9baa0f69c2294fb"
+    },
+    {
+      "case": "SPEC-31-HISTORY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-31-HISTORY",
+      "section": "sec-1c0e7f5fe123ceb5a8eb08a2"
+    },
+    {
+      "case": "SPEC-31-HISTORY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-31-HISTORY",
+      "section": "sec-1c0e7f5fe123ceb5a8eb08a2"
+    },
+    {
+      "case": "SPEC-31-HISTORY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-31-HISTORY",
+      "section": "sec-1c0e7f5fe123ceb5a8eb08a2"
+    },
+    {
+      "case": "SPEC-32-U6-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-32-U6",
+      "section": "sec-00f59d9ab7110b5f91a2856d"
+    },
+    {
+      "case": "SPEC-32-U6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-32-U6",
+      "section": "sec-00f59d9ab7110b5f91a2856d"
+    },
+    {
+      "case": "SPEC-32-U6-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-32-U6",
+      "section": "sec-00f59d9ab7110b5f91a2856d"
+    },
+    {
+      "case": "SPEC-32-U7-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-32-U7",
+      "section": "sec-1e12825d8e086a50ead83cab"
+    },
+    {
+      "case": "SPEC-32-U7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-32-U7",
+      "section": "sec-1e12825d8e086a50ead83cab"
+    },
+    {
+      "case": "SPEC-32-U7-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-32-U7",
+      "section": "sec-1e12825d8e086a50ead83cab"
+    },
+    {
+      "case": "SPEC-25-BIN-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-BIN",
+      "section": "sec-7b76067bd0ae422cdbbfa11d"
+    },
+    {
+      "case": "SPEC-25-BIN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-BIN",
+      "section": "sec-7b76067bd0ae422cdbbfa11d"
+    },
+    {
+      "case": "R-SPEC-25-BIN-relative-frequency-labelled-as-density",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-BIN",
+      "section": "sec-7b76067bd0ae422cdbbfa11d"
+    },
+    {
+      "case": "R-SPEC-25-BIN-conflicting-input",
+      "outcome": "CONFLICT",
+      "resource": "R-SPEC-25-BIN",
+      "section": "sec-7b76067bd0ae422cdbbfa11d"
+    },
+    {
+      "case": "SPEC-27-MASS-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-27-MASS",
+      "section": "sec-33813b2ef18c1f9b6fbf2209"
+    },
+    {
+      "case": "SPEC-27-MASS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-27-MASS",
+      "section": "sec-33813b2ef18c1f9b6fbf2209"
+    },
+    {
+      "case": "R-SPEC-27-MASS-same-product-wrong-example-inputs",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-27-MASS",
+      "section": "sec-33813b2ef18c1f9b6fbf2209"
+    },
+    {
+      "case": "R-SPEC-27-MASS-conflicting-input",
+      "outcome": "CONFLICT",
+      "resource": "R-SPEC-27-MASS",
+      "section": "sec-33813b2ef18c1f9b6fbf2209"
+    }
+  ]
+}

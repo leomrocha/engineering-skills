@@ -1,0 +1,829 @@
+{
+  "snapshot": "legacy-rule-bridge",
+  "sha256": "49bcc05a55e5c9b909e0f9efd8913c49a240e1340a137fa97598bd8fa8341806",
+  "database_bytes": 6078464,
+  "decisions": [
+    {
+      "case": "R-PIN-b9-910-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-b9-910-check-v1",
+      "section": "sec-32c3d9d63d51a5e1e1141fdc"
+    },
+    {
+      "case": "R-PIN-b9-910-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-b9-910-check-v1",
+      "section": "sec-32c3d9d63d51a5e1e1141fdc"
+    },
+    {
+      "case": "R-PIN-b9-910-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-b9-910-check-v1",
+      "section": "sec-32c3d9d63d51a5e1e1141fdc"
+    },
+    {
+      "case": "R-PIN-block-length-fields-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-block-length-fields-v1",
+      "section": "sec-fb6fb02ff5bf5cf02f2f0d7c"
+    },
+    {
+      "case": "R-PIN-block-length-fields-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-block-length-fields-v1",
+      "section": "sec-fb6fb02ff5bf5cf02f2f0d7c"
+    },
+    {
+      "case": "R-PIN-block-length-fields-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-block-length-fields-v1",
+      "section": "sec-fb6fb02ff5bf5cf02f2f0d7c"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-start-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-bridge-start-v1",
+      "section": "sec-72481fa66f7c6b5e4bc364d5"
+    },
+    {
+      "case": "R-PIN-bridge-start-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-bridge-start-v1",
+      "section": "sec-72481fa66f7c6b5e4bc364d5"
+    },
+    {
+      "case": "R-PIN-bridge-start-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-bridge-start-v1",
+      "section": "sec-72481fa66f7c6b5e4bc364d5"
+    },
+    {
+      "case": "R-PIN-building-bod-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-building-bod-v1",
+      "section": "sec-53645c9a0301dde653efbbe0"
+    },
+    {
+      "case": "R-PIN-building-bod-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-building-bod-v1",
+      "section": "sec-53645c9a0301dde653efbbe0"
+    },
+    {
+      "case": "R-PIN-building-bod-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-building-bod-v1",
+      "section": "sec-53645c9a0301dde653efbbe0"
+    },
+    {
+      "case": "R-PIN-closure-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-closure-v1",
+      "section": "sec-20df754219ef69866af3a6f8"
+    },
+    {
+      "case": "R-PIN-closure-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-closure-v1",
+      "section": "sec-20df754219ef69866af3a6f8"
+    },
+    {
+      "case": "R-PIN-closure-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-closure-v1",
+      "section": "sec-20df754219ef69866af3a6f8"
+    },
+    {
+      "case": "R-PIN-cm-header-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-cm-header-check-v1",
+      "section": "sec-164fd6741572a0dd6e82d0ab"
+    },
+    {
+      "case": "R-PIN-cm-header-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-cm-header-check-v1",
+      "section": "sec-164fd6741572a0dd6e82d0ab"
+    },
+    {
+      "case": "R-PIN-cm-header-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-cm-header-check-v1",
+      "section": "sec-164fd6741572a0dd6e82d0ab"
+    },
+    {
+      "case": "R-PIN-doe-rev-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-doe-rev-check-v1",
+      "section": "sec-2c2b6eb97a5fe0f4c0deb1db"
+    },
+    {
+      "case": "R-PIN-doe-rev-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-doe-rev-check-v1",
+      "section": "sec-2c2b6eb97a5fe0f4c0deb1db"
+    },
+    {
+      "case": "R-PIN-doe-rev-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-doe-rev-check-v1",
+      "section": "sec-2c2b6eb97a5fe0f4c0deb1db"
+    },
+    {
+      "case": "R-PIN-ep-zone-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ep-zone-check-v1",
+      "section": "sec-717090dd03ecf09b1c3b7bd7"
+    },
+    {
+      "case": "R-PIN-ep-zone-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ep-zone-check-v1",
+      "section": "sec-717090dd03ecf09b1c3b7bd7"
+    },
+    {
+      "case": "R-PIN-ep-zone-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ep-zone-check-v1",
+      "section": "sec-717090dd03ecf09b1c3b7bd7"
+    },
+    {
+      "case": "R-PIN-ep640-control-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ep640-control-check-v1",
+      "section": "sec-27bb23117179011c7fbf9169"
+    },
+    {
+      "case": "R-PIN-ep640-control-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ep640-control-check-v1",
+      "section": "sec-27bb23117179011c7fbf9169"
+    },
+    {
+      "case": "R-PIN-ep640-control-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ep640-control-check-v1",
+      "section": "sec-27bb23117179011c7fbf9169"
+    },
+    {
+      "case": "R-PIN-ex-c1h-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ex-c1h-check-v1",
+      "section": "sec-a602d6aab7604f9a4b23d11d"
+    },
+    {
+      "case": "R-PIN-ex-c1h-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ex-c1h-check-v1",
+      "section": "sec-a602d6aab7604f9a4b23d11d"
+    },
+    {
+      "case": "R-PIN-ex-c1h-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ex-c1h-check-v1",
+      "section": "sec-a602d6aab7604f9a4b23d11d"
+    },
+    {
+      "case": "R-PIN-expanded-pair-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-expanded-pair-v1",
+      "section": "sec-5349a719984c87980af3b50f"
+    },
+    {
+      "case": "R-PIN-expanded-pair-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-expanded-pair-v1",
+      "section": "sec-5349a719984c87980af3b50f"
+    },
+    {
+      "case": "R-PIN-expanded-pair-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-expanded-pair-v1",
+      "section": "sec-5349a719984c87980af3b50f"
+    },
+    {
+      "case": "R-PIN-govs-trace-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-govs-trace-check-v1",
+      "section": "sec-36adc50df0021c4d45f56b7a"
+    },
+    {
+      "case": "R-PIN-govs-trace-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-govs-trace-check-v1",
+      "section": "sec-36adc50df0021c4d45f56b7a"
+    },
+    {
+      "case": "R-PIN-govs-trace-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-govs-trace-check-v1",
+      "section": "sec-36adc50df0021c4d45f56b7a"
+    },
+    {
+      "case": "R-PIN-gum-report-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-gum-report-check-v1",
+      "section": "sec-a2f6c11ed8d28b4757031f87"
+    },
+    {
+      "case": "R-PIN-gum-report-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-gum-report-check-v1",
+      "section": "sec-a2f6c11ed8d28b4757031f87"
+    },
+    {
+      "case": "R-PIN-gum-report-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-gum-report-check-v1",
+      "section": "sec-a2f6c11ed8d28b4757031f87"
+    },
+    {
+      "case": "R-PIN-gum6-cyl-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-gum6-cyl-check-v1",
+      "section": "sec-d86f16b49323d4b9a12094d2"
+    },
+    {
+      "case": "R-PIN-gum6-cyl-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-gum6-cyl-check-v1",
+      "section": "sec-d86f16b49323d4b9a12094d2"
+    },
+    {
+      "case": "R-PIN-gum6-cyl-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-gum6-cyl-check-v1",
+      "section": "sec-d86f16b49323d4b9a12094d2"
+    },
+    {
+      "case": "R-PIN-harness-assembly-link-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-harness-assembly-link-v1",
+      "section": "sec-1e822e1f4b47cfbc0e7faa0b"
+    },
+    {
+      "case": "R-PIN-harness-assembly-link-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-harness-assembly-link-v1",
+      "section": "sec-1e822e1f4b47cfbc0e7faa0b"
+    },
+    {
+      "case": "R-PIN-harness-assembly-link-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-harness-assembly-link-v1",
+      "section": "sec-1e822e1f4b47cfbc0e7faa0b"
+    },
+    {
+      "case": "R-PIN-http-problem-status-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-http-problem-status-check-v1",
+      "section": "sec-61d76acba6e13dd4fb321b51"
+    },
+    {
+      "case": "R-PIN-http-problem-status-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-http-problem-status-check-v1",
+      "section": "sec-61d76acba6e13dd4fb321b51"
+    },
+    {
+      "case": "R-PIN-http-problem-status-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-http-problem-status-check-v1",
+      "section": "sec-61d76acba6e13dd4fb321b51"
+    },
+    {
+      "case": "R-PIN-iasa-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-iasa-v1",
+      "section": "sec-f27e1fb8736f64f3203103b8"
+    },
+    {
+      "case": "R-PIN-iasa-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-iasa-v1",
+      "section": "sec-f27e1fb8736f64f3203103b8"
+    },
+    {
+      "case": "R-PIN-iasa-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-iasa-v1",
+      "section": "sec-f27e1fb8736f64f3203103b8"
+    },
+    {
+      "case": "R-PIN-ifc-id-field-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ifc-id-field-v1",
+      "section": "sec-e5729f2fd7c353069a7beaff"
+    },
+    {
+      "case": "R-PIN-ifc-id-field-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ifc-id-field-v1",
+      "section": "sec-e5729f2fd7c353069a7beaff"
+    },
+    {
+      "case": "R-PIN-ifc-id-field-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ifc-id-field-v1",
+      "section": "sec-e5729f2fd7c353069a7beaff"
+    },
+    {
+      "case": "R-PIN-interface-list-fields-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-interface-list-fields-v1",
+      "section": "sec-7c85b60bb00ffbd3463a3921"
+    },
+    {
+      "case": "R-PIN-interface-list-fields-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-interface-list-fields-v1",
+      "section": "sec-7c85b60bb00ffbd3463a3921"
+    },
+    {
+      "case": "R-PIN-interface-list-fields-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-interface-list-fields-v1",
+      "section": "sec-7c85b60bb00ffbd3463a3921"
+    },
+    {
+      "case": "R-PIN-lbl-ff-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-lbl-ff-check-v1",
+      "section": "sec-6bbaff0bf87b8fe27d3d21bc"
+    },
+    {
+      "case": "R-PIN-lbl-ff-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-lbl-ff-check-v1",
+      "section": "sec-6bbaff0bf87b8fe27d3d21bc"
+    },
+    {
+      "case": "R-PIN-lbl-ff-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-lbl-ff-check-v1",
+      "section": "sec-6bbaff0bf87b8fe27d3d21bc"
+    },
+    {
+      "case": "R-PIN-mailbox-capacity-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-mailbox-capacity-check-v1",
+      "section": "sec-5820ce9d6a92ca19aaed0380"
+    },
+    {
+      "case": "R-PIN-mailbox-capacity-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-mailbox-capacity-check-v1",
+      "section": "sec-5820ce9d6a92ca19aaed0380"
+    },
+    {
+      "case": "R-PIN-mailbox-capacity-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-mailbox-capacity-check-v1",
+      "section": "sec-5820ce9d6a92ca19aaed0380"
+    },
+    {
+      "case": "R-PIN-mco2-validate-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-mco2-validate-check-v1",
+      "section": "sec-6dbc11a997162801fff4154a"
+    },
+    {
+      "case": "R-PIN-mco2-validate-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-mco2-validate-check-v1",
+      "section": "sec-6dbc11a997162801fff4154a"
+    },
+    {
+      "case": "R-PIN-mco2-validate-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-mco2-validate-check-v1",
+      "section": "sec-6dbc11a997162801fff4154a"
+    },
+    {
+      "case": "R-PIN-method-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-method-v1",
+      "section": "sec-597fb23b5bd61949d6f859c6"
+    },
+    {
+      "case": "R-PIN-method-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-method-v1",
+      "section": "sec-597fb23b5bd61949d6f859c6"
+    },
+    {
+      "case": "R-PIN-method-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-method-v1",
+      "section": "sec-597fb23b5bd61949d6f859c6"
+    },
+    {
+      "case": "R-PIN-mpl-audit-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-mpl-audit-check-v1",
+      "section": "sec-5a3f8e1123469d06dcddfed7"
+    },
+    {
+      "case": "R-PIN-mpl-audit-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-mpl-audit-check-v1",
+      "section": "sec-5a3f8e1123469d06dcddfed7"
+    },
+    {
+      "case": "R-PIN-mpl-audit-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-mpl-audit-check-v1",
+      "section": "sec-5a3f8e1123469d06dcddfed7"
+    },
+    {
+      "case": "R-PIN-ms-use-list-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ms-use-list-v1",
+      "section": "sec-39edbe8d310512f4214ed8f9"
+    },
+    {
+      "case": "R-PIN-ms-use-list-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ms-use-list-v1",
+      "section": "sec-39edbe8d310512f4214ed8f9"
+    },
+    {
+      "case": "R-PIN-ms-use-list-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ms-use-list-v1",
+      "section": "sec-39edbe8d310512f4214ed8f9"
+    },
+    {
+      "case": "R-PIN-ms-use-review-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ms-use-review-v1",
+      "section": "sec-f6df9785e1354b7ace4d4f64"
+    },
+    {
+      "case": "R-PIN-ms-use-review-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ms-use-review-v1",
+      "section": "sec-f6df9785e1354b7ace4d4f64"
+    },
+    {
+      "case": "R-PIN-ms-use-review-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ms-use-review-v1",
+      "section": "sec-f6df9785e1354b7ace4d4f64"
+    },
+    {
+      "case": "R-PIN-npr-update-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-npr-update-check-v1",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-PIN-npr-update-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-npr-update-check-v1",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-PIN-npr-update-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-npr-update-check-v1",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-PIN-os-type-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-os-type-check-v1",
+      "section": "sec-166ffc208214b6975618ee3b"
+    },
+    {
+      "case": "R-PIN-os-type-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-os-type-check-v1",
+      "section": "sec-166ffc208214b6975618ee3b"
+    },
+    {
+      "case": "R-PIN-os-type-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-os-type-check-v1",
+      "section": "sec-166ffc208214b6975618ee3b"
+    },
+    {
+      "case": "R-PIN-pss-05-03-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-pss-05-03-v1",
+      "section": "sec-4402d1da675373983bf141e7"
+    },
+    {
+      "case": "R-PIN-pss-05-03-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-pss-05-03-v1",
+      "section": "sec-4402d1da675373983bf141e7"
+    },
+    {
+      "case": "R-PIN-pss-05-03-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-pss-05-03-v1",
+      "section": "sec-4402d1da675373983bf141e7"
+    },
+    {
+      "case": "R-PIN-pss-05-04-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-pss-05-04-v1",
+      "section": "sec-d2d90ca907ce2f60f16dcc06"
+    },
+    {
+      "case": "R-PIN-pss-05-04-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-pss-05-04-v1",
+      "section": "sec-d2d90ca907ce2f60f16dcc06"
+    },
+    {
+      "case": "R-PIN-pss-05-04-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-pss-05-04-v1",
+      "section": "sec-d2d90ca907ce2f60f16dcc06"
+    },
+    {
+      "case": "R-PIN-report-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-report-v1",
+      "section": "sec-5beaa5caec65428ad9f23e8c"
+    },
+    {
+      "case": "R-PIN-report-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-report-v1",
+      "section": "sec-5beaa5caec65428ad9f23e8c"
+    },
+    {
+      "case": "R-PIN-report-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-report-v1",
+      "section": "sec-5beaa5caec65428ad9f23e8c"
+    },
+    {
+      "case": "R-PIN-si-value-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-si-value-check-v1",
+      "section": "sec-658209b6e3ad55bb05eff9bf"
+    },
+    {
+      "case": "R-PIN-si-value-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-si-value-check-v1",
+      "section": "sec-658209b6e3ad55bb05eff9bf"
+    },
+    {
+      "case": "R-PIN-si-value-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-si-value-check-v1",
+      "section": "sec-658209b6e3ad55bb05eff9bf"
+    },
+    {
+      "case": "R-PIN-sp811-label-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-sp811-label-check-v1",
+      "section": "sec-51d87e3b9feec7936605a87e"
+    },
+    {
+      "case": "R-PIN-sp811-label-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-sp811-label-check-v1",
+      "section": "sec-51d87e3b9feec7936605a87e"
+    },
+    {
+      "case": "R-PIN-sp811-label-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-sp811-label-check-v1",
+      "section": "sec-51d87e3b9feec7936605a87e"
+    },
+    {
+      "case": "R-PIN-space-cx-term-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-space-cx-term-v1",
+      "section": "sec-6deacae2c1168041418399bc"
+    },
+    {
+      "case": "R-PIN-space-cx-term-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-space-cx-term-v1",
+      "section": "sec-6deacae2c1168041418399bc"
+    },
+    {
+      "case": "R-PIN-space-cx-term-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-space-cx-term-v1",
+      "section": "sec-6deacae2c1168041418399bc"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-step-comparison-fields-v1",
+      "section": "sec-ab7b06cee307a61a259e87a6"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-step-comparison-fields-v1",
+      "section": "sec-ab7b06cee307a61a259e87a6"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-step-comparison-fields-v1",
+      "section": "sec-ab7b06cee307a61a259e87a6"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v2-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-step-comparison-fields-v2",
+      "section": "sec-aa8525184aded2e148b64d33"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-step-comparison-fields-v2",
+      "section": "sec-aa8525184aded2e148b64d33"
+    },
+    {
+      "case": "R-PIN-step-comparison-fields-v2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-step-comparison-fields-v2",
+      "section": "sec-aa8525184aded2e148b64d33"
+    },
+    {
+      "case": "R-PIN-swe050-app-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-swe050-app-check-v1",
+      "section": "sec-553f487f0e9661989a398351"
+    },
+    {
+      "case": "R-PIN-swe050-app-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-swe050-app-check-v1",
+      "section": "sec-553f487f0e9661989a398351"
+    },
+    {
+      "case": "R-PIN-swe050-app-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-swe050-app-check-v1",
+      "section": "sec-553f487f0e9661989a398351"
+    },
+    {
+      "case": "R-PIN-syslog-accuracy-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-syslog-accuracy-check-v1",
+      "section": "sec-5d92934fd9def2345f58ea78"
+    },
+    {
+      "case": "R-PIN-syslog-accuracy-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-syslog-accuracy-check-v1",
+      "section": "sec-5d92934fd9def2345f58ea78"
+    },
+    {
+      "case": "R-PIN-syslog-accuracy-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-syslog-accuracy-check-v1",
+      "section": "sec-5d92934fd9def2345f58ea78"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-test-mapping-fields-v1",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-test-mapping-fields-v1",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-test-mapping-fields-v1",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v2-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-test-mapping-fields-v2",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-test-mapping-fields-v2",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-test-mapping-fields-v2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-test-mapping-fields-v2",
+      "section": "sec-f0746c7bf29329fc2cd1f1f4"
+    },
+    {
+      "case": "R-PIN-trace-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-trace-v1",
+      "section": "sec-c9e5827f7c1bc3e794651dee"
+    },
+    {
+      "case": "R-PIN-trace-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-trace-v1",
+      "section": "sec-c9e5827f7c1bc3e794651dee"
+    },
+    {
+      "case": "R-PIN-trace-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-trace-v1",
+      "section": "sec-c9e5827f7c1bc3e794651dee"
+    },
+    {
+      "case": "R-PIN-ts-id-check-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-ts-id-check-v1",
+      "section": "sec-254feb2e86c5d56a2e4deba1"
+    },
+    {
+      "case": "R-PIN-ts-id-check-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-ts-id-check-v1",
+      "section": "sec-254feb2e86c5d56a2e4deba1"
+    },
+    {
+      "case": "R-PIN-ts-id-check-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-ts-id-check-v1",
+      "section": "sec-254feb2e86c5d56a2e4deba1"
+    },
+    {
+      "case": "R-PIN-worker-report-fields-v1-complete",
+      "outcome": "PASS",
+      "resource": "R-PIN-worker-report-fields-v1",
+      "section": "sec-b0256c87059e688f100076f9"
+    },
+    {
+      "case": "R-PIN-worker-report-fields-v1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-worker-report-fields-v1",
+      "section": "sec-b0256c87059e688f100076f9"
+    },
+    {
+      "case": "R-PIN-worker-report-fields-v1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-PIN-worker-report-fields-v1",
+      "section": "sec-b0256c87059e688f100076f9"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-missing-primitive",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-disagreement",
+      "outcome": "CONFLICT",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-false",
+      "outcome": "FAIL",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-scope-unknown",
+      "outcome": "UNKNOWN",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    },
+    {
+      "case": "R-PIN-bridge-dates-v1-scope-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-PIN-bridge-dates-v1",
+      "section": "sec-39d99a384c22e87d90ba2c07"
+    }
+  ]
+}

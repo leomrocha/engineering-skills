@@ -1,0 +1,97 @@
+{
+  "snapshot": "specialist-depth-03",
+  "sha256": "00ed2b667759f327ddeee20485af32c7ea4bef8fe6a18325be3626e6402dadbf",
+  "database_bytes": 5267456,
+  "decisions": [
+    {
+      "case": "SPEC-43-EXTENSION-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-43-EXTENSION",
+      "section": "sec-95591c37f334ec47d7eff379"
+    },
+    {
+      "case": "SPEC-43-EXTENSION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-43-EXTENSION",
+      "section": "sec-95591c37f334ec47d7eff379"
+    },
+    {
+      "case": "SPEC-43-EXTENSION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-43-EXTENSION",
+      "section": "sec-95591c37f334ec47d7eff379"
+    },
+    {
+      "case": "SPEC-44-ZONE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-44-ZONE",
+      "section": "sec-bb16f315d8cabfe0c0e8d706"
+    },
+    {
+      "case": "SPEC-44-ZONE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-44-ZONE",
+      "section": "sec-bb16f315d8cabfe0c0e8d706"
+    },
+    {
+      "case": "SPEC-44-ZONE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-44-ZONE",
+      "section": "sec-bb16f315d8cabfe0c0e8d706"
+    },
+    {
+      "case": "SPEC-45-DESTINATION-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-45-DESTINATION",
+      "section": "sec-1b084d59c9a464668f2d3b15"
+    },
+    {
+      "case": "SPEC-45-DESTINATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-45-DESTINATION",
+      "section": "sec-1b084d59c9a464668f2d3b15"
+    },
+    {
+      "case": "SPEC-45-DESTINATION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-45-DESTINATION",
+      "section": "sec-1b084d59c9a464668f2d3b15"
+    },
+    {
+      "case": "SPEC-48-HANDOVER-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-48-HANDOVER",
+      "section": "sec-b980bdb708dac70efb625899"
+    },
+    {
+      "case": "SPEC-48-HANDOVER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-48-HANDOVER",
+      "section": "sec-b980bdb708dac70efb625899"
+    },
+    {
+      "case": "SPEC-48-HANDOVER-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-48-HANDOVER",
+      "section": "sec-b980bdb708dac70efb625899"
+    },
+    {
+      "case": "SPEC-49-CONTINUITY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-49-CONTINUITY",
+      "section": "sec-8d12558f17d2569a3b221be6"
+    },
+    {
+      "case": "SPEC-49-CONTINUITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-49-CONTINUITY",
+      "section": "sec-8d12558f17d2569a3b221be6"
+    },
+    {
+      "case": "SPEC-49-CONTINUITY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-49-CONTINUITY",
+      "section": "sec-8d12558f17d2569a3b221be6"
+    }
+  ]
+}

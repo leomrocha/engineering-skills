@@ -1,0 +1,121 @@
+{
+  "snapshot": "specialists-03",
+  "sha256": "91f3fd3dba6234cfec08c0db0f99d516ff0ecf557e03c12bd460e446d5f0042e",
+  "database_bytes": 3883008,
+  "decisions": [
+    {
+      "case": "SPEC-43-URI-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-43-URI",
+      "section": "sec-16ef8ab3bb37cb141cb5432e"
+    },
+    {
+      "case": "SPEC-43-URI-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-43-URI",
+      "section": "sec-16ef8ab3bb37cb141cb5432e"
+    },
+    {
+      "case": "SPEC-43-URI-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-43-URI",
+      "section": "sec-16ef8ab3bb37cb141cb5432e"
+    },
+    {
+      "case": "SPEC-44-CLOCK-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-44-CLOCK",
+      "section": "sec-22a22add6d93293beabaf0b7"
+    },
+    {
+      "case": "SPEC-44-CLOCK-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-44-CLOCK",
+      "section": "sec-22a22add6d93293beabaf0b7"
+    },
+    {
+      "case": "SPEC-44-CLOCK-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-44-CLOCK",
+      "section": "sec-22a22add6d93293beabaf0b7"
+    },
+    {
+      "case": "SPEC-45-LIST-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-45-LIST",
+      "section": "sec-bd4119ff606d734ddd49c2aa"
+    },
+    {
+      "case": "SPEC-45-LIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-45-LIST",
+      "section": "sec-bd4119ff606d734ddd49c2aa"
+    },
+    {
+      "case": "SPEC-45-LIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-45-LIST",
+      "section": "sec-bd4119ff606d734ddd49c2aa"
+    },
+    {
+      "case": "SPEC-48-FOLLOWUP-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-48-FOLLOWUP",
+      "section": "sec-0de8b242e4ea640b31513125"
+    },
+    {
+      "case": "SPEC-48-FOLLOWUP-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-48-FOLLOWUP",
+      "section": "sec-0de8b242e4ea640b31513125"
+    },
+    {
+      "case": "SPEC-48-FOLLOWUP-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-48-FOLLOWUP",
+      "section": "sec-0de8b242e4ea640b31513125"
+    },
+    {
+      "case": "SPEC-49-PEER-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-b731d51d69b61540f87335de"
+    },
+    {
+      "case": "SPEC-49-PEER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-b731d51d69b61540f87335de"
+    },
+    {
+      "case": "SPEC-49-PEER-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-b731d51d69b61540f87335de"
+    },
+    {
+      "case": "SPEC-44-SECONDS-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-44-SECONDS",
+      "section": "sec-abb73a734cb3cfc5b6bac352"
+    },
+    {
+      "case": "SPEC-44-SECONDS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-44-SECONDS",
+      "section": "sec-abb73a734cb3cfc5b6bac352"
+    },
+    {
+      "case": "R-SPEC-44-SECONDS-milliseconds-read-as-microseconds",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-44-SECONDS",
+      "section": "sec-abb73a734cb3cfc5b6bac352"
+    },
+    {
+      "case": "R-SPEC-44-SECONDS-conflicting-input",
+      "outcome": "CONFLICT",
+      "resource": "R-SPEC-44-SECONDS",
+      "section": "sec-abb73a734cb3cfc5b6bac352"
+    }
+  ]
+}

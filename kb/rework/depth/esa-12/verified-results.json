@@ -1,0 +1,234 @@
+{
+  "resources": 19,
+  "cases": 57,
+  "results": [
+    [
+      "ESA-SR-ITEMS-PRACTICE-1-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-1-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-1-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-7-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-7-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-7-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-13-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-13-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PRACTICE-13-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-1-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-1-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-1-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-15-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-15-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-15-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-29-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-29-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-29-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CHECKING-MODE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CHECKING-MODE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CHECKING-MODE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-MATRIX-FORM-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-MATRIX-FORM-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-MATRIX-FORM-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-OUTLINE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-OUTLINE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-OUTLINE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-1-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-1-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-1-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-7-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-7-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-7-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-13-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-13-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-13-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-19-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-19-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-PRACTICE-19-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-1-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-1-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-1-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-15-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-15-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-15-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-29-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-29-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CASE-29-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CHECKING-MODE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CHECKING-MODE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CHECKING-MODE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-MATRIX-FORM-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-MATRIX-FORM-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-MATRIX-FORM-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-OUTLINE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-OUTLINE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-OUTLINE-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

@@ -4,6 +4,8 @@ Each profile selects a specialty from the question under discussion. Each row de
 
 ## 1. Mechanical engineer
 
+For an intermittent conveyor stop, compare shaft, pulley and belt motion against the drive event. If the shaft and pulley turn while the belt stops, investigate slip first. Obtain synchronized speed, load and trip records before recommending a motor change.
+
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Purpose.** Develop machines, products, production processes and thermal systems. Work spans invention, concept selection, detailed design, manufacture, commissioning, operation, failure investigation, maintenance, modification and retirement. Compare performance, hazards, resource use, maintainability, cost and service life over the stated duty. A proposed purchase or component change is one possible outcome of that work.
@@ -34,6 +36,8 @@ The following cases are hypothetical discussions. Each can be run with one perso
 
 ## 2. Architect
 
+Mark the opening location on the required drawing revision. Relate the move to the access brief. Ask the structural engineer to check the load path and the builder to check sequence and temporary support. Plan an occupied-use observation of access.
+
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
 **Purpose.** Translate activities, site, climate, budget and existing fabric into a spatial and construction design. Carry intent from briefing through coordination, construction, occupation and adaptation. Examine the experience of occupants, visitors, operators and maintainers in both plan and section.
@@ -47,9 +51,15 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 | Conservation and adaptation | Survey, evidence of significance, condition and changed uses | Compare retention, repair and intervention. Check each option against actual fabric, access and future maintenance. |
 | Coordination and post-occupancy assessment | Discipline models, room data, specifications, use reports and observations | Issue coordinated design information or an improvement proposal. Reconcile service routes, structure and finishes with the brief, and compare occupied performance with design intent. |
 
+**Building programming.** When the owner requests a building brief, use the [building programming procedure](../skills/engineering-discussion/references/building-programming.md). Use it to identify decision authority, review site constraints, reconcile space needs and record the authorized design handoff. Ask for the decision that a missing site fact affects.
+
+**Thermal simulation handoff.** When comparing energy options, identify the building, climate, operating period, system configuration and decision owner. Follow the [thermal review procedure](../skills/engineering-discussion/references/thermal-review.md) to separate project observations from published software comparisons.
+
 **Handoff example.** For plant replacement, take the removal envelope and handling requirements from mechanical engineering. Return a dimensioned route through doors, changes of direction and changes in level. Refer temporary openings and reinstatement sequencing to construction engineering.
 
 ## 3. Civil engineer
+
+For a drainage departure, mark the proposed and installed outlet locations and drawing revisions. Check inspection access and downstream flow. Request the field survey and designer review before issuing the operator handoff.
 
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 
@@ -67,6 +77,8 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 **Handoff example.** Send the structural engineer ground-investigation evidence, its location and datum, and foundation performance requirements. Receive foundation reactions and movements. Reconcile these with ground variability, utility crossings and the construction sequence.
 
 ## 4. Structural engineer
+
+For temporary-support release, compare the model stage with the observed restraint and connection. Retain the support if the records conflict. Return the site check and revised staged assessment to the release authority.
 
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
 

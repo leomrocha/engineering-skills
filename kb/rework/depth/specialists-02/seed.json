@@ -1,0 +1,210 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "Final acceptance can include conditions beyond system verification, such as an agreed interval of agency operation. Record the project-specific condition and its result.",
+      "id": "SPEC-33-ACCEPT",
+      "issuer": "FHWA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.3.6, Define Acceptance Criteria",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS project with an operational trial in its acceptance criteria",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf",
+      "claim": "When correcting a previously submitted event, send a complete replacement event with the original type and begin date identifying the event.",
+      "id": "SPEC-34-CORRECT",
+      "issuer": "FHWA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "6.2 Inspection Events, introduction, p. 222",
+      "revision": "FHWA-HIF-22-017, March 2022",
+      "scope": "correction to a previously submitted bridge inspection event",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Specifications for the National Bridge Inventory",
+      "type": "reporting specification",
+      "url": "https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-174.pdf",
+      "claim": "The advisory circular recognizes an optional assurance approach. For Part 23 its cited Part 23 guidance takes precedence on assurance levels; the option does not permit assigning a lower level than that guidance.",
+      "id": "SPEC-35-PART23",
+      "issuer": "FAA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "1(b), (c), (e), p. 1",
+      "revision": "AC 20-174, 2011-09-30",
+      "scope": "historical AC 20-174 Part 23 means-of-compliance proposal",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Development of Civil Aircraft and Systems",
+      "type": "advisory circular",
+      "url": "https://www.faa.gov/regulations_policies/advisory_circulars/index.cfm/go/document.information/documentID/1019527"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/about/initiatives/iasa",
+      "claim": "The FAA lists personnel qualification and training as one element of national authority oversight. An individual operator or design review cannot stand in for that state assessment.",
+      "id": "SPEC-36-TRAINING",
+      "issuer": "FAA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Program overview, ICAO eight critical elements, element 4",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "IASA national authority personnel qualification and training dossier",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "International Aviation Safety Assessment Program",
+      "type": "oversight program",
+      "url": "https://www.faa.gov/about/initiatives/iasa"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf",
+      "claim": "For an independent management-system assessment, assign responsibility and authority, provide access to senior management and avoid assessing the assessor’s own line-management area.",
+      "id": "SPEC-37-INDEPENDENCE",
+      "issuer": "IAEA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Requirement 13, paragraph 6.5, p. 17",
+      "revision": "GSR Part 2, 2016",
+      "scope": "civil project management-system independent assessment assignment",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Leadership and Management for Safety",
+      "type": "safety requirements",
+      "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf",
+      "claim": "Make the acceptance testing procedure available to the procuring agency for review and approval before use.",
+      "id": "SPEC-38-PROCEDURE",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "18.2.2, acceptance testing procedures",
+      "revision": "NASA-STD-8739.4A Change 4",
+      "scope": "cable assembly acceptance procedure document review",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Workmanship Standard for Crimping, Interconnecting Cables, Harnesses, and Wiring",
+      "type": "technical standard",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf",
+      "claim": "Provide workers regular feedback about actions taken on their reports and involve them in identifying solutions.",
+      "id": "SPEC-39-FEEDBACK",
+      "issuer": "OSHA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Worker Participation, Action item 2, How to accomplish it, feedback and worker involvement bullets",
+      "revision": "OSHA 3885, October 2016",
+      "scope": "worker concern follow-up communication review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Recommended Practices for Safety and Health Programs",
+      "type": "recommended practices",
+      "url": "https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf",
+      "claim": "For each controlled document the guidance records an identifier, owner, revision, status and pending changes so its control record can be retrieved.",
+      "id": "SPEC-40-REGISTER",
+      "issuer": "U.S. Department of Energy",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "5.1, Documents to Be Controlled, p. 5-2, document database fields",
+      "revision": "DOE-STD-1073-2016",
+      "scope": "civil controlled-document tracking register review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Configuration Management",
+      "type": "technical standard",
+      "url": "https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.nspe.org/sites/default/files/Ber94-12app.pdf",
+      "claim": "The cited ethical provision addresses both technical competence and direction and control in signing plans or documents.",
+      "id": "SPEC-42-SIGN",
+      "issuer": "NSPE",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Case 94-12, References, Code of Ethics II.2.b, p. 2",
+      "revision": "case 94-12",
+      "scope": "ethics review of a proposed plan signature",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Board of Ethical Review Case 94-12 appendix",
+      "type": "professional ethics guidance",
+      "url": "https://www.nspe.org/sites/default/files/Ber94-12app.pdf"
+    }
+  ],
+  "rules": [],
+  "source_representations": [
+    {
+      "bytes": 56744,
+      "content_type": "application/pdf",
+      "edition_id": "ed-5e8c5acd8ad6510b6ccdd387",
+      "retrieved": "2026-12-03",
+      "sha256": "ded7fb7c8b9404b791dba76ce96feaefc6abd5343c760abc7d239d0c14bac53c",
+      "url": "https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-174.pdf"
+    }
+  ],
+  "statement_discipline": [
+    [
+      "SPEC-33-ACCEPT",
+      "systems engineering"
+    ],
+    [
+      "SPEC-34-CORRECT",
+      "structural engineering"
+    ],
+    [
+      "SPEC-38-PROCEDURE",
+      "electrical engineering"
+    ],
+    [
+      "SPEC-39-FEEDBACK",
+      "industrial safety"
+    ],
+    [
+      "SPEC-40-REGISTER",
+      "civil engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "SPEC-33-ACCEPT",
+      "verification"
+    ],
+    [
+      "SPEC-34-CORRECT",
+      "bridge-event"
+    ],
+    [
+      "SPEC-35-PART23",
+      "verification"
+    ],
+    [
+      "SPEC-36-TRAINING",
+      "oversight"
+    ],
+    [
+      "SPEC-37-INDEPENDENCE",
+      "governance"
+    ],
+    [
+      "SPEC-38-PROCEDURE",
+      "harness"
+    ],
+    [
+      "SPEC-39-FEEDBACK",
+      "industrial-hazard"
+    ],
+    [
+      "SPEC-40-REGISTER",
+      "configuration-control"
+    ],
+    [
+      "SPEC-42-SIGN",
+      "governance"
+    ]
+  ]
+}

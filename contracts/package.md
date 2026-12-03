@@ -9,3 +9,11 @@ The package root contains engineering-package.json. Use Python 3.9 or later for 
 5. **Resolution.** Run `python3 scripts/package.py resolve mechanical-engineer` to read the named section together with the bundled profile_procedure. Run `python3 scripts/package.py --config settings.json resolve catalogue-lookup` for the provider root, entry point, inputs, outputs and checks. Resolve a named project or collection with `location projects ID` or `location collections ID`. Errors name the affected entry and exit with status 2. Only the explicit build command writes a distribution.
 
 The project README and source profile citations use the sibling checkout layout for browsing. Runtime component and operation lookup uses the manifest and the selected local bindings.
+
+### Review a selection or handoff
+
+Run `python -B scripts/package.py review-case CASE.json`. This reads a PROJECT record and prints the original evidence and assessment for local retention. The owner supplies applicability conditions and required detail. The command compares recorded observations; it does not authorize actions. Keep installation mappings LOCAL. Submit COMMON candidates to the existing independent review and two-case gate.
+
+A case has case, stage, owner, decision, inputs, resources and prior_decisions. In inputs store named observations or revision identifiers. Each resource records id, when (all named values must match), severe (boolean), needed_detail, observed (unused, early, on_time or late), and observed_detail when used. Include the decision rationale, outcome and cost/benefit with units when known. Use unknown for unobserved outcomes and omit unavailable inputs or use null. For each prior decision include id and input_versions mapping all dependencies to their pinned values. Preserve completed checks and deferred questions in the record. Store receipts as successive project revisions. See tests/test_selection.py for a runnable synthetic example.
+
+When both avoided_rework_minutes and cost_minutes are supplied, the receipt gives their difference as net_minutes. Keep measured and estimated values labelled in the project. Without comparable observations the net value stays null.

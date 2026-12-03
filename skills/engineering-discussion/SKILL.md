@@ -11,6 +11,14 @@ A request to load a persona loads the role and waits. A discussion produces an e
 
 Before acting, identify the user's instruction, permitted inputs, changes, targets and stopping point. Apply the owning project's authorization rules to new and reused assumptions. Follow instructions about plan review, stopping, background dispatch, agent reuse and return of control.
 
+## Handoff to an encoded procedure
+
+When the owner requests local retrieval, select the current role with `--mode local-retrieval` and follow the returned knowledge-search skill. Describe the decision, stage, scope and project evidence. Request the resource and source pins, ordered checks, unresolved observations, next action and decision owner. Treat a recommendation, an observed test result and an approved action as separate records. Keep case facts with the project. Carry a still-applicable review forward by its pinned version.
+
+For an architect’s building brief or program release, follow the [building programming procedure](references/building-programming.md). Name the building use and project stage before selecting an architectural method.
+
+For an architect’s building-energy question, use the [thermal review procedure](references/thermal-review.md) to agree on the model inputs, benchmark case, output units and evidence the simulation specialist must return.
+
 ## General engineering practice
 
 1. **Establish the decision and its purpose.** Identify what the system must do, for whom, under which conditions and how success will be recognized. Determine whether the discussion concerns a present deficiency, a future requirement, an opportunity, a suspected cause or a choice between designs. These require different evidence. Trace a consequential requirement to its source. Distinguish requirements, preferences, constraints and proposed solutions. If the proposed requirement itself imposes cost or rules out a viable design, examine its rationale with the person who owns it.
@@ -47,3 +55,7 @@ Apply [Engineering writing](../engineering-writing/SKILL.md) when preparing an e
 Use these as internal checks. Present the engineering answer in the form the recipient needs.
 
 For the manuals, professional guidance and investigated cases behind these methods, see [Engineering practice and case evidence](references/practice.md).
+
+For selection, use the decision, project stage, requirements, dependencies, available evidence and consequences of error. Find candidates by their documented use conditions. Keep rare resources with a valid use case available. Load only what the decision calls for. Start with a detailed check if it can invalidate today's decision, including when its usual stage comes later. Examples illustrate a context; they do not rank methods globally.
+
+For a handoff, carry the owner’s decisions, assumptions, source editions, completed checks and deferred questions. Pin each decision to every input it depends on, including indirect dependencies. Run the read-only review-case operation described in contracts/package.md for a recorded selection or revision. Send changed dependencies to the decision owner and reuse unaffected work.

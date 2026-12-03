@@ -1,0 +1,262 @@
+{
+  "evidence": [
+    {
+      "id": "CX-OPR-REVISION",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Owner\u2019s Project Requirements (OPR)",
+      "claim": "The owner sets expectations and success criteria. As the project changes, refer the revised OPR to the owner or representative for acceptance.",
+      "scope": "commissioning owner requirements revision proposed as accepted",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-PLAN-ASSIGNMENT",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Commissioning Plan",
+      "claim": "The predesign commissioning plan identifies scope, schedule and responsibilities. Later revisions assign people to required documents as the plan develops.",
+      "scope": "commissioning plan revision affecting document responsibilities",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-CHECK-READINESS",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Commissioning Specifications",
+      "claim": "The commissioning specification explains how the system checklist is to be completed. A readiness checklist establishes preparation for test, while the verification procedure describes the test and expected result.",
+      "scope": "proposed verification procedure for an identified commissioned system",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-RATING-SCOPE",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Certification Documentation",
+      "claim": "When a contract includes a performance certification, its process and responsibilities need to be laid out in the commissioning documentation.",
+      "scope": "building rating expressly required by the contract",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-SUBMITTAL-DEVIATION",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Submittal Review Comments",
+      "claim": "Review the deviation against the owner requirements and design basis. The commissioning team identifies coordination issues; the design team generally retains submittal acceptance.",
+      "scope": "commissioning submittal with a deviation and identified coordination issue",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-FIELD-ISSUE",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Field Observation Reports",
+      "claim": "Functional and integration issues observed on site feed the issues log. Distribution of the observation report follows project requirements and the commissioning plan.",
+      "scope": "commissioning field observation indicating a functional issue",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-TEST-DISTRIBUTION",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Test Data Reports",
+      "claim": "Test data reports identify commissioning results. Follow the project\u2019s review and distribution plan and include the final copies in the systems manual.",
+      "scope": "final commissioning test results for project handover",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-MANUAL-RETRIEVAL",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Systems Manual",
+      "claim": "The systems manual brings together the information needed to operate and maintain building systems. The guide favors a form that operators can navigate and maintain.",
+      "scope": "building operating documentation handover",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-TRAINING-SCOPE",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Training Documentation",
+      "claim": "Identify training needs for facility operators and other relevant users during design. Carry these needs into the applicable specification sections.",
+      "scope": "commissioning training requirements during design",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-SEASONAL-DEFER",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Seasonal Testing",
+      "claim": "When construction conditions prevent a representative test, plan the test in the appropriate operating season. Update the reports and systems manual with the outcome.",
+      "scope": "commissioning functional check deferred for seasonal conditions",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-HANDOVER-REVIEW",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Final Commissioning Report",
+      "claim": "The final commissioning report brings together process, findings and records and goes to the owner for review and acceptance with the turnover documentation.",
+      "scope": "final commissioning report submitted for owner acceptance",
+      "limits": "Scoped WBDG commissioning guidance. Use the project plan and named authority for disposition. This record check grants no sign-off.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "CX-OPR-REVISION",
+      "commissioning"
+    ],
+    [
+      "CX-PLAN-ASSIGNMENT",
+      "commissioning"
+    ],
+    [
+      "CX-CHECK-READINESS",
+      "commissioning"
+    ],
+    [
+      "CX-RATING-SCOPE",
+      "commissioning"
+    ],
+    [
+      "CX-SUBMITTAL-DEVIATION",
+      "commissioning"
+    ],
+    [
+      "CX-FIELD-ISSUE",
+      "commissioning"
+    ],
+    [
+      "CX-TEST-DISTRIBUTION",
+      "commissioning"
+    ],
+    [
+      "CX-MANUAL-RETRIEVAL",
+      "commissioning"
+    ],
+    [
+      "CX-TRAINING-SCOPE",
+      "commissioning"
+    ],
+    [
+      "CX-SEASONAL-DEFER",
+      "commissioning"
+    ],
+    [
+      "CX-HANDOVER-REVIEW",
+      "commissioning"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "CX-OPR-REVISION",
+      "building architecture"
+    ],
+    [
+      "CX-PLAN-ASSIGNMENT",
+      "building architecture"
+    ],
+    [
+      "CX-CHECK-READINESS",
+      "building architecture"
+    ],
+    [
+      "CX-RATING-SCOPE",
+      "building architecture"
+    ],
+    [
+      "CX-SUBMITTAL-DEVIATION",
+      "building architecture"
+    ],
+    [
+      "CX-FIELD-ISSUE",
+      "building architecture"
+    ],
+    [
+      "CX-TEST-DISTRIBUTION",
+      "building architecture"
+    ],
+    [
+      "CX-MANUAL-RETRIEVAL",
+      "building architecture"
+    ],
+    [
+      "CX-TRAINING-SCOPE",
+      "building architecture"
+    ],
+    [
+      "CX-SEASONAL-DEFER",
+      "building architecture"
+    ],
+    [
+      "CX-HANDOVER-REVIEW",
+      "building architecture"
+    ]
+  ]
+}

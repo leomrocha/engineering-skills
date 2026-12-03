@@ -1,0 +1,201 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "For an expansion, review whether existing requirements cover all new needs before deciding the original set suffices. Small scope alone does not justify skipping requirements review.",
+      "id": "SPEC-33-EXPANSION",
+      "issuer": "FHWA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.3.6, Tailoring This Step, paragraph on systems being expanded",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS system expansion retaining an existing requirements set",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf",
+      "claim": "The item records completion of an independent quality-control review. If no review was performed the date is omitted; the inspection date is not a substitute.",
+      "id": "SPEC-34-QC-DATE",
+      "issuer": "FHWA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "6.2, B.IE.08 Inspection Quality Control Date, p. 230, Specification and Examples",
+      "revision": "FHWA-HIF-22-017, March 2022",
+      "scope": "NBI inspection event without an independent QC review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Specifications for the National Bridge Inventory",
+      "type": "reporting specification",
+      "url": "https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-174.pdf",
+      "claim": "The circular is optional and recognizes an acceptable means. If circumstances show following it would not demonstrate compliance, the FAA may require additional substantiation or design changes.",
+      "id": "SPEC-35-SUBSTANTIATION",
+      "issuer": "FAA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "1(c)–(d), p. 1",
+      "revision": "AC 20-174, 2011-09-30",
+      "scope": "review involving a known gap in an AC 20-174 compliance argument",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Development of Civil Aircraft and Systems",
+      "type": "advisory circular",
+      "url": "https://www.faa.gov/regulations_policies/advisory_circulars/index.cfm/go/document.information/documentID/1019527"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/about/initiatives/iasa",
+      "claim": "The official program distinguishes national-authority surveillance obligations from resolution of safety concerns. Preserve the oversight element supporting each finding.",
+      "id": "SPEC-36-SURVEILLANCE",
+      "issuer": "FAA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Program overview, eight critical elements, elements 7–8",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "IASA national authority surveillance finding",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "International Aviation Safety Assessment Program",
+      "type": "oversight program",
+      "url": "https://www.faa.gov/about/initiatives/iasa"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf",
+      "claim": "Management-system corrective and preventive actions require monitoring of their status and effectiveness and reporting to appropriate management.",
+      "id": "SPEC-37-MONITOR",
+      "issuer": "IAEA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Requirement 13, paragraph 6.3, pp. 16–17",
+      "revision": "GSR Part 2, 2016",
+      "scope": "civil management-system corrective-action status report",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Leadership and Management for Safety",
+      "type": "safety requirements",
+      "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf",
+      "claim": "QA checks current approved documentation. Required records include certification evidence for operators and inspectors.",
+      "id": "SPEC-38-QA-DOC",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "20.2.1 and 20.2.2(b), Quality Assurance Provisions",
+      "revision": "NASA-STD-8739.4A Change 4",
+      "scope": "workmanship QA desk review of personnel documentation",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Workmanship Standard for Crimping, Interconnecting Cables, Harnesses, and Wiring",
+      "type": "technical standard",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf",
+      "claim": "When a program weakness is identified, coordinate correction with supervisors, managers and workers, and consider whether goals, indicators or work changes require a program update.",
+      "id": "SPEC-39-PROGRAM",
+      "issuer": "OSHA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Program Evaluation and Improvement, Action item 3, Correct program shortcomings and identify opportunities to improve",
+      "revision": "OSHA 3885, October 2016",
+      "scope": "identified weakness in a workplace safety program review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Recommended Practices for Safety and Health Programs",
+      "type": "recommended practices",
+      "url": "https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf",
+      "claim": "Procedures should ensure users requesting a controlled document receive information about outstanding approved changes. The document revision by itself may omit such pending changes.",
+      "id": "SPEC-40-PENDING",
+      "issuer": "U.S. Department of Energy",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "5.3 Timeliness, p. 5-3, outstanding approved changes",
+      "revision": "DOE-STD-1073-2016",
+      "scope": "civil document request with outstanding approved changes",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Configuration Management",
+      "type": "technical standard",
+      "url": "https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.nspe.org/sites/default/files/Ber94-12app.pdf",
+      "claim": "The cited code permits coordination of an entire project when each technical segment is signed and sealed by the engineer qualified for and responsible for that segment.",
+      "id": "SPEC-42-PORTION",
+      "issuer": "NSPE",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Case 94-12, References, II.2.c, p. 2",
+      "revision": "case 94-12",
+      "scope": "historical ethical review of a multidisciplinary project coordinator",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Board of Ethical Review Case 94-12 appendix",
+      "type": "professional ethics guidance",
+      "url": "https://www.nspe.org/sites/default/files/Ber94-12app.pdf"
+    }
+  ],
+  "rules": [],
+  "source_representations": [],
+  "statement_discipline": [
+    [
+      "SPEC-33-EXPANSION",
+      "systems engineering"
+    ],
+    [
+      "SPEC-34-QC-DATE",
+      "structural engineering"
+    ],
+    [
+      "SPEC-38-QA-DOC",
+      "electrical engineering"
+    ],
+    [
+      "SPEC-39-PROGRAM",
+      "industrial safety"
+    ],
+    [
+      "SPEC-40-PENDING",
+      "civil engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "SPEC-33-EXPANSION",
+      "verification"
+    ],
+    [
+      "SPEC-34-QC-DATE",
+      "bridge-event"
+    ],
+    [
+      "SPEC-35-SUBSTANTIATION",
+      "verification"
+    ],
+    [
+      "SPEC-36-SURVEILLANCE",
+      "oversight"
+    ],
+    [
+      "SPEC-37-MONITOR",
+      "governance"
+    ],
+    [
+      "SPEC-38-QA-DOC",
+      "harness"
+    ],
+    [
+      "SPEC-39-PROGRAM",
+      "industrial-hazard"
+    ],
+    [
+      "SPEC-40-PENDING",
+      "configuration-control"
+    ],
+    [
+      "SPEC-42-PORTION",
+      "governance"
+    ]
+  ]
+}

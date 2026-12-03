@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "f966b09a110f9c34808a86eb274d9be90b3cbda8f5dcef7c20aea86b3f5bfe2f",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "765bf26ad0825186bae91d94d13000acd27a2f4578716ae70ca8c18cd901a4a2",
+  "parent": "building-thermal-01",
+  "reviewed_at": "2026-12-03T19:37:17+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-sections-02",
+  "source_seed_sha256": "6b89eeca715849cbc6f3ca121ece596861b81f0e71474ec8400a84de999e0ac8"
+}

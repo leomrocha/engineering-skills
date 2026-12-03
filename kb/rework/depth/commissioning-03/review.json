@@ -1,0 +1,15 @@
+{
+  "author": "integration-author",
+  "base_sha256": "71f72ac54f6a66e0ddd7dabe3dcfa494e24888e13086432627e82ad0da9fcc2e",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "047d04018d8a8e20af06a7107ba1eb58f31e7644c93025568596401301cb652c",
+  "parent": "ecss-req-verification-04",
+  "reviewed_at": "2026-12-03T19:48:04+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "commissioning-03",
+  "source_seed_sha256": "82d155cdab8fe6cd1937663f5021a4102dd148f38a73fe77e18e5e3534df10c7"
+}

@@ -1,0 +1,15 @@
+{
+  "author": "integration-author",
+  "base_sha256": "ac1b9397203e7f661cc3d8c3758766e7bc445fdbf2b0e800ba4266e2f9415574",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "a4e294297ad84e8a5587f718e08b7ede223b279777da6399ad67b02eba087f82",
+  "parent": "systems-reviews-01",
+  "reviewed_at": "2026-12-03T19:40:36+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "design-handoff-02",
+  "source_seed_sha256": "8ddd8b6c3cff09b5b11516e7b6805533a6edc89a251fa4d767d4721ee8861260"
+}

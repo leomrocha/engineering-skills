@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "d99bbbb3eb31de669b0f4af576fa4289f65b87fc447b13d848569371cd6455cc",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "91d36a604bf6566ea978f46be80f875fd4041b2ab0415622ab54cb7580a08485",
+  "parent": "thermal-outputs-02",
+  "reviewed_at": "2026-12-03T19:52:10+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "specialist-depth-01",
+  "source_seed_sha256": "cd9a5f12f02b84ddcc93af666a68fcbb114590b1de04b5a83fdd3c4e5860ce78"
+}

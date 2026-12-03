@@ -1,0 +1,625 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-SR-URD-HANDOFF",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.2, Examination Of The Urd, printed p. 4",
+      "scope": "Historical ESA software requirements definition / urd handoff",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "When developers missed the user review, inspect whether they can interpret the user requirements and have the skills for analysis.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-PERFORMANCE-PATH",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.2, Performance Analysis, printed p. 8",
+      "scope": "Historical ESA software requirements definition / performance path",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Check compatibility of performance demands along a logical data path and leave implementation allocations to design.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-CRITICALITY-TRACE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.3, Criticality Analysis, printed p. 8",
+      "scope": "Historical ESA software requirements definition / criticality trace",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "When a user capability already has a hazard consequence category, trace that classification to the related requirements.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-PERFORMANCE-MEASURE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.2, Performance Requirements, printed p. 10",
+      "scope": "Historical ESA software requirements definition / performance measure",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Express a performance demand with a measurable variable and a quantitative value or interval tied to a function.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-VERIFICATION-FACILITY",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.6, Verification Requirements, printed p. 13",
+      "scope": "Historical ESA software requirements definition / verification facility",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "If the operational environment is unavailable before delivery, consider which behavior a simulator must reproduce for verification.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-REQUIREMENTS-REVIEW",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.6, The Software Requirements Review, printed p. 17",
+      "scope": "Historical ESA software requirements definition / requirements review",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Walk through the requirements and system test plan internally before submitting the phase outputs for formal technical review.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-FORMAL-METHOD",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.5, Formal Methods, printed p. 29",
+      "scope": "Historical ESA software requirements definition / formal method",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Consider a formal specification where a consequence of a stated action must be proved.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-EXPLORATORY-PROTOTYPE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.7, Rapid Prototyping, printed p. 34",
+      "scope": "Historical ESA software requirements definition / exploratory prototype",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Use an exploratory prototype for a specific uncertain or incomplete requirement and evaluate the result before refining the specification.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-CHANGE-CONTROL",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "5.3, Evolution, printed p. 40",
+      "scope": "Historical ESA software requirements definition / change control",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Place approved requirements under formal change control and record approved changes in the document history.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-SYSTEM-TEST-PLAN",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "6.6, System Test Plans, printed p. 52",
+      "scope": "Historical ESA software requirements definition / system test plan",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Plan system test scope, approach, resources and schedule during requirements definition; detailed requirement tests come later.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "APPENDIX C, Mandatory Practices, printed p. C-1",
+      "scope": "Historical ESA software requirements definition / implementation constraint",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Historical practices SR15–17 distinguish an imposed implementation constraint from a design choice introduced while describing a function.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-USER-TRACE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "APPENDIX D, Requirements Traceability Matrix, printed p. D-1",
+      "scope": "Historical ESA software requirements definition / user trace",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "The example trace matrix pairs user requirement identifiers with software requirement identifiers.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-SPECIALIST-HANDOFF",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.2, Examination Of The Srd, printed p. 4",
+      "scope": "Historical ESA software architectural design / specialist handoff",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Where the developer missed the requirements review and a particular specification method was used, assign staff familiar with that method to examine the requirements.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-DESIGN-TRADE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.5, Choosing A Design Approach, printed p. 24",
+      "scope": "Historical ESA software architectural design / design trade",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Compare plausible designs using project-specific priorities; weigh reuse against the constraints and maintainability of the resulting design.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-FUNCTION-ALLOCATION",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.1, Assigning Functions To Components, printed p. 25",
+      "scope": "Historical ESA software architectural design / function allocation",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Assign the required functions to identified architectural components.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-DATA-STRUCTURE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.2, Definition Of Data Structures, printed p. 26",
+      "scope": "Historical ESA software architectural design / data structure",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Define each part of a data structure, its type and dimensions, its relationships, permitted values and initialization.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-RESOURCE-ESTIMATE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.4, Definition Of The Computer Resource Utilisation, printed p. 29",
+      "scope": "Historical ESA software architectural design / resource estimate",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Estimate computing resources for development and operation and review them against limits in the requirements.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-DESIGN-REVIEW",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.7, The Architectural Design Phase Review, printed p. 31",
+      "scope": "Historical ESA software architectural design / design review",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Review the architectural design and integration plan before handoff to detailed design.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-JACKSON-CONTINUITY",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "3.4, Jackson System Development, printed p. 43",
+      "scope": "Historical ESA software architectural design / jackson continuity",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Use Jackson System Development for this design workflow only when the preceding requirements phase also used it.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-MODEL-REPOSITORY",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "4.2, Tools For Physical Model Construction, printed p. 47",
+      "scope": "Historical ESA software architectural design / model repository",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For a design modelling tool, evaluate support for the selected method, a shared model dictionary for consistency checking, and model baseline control.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-COMPONENT-CLARITY",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "5.2.1, Clarity, printed p. 49",
+      "scope": "Historical ESA software architectural design / component clarity",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "To review clarity, identify a component’s inputs, outputs, function and connections to other components.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-BASELINE-CHANGE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "5.3, Evolution, printed p. 50",
+      "scope": "Historical ESA software architectural design / baseline change",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "At detailed-design entry, put the architecture under change control and record approved component changes in its status and change records.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-INTEGRATION-PLAN",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "6.6, Integration Test Plans, printed p. 64",
+      "scope": "Historical ESA software architectural design / integration plan",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Plan integration scope, approach, resources and schedule during architectural design; defer detailed requirement-specific test designs to detailed design.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-ARCHITECTURE-TRACE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "APPENDIX D, Requirements Traceability Matrix, printed p. D-1",
+      "scope": "Historical ESA software architectural design / architecture trace",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "The example trace matrix connects software requirement identifiers to architectural design identifiers.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-SR-CASE-INTERCHANGE",
+      "issuer": "ESA",
+      "title": "Guide to the software requirements definition phase",
+      "revision": "PSS-05-03 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "APPENDIX E, Case Tool Selection Criteria, printed p. E-1",
+      "scope": "Historical ESA software requirements definition / case interchange",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For model interchange, the historical CASE tool checklist calls for examination of import, export, and documentation of the repository format.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-CASE-INTERCHANGE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "APPENDIX E, Case Tool Selection Criteria, printed p. E-1",
+      "scope": "Historical ESA software architectural design / case interchange",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For model interchange, the historical CASE tool checklist calls for examination of import, export, and documentation of the repository format.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ESA-SR-URD-HANDOFF",
+      "software"
+    ],
+    [
+      "ESA-SR-PERFORMANCE-PATH",
+      "software"
+    ],
+    [
+      "ESA-SR-CRITICALITY-TRACE",
+      "software"
+    ],
+    [
+      "ESA-SR-PERFORMANCE-MEASURE",
+      "software"
+    ],
+    [
+      "ESA-SR-VERIFICATION-FACILITY",
+      "software"
+    ],
+    [
+      "ESA-SR-REQUIREMENTS-REVIEW",
+      "software"
+    ],
+    [
+      "ESA-SR-FORMAL-METHOD",
+      "software"
+    ],
+    [
+      "ESA-SR-EXPLORATORY-PROTOTYPE",
+      "software"
+    ],
+    [
+      "ESA-SR-CHANGE-CONTROL",
+      "software"
+    ],
+    [
+      "ESA-SR-SYSTEM-TEST-PLAN",
+      "software"
+    ],
+    [
+      "ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "software"
+    ],
+    [
+      "ESA-SR-USER-TRACE",
+      "software"
+    ],
+    [
+      "ESA-AD-SPECIALIST-HANDOFF",
+      "software"
+    ],
+    [
+      "ESA-AD-DESIGN-TRADE",
+      "software"
+    ],
+    [
+      "ESA-AD-FUNCTION-ALLOCATION",
+      "software"
+    ],
+    [
+      "ESA-AD-DATA-STRUCTURE",
+      "software"
+    ],
+    [
+      "ESA-AD-RESOURCE-ESTIMATE",
+      "software"
+    ],
+    [
+      "ESA-AD-DESIGN-REVIEW",
+      "software"
+    ],
+    [
+      "ESA-AD-JACKSON-CONTINUITY",
+      "software"
+    ],
+    [
+      "ESA-AD-MODEL-REPOSITORY",
+      "software"
+    ],
+    [
+      "ESA-AD-COMPONENT-CLARITY",
+      "software"
+    ],
+    [
+      "ESA-AD-BASELINE-CHANGE",
+      "software"
+    ],
+    [
+      "ESA-AD-INTEGRATION-PLAN",
+      "software"
+    ],
+    [
+      "ESA-AD-ARCHITECTURE-TRACE",
+      "software"
+    ],
+    [
+      "ESA-SR-CASE-INTERCHANGE",
+      "software"
+    ],
+    [
+      "ESA-AD-CASE-INTERCHANGE",
+      "software"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "ESA-SR-URD-HANDOFF",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-PERFORMANCE-PATH",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-CRITICALITY-TRACE",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-PERFORMANCE-MEASURE",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-VERIFICATION-FACILITY",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-REQUIREMENTS-REVIEW",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-FORMAL-METHOD",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-EXPLORATORY-PROTOTYPE",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-CHANGE-CONTROL",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-SYSTEM-TEST-PLAN",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-USER-TRACE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-SPECIALIST-HANDOFF",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-DESIGN-TRADE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-FUNCTION-ALLOCATION",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-DATA-STRUCTURE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-RESOURCE-ESTIMATE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-DESIGN-REVIEW",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-JACKSON-CONTINUITY",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-MODEL-REPOSITORY",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-COMPONENT-CLARITY",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-BASELINE-CHANGE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-INTEGRATION-PLAN",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-ARCHITECTURE-TRACE",
+      "software engineering"
+    ],
+    [
+      "ESA-SR-CASE-INTERCHANGE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-CASE-INTERCHANGE",
+      "software engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-72fcc4a988f0f19875a153f5",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "sha256": "3f76aa872bb148e6961fdb8c1f903525a5e29c2420538f9418f2b08685407105",
+      "bytes": 3009086,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "edition_id": "ed-1d3d3b74fac35870a9aa0d60",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "sha256": "3f76aa872bb148e6961fdb8c1f903525a5e29c2420538f9418f2b08685407105",
+      "bytes": 3009086,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

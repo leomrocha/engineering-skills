@@ -1,0 +1,215 @@
+{
+  "queries": 42,
+  "checks": [
+    [
+      "R-ESA-SR-DETAIL-PHASE-DEFINITION",
+      "exact",
+      "ESA-SR-DETAIL-PHASE-DEFINITION"
+    ],
+    [
+      "R-ESA-SR-DETAIL-PHASE-DEFINITION",
+      "phrase",
+      "Phase definition"
+    ],
+    [
+      "R-ESA-SR-DETAIL-FUNCTIONAL-TREE",
+      "exact",
+      "ESA-SR-DETAIL-FUNCTIONAL-TREE"
+    ],
+    [
+      "R-ESA-SR-DETAIL-FUNCTIONAL-TREE",
+      "phrase",
+      "Functional tree"
+    ],
+    [
+      "R-ESA-SR-DETAIL-LOGICAL-TOOL-SCOPE",
+      "exact",
+      "ESA-SR-DETAIL-LOGICAL-TOOL-SCOPE"
+    ],
+    [
+      "R-ESA-SR-DETAIL-LOGICAL-TOOL-SCOPE",
+      "phrase",
+      "Logical tool scope"
+    ],
+    [
+      "R-ESA-SR-DETAIL-WORDING-SCOPE",
+      "exact",
+      "ESA-SR-DETAIL-WORDING-SCOPE"
+    ],
+    [
+      "R-ESA-SR-DETAIL-WORDING-SCOPE",
+      "phrase",
+      "Wording scope"
+    ],
+    [
+      "R-ESA-AD-DETAIL-PHASE-DEFINITION",
+      "exact",
+      "ESA-AD-DETAIL-PHASE-DEFINITION"
+    ],
+    [
+      "R-ESA-AD-DETAIL-PHASE-DEFINITION",
+      "phrase",
+      "Phase definition"
+    ],
+    [
+      "R-ESA-AD-DETAIL-RESOURCE-CHOICE",
+      "exact",
+      "ESA-AD-DETAIL-RESOURCE-CHOICE"
+    ],
+    [
+      "R-ESA-AD-DETAIL-RESOURCE-CHOICE",
+      "phrase",
+      "Resource choice"
+    ],
+    [
+      "R-ESA-AD-DETAIL-TEST-FACILITY",
+      "exact",
+      "ESA-AD-DETAIL-TEST-FACILITY"
+    ],
+    [
+      "R-ESA-AD-DETAIL-TEST-FACILITY",
+      "phrase",
+      "Test facility"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DOCUMENTATION-IMPACT",
+      "exact",
+      "ESA-AD-DETAIL-DOCUMENTATION-IMPACT"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DOCUMENTATION-IMPACT",
+      "phrase",
+      "Documentation impact"
+    ],
+    [
+      "R-ESA-AD-DETAIL-ACCESS-ALLOCATION",
+      "exact",
+      "ESA-AD-DETAIL-ACCESS-ALLOCATION"
+    ],
+    [
+      "R-ESA-AD-DETAIL-ACCESS-ALLOCATION",
+      "phrase",
+      "Access allocation"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DESIGN-GOALS",
+      "exact",
+      "ESA-AD-DETAIL-DESIGN-GOALS"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DESIGN-GOALS",
+      "phrase",
+      "Design goals"
+    ],
+    [
+      "R-ESA-AD-DETAIL-BALANCED-SHAPE",
+      "exact",
+      "ESA-AD-DETAIL-BALANCED-SHAPE"
+    ],
+    [
+      "R-ESA-AD-DETAIL-BALANCED-SHAPE",
+      "phrase",
+      "Balanced shape"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DATA-HIERARCHY",
+      "exact",
+      "ESA-AD-DETAIL-DATA-HIERARCHY"
+    ],
+    [
+      "R-ESA-AD-DETAIL-DATA-HIERARCHY",
+      "phrase",
+      "Data hierarchy"
+    ],
+    [
+      "R-ESA-AD-DETAIL-FAN-IN-DEFINITION",
+      "exact",
+      "ESA-AD-DETAIL-FAN-IN-DEFINITION"
+    ],
+    [
+      "R-ESA-AD-DETAIL-FAN-IN-DEFINITION",
+      "phrase",
+      "Fan in definition"
+    ],
+    [
+      "R-ESA-AD-DETAIL-ABSTRACTION-LEVEL",
+      "exact",
+      "ESA-AD-DETAIL-ABSTRACTION-LEVEL"
+    ],
+    [
+      "R-ESA-AD-DETAIL-ABSTRACTION-LEVEL",
+      "phrase",
+      "Abstraction level"
+    ],
+    [
+      "R-ESA-AD-DETAIL-MODULARITY-IMPACT",
+      "exact",
+      "ESA-AD-DETAIL-MODULARITY-IMPACT"
+    ],
+    [
+      "R-ESA-AD-DETAIL-MODULARITY-IMPACT",
+      "phrase",
+      "Modularity impact"
+    ],
+    [
+      "R-ESA-AD-DETAIL-STRUCTURED-DESIGN-FAMILY",
+      "exact",
+      "ESA-AD-DETAIL-STRUCTURED-DESIGN-FAMILY"
+    ],
+    [
+      "R-ESA-AD-DETAIL-STRUCTURED-DESIGN-FAMILY",
+      "phrase",
+      "Structured design family"
+    ],
+    [
+      "R-ESA-AD-DETAIL-CLASS-INSTANCE",
+      "exact",
+      "ESA-AD-DETAIL-CLASS-INSTANCE"
+    ],
+    [
+      "R-ESA-AD-DETAIL-CLASS-INSTANCE",
+      "phrase",
+      "Class instance"
+    ],
+    [
+      "R-ESA-AD-DETAIL-HOOD-MAPPING",
+      "exact",
+      "ESA-AD-DETAIL-HOOD-MAPPING"
+    ],
+    [
+      "R-ESA-AD-DETAIL-HOOD-MAPPING",
+      "phrase",
+      "Hood mapping"
+    ],
+    [
+      "R-ESA-AD-DETAIL-PHYSICAL-TOOL-SCOPE",
+      "exact",
+      "ESA-AD-DETAIL-PHYSICAL-TOOL-SCOPE"
+    ],
+    [
+      "R-ESA-AD-DETAIL-PHYSICAL-TOOL-SCOPE",
+      "phrase",
+      "Physical tool scope"
+    ],
+    [
+      "R-ESA-AD-DETAIL-STYLE-SCOPE",
+      "exact",
+      "ESA-AD-DETAIL-STYLE-SCOPE"
+    ],
+    [
+      "R-ESA-AD-DETAIL-STYLE-SCOPE",
+      "phrase",
+      "Style scope"
+    ],
+    [
+      "R-ESA-AD-DETAIL-MODIFIABLE-DESCRIPTION",
+      "exact",
+      "ESA-AD-DETAIL-MODIFIABLE-DESCRIPTION"
+    ],
+    [
+      "R-ESA-AD-DETAIL-MODIFIABLE-DESCRIPTION",
+      "phrase",
+      "Modifiable description"
+    ]
+  ]
+}

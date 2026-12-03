@@ -1,0 +1,193 @@
+{
+  "snapshot": "specialists-02",
+  "sha256": "7af9500008c945696928f53d53b211393c31d526fe136d72767b37b376cb088d",
+  "database_bytes": 3756032,
+  "decisions": [
+    {
+      "case": "SPEC-33-ACCEPT-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-33-ACCEPT",
+      "section": "sec-f8ced377da35520c0e27debd"
+    },
+    {
+      "case": "SPEC-33-ACCEPT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-33-ACCEPT",
+      "section": "sec-f8ced377da35520c0e27debd"
+    },
+    {
+      "case": "SPEC-33-ACCEPT-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-33-ACCEPT",
+      "section": "sec-f8ced377da35520c0e27debd"
+    },
+    {
+      "case": "SPEC-34-CORRECT-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-34-CORRECT",
+      "section": "sec-9abdc9d7e51e4074699c161e"
+    },
+    {
+      "case": "SPEC-34-CORRECT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-34-CORRECT",
+      "section": "sec-9abdc9d7e51e4074699c161e"
+    },
+    {
+      "case": "SPEC-34-CORRECT-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-34-CORRECT",
+      "section": "sec-9abdc9d7e51e4074699c161e"
+    },
+    {
+      "case": "SPEC-35-PART23-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-35-PART23",
+      "section": "sec-0eb9a210df8cdcff0977dd04"
+    },
+    {
+      "case": "SPEC-35-PART23-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-35-PART23",
+      "section": "sec-0eb9a210df8cdcff0977dd04"
+    },
+    {
+      "case": "SPEC-35-PART23-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-35-PART23",
+      "section": "sec-0eb9a210df8cdcff0977dd04"
+    },
+    {
+      "case": "SPEC-35-PART23-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-35-PART23",
+      "section": "sec-0eb9a210df8cdcff0977dd04"
+    },
+    {
+      "case": "SPEC-36-TRAINING-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-36-TRAINING",
+      "section": "sec-1e8cae82e2ebaf6d54749aab"
+    },
+    {
+      "case": "SPEC-36-TRAINING-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-36-TRAINING",
+      "section": "sec-1e8cae82e2ebaf6d54749aab"
+    },
+    {
+      "case": "SPEC-36-TRAINING-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-36-TRAINING",
+      "section": "sec-1e8cae82e2ebaf6d54749aab"
+    },
+    {
+      "case": "SPEC-36-TRAINING-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-36-TRAINING",
+      "section": "sec-1e8cae82e2ebaf6d54749aab"
+    },
+    {
+      "case": "SPEC-37-INDEPENDENCE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-37-INDEPENDENCE",
+      "section": "sec-be8e28d4e34e1c32139abab7"
+    },
+    {
+      "case": "SPEC-37-INDEPENDENCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-37-INDEPENDENCE",
+      "section": "sec-be8e28d4e34e1c32139abab7"
+    },
+    {
+      "case": "SPEC-37-INDEPENDENCE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-37-INDEPENDENCE",
+      "section": "sec-be8e28d4e34e1c32139abab7"
+    },
+    {
+      "case": "SPEC-38-PROCEDURE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-38-PROCEDURE",
+      "section": "sec-6779758df0e33b079d338dcd"
+    },
+    {
+      "case": "SPEC-38-PROCEDURE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-38-PROCEDURE",
+      "section": "sec-6779758df0e33b079d338dcd"
+    },
+    {
+      "case": "SPEC-38-PROCEDURE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-38-PROCEDURE",
+      "section": "sec-6779758df0e33b079d338dcd"
+    },
+    {
+      "case": "SPEC-39-FEEDBACK-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-39-FEEDBACK",
+      "section": "sec-e2b251782ef05c09a577983e"
+    },
+    {
+      "case": "SPEC-39-FEEDBACK-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-39-FEEDBACK",
+      "section": "sec-e2b251782ef05c09a577983e"
+    },
+    {
+      "case": "SPEC-39-FEEDBACK-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-39-FEEDBACK",
+      "section": "sec-e2b251782ef05c09a577983e"
+    },
+    {
+      "case": "SPEC-40-REGISTER-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-40-REGISTER",
+      "section": "sec-9f224feb70ae5c5cfc30f46e"
+    },
+    {
+      "case": "SPEC-40-REGISTER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-40-REGISTER",
+      "section": "sec-9f224feb70ae5c5cfc30f46e"
+    },
+    {
+      "case": "GOVS-STATUS-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-41-PIN",
+      "section": "sec-21a74c9d084befb5c3120705"
+    },
+    {
+      "case": "GOVS-STATUS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-41-PIN",
+      "section": "sec-21a74c9d084befb5c3120705"
+    },
+    {
+      "case": "GOVS-STATUS-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-41-PIN",
+      "section": "sec-21a74c9d084befb5c3120705"
+    },
+    {
+      "case": "SPEC-42-SIGN-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-42-SIGN",
+      "section": "sec-01d6b0e6389d12b627edb049"
+    },
+    {
+      "case": "SPEC-42-SIGN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-42-SIGN",
+      "section": "sec-01d6b0e6389d12b627edb049"
+    },
+    {
+      "case": "SPEC-42-SIGN-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-42-SIGN",
+      "section": "sec-01d6b0e6389d12b627edb049"
+    }
+  ]
+}

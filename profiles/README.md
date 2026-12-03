@@ -49,3 +49,7 @@ Electrical, electronics and building construction use the same discussion and sk
 The existing modeling implementation supplies reusable CAD operations. Its catalogue and selection procedure describe the available operations and reuse order. [CAD skill catalogue](../../3dmodeling/skills/README.md) · [Modeling operation selection](../../3dmodeling/docs/modeling-operation-selection.md).
 
 The supplied BMAD documentation is a design reference for the idea of role-based profiles. The procedures in this catalogue are proposals for the engineering skill set. [BMAD documentation](https://docs.bmad-method.org/).
+
+### Role and discussion routing
+
+For a role-only request, run `python -B scripts/package.py route mechanical-engineer`, acknowledge the selected role and wait. Keep the role ID in the caller's session. For a subsequent discussion request, pass that ID with `--mode discussion` and use the returned procedure. Switching roles replaces the ID in that session. Both routes only read bundled instructions. Provider work requires a separate request and authorization.

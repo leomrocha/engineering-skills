@@ -1,0 +1,91 @@
+{
+  "results": [
+    {
+      "suite": "test_building_programming_skill",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_feature_tolerances",
+      "tests": 4,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_final_joint_handoff",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_format",
+      "tests": 1,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_installed_procedures",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_intake",
+      "tests": 3,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_knowledge",
+      "tests": 4,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_lineage_handoff",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_logbook",
+      "tests": 11,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_package",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_relational",
+      "tests": 5,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_resources",
+      "tests": 7,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_routing",
+      "tests": 1,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_rule_resources",
+      "tests": 4,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_selection",
+      "tests": 5,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_systems_handoff",
+      "tests": 2,
+      "exit_code": 0
+    },
+    {
+      "suite": "test_thermal_handoff",
+      "tests": 2,
+      "exit_code": 0
+    }
+  ],
+  "tests": 59,
+  "excluded": "test_package.PackageTests.test_lookup_in_relocated_provider"
+}

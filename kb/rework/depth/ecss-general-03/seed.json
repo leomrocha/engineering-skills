@@ -1,0 +1,562 @@
+{
+  "evidence": [
+    {
+      "id": "E10-PLAN-ALIGN",
+      "locator": "5.1(a,c), printed p. 24",
+      "statement_kind": "requirement",
+      "claim": "When reviewing the system engineering plan, check that lower-level plans were considered and that inconsistencies between them and the system plan were resolved.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-PLAN-ALIGN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-SPEC-ALLOCATION",
+      "locator": "5.2.3.1(a,c), printed p. 26",
+      "statement_kind": "requirement",
+      "claim": "Use the specification tree when reviewing the consistency of the next-level product specifications with each other and with the customer’s technical specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-SPEC-ALLOCATION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-FUNCTIONAL-DESIGN-BASIS",
+      "locator": "5.3.1(a–d), printed p. 28",
+      "statement_kind": "requirement",
+      "claim": "Distinguish where a functional architecture is defined from where its rationale is recorded, and identify the function tree used to connect it to customer requirements.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-FUNCTIONAL-DESIGN-BASIS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-TECH-BUDGET",
+      "locator": "5.4.1.2(a–c), printed p. 31",
+      "statement_kind": "requirement",
+      "claim": "Review a technical budget using its target, current status and trend, and trace the allocation to the margin policy agreed by customer and supplier.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-TECH-BUDGET",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-ASSEMBLY-HIERARCHY",
+      "locator": "5.4.2.3(a), printed p. 33",
+      "statement_kind": "requirement",
+      "claim": "Record the product hierarchy and assembly sequence consistently with the physical architecture.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-ASSEMBLY-HIERARCHY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-VERIFICATION-BOUNDARY",
+      "locator": "5.5.2(b–d), printed p. 33",
+      "statement_kind": "requirement",
+      "claim": "For the product under verification, identify its category, configuration, environmental conditions and applicable qualification or acceptance criteria before judging the verification results.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-VERIFICATION-BOUNDARY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-ENGINEERING-DATA",
+      "locator": "5.6.2(a) and 5.6.3(b), printed p. 34",
+      "statement_kind": "requirement",
+      "claim": "When engineering data cross organizational boundaries in the product breakdown, identify the exchange interface and check it was agreed and validated.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-ENGINEERING-DATA",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-COORDINATE-UNITS",
+      "locator": "5.6.5(a–b), printed p. 35",
+      "statement_kind": "requirement",
+      "claim": "Identify where the project defines the coordinate frame and coordinate units, and distinguish that record from the system of units specified in the engineering plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-COORDINATE-UNITS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-CHANGE-ASSESSMENT",
+      "locator": "5.6.9(a–b), printed p. 36",
+      "statement_kind": "requirement",
+      "claim": "Before disposition of a baseline change proposal or product nonconformance, identify its separate technical assessment.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-CHANGE-ASSESSMENT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-SOFTWARE-SCOPE",
+      "locator": "7, paragraphs on software and ground segment, printed p. 38",
+      "statement_kind": "scope_description",
+      "claim": "For the software-only product column, the matrix directs the reader to dedicated software standards rather than applying this general table as the software development specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-SOFTWARE-SCOPE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-MISSION-SPEC",
+      "locator": "Annex B B.2.1 item 2, printed p. 57",
+      "statement_kind": "requirement",
+      "claim": "Identify the current preliminary technical requirements specification supporting the mission description.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-MISSION-SPEC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-CONCEPT-REPORT",
+      "locator": "Annex C C.2.1(a–c), printed p. 60",
+      "statement_kind": "requirement",
+      "claim": "For a phase 0 or A concept report, locate the system-level trade study and review technical and programmatic considerations together.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-CONCEPT-REPORT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-PLAN-PURPOSE",
+      "locator": "Annex D D.2.1 item 1, printed p. 62",
+      "statement_kind": "requirement",
+      "claim": "Record why this particular system engineering plan is being prepared and what it covers.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-PLAN-PURPOSE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-TECHNOLOGY-PLAN",
+      "locator": "Annex E E.2.1 item 3, printed p. 71",
+      "statement_kind": "requirement",
+      "claim": "Connect the technology plan to project objectives and constraints and to planned reviews in the system engineering plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-TECHNOLOGY-PLAN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-TECH-FUNCTION-MAP",
+      "locator": "Annex F F.2.1 items 3–4, printed p. 75",
+      "statement_kind": "requirement",
+      "claim": "Link a candidate technology to the system function or technical requirement that motivates its inclusion in the technology matrix.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-TECH-FUNCTION-MAP",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-DEFINITION-BASIS",
+      "locator": "Annex G G.2.1 items 1–2, printed p. 77",
+      "statement_kind": "requirement",
+      "claim": "Identify the purpose of the design definition file and the documents on which its content depends.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-DEFINITION-BASIS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-FUNCTION-TREE",
+      "locator": "Annex H H.2.1 item 4, printed p. 82",
+      "statement_kind": "requirement",
+      "claim": "Check that the top-level specified function can be followed to its decomposed functions in the functional tree.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-FUNCTION-TREE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-BUDGET-NONCONFORMANCE",
+      "locator": "Annex I I.2.1 item 4, printed p. 84",
+      "statement_kind": "requirement",
+      "claim": "For an engineering parameter that does not meet its specified value, locate the recovery program and trace the allocated values to the corresponding lower-level requirements.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-BUDGET-NONCONFORMANCE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-SPEC-TREE",
+      "locator": "Annex J J.2.1 item 4(a), printed p. 86",
+      "statement_kind": "requirement",
+      "claim": "Locate the hierarchy connecting the top product specification to the specifications belonging to lower-level products.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-SPEC-TREE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-QUALIFICATION-GAP",
+      "locator": "Annex K K.2.1 item 4(b), printed p. 89",
+      "statement_kind": "requirement",
+      "claim": "In the qualification status synthesis, distinguish an unmet requirement from one still lacking justification and identify actions or risks as appropriate.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-QUALIFICATION-GAP",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-ALTERNATIVE-RISKS",
+      "locator": "Annex L L.2.1 item 7, printed p. 96",
+      "statement_kind": "requirement",
+      "claim": "Record the performance of a candidate solution against the evaluation criteria and identify technical and programmatic risks before ranking alternatives.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-ALTERNATIVE-RISKS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-TRACE-ID-MATCH",
+      "locator": "Annex N N.2.1 item 3(c), printed p. 99",
+      "statement_kind": "requirement",
+      "claim": "A requirement identifier in the traceability matrix must match the identifier in the applicable technical specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-TRACE-ID-MATCH",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-REQUIREMENT-RATIONALE",
+      "locator": "Annex O O.2.1 item 3, printed p. 101",
+      "statement_kind": "requirement",
+      "claim": "Locate the rationale for the selected concept underlying the technical requirements specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-REQUIREMENT-RATIONALE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "E10-USER-MANUAL-LIFECYCLE",
+      "locator": "Annex P P.2.1 item 3.3, printed p. 104",
+      "statement_kind": "requirement",
+      "claim": "Review the product user manual for the applicable operational modes and lifecycle activities, including arrangements for storage, maintenance and disposal.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / E10-USER-MANUAL-LIFECYCLE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "E10-PLAN-ALIGN",
+      "systems"
+    ],
+    [
+      "E10-SPEC-ALLOCATION",
+      "systems"
+    ],
+    [
+      "E10-FUNCTIONAL-DESIGN-BASIS",
+      "systems"
+    ],
+    [
+      "E10-TECH-BUDGET",
+      "systems"
+    ],
+    [
+      "E10-ASSEMBLY-HIERARCHY",
+      "systems"
+    ],
+    [
+      "E10-VERIFICATION-BOUNDARY",
+      "systems"
+    ],
+    [
+      "E10-ENGINEERING-DATA",
+      "systems"
+    ],
+    [
+      "E10-COORDINATE-UNITS",
+      "systems"
+    ],
+    [
+      "E10-CHANGE-ASSESSMENT",
+      "systems"
+    ],
+    [
+      "E10-SOFTWARE-SCOPE",
+      "systems"
+    ],
+    [
+      "E10-MISSION-SPEC",
+      "systems"
+    ],
+    [
+      "E10-CONCEPT-REPORT",
+      "systems"
+    ],
+    [
+      "E10-PLAN-PURPOSE",
+      "systems"
+    ],
+    [
+      "E10-TECHNOLOGY-PLAN",
+      "systems"
+    ],
+    [
+      "E10-TECH-FUNCTION-MAP",
+      "systems"
+    ],
+    [
+      "E10-DEFINITION-BASIS",
+      "systems"
+    ],
+    [
+      "E10-FUNCTION-TREE",
+      "systems"
+    ],
+    [
+      "E10-BUDGET-NONCONFORMANCE",
+      "systems"
+    ],
+    [
+      "E10-SPEC-TREE",
+      "systems"
+    ],
+    [
+      "E10-QUALIFICATION-GAP",
+      "systems"
+    ],
+    [
+      "E10-ALTERNATIVE-RISKS",
+      "systems"
+    ],
+    [
+      "E10-TRACE-ID-MATCH",
+      "systems"
+    ],
+    [
+      "E10-REQUIREMENT-RATIONALE",
+      "systems"
+    ],
+    [
+      "E10-USER-MANUAL-LIFECYCLE",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "E10-PLAN-ALIGN",
+      "systems engineering"
+    ],
+    [
+      "E10-SPEC-ALLOCATION",
+      "systems engineering"
+    ],
+    [
+      "E10-FUNCTIONAL-DESIGN-BASIS",
+      "systems engineering"
+    ],
+    [
+      "E10-TECH-BUDGET",
+      "systems engineering"
+    ],
+    [
+      "E10-ASSEMBLY-HIERARCHY",
+      "systems engineering"
+    ],
+    [
+      "E10-VERIFICATION-BOUNDARY",
+      "systems engineering"
+    ],
+    [
+      "E10-ENGINEERING-DATA",
+      "systems engineering"
+    ],
+    [
+      "E10-COORDINATE-UNITS",
+      "systems engineering"
+    ],
+    [
+      "E10-CHANGE-ASSESSMENT",
+      "systems engineering"
+    ],
+    [
+      "E10-SOFTWARE-SCOPE",
+      "systems engineering"
+    ],
+    [
+      "E10-MISSION-SPEC",
+      "systems engineering"
+    ],
+    [
+      "E10-CONCEPT-REPORT",
+      "systems engineering"
+    ],
+    [
+      "E10-PLAN-PURPOSE",
+      "systems engineering"
+    ],
+    [
+      "E10-TECHNOLOGY-PLAN",
+      "systems engineering"
+    ],
+    [
+      "E10-TECH-FUNCTION-MAP",
+      "systems engineering"
+    ],
+    [
+      "E10-DEFINITION-BASIS",
+      "systems engineering"
+    ],
+    [
+      "E10-FUNCTION-TREE",
+      "systems engineering"
+    ],
+    [
+      "E10-BUDGET-NONCONFORMANCE",
+      "systems engineering"
+    ],
+    [
+      "E10-SPEC-TREE",
+      "systems engineering"
+    ],
+    [
+      "E10-QUALIFICATION-GAP",
+      "systems engineering"
+    ],
+    [
+      "E10-ALTERNATIVE-RISKS",
+      "systems engineering"
+    ],
+    [
+      "E10-TRACE-ID-MATCH",
+      "systems engineering"
+    ],
+    [
+      "E10-REQUIREMENT-RATIONALE",
+      "systems engineering"
+    ],
+    [
+      "E10-USER-MANUAL-LIFECYCLE",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": []
+}

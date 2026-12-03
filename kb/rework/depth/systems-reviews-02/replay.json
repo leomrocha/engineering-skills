@@ -1,0 +1,313 @@
+{
+  "snapshot": "systems-reviews-02",
+  "sha256": "252ca80571afd39592e7a35ff7b4182ec6dcb2da60eb6bf68c92fd374e40127e",
+  "database_bytes": 3694592,
+  "decisions": [
+    {
+      "case": "ECSS-ANALYSIS-EXCHANGE-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-ANALYSIS-EXCHANGE",
+      "section": "sec-2450b5a8c651cb2cf11c4e72"
+    },
+    {
+      "case": "ECSS-ANALYSIS-EXCHANGE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-ANALYSIS-EXCHANGE",
+      "section": "sec-2450b5a8c651cb2cf11c4e72"
+    },
+    {
+      "case": "ECSS-ANALYSIS-EXCHANGE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-ANALYSIS-EXCHANGE",
+      "section": "sec-2450b5a8c651cb2cf11c4e72"
+    },
+    {
+      "case": "ECSS-ANALYSIS-EXCHANGE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-ANALYSIS-EXCHANGE",
+      "section": "sec-2450b5a8c651cb2cf11c4e72"
+    },
+    {
+      "case": "ECSS-ANALYSIS-EXCHANGE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-ANALYSIS-EXCHANGE",
+      "section": "sec-2450b5a8c651cb2cf11c4e72"
+    },
+    {
+      "case": "ECSS-VERIFICATION-NCR-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-NCR",
+      "section": "sec-fe5973f02e225f54d5629729"
+    },
+    {
+      "case": "ECSS-VERIFICATION-NCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-NCR",
+      "section": "sec-fe5973f02e225f54d5629729"
+    },
+    {
+      "case": "ECSS-VERIFICATION-NCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-NCR",
+      "section": "sec-fe5973f02e225f54d5629729"
+    },
+    {
+      "case": "ECSS-VERIFICATION-NCR-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-VERIFICATION-NCR",
+      "section": "sec-fe5973f02e225f54d5629729"
+    },
+    {
+      "case": "ECSS-VERIFICATION-NCR-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-VERIFICATION-NCR",
+      "section": "sec-fe5973f02e225f54d5629729"
+    },
+    {
+      "case": "ECSS-TEST-REPORT-TASK-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    },
+    {
+      "case": "ECSS-TEST-REPORT-TASK-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    },
+    {
+      "case": "ECSS-TEST-REPORT-TASK-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    },
+    {
+      "case": "ECSS-TEST-REPORT-TASK-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    },
+    {
+      "case": "ECSS-TEST-REPORT-TASK-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    },
+    {
+      "case": "ECSS-HB-REVERIFICATION-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-HB-REVERIFICATION",
+      "section": "sec-1cd161cef25df9359de2c4cd"
+    },
+    {
+      "case": "ECSS-HB-REVERIFICATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-HB-REVERIFICATION",
+      "section": "sec-1cd161cef25df9359de2c4cd"
+    },
+    {
+      "case": "ECSS-HB-REVERIFICATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-HB-REVERIFICATION",
+      "section": "sec-1cd161cef25df9359de2c4cd"
+    },
+    {
+      "case": "ECSS-HB-REVERIFICATION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-HB-REVERIFICATION",
+      "section": "sec-1cd161cef25df9359de2c4cd"
+    },
+    {
+      "case": "ECSS-HB-REVERIFICATION-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-HB-REVERIFICATION",
+      "section": "sec-1cd161cef25df9359de2c4cd"
+    },
+    {
+      "case": "ECSS-INTERFACE-DISPOSITION-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-INTERFACE-DISPOSITION",
+      "section": "sec-39bd812251b39bd47c848463"
+    },
+    {
+      "case": "ECSS-INTERFACE-DISPOSITION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-INTERFACE-DISPOSITION",
+      "section": "sec-39bd812251b39bd47c848463"
+    },
+    {
+      "case": "ECSS-INTERFACE-DISPOSITION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-INTERFACE-DISPOSITION",
+      "section": "sec-39bd812251b39bd47c848463"
+    },
+    {
+      "case": "ECSS-INTERFACE-DISPOSITION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-INTERFACE-DISPOSITION",
+      "section": "sec-39bd812251b39bd47c848463"
+    },
+    {
+      "case": "ECSS-INTERFACE-DISPOSITION-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-INTERFACE-DISPOSITION",
+      "section": "sec-39bd812251b39bd47c848463"
+    },
+    {
+      "case": "ECSS-CM-FUNCTIONAL-SRR-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-CM-FUNCTIONAL-SRR",
+      "section": "sec-b23c28d9d0e2e001b3739edc"
+    },
+    {
+      "case": "ECSS-CM-FUNCTIONAL-SRR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-CM-FUNCTIONAL-SRR",
+      "section": "sec-b23c28d9d0e2e001b3739edc"
+    },
+    {
+      "case": "ECSS-CM-FUNCTIONAL-SRR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-CM-FUNCTIONAL-SRR",
+      "section": "sec-b23c28d9d0e2e001b3739edc"
+    },
+    {
+      "case": "ECSS-CM-FUNCTIONAL-SRR-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-CM-FUNCTIONAL-SRR",
+      "section": "sec-b23c28d9d0e2e001b3739edc"
+    },
+    {
+      "case": "ECSS-CM-FUNCTIONAL-SRR-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-CM-FUNCTIONAL-SRR",
+      "section": "sec-b23c28d9d0e2e001b3739edc"
+    },
+    {
+      "case": "ECSS-SW-PU-BUDGET-METHOD-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-SW-PU-BUDGET-METHOD",
+      "section": "sec-2468ffdf65163df500de202e"
+    },
+    {
+      "case": "ECSS-SW-PU-BUDGET-METHOD-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SW-PU-BUDGET-METHOD",
+      "section": "sec-2468ffdf65163df500de202e"
+    },
+    {
+      "case": "ECSS-SW-PU-BUDGET-METHOD-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-SW-PU-BUDGET-METHOD",
+      "section": "sec-2468ffdf65163df500de202e"
+    },
+    {
+      "case": "ECSS-SW-PU-BUDGET-METHOD-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-SW-PU-BUDGET-METHOD",
+      "section": "sec-2468ffdf65163df500de202e"
+    },
+    {
+      "case": "ECSS-SW-PU-BUDGET-METHOD-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-SW-PU-BUDGET-METHOD",
+      "section": "sec-2468ffdf65163df500de202e"
+    },
+    {
+      "case": "NASA-MS-UNMET-CRITERIA-documented",
+      "outcome": "PASS",
+      "resource": "R-NASA-MS-UNMET-CRITERIA",
+      "section": "sec-869bcc5c4a2207fa842e000f"
+    },
+    {
+      "case": "NASA-MS-UNMET-CRITERIA-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-MS-UNMET-CRITERIA",
+      "section": "sec-869bcc5c4a2207fa842e000f"
+    },
+    {
+      "case": "NASA-MS-UNMET-CRITERIA-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NASA-MS-UNMET-CRITERIA",
+      "section": "sec-869bcc5c4a2207fa842e000f"
+    },
+    {
+      "case": "NASA-MS-UNMET-CRITERIA-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-NASA-MS-UNMET-CRITERIA",
+      "section": "sec-869bcc5c4a2207fa842e000f"
+    },
+    {
+      "case": "MIT-ASSIGNMENT-HANDOFF-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-ASSIGNMENT-HANDOFF",
+      "section": "sec-d076535f7edf486e46129347"
+    },
+    {
+      "case": "MIT-ASSIGNMENT-HANDOFF-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-ASSIGNMENT-HANDOFF",
+      "section": "sec-d076535f7edf486e46129347"
+    },
+    {
+      "case": "MIT-ASSIGNMENT-HANDOFF-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-ASSIGNMENT-HANDOFF",
+      "section": "sec-d076535f7edf486e46129347"
+    },
+    {
+      "case": "MIT-ASSIGNMENT-HANDOFF-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-ASSIGNMENT-HANDOFF",
+      "section": "sec-d076535f7edf486e46129347"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-agrees",
+      "outcome": "PASS",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-disagrees",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-missing-free",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-unit-mismatch",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-zero-total",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-conflicting-capacities",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "R-ECSS-SW-MEMORY-MARGIN-different-margin",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-SW-MEMORY-MARGIN",
+      "section": "sec-b07ea2a97ec4465588355759"
+    },
+    {
+      "case": "REPORT-FOR-WRONG-TASK",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-TEST-REPORT-TASK",
+      "section": "sec-7eb9f24f695b89bfe7b43e58"
+    }
+  ]
+}

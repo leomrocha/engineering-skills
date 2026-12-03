@@ -1,0 +1,6 @@
+{"marker": "unless", "printed_page": 43, "review": "Directive controls customization; encoded.", "status": "candidate; manual context review needed", "text_line": 13}
+{"marker": "unless", "printed_page": 95, "review": "Vendor verification exception to handoff; encoded.", "status": "candidate; manual context review needed", "text_line": 35}
+{"marker": "provided that", "printed_page": 122, "review": "False positive: proof is provided that.", "status": "candidate; manual context review needed", "text_line": 38}
+{"marker": "except", "printed_page": 178, "review": "Communication tied to specific requirement; encoded.", "status": "candidate; manual context review needed", "text_line": 28}
+{"marker": "unless", "printed_page": 179, "review": "Existing contractor system exception; encoded.", "status": "candidate; manual context review needed", "text_line": 15}
+{"marker": "except", "printed_page": 210, "review": "Glossary contract definition; refer contracting authority rather than operationalizing an isolated exception.", "status": "candidate; manual context review needed", "text_line": 23}
