@@ -18,6 +18,8 @@ The package resolver includes the shared discussion procedure in each returned p
 
 ## Engineering skills in this checkout
 
+[Engineering writing](skills/engineering-writing/SKILL.md) gives the shared format for plans, reports, summaries and technical replies.
+
 [Feature tolerances](skills/feature-tolerances/SKILL.md) records undefined and specified tolerances, preserves proposals separately and checks scalar observations against sourced limits.
 
 ## Existing skills in sibling repositories
