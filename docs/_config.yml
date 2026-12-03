@@ -3,20 +3,4 @@ description: Engineering profiles, procedures and tools for evidence, tolerances
 url: https://leomrocha.github.io
 baseurl: /engineering-skills
 repository_url: https://github.com/leomrocha/engineering-skills
-source_branch: master
 markdown: kramdown
-navigation:
-  - title: "TLDR Install"
-    id: tldr-install
-  - title: "License"
-    id: license
-  - title: "Load a profile"
-    id: load-a-profile
-  - title: "Examples"
-    id: examples
-  - title: "Engineering skills in this checkout"
-    id: engineering-skills-in-this-checkout
-  - title: "Use the full checkout"
-    id: use-the-full-checkout
-  - title: "Related projects"
-    id: related-projects

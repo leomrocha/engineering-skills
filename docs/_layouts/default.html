@@ -1,39 +1,31 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="{{ site.description | escape }}">
-    <title>{% if page.title %}{{ page.title | escape }} · {% endif %}{{ site.title | escape }}</title>
-    <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
-  </head>
-  <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header">
-      <div class="header-inner">
-        <a class="brand" href="{{ '/' | relative_url }}">{{ site.title | escape }}</a>
-        <a class="repository-link" href="{{ site.repository_url }}">View project on GitHub <span aria-hidden="true">↗</span></a>
-      </div>
-    </header>
-    <div class="page">
-      <aside class="sidebar">
-        <nav aria-label="Page sections">
-          <p class="nav-label">{% if page.url == "/" %}On this page{% else %}Project sections{% endif %}</p>
-          <ul>
-            {% for section in site.navigation %}
-            <li><a href="{% unless page.url == "/" %}{{ '/' | relative_url }}{% endunless %}#{{ section.id | escape }}">{{ section.title | escape }}</a></li>
-            {% endfor %}
-          </ul>
-        </nav>
-      </aside>
-      <main id="main" tabindex="-1">
-        <article class="readme">{{ content }}</article>
-      </main>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{ site.description | escape }}">
+  <title>{{ site.title | escape }}</title>
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header>
+    <div class="masthead">
+      <a class="brand" href="{{ '/' | relative_url }}">{{ site.title | escape }}</a>
+      <a class="repository" href="{{ site.repository_url }}">GitHub project <span aria-hidden="true">↗</span></a>
     </div>
-    <footer class="site-footer">
-      <a href="{{ site.repository_url }}/blob/{{ site.source_branch }}/README.md">README source</a>
-      <span aria-hidden="true">·</span>
-      <a href="{{ site.repository_url }}/blob/{{ site.source_branch }}/LICENSE">MIT license</a>
-    </footer>
-  </body>
+  </header>
+  <div class="shell">
+    <nav aria-label="On this page">
+      <a href="#tldr-install">Install</a>
+      <a href="#profiles">Profiles</a>
+      <a href="#skills">Skills</a>
+      <a href="#examples">Examples</a>
+      <a href="#related-projects">Related projects</a>
+    </nav>
+    <main id="content" tabindex="-1">
+      {{ content }}
+    </main>
+  </div>
+</body>
 </html>
