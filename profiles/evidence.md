@@ -18,6 +18,8 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 
 For delegated searches, the coordinating agent assigns each searcher a bounded question, permitted sources, exclusions and an output location. It checks the original locators, units and identity before using the returned evidence. Project-wide research can retain its plan, source register, idea register and original links in the owning project. A single lookup can cite one passage directly.
 
+For retrieval-only work, return the requested records and stop at handoff. Check each required locator against the cited passage. When acquisition is requested and permitted, check that the registered original opens from its recorded path. For visual evidence, inspect the requested feature at the delivered resolution and identify any feature obscured or outside the view.
+
 ## Knowledge-base curator
 
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.

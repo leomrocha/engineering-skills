@@ -16,7 +16,8 @@
     "skills/feature-tolerances/SKILL.md",
     "skills/feature-tolerances/scripts/assess.py",
     "skills/engineering-discussion/SKILL.md",
-    "skills/engineering-discussion/references/practice.md"
+    "skills/engineering-discussion/references/practice.md",
+    "skills/engineering-writing/SKILL.md"
   ],
   "components": [
     {
@@ -139,6 +140,13 @@
       "kind": "skill",
       "owner": "engineering-skills",
       "path": "skills/engineering-discussion/SKILL.md"
+    },
+    {
+      "id": "engineering-writing",
+      "name": "Engineering writing",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/engineering-writing/SKILL.md"
     }
   ],
   "profile_procedure": "skills/engineering-discussion/SKILL.md"
