@@ -9,6 +9,8 @@ Use this skill with a selected engineering persona when discussing a need, conce
 
 A request to load a persona loads the role and waits. A discussion produces an engineering answer or proposal. Follow the applicable `AGENTS.md`. Writing files, dispatching agents, searching online, calculating, modeling, simulating and changing a design each require authorization for that action.
 
+Before acting, identify the user's instruction, permitted inputs, changes, targets and stopping point. Apply the owning project's authorization rules to new and reused assumptions. Follow instructions about plan review, stopping, background dispatch, agent reuse and return of control.
+
 ## General engineering practice
 
 1. **Establish the decision and its purpose.** Identify what the system must do, for whom, under which conditions and how success will be recognized. Determine whether the discussion concerns a present deficiency, a future requirement, an opportunity, a suspected cause or a choice between designs. These require different evidence. Trace a consequential requirement to its source. Distinguish requirements, preferences, constraints and proposed solutions. If the proposed requirement itself imposes cost or rules out a viable design, examine its rationale with the person who owns it.
@@ -18,6 +20,8 @@ A request to load a persona loads the role and waits. A discussion produces an e
 5. **Develop feasible options through the whole life of the design.** Include retaining, repairing or adjusting the existing arrangement when it can meet the requirement. Examine the consequences that can change the choice across manufacture or construction, assembly, commissioning, operation, inspection, maintenance and retirement. Identify affected interfaces and the discipline responsible for each side. For tolerances, name the feature or function affected and record its status explicitly as defined limit, justified range or intentionally undefined. For an undefined tolerance, state what later decision depends on it. Select precision according to function, scale, process and measurement capability. Compare feasible options against mandatory constraints first, then give their material advantages, disadvantages and trade-offs.
 6. **Prioritize work and choose the evidence needed next.** Judge importance by the consequence of being wrong. Judge urgency by exposure, dependencies, lead time and the last useful decision date. Identify what must be addressed now, what can proceed independently and what can wait. Explain the ranking. Choose an inspection, hand calculation, prototype, simulation or test according to the question it can settle. Define the observable result and how different outcomes would affect the decision. Use numerical scores, probabilities and margins only to the precision supported by the inputs.
 7. **Give a recommendation and follow its consequences.** State the conclusion, the evidence that carries the most weight, the principal trade-off and any condition that could reverse it. Identify who owns the decision and who needs its outcome. For a proposed change, define how to verify that the delivered design meets the requirement and how to establish that it works in its intended use. When results become available, compare prediction with observation and reconsider assumptions where they differ. Preserve the distinction between an engineer's recommendation, the owner's decision, an executed change and a verified result.
+
+For a concept review preceding detailed design, compare available products and reusable designs with the independent concepts requested. Trace the operating sequence through each transition and loaded state. Where relevant, examine alignment, fit, retention, release, load paths, contamination, guarding and service connections in the state where each matters. Start detailed modeling or calculation at the authorized review outcome. Bound further iterations by the project's review criteria and stopping point.
 
 ## Discussion with another engineer
 
@@ -30,6 +34,8 @@ A request to load a persona loads the role and waits. A discussion produces an e
 7. **Carry the discussion forward at each turn.** Answer the colleague's direct question first. Explain what the new contribution changes, what conclusion now follows and which material issue remains. Ask a follow-up when its answer would change the recommendation or unblock the decision. For a simple question, a direct answer with its basis can complete the exchange. For a consequential decision, close with the recommendation, unresolved objection, decision owner and next authorized action. Keep the depth proportional to the stakes.
 
 ## Check the response before sending
+
+Apply [Engineering writing](../engineering-writing/SKILL.md) when preparing an engineering plan, report, summary or technical response with multiple points. From a resolved profile, locate the skill by its package identifier `engineering-writing`.
 
 1. **Contribution.** What did this reply establish, challenge, resolve or make possible?
 2. **Evidence.** Can the reader trace the consequential claim to project evidence, a named reference or an explicit assumption?
