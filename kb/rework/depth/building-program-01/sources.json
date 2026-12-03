@@ -1,0 +1,21 @@
+{
+  "issuer": "National Institute of Building Sciences (WBDG)",
+  "rights": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+  "edition": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+  "representations": [
+    {
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming",
+      "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+      "bytes": 85971,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "url": "https://legacy.wbdg.org/files/pdfs/archprogramming_exhibit_a.pdf",
+      "sha256": "d61cdb679cdd134026d34ccf22898edbdc31e7f078a161d6498c30426917551c",
+      "bytes": 87517,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

@@ -1,0 +1,447 @@
+{
+  "evidence": [
+    {
+      "id": "APPF-PRELIMINARY",
+      "locator": "Appendix A, Preliminary (with respect to Technology Maturation Products from Appendix F)",
+      "statement_kind": "definition",
+      "claim": "For an Appendix F technology maturation product, preliminary status denotes developing information before baseline control; successive reviews can retain that status.",
+      "scope": "NASA Appendix F technology maturation product status / APPF-PRELIMINARY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "NASA Systems Engineering Processes and Requirements",
+      "revision": "NPR 7123.1D, Change 2",
+      "url": "https://nodis3.gsfc.nasa.gov/displayDir.cfm?Internal_ID=N_PR_7123_001D_&page_name=AppendixA",
+      "type": "procedural requirements",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 fb296185a2a5bddc800171457ce819ada05b0bf1cceaa22b976de3d1c123d31a."
+    },
+    {
+      "id": "CDF-SESSION-MODEL",
+      "locator": "Concurrent Design Facility / key elements and design sessions",
+      "statement_kind": "recommendation",
+      "claim": "For a CDF-style session, identify the participating disciplines and the linked design model through which they exchange common design parameters.",
+      "scope": "ESA CDF collaborative design practice / CDF-SESSION-MODEL",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ESA",
+      "title": "What is concurrent engineering?",
+      "revision": "web edition inspected 2026-12-03",
+      "url": "https://www.esa.int/articles/what-is-concurrent-engineering",
+      "type": "practice description",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 3d244b4a2c41ee578031650fc8144ed15dea8749d7572f5a48a4d7f02c93c310."
+    },
+    {
+      "id": "ECSS-SYSTEM-TRACE",
+      "locator": "5.2.2(a)(1–4), printed pp. 25–26",
+      "statement_kind": "requirement",
+      "claim": "In the adopted standard’s systems engineering process, trace requirements to their source, lower-level requirements when they exist, design changes affecting them, and verification close-out.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / ECSS-SYSTEM-TRACE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-TRADE-REVIEW",
+      "locator": "5.3.3(a), printed p. 29",
+      "statement_kind": "requirement",
+      "claim": "Use a trade study to support the choice between alternative technologies for a specified function or design requirement.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10C Rev.1, 2017-02-15 / ECSS-TRADE-REVIEW",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-TS-INTERFACE",
+      "locator": "6.2.4, printed p. 19",
+      "statement_kind": "definition",
+      "claim": "Classify an interconnection or product-to-product relationship as an interface requirement; a thermal interface is one possible type.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / ECSS-TS-INTERFACE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "ECSS-TS-ENVIRONMENT",
+      "locator": "6.2.5, printed p. 19",
+      "statement_kind": "definition",
+      "claim": "Environmental requirements describe conditions in the product lifecycle, including natural and induced environments. The temperature interval in the note is illustrative.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / ECSS-TS-ENVIRONMENT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "ECSS-LOWER-LEVEL-CLOSE",
+      "locator": "5.2.3(b–c), printed p. 17",
+      "statement_kind": "requirement",
+      "claim": "When lower-level verification provides full coverage, identify its supporting evidence and ensure formal lower-level qualification or acceptance close-out precedes higher-level closure.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / ECSS-LOWER-LEVEL-CLOSE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "ECSS-VERIFICATION-TOOLS",
+      "locator": "5.2.6.1(a–b), printed p. 19",
+      "statement_kind": "requirement",
+      "claim": "Identify verification tools and maintain their validation for the intended use.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / ECSS-VERIFICATION-TOOLS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "ECSS-HB-TEAM",
+      "locator": "5.3.2.1, printed p. 51, example allocation of team responsibility",
+      "statement_kind": "recommendation",
+      "claim": "The handbook’s example assigns verification coordination with the customer and traceability support to the verification team. Identify who handles those tasks under the chosen project organization.",
+      "scope": "informative ECSS verification handbook example / ECSS-HB-TEAM",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    },
+    {
+      "id": "ECSS-INTERFACE-LIST-2015",
+      "locator": "5.2(b–d), printed pp. 23–24, June 2015 first issue",
+      "statement_kind": "requirement",
+      "claim": "Identify the ends, contractual responsibilities and versions of the defining documents for a listed interface in the first issue.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C, first issue / ECSS-INTERFACE-LIST-2015",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C, first issue",
+      "url": "https://ecss.nl/wp-content/uploads/2015/06/ECSS-E-ST-10-24C1June2015.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 f430f882878de3a35ba5c52fbd4f89690465ad3243f64a346e1f2c530fd04e5f."
+    },
+    {
+      "id": "ECSS-INTERFACE-COMPAT",
+      "locator": "5.4(a)(1–6), printed p. 26, Rev.1",
+      "statement_kind": "requirement",
+      "claim": "The interface responsible collects both parties’ data, checks their consistency and compatibility, baselines the definition and communicates changes.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / ECSS-INTERFACE-COMPAT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "ECSS-CM-STATUS-RETRIEVAL",
+      "locator": "5.3.3.1(a), printed pp. 41–42",
+      "statement_kind": "requirement",
+      "claim": "The configuration status accounting system must allow actors to record, store and retrieve configuration baseline status.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / ECSS-CM-STATUS-RETRIEVAL",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "ECSS-SW-CUSTOMER-REVIEW",
+      "locator": "5.2.5(a), ECSS-E-ST-40_0860017, printed p. 42",
+      "statement_kind": "requirement",
+      "claim": "The customer conducts the software system requirements review using the referenced review clause.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / ECSS-SW-CUSTOMER-REVIEW",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "ECSS-SW-MARGIN",
+      "locator": "5.3.8.1(a), ECSS-E-ST-40_0860049, printed p. 50",
+      "statement_kind": "requirement",
+      "claim": "The customer defines software technical budget targets and the margin philosophy in the requirements baseline for the relevant computing or network resources.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / ECSS-SW-MARGIN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SWE-TRACE-GAPS",
+      "locator": "8.1 Objective Evidence for Software Assurance, Traceability Analysis/Verification Results, page version 115",
+      "statement_kind": "recommendation",
+      "claim": "The SWE-050 assurance examples include a record of traceability gaps and their resolution or planned action, along with evidence of parent–child traces.",
+      "scope": "NASA SWE-050 software assurance evidence illustration / SWE-TRACE-GAPS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Software Engineering Handbook: SWE-050 Software Requirements",
+      "revision": "Version D, SWE-050 page version 115",
+      "url": "https://swehb.nasa.gov/spaces/SWEHBVD/pages/102695421/SWE-050%2B-%2BSoftware%2BRequirements",
+      "type": "software engineering handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 81a4a68ced3636bf9e56899e95cf636de80c468a68d3e6ca74cd0c8012111286."
+    },
+    {
+      "id": "NASA-MS-VERIFICATION-DOMAIN",
+      "locator": "4.2.3.2 [M&S 16], printed p. 28",
+      "statement_kind": "requirement",
+      "claim": "Preserve the domain over which a model or simulation has been verified against its specification.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / NASA-MS-VERIFICATION-DOMAIN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "NASA-MS-VALIDATION-DOMAIN",
+      "locator": "4.2.5.2 [M&S 18], printed p. 29",
+      "statement_kind": "requirement",
+      "claim": "Maintain a record of the model’s validation domain when comparing responses with the represented system or an acceptable alternative.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / NASA-MS-VALIDATION-DOMAIN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "NASA-MS-UNCERTAINTY-SCOPE",
+      "locator": "4.3.3.2 [M&S 29], printed p. 33",
+      "statement_kind": "requirement",
+      "claim": "Retain information on uncertainty in inputs, model results and derived quantities; document the uncertainty any applied factor is intended to cover.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / NASA-MS-UNCERTAINTY-SCOPE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MIT-PDR-EXERCISE",
+      "locator": "Course Description, Fall 2015, final design assignment",
+      "statement_kind": "recommendation",
+      "claim": "In this course, the student team prepares a design at preliminary design review level. The submission is a teaching exercise.",
+      "scope": "MIT Fall 2015 course exercise / MIT-PDR-EXERCISE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 3bfb8f2fd32db9d1f494774b78e9302692dabc1d8f115ff9832cc80f5b9471a3."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "APPF-PRELIMINARY",
+      "configuration-control"
+    ],
+    [
+      "CDF-SESSION-MODEL",
+      "systems"
+    ],
+    [
+      "ECSS-SYSTEM-TRACE",
+      "systems"
+    ],
+    [
+      "ECSS-TRADE-REVIEW",
+      "systems"
+    ],
+    [
+      "ECSS-TS-INTERFACE",
+      "requirement-review"
+    ],
+    [
+      "ECSS-TS-ENVIRONMENT",
+      "requirement-review"
+    ],
+    [
+      "ECSS-LOWER-LEVEL-CLOSE",
+      "verification"
+    ],
+    [
+      "ECSS-VERIFICATION-TOOLS",
+      "verification"
+    ],
+    [
+      "ECSS-HB-TEAM",
+      "commissioning"
+    ],
+    [
+      "ECSS-HB-TEAM",
+      "verification"
+    ],
+    [
+      "ECSS-INTERFACE-LIST-2015",
+      "interface-record"
+    ],
+    [
+      "ECSS-INTERFACE-COMPAT",
+      "interface-record"
+    ],
+    [
+      "ECSS-CM-STATUS-RETRIEVAL",
+      "configuration-control"
+    ],
+    [
+      "ECSS-SW-CUSTOMER-REVIEW",
+      "software-test-plan"
+    ],
+    [
+      "ECSS-SW-MARGIN",
+      "software-test-plan"
+    ],
+    [
+      "SWE-TRACE-GAPS",
+      "requirement-review"
+    ],
+    [
+      "NASA-MS-VERIFICATION-DOMAIN",
+      "model-use"
+    ],
+    [
+      "NASA-MS-VALIDATION-DOMAIN",
+      "model-use"
+    ],
+    [
+      "NASA-MS-UNCERTAINTY-SCOPE",
+      "model-use"
+    ],
+    [
+      "MIT-PDR-EXERCISE",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "APPF-PRELIMINARY",
+      "systems engineering"
+    ],
+    [
+      "CDF-SESSION-MODEL",
+      "systems engineering"
+    ],
+    [
+      "ECSS-SYSTEM-TRACE",
+      "systems engineering"
+    ],
+    [
+      "ECSS-TRADE-REVIEW",
+      "systems engineering"
+    ],
+    [
+      "ECSS-TS-INTERFACE",
+      "systems engineering"
+    ],
+    [
+      "ECSS-TS-ENVIRONMENT",
+      "systems engineering"
+    ],
+    [
+      "ECSS-LOWER-LEVEL-CLOSE",
+      "systems engineering"
+    ],
+    [
+      "ECSS-VERIFICATION-TOOLS",
+      "systems engineering"
+    ],
+    [
+      "ECSS-HB-TEAM",
+      "space systems"
+    ],
+    [
+      "ECSS-INTERFACE-LIST-2015",
+      "systems engineering"
+    ],
+    [
+      "ECSS-INTERFACE-COMPAT",
+      "systems engineering"
+    ],
+    [
+      "ECSS-CM-STATUS-RETRIEVAL",
+      "software engineering"
+    ],
+    [
+      "ECSS-SW-CUSTOMER-REVIEW",
+      "software engineering"
+    ],
+    [
+      "ECSS-SW-MARGIN",
+      "software engineering"
+    ],
+    [
+      "SWE-TRACE-GAPS",
+      "software engineering"
+    ],
+    [
+      "NASA-MS-VERIFICATION-DOMAIN",
+      "systems engineering"
+    ],
+    [
+      "NASA-MS-VALIDATION-DOMAIN",
+      "systems engineering"
+    ],
+    [
+      "NASA-MS-UNCERTAINTY-SCOPE",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": []
+}

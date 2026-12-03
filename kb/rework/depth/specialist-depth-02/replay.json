@@ -1,0 +1,169 @@
+{
+  "snapshot": "specialist-depth-02",
+  "sha256": "f0945e72dd5297d68a1d5e694354db14fbf03baf8f67ed197e7eaa0a0beace2d",
+  "database_bytes": 5193728,
+  "decisions": [
+    {
+      "case": "SPEC-33-EXPANSION-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-33-EXPANSION",
+      "section": "sec-d41794fa0198aaec8e940726"
+    },
+    {
+      "case": "SPEC-33-EXPANSION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-33-EXPANSION",
+      "section": "sec-d41794fa0198aaec8e940726"
+    },
+    {
+      "case": "SPEC-33-EXPANSION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-33-EXPANSION",
+      "section": "sec-d41794fa0198aaec8e940726"
+    },
+    {
+      "case": "SPEC-34-QC-DATE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-34-QC-DATE",
+      "section": "sec-166359ccedca15f71edd99bf"
+    },
+    {
+      "case": "SPEC-34-QC-DATE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-34-QC-DATE",
+      "section": "sec-166359ccedca15f71edd99bf"
+    },
+    {
+      "case": "SPEC-34-QC-DATE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-34-QC-DATE",
+      "section": "sec-166359ccedca15f71edd99bf"
+    },
+    {
+      "case": "SPEC-35-SUBSTANTIATION-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-35-SUBSTANTIATION",
+      "section": "sec-573cd7acc232d610f0c19fe3"
+    },
+    {
+      "case": "SPEC-35-SUBSTANTIATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-35-SUBSTANTIATION",
+      "section": "sec-573cd7acc232d610f0c19fe3"
+    },
+    {
+      "case": "SPEC-35-SUBSTANTIATION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-35-SUBSTANTIATION",
+      "section": "sec-573cd7acc232d610f0c19fe3"
+    },
+    {
+      "case": "SPEC-36-SURVEILLANCE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-36-SURVEILLANCE",
+      "section": "sec-7266c850fb22bd8452f739d8"
+    },
+    {
+      "case": "SPEC-36-SURVEILLANCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-36-SURVEILLANCE",
+      "section": "sec-7266c850fb22bd8452f739d8"
+    },
+    {
+      "case": "SPEC-36-SURVEILLANCE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-36-SURVEILLANCE",
+      "section": "sec-7266c850fb22bd8452f739d8"
+    },
+    {
+      "case": "SPEC-37-MONITOR-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-37-MONITOR",
+      "section": "sec-685137cd411b9353eb66cbf7"
+    },
+    {
+      "case": "SPEC-37-MONITOR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-37-MONITOR",
+      "section": "sec-685137cd411b9353eb66cbf7"
+    },
+    {
+      "case": "SPEC-37-MONITOR-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-37-MONITOR",
+      "section": "sec-685137cd411b9353eb66cbf7"
+    },
+    {
+      "case": "SPEC-38-QA-DOC-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-38-QA-DOC",
+      "section": "sec-a8e795f2b1aa0f26f2ebf499"
+    },
+    {
+      "case": "SPEC-38-QA-DOC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-38-QA-DOC",
+      "section": "sec-a8e795f2b1aa0f26f2ebf499"
+    },
+    {
+      "case": "SPEC-38-QA-DOC-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-38-QA-DOC",
+      "section": "sec-a8e795f2b1aa0f26f2ebf499"
+    },
+    {
+      "case": "SPEC-39-PROGRAM-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-39-PROGRAM",
+      "section": "sec-9d961bf2aa4c2cea88563e29"
+    },
+    {
+      "case": "SPEC-39-PROGRAM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-39-PROGRAM",
+      "section": "sec-9d961bf2aa4c2cea88563e29"
+    },
+    {
+      "case": "SPEC-39-PROGRAM-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-39-PROGRAM",
+      "section": "sec-9d961bf2aa4c2cea88563e29"
+    },
+    {
+      "case": "SPEC-40-PENDING-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-40-PENDING",
+      "section": "sec-1f7d024e3a1fd57d782cbcf7"
+    },
+    {
+      "case": "SPEC-40-PENDING-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-40-PENDING",
+      "section": "sec-1f7d024e3a1fd57d782cbcf7"
+    },
+    {
+      "case": "SPEC-40-PENDING-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-40-PENDING",
+      "section": "sec-1f7d024e3a1fd57d782cbcf7"
+    },
+    {
+      "case": "SPEC-42-PORTION-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-42-PORTION",
+      "section": "sec-55018cc9ebe9e8da2cbd5f33"
+    },
+    {
+      "case": "SPEC-42-PORTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-42-PORTION",
+      "section": "sec-55018cc9ebe9e8da2cbd5f33"
+    },
+    {
+      "case": "SPEC-42-PORTION-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-42-PORTION",
+      "section": "sec-55018cc9ebe9e8da2cbd5f33"
+    }
+  ]
+}

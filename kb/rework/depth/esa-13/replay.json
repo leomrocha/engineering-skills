@@ -1,0 +1,85 @@
+{
+  "snapshot": "esa-13",
+  "sha256": "011c4e9604f87d3618a727ccb19d8dbce98c1548b6cf8ec6f7a985d0ce13f772",
+  "database_bytes": 9285632,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-synthetic",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-wrong-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-different-formula",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AVAILABILITY-zero-denominator",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-AVAILABILITY",
+      "section": "sec-b77c987cdd2cc91b16a80a53"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-synthetic",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-wrong-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-different-formula",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-disconnected",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CYCLOMATIC-straight-path",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CYCLOMATIC",
+      "section": "sec-6a9bc6e97cd1aa87f0118185"
+    }
+  ]
+}

@@ -1,0 +1,205 @@
+{
+  "snapshot": "nasa-base-01",
+  "sha256": "ae69205770054eda55a9634bea0bfbbb0826ea2a3f7cda60cd51436059d262e2",
+  "database_bytes": 1142784,
+  "decisions": [
+    {
+      "case": "SEH-REQ-EDIT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-REQ-EDIT",
+      "section": "sec-bf625aa897c2b3d8d519fa15"
+    },
+    {
+      "case": "SEH-REQ-EDIT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-REQ-EDIT",
+      "section": "sec-bf625aa897c2b3d8d519fa15"
+    },
+    {
+      "case": "SEH-REQ-EDIT-bounded-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-REQ-EDIT",
+      "section": "sec-bf625aa897c2b3d8d519fa15"
+    },
+    {
+      "case": "SEH-REQ-TRACE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-REQ-TRACE",
+      "section": "sec-2bcb13c64ec55736d24ae70d"
+    },
+    {
+      "case": "SEH-REQ-TRACE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-REQ-TRACE",
+      "section": "sec-2bcb13c64ec55736d24ae70d"
+    },
+    {
+      "case": "SEH-REQ-TRACE-reverse_link-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-REQ-TRACE",
+      "section": "sec-2bcb13c64ec55736d24ae70d"
+    },
+    {
+      "case": "SEH-SELF-DERIVED-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-SELF-DERIVED",
+      "section": "sec-c14b8991a45c515d34c21a40"
+    },
+    {
+      "case": "SEH-SELF-DERIVED-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-SELF-DERIVED",
+      "section": "sec-c14b8991a45c515d34c21a40"
+    },
+    {
+      "case": "SEH-VERIFY-MATRIX-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VERIFY-MATRIX",
+      "section": "sec-e5eb7c47e20bc9a395c960e7"
+    },
+    {
+      "case": "SEH-VERIFY-MATRIX-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VERIFY-MATRIX",
+      "section": "sec-e5eb7c47e20bc9a395c960e7"
+    },
+    {
+      "case": "SEH-VERIFY-READY-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VERIFY-READY",
+      "section": "sec-604c25ae9c154d30e518ae0f"
+    },
+    {
+      "case": "SEH-VERIFY-READY-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VERIFY-READY",
+      "section": "sec-604c25ae9c154d30e518ae0f"
+    },
+    {
+      "case": "SEH-VERIFY-READY-available-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-VERIFY-READY",
+      "section": "sec-604c25ae9c154d30e518ae0f"
+    },
+    {
+      "case": "SEH-VERIFY-CONDUCT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VERIFY-CONDUCT",
+      "section": "sec-39edb7c215a2796abbbe6a02"
+    },
+    {
+      "case": "SEH-VERIFY-CONDUCT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VERIFY-CONDUCT",
+      "section": "sec-39edb7c215a2796abbbe6a02"
+    },
+    {
+      "case": "SEH-VERIFY-CONDUCT-procedure_followed-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-VERIFY-CONDUCT",
+      "section": "sec-39edb7c215a2796abbbe6a02"
+    },
+    {
+      "case": "SEH-DISCREPANCY-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-DISCREPANCY",
+      "section": "sec-1d1948a0e376523750018c91"
+    },
+    {
+      "case": "SEH-DISCREPANCY-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-DISCREPANCY",
+      "section": "sec-1d1948a0e376523750018c91"
+    },
+    {
+      "case": "SEH-VALIDATION-PLAN-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VALIDATION-PLAN",
+      "section": "sec-f75fe400510c87e7e69fd599"
+    },
+    {
+      "case": "SEH-VALIDATION-PLAN-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VALIDATION-PLAN",
+      "section": "sec-f75fe400510c87e7e69fd599"
+    },
+    {
+      "case": "SEH-VALIDATION-RESULT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-VALIDATION-RESULT",
+      "section": "sec-464192ceed5fba6b55b7f493"
+    },
+    {
+      "case": "SEH-VALIDATION-RESULT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-VALIDATION-RESULT",
+      "section": "sec-464192ceed5fba6b55b7f493"
+    },
+    {
+      "case": "SEH-VALIDATION-RESULT-agrees-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-VALIDATION-RESULT",
+      "section": "sec-464192ceed5fba6b55b7f493"
+    },
+    {
+      "case": "SEH-CHANGE-IMPACT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-CHANGE-IMPACT",
+      "section": "sec-c2d449bed6e9903739e55158"
+    },
+    {
+      "case": "SEH-CHANGE-IMPACT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CHANGE-IMPACT",
+      "section": "sec-c2d449bed6e9903739e55158"
+    },
+    {
+      "case": "SEH-INTERFACE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTERFACE",
+      "section": "sec-cd28bc0929f5098ff71ac16a"
+    },
+    {
+      "case": "SEH-INTERFACE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTERFACE",
+      "section": "sec-cd28bc0929f5098ff71ac16a"
+    },
+    {
+      "case": "SEH-INTEGRATE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTEGRATE",
+      "section": "sec-d36071fa2ceaa303422948c8"
+    },
+    {
+      "case": "SEH-INTEGRATE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTEGRATE",
+      "section": "sec-d36071fa2ceaa303422948c8"
+    },
+    {
+      "case": "SEH-INTEGRATE-undamaged-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTEGRATE",
+      "section": "sec-d36071fa2ceaa303422948c8"
+    },
+    {
+      "case": "SEH-CLOSE-TRADE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-CLOSE-TRADE",
+      "section": "sec-447eeab6b5fb185a9c9b100f"
+    },
+    {
+      "case": "SEH-CLOSE-TRADE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CLOSE-TRADE",
+      "section": "sec-447eeab6b5fb185a9c9b100f"
+    },
+    {
+      "case": "SEH-CLOSE-TRADE-all_close_included-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CLOSE-TRADE",
+      "section": "sec-447eeab6b5fb185a9c9b100f"
+    }
+  ]
+}

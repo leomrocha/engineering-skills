@@ -1,0 +1,141 @@
+[
+  {
+    "cohort": "01",
+    "input": "rework-01.jsonl",
+    "input_sha256": "d94b8a34b760e8d8550d90b383921e718451227cbe958c12a439e7efc275fbfd",
+    "linked_early": [],
+    "records": 21,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-01"
+  },
+  {
+    "cohort": "02",
+    "input": "rework-02.jsonl",
+    "input_sha256": "9597af19f96470155277ac91a405ae94ab1117c4f3508f7c9638be961f0a0a82",
+    "linked_early": [],
+    "records": 1,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-02"
+  },
+  {
+    "cohort": "03",
+    "input": "rework-03.jsonl",
+    "input_sha256": "737b000e97dce809273a42180d4c322efb6cb9e7be463a6d35b79dd9a4658167",
+    "linked_early": [],
+    "records": 4,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-03"
+  },
+  {
+    "cohort": "05",
+    "input": "rework-05.jsonl",
+    "input_sha256": "6f86c0a4b1efba023f9f3bce92c0bf4217ea1272eef421ec997c6e9e623376f0",
+    "linked_early": [],
+    "records": 10,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-05"
+  },
+  {
+    "cohort": "06",
+    "input": "rework-06.jsonl",
+    "input_sha256": "e2fbfaf37f95c1ef9e53640d039ba80a30d0da7908a26382619ecb8952e5a808",
+    "linked_early": [],
+    "records": 12,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-06"
+  },
+  {
+    "cohort": "07",
+    "input": "rework-07.jsonl",
+    "input_sha256": "bab1f57fb7a904c6446d3ef326ebacba9649d3ff404ce9a25ae61c459886e72c",
+    "linked_early": [],
+    "records": 23,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-07"
+  },
+  {
+    "cohort": "08-initial",
+    "input": "rework-08-initial.jsonl",
+    "input_sha256": "d64f21bca997ebf2eb2f898488156a88c37820fc408fcfd2f8e0dfdf85b4e0d5",
+    "linked_early": [
+      "R-INT-2015-LIST",
+      "R-INT-REV1-HISTORY",
+      "statement:INT-2015-LIST"
+    ],
+    "records": 12,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-08-initial"
+  },
+  {
+    "cohort": "08-revised",
+    "input": "rework-08-revised.jsonl",
+    "input_sha256": "a087257d4665c9225db354a191093d4abe55157274aec0b90b1d1b0bdfb0d9ec",
+    "linked_early": [],
+    "records": 2,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-08-revised"
+  },
+  {
+    "cohort": "09",
+    "input": "rework-09.jsonl",
+    "input_sha256": "43ba36db7bafae42a86b11d3421bc0aeab44604e0ba6e83dac9db206f169c3ce",
+    "linked_early": [],
+    "records": 10,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-09"
+  },
+  {
+    "cohort": "10",
+    "input": "rework-10.jsonl",
+    "input_sha256": "38d802d51c2f4a5f053bd4d336eaa2456b047decf426e8c87241d2b831458f29",
+    "linked_early": [],
+    "records": 12,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-10"
+  },
+  {
+    "cohort": "11",
+    "input": "rework-11.jsonl",
+    "input_sha256": "121eb4dceb1fedc819c59d77387050f306ed817dab543dd872a3229f6ac1b46e",
+    "linked_early": [],
+    "records": 11,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-11"
+  },
+  {
+    "cohort": "12",
+    "input": "rework-12.jsonl",
+    "input_sha256": "1b18fdfcf0077e1af0dd24f95c462f5bf7259cda25c1a0761ec3d18c4d749819",
+    "linked_early": [],
+    "records": 8,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-12"
+  },
+  {
+    "cohort": "13",
+    "input": "rework-13.jsonl",
+    "input_sha256": "d2a65cc2a9d87ec3f7572d01506bc16a0857388fa00d38165126ef41c1b64251",
+    "linked_early": [],
+    "records": 8,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-13"
+  },
+  {
+    "cohort": "14",
+    "input": "rework-14.jsonl",
+    "input_sha256": "b6ccf6caf20e4d1f9b2e98578b7f72973905dee24cf91728381bff2c437bc183",
+    "linked_early": [],
+    "records": 10,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-14"
+  },
+  {
+    "cohort": "15",
+    "input": "rework-15.jsonl",
+    "input_sha256": "85fd2b328ccea36ec35acd2389b5a9eabbf60cc50759ffe683c0129010b59d2f",
+    "linked_early": [],
+    "records": 10,
+    "reviewed_at": "2026-12-03T19:17:48+00:00",
+    "snapshot": "rework-15"
+  }
+]

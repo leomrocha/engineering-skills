@@ -1,0 +1,802 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-PROCESS-SET",
+      "locator": "§2.1, printed p. 5 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Classify the technical work under system design, product realization or technical management before selecting process guidance.",
+      "scope": "NASA handbook desk review: process set",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PHASE-MATURITY",
+      "locator": "§2.2, printed p. 9 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Use the life-cycle reference to identify the expected product maturity for the phase before deciding how deeply to apply the technical processes.",
+      "scope": "NASA handbook desk review: phase maturity",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-ENGINE-EXAMPLE",
+      "locator": "§2.3, printed p. 10 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Use the handbook’s example as an illustration of repeated process application at successive levels of a product structure.",
+      "scope": "NASA handbook desk review: engine example",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-COST-EFFECTIVENESS",
+      "locator": "§2.5, printed p. 13 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Compare a candidate’s effectiveness with cost, performance, schedule and risk when reviewing whether it serves the system purpose.",
+      "scope": "NASA handbook desk review: cost effectiveness",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-HUMAN-ELEMENT",
+      "locator": "§2.6, printed p. 15 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the human role alongside hardware and software when defining the scope of a system.",
+      "scope": "NASA handbook desk review: human element",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-TEAM-COMPETENCE",
+      "locator": "§2.7, printed p. 15 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Use the competency model to identify relevant systems engineering capabilities for workforce development.",
+      "scope": "NASA handbook desk review: team competence",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "locator": "§3.1, printed p. 23 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Check which formulation authorization initiated program planning and how the proposed program supports the stated Agency and mission goals.",
+      "scope": "NASA handbook desk review: program authorization",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PROGRAM-REVIEW",
+      "locator": "§3.2, printed p. 24 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "During implementation, review continued contribution to program goals in light of available funding.",
+      "scope": "NASA handbook desk review: program review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-TAILORING-OPTIONS",
+      "locator": "§3.11.4, printed p. 42 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify whether the project proposes an exclusion or a scaled application of a requirement and record the project-specific reason.",
+      "scope": "NASA handbook desk review: tailoring options",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "locator": "§3.11.5, printed p. 43 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Distinguish a change in how a review is conducted from the proposed elimination of a required review before referring the departure for approval.",
+      "scope": "NASA handbook desk review: review customization",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-EXPECTATION-COMMITMENT",
+      "locator": "§4.1.1.2.8, printed p. 61 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Record the stakeholder commitment to validated expectations before using them as a baseline.",
+      "scope": "NASA handbook desk review: expectation commitment",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PERFORMANCE-MEASURES",
+      "locator": "§4.2.1.2.5, printed p. 71 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify measures of performance and which technical parameters need monitoring as the design matures.",
+      "scope": "NASA handbook desk review: performance measures",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-ALLOCATION-CONFLICT",
+      "locator": "§4.3.1.2.2, printed p. 75 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Before baselining allocated requirements, identify conflicting allocations and record their disposition.",
+      "scope": "NASA handbook desk review: allocation conflict",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-ENABLING-PRODUCTS",
+      "locator": "§4.4.1.2.9, printed p. 86 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify the enabling products needed to implement, operate or support the proposed design solution.",
+      "scope": "NASA handbook desk review: enabling products",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-IMPLEMENTATION-READINESS",
+      "locator": "§5.1.1.2.1, printed p. 92 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Before implementation, review the designated preparation, procedures and enabling products for the selected implementation approach.",
+      "scope": "NASA handbook desk review: implementation readiness",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-INTEGRATION-SUPPORT",
+      "locator": "§5.2.1.2.6, printed p. 101 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Prepare the product support documentation associated with the integrated product.",
+      "scope": "NASA handbook desk review: integration support",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "locator": "§5.3.1.2.4, printed p. 114 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Preserve the verification work products needed to document what was checked and the results obtained.",
+      "scope": "NASA handbook desk review: verification work product",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-VALIDATION-READINESS",
+      "locator": "§5.4.1.2.1, printed p. 118 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Before validation, prepare the procedure, enabling products and conditions for examining intended use.",
+      "scope": "NASA handbook desk review: validation readiness",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-TRANSITION-RECORD",
+      "locator": "§5.5.1.2.5, printed p. 129 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Capture the records produced by product transition so subsequent users can identify the delivered product and its supporting information.",
+      "scope": "NASA handbook desk review: transition record",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PLAN-COMMITMENT",
+      "locator": "§6.1.1.2.5, printed p. 147 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify the stakeholders responsible for technical plan commitments and record whether their commitments have been obtained.",
+      "scope": "NASA handbook desk review: plan commitment",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-MANAGEMENT-PREPARATION",
+      "locator": "§6.2.1.2.1, printed p. 152 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Prepare the approach and tools for maintaining requirement and expectation records through the project.",
+      "scope": "NASA handbook desk review: management preparation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-INTEGRATION-INTERFACE",
+      "locator": "§6.3.1.2.3, printed p. 158 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "During integration, compare the interfaces of the delivered products against their agreed interface definitions.",
+      "scope": "NASA handbook desk review: integration interface",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-RISK-MONITORING",
+      "locator": "§6.4.1.2.5, printed p. 165 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Track each technical risk periodically so a change in its condition is visible to the people responsible for action.",
+      "scope": "NASA handbook desk review: risk monitoring",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-STATUS-ACCOUNTING",
+      "locator": "§6.5.1.2.4, printed p. 172 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Maintain the recorded status of configuration documentation and approved changes so the current configuration can be identified.",
+      "scope": "NASA handbook desk review: status accounting",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section.",
+      "related_primary": "NPR-BASE"
+    },
+    {
+      "id": "SEH-NTRS-AUTHORIZED-DATA",
+      "locator": "§6.6.1.2.3, printed p. 180 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify the data and confirm the recipient’s authorization before making technical data available.",
+      "scope": "NASA handbook desk review: authorized data",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-ASSESSMENT-RECORD",
+      "locator": "§6.7.1.2.3, printed p. 192 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Capture technical assessment products and supporting information so the assessment can be reviewed.",
+      "scope": "NASA handbook desk review: assessment record",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DECISION-CRITERIA",
+      "locator": "§6.8.1.2.1, printed p. 197 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Define criteria for comparing alternatives before applying an evaluation method to the decision.",
+      "scope": "NASA handbook desk review: decision criteria",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-TECHNOLOGY-ENTRY",
+      "locator": "Appendix G §G.2, printed p. 248 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Establish technology-assessment inputs early and relate the level of input detail to the program or project phase.",
+      "scope": "NASA handbook desk review: technology entry",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-VVP-PRECEDENCE",
+      "locator": "Appendix I §2.3, printed p. 260 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify document precedence in a verification and validation plan so a conflict between requirements can be referred to the correct authority.",
+      "scope": "NASA handbook desk review: vvp precedence",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-VVP-FLOWDOWN",
+      "locator": "Appendix I §3.1, printed p. 260 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify the source of system requirements and the mechanism for tracing them to lower-level elements in both directions.",
+      "scope": "NASA handbook desk review: vvp flowdown",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-SEMP-LOCATION",
+      "locator": "Appendix J §J.1, printed p. 269 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify where the applicable systems engineering management plan content is maintained if a smaller project combines it with higher-level documentation.",
+      "scope": "NASA handbook desk review: semp location",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-PLAN-MATURITY",
+      "locator": "Appendix K Table K-1, printed p. 283 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Treat the table’s maturity sequence as a spaceflight example and identify the governing project management document before using a maturity expectation for acceptance.",
+      "scope": "NASA handbook desk review: plan maturity",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-CONOPS-OBJECTIVES",
+      "locator": "Appendix S §3.1, printed p. 302 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Link the capabilities, behavior and operational expectations of the envisioned system to its stated needs and objectives.",
+      "scope": "NASA handbook desk review: conops objectives",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-OPERATIONS-REUSE",
+      "locator": "Appendix T §T.2, printed p. 306 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Identify products that integration and operations can share and agree on compatible formats before handoff.",
+      "scope": "NASA handbook desk review: operations reuse",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SEH-NTRS-PROCESS-SET",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PHASE-MATURITY",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-ENGINE-EXAMPLE",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-COST-EFFECTIVENESS",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-HUMAN-ELEMENT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-TEAM-COMPETENCE",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PROGRAM-REVIEW",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-TAILORING-OPTIONS",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-EXPECTATION-COMMITMENT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PERFORMANCE-MEASURES",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-ALLOCATION-CONFLICT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-ENABLING-PRODUCTS",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-IMPLEMENTATION-READINESS",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-INTEGRATION-SUPPORT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-VALIDATION-READINESS",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-TRANSITION-RECORD",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PLAN-COMMITMENT",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-MANAGEMENT-PREPARATION",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-INTEGRATION-INTERFACE",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-RISK-MONITORING",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-STATUS-ACCOUNTING",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-AUTHORIZED-DATA",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-ASSESSMENT-RECORD",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-DECISION-CRITERIA",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-TECHNOLOGY-ENTRY",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-VVP-PRECEDENCE",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-VVP-FLOWDOWN",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-SEMP-LOCATION",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-PLAN-MATURITY",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-CONOPS-OBJECTIVES",
+      "systems"
+    ],
+    [
+      "SEH-NTRS-OPERATIONS-REUSE",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SEH-NTRS-PROCESS-SET",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PHASE-MATURITY",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-ENGINE-EXAMPLE",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-COST-EFFECTIVENESS",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-HUMAN-ELEMENT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-TEAM-COMPETENCE",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PROGRAM-REVIEW",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-TAILORING-OPTIONS",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-EXPECTATION-COMMITMENT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PERFORMANCE-MEASURES",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-ALLOCATION-CONFLICT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-ENABLING-PRODUCTS",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-IMPLEMENTATION-READINESS",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-INTEGRATION-SUPPORT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-VALIDATION-READINESS",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-TRANSITION-RECORD",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PLAN-COMMITMENT",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-MANAGEMENT-PREPARATION",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-INTEGRATION-INTERFACE",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-RISK-MONITORING",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-STATUS-ACCOUNTING",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-AUTHORIZED-DATA",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-ASSESSMENT-RECORD",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-DECISION-CRITERIA",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-TECHNOLOGY-ENTRY",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-VVP-PRECEDENCE",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-VVP-FLOWDOWN",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-SEMP-LOCATION",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-PLAN-MATURITY",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-CONOPS-OBJECTIVES",
+      "systems engineering"
+    ],
+    [
+      "SEH-NTRS-OPERATIONS-REUSE",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-77c03d3f587b97b31348706e",
+      "url": "https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf",
+      "sha256": "3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e",
+      "bytes": 4122125,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

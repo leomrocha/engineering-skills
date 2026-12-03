@@ -1,0 +1,583 @@
+{
+  "evidence": [
+    {
+      "id": "SW-QUALITY-REQUIREMENTS",
+      "locator": "5.4.2.1(a), ECSS-E-ST-40_0860053, printed pp. 52–53",
+      "statement_kind": "requirement",
+      "claim": "Include software quality requirements in the documented technical specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-QUALITY-REQUIREMENTS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-COMPONENT-DESIGN",
+      "locator": "5.5.2.1(a), ECSS-E-ST-40_0860070, printed p. 57",
+      "statement_kind": "requirement",
+      "claim": "Trace the software component under review to its detailed design document.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-COMPONENT-DESIGN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-VALIDATION-PROCESS",
+      "locator": "5.6.2.1(a), ECSS-E-ST-40_0860092, printed p. 62",
+      "statement_kind": "requirement",
+      "claim": "Identify the established validation process for the specific software product.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-VALIDATION-PROCESS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-TARGET-DELIVERY",
+      "locator": "5.7.2.1(a), ECSS-E-ST-40_0860110, printed p. 67",
+      "statement_kind": "requirement",
+      "claim": "Identify the deliverable software and the target platform for which its installation is prepared.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-TARGET-DELIVERY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-SUPPLIER-VERIFICATION",
+      "locator": "5.8.2.1(a), ECSS-E-ST-40_0860124, printed p. 70",
+      "statement_kind": "requirement",
+      "claim": "Identify the supplier’s established verification process for the software products covered by the plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-SUPPLIER-VERIFICATION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-OPERATIONS-FEEDBACK",
+      "locator": "5.9.2.1(a), ECSS-E-ST-40_0860157, printed p. 80",
+      "statement_kind": "requirement",
+      "claim": "Identify how operational testing connects problem reports and change requests to maintenance.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-OPERATIONS-FEEDBACK",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-MAINTENANCE-IMPACT",
+      "locator": "5.10.3.1(a), ECSS-E-ST-40_0860178, printed p. 85",
+      "statement_kind": "requirement",
+      "claim": "During maintenance, assess a proposed change against the organization, the existing system and its interfacing systems.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-MAINTENANCE-IMPACT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-SECURITY-RESPONSIBILITY",
+      "locator": "5.11.2(a), ECSS-E-ST-40_0860743, printed p. 90",
+      "statement_kind": "requirement",
+      "claim": "In a software security management plan, identify the project objectives and the roles responsible for the planned activities.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-SECURITY-RESPONSIBILITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SWE-REQUIREMENT-BASIS",
+      "locator": "3.1 Requirements Definition, page version 115",
+      "statement_kind": "recommendation",
+      "claim": "Review the software requirement in the context of the originating customer need, higher-level requirements and intended operations.",
+      "scope": "NASA SWE-050 software assurance evidence illustration / SWE-REQUIREMENT-BASIS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Software Engineering Handbook: SWE-050 Software Requirements",
+      "revision": "Version D, SWE-050 page version 115",
+      "url": "https://swehb.nasa.gov/spaces/SWEHBVD/pages/102695421/SWE-050%2B-%2BSoftware%2BRequirements",
+      "type": "software engineering handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 81a4a68ced3636bf9e56899e95cf636de80c468a68d3e6ca74cd0c8012111286."
+    },
+    {
+      "id": "SWE-ORPHAN-METRIC",
+      "locator": "7.3 Metrics, Number of Software Requirements Without Parent Traceability, page version 115",
+      "statement_kind": "recommendation",
+      "claim": "When reporting requirements without parents, identify the population of software requirements and count those that lack a trace. The number flags records for follow-up.",
+      "scope": "NASA SWE-050 software assurance evidence illustration / SWE-ORPHAN-METRIC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Software Engineering Handbook: SWE-050 Software Requirements",
+      "revision": "Version D, SWE-050 page version 115",
+      "url": "https://swehb.nasa.gov/spaces/SWEHBVD/pages/102695421/SWE-050%2B-%2BSoftware%2BRequirements",
+      "type": "software engineering handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 81a4a68ced3636bf9e56899e95cf636de80c468a68d3e6ca74cd0c8012111286."
+    },
+    {
+      "id": "SWE-METRIC-EVIDENCE",
+      "locator": "8.2 Objective Evidence for Metrics, page version 115",
+      "statement_kind": "recommendation",
+      "claim": "Support a software assurance metric with an identifiable source for the requirements or traceability data.",
+      "scope": "NASA SWE-050 software assurance evidence illustration / SWE-METRIC-EVIDENCE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Software Engineering Handbook: SWE-050 Software Requirements",
+      "revision": "Version D, SWE-050 page version 115",
+      "url": "https://swehb.nasa.gov/spaces/SWEHBVD/pages/102695421/SWE-050%2B-%2BSoftware%2BRequirements",
+      "type": "software engineering handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 81a4a68ced3636bf9e56899e95cf636de80c468a68d3e6ca74cd0c8012111286."
+    },
+    {
+      "id": "MS-USE-CRITICALITY",
+      "locator": "4.1.1.1 [M&S 40] and 4.1.1.2 [M&S 6], printed p. 20",
+      "statement_kind": "requirement",
+      "claim": "Record the intended use of the model and the assessed criticality of that use before relying on results for a decision.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-USE-CRITICALITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-REAL-SYSTEM-DATA",
+      "locator": "4.2.1, development data and pedigree, printed p. 24",
+      "statement_kind": "requirement",
+      "claim": "Identify the source and pedigree of data describing the real-world system represented by the model.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-REAL-SYSTEM-DATA",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-RUN-DIAGNOSTICS",
+      "locator": "4.3.1.6 [M&S 27], printed p. 32",
+      "statement_kind": "requirement",
+      "claim": "Keep the warning or error messages observed when producing the simulation results so the user can interpret the run record.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-RUN-DIAGNOSTICS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-RESULT-ASSESSMENT",
+      "locator": "4.3.6.1 [M&S 31], printed p. 34",
+      "statement_kind": "requirement",
+      "claim": "Retain the result assessment, including the input pedigree, uncertainty and robustness factors for the particular use.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-RESULT-ASSESSMENT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-REQUIREMENTS-MATRIX",
+      "locator": "Appendix A A.1, printed p. 39",
+      "statement_kind": "recommendation",
+      "claim": "When applying the identification matrix, record how a listed requirement applies to this project instead of assuming universal applicability.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-REQUIREMENTS-MATRIX",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-RECOMMENDATION-ADOPTION",
+      "locator": "Appendix B B.1, printed p. 46",
+      "statement_kind": "recommendation",
+      "claim": "Record whether a recommendation was selected for the project before treating it as an adopted practice.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-RECOMMENDATION-ADOPTION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-INFLUENCE",
+      "locator": "Appendix D D.3, printed p. 59",
+      "statement_kind": "recommendation",
+      "claim": "Assess how strongly a decision depends on the simulation results in light of other information available to the decision maker.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-INFLUENCE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MS-TWO-ASSESSMENTS",
+      "locator": "Appendix E E.1–E.2, printed p. 62",
+      "statement_kind": "recommendation",
+      "claim": "Keep the model capability assessment distinct from the assessment of the results produced for one use.",
+      "scope": "Applicable project baseline adopts NASA-STD-7009B / MS-TWO-ASSESSMENTS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "NASA",
+      "title": "Standard for Models and Simulations",
+      "revision": "NASA-STD-7009B",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/B/1/NASA-STD-7009B-Final-3-5-2024.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 7b95a2065325dc3035c35ce110557d817555d3f22210ce5f6ce0bb2fb4ccd8b4."
+    },
+    {
+      "id": "MIT-STAKEHOLDER-EXERCISE",
+      "locator": "Assignment 1, sections 3 and 4, stakeholder analysis and concept of operations",
+      "statement_kind": "recommendation",
+      "claim": "In the course exercise, identify stakeholders and provide the concept of operations for the group’s proposed system.",
+      "scope": "MIT Fall 2015 course exercise / MIT-STAKEHOLDER-EXERCISE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Publisher assignment PDF inspected; SHA-256 9a72e98ea9df40a6d5f920ed6732b40e92f687b8324ef07a2eaecb53b8d60438; https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/2d24737323418d0227a301459766cfbd_MIT16_842F15_Assignment1.pdf"
+    },
+    {
+      "id": "MIT-REQUIREMENTS-EXERCISE",
+      "locator": "Assignment 2, section 3, requirements definition, PDF p. 2",
+      "statement_kind": "recommendation",
+      "claim": "Identify the requirements document or database submitted with the team’s requirements definition exercise.",
+      "scope": "MIT Fall 2015 course exercise / MIT-REQUIREMENTS-EXERCISE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Publisher assignment PDF inspected; SHA-256 344a94fbc752097f59e9acb2b8cc246c5967883c9107ed78402dc542d823118b; https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/956bb3854e6b602684becd3bea1f6409_MIT16_842F15_Assignment2.pdf"
+    },
+    {
+      "id": "MIT-CONCEPT-EXERCISE",
+      "locator": "Assignment 3, sections 2 and 4, PDF pp. 1–2",
+      "statement_kind": "recommendation",
+      "claim": "In the taught design exercise, relate the team’s generated concepts to its derived technical requirements.",
+      "scope": "MIT Fall 2015 course exercise / MIT-CONCEPT-EXERCISE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Publisher assignment PDF inspected; SHA-256 f63478ebf4a0003aebe3b5dbfa641a6f2cefa3ca623dcd900cf3f1322bc6a46b; https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/cc1c5857116a634e5fdfdbb6c0178f53_MIT16_842F15_Assignment3.pdf"
+    },
+    {
+      "id": "MIT-CONCEPT-SELECTION-EXERCISE",
+      "locator": "Assignment 4, sections 1–3, PDF pp. 1–2",
+      "statement_kind": "recommendation",
+      "claim": "Locate the team’s concept comparison and selection, including the Pugh matrix and multi-attribute utility analysis requested by the exercise.",
+      "scope": "MIT Fall 2015 course exercise / MIT-CONCEPT-SELECTION-EXERCISE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Publisher assignment PDF inspected; SHA-256 3082f1a7c8a2036eda109da54f2d8ae59fea1904cd061e3e59c3bd902ae0f68d; https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/6efe133badd04e43241d139d90a3054f_MIT16_842F15_Assignment4.pdf"
+    },
+    {
+      "id": "MIT-PDR-ARTIFACTS",
+      "locator": "Assignment 5, sections 1–2, PDF pp. 1–2",
+      "statement_kind": "recommendation",
+      "claim": "Distinguish the group’s preliminary design review data package from its presentation for the final course assignment.",
+      "scope": "MIT Fall 2015 course exercise / MIT-PDR-ARTIFACTS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "MIT OpenCourseWare",
+      "title": "16.842 Fundamentals of Systems Engineering",
+      "revision": "Fall 2015",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/",
+      "type": "university teaching",
+      "status": "active",
+      "acquisition": "Publisher assignment PDF inspected; SHA-256 ed9abc9625f3e67cd445a01648d8b2def10890b1e7e9c985ec2d20f6378372d3; https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/5aa0cf4268223a0a3a202d88b8bf661c_MIT16_842F15_Assignment5.pdf"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SW-QUALITY-REQUIREMENTS",
+      "software-test-plan"
+    ],
+    [
+      "SW-COMPONENT-DESIGN",
+      "software-test-plan"
+    ],
+    [
+      "SW-VALIDATION-PROCESS",
+      "software-test-plan"
+    ],
+    [
+      "SW-TARGET-DELIVERY",
+      "software-test-plan"
+    ],
+    [
+      "SW-SUPPLIER-VERIFICATION",
+      "software-test-plan"
+    ],
+    [
+      "SW-OPERATIONS-FEEDBACK",
+      "software-test-plan"
+    ],
+    [
+      "SW-MAINTENANCE-IMPACT",
+      "software-test-plan"
+    ],
+    [
+      "SW-SECURITY-RESPONSIBILITY",
+      "software-test-plan"
+    ],
+    [
+      "SWE-REQUIREMENT-BASIS",
+      "requirement-review"
+    ],
+    [
+      "SWE-ORPHAN-METRIC",
+      "requirement-review"
+    ],
+    [
+      "SWE-METRIC-EVIDENCE",
+      "requirement-review"
+    ],
+    [
+      "MS-USE-CRITICALITY",
+      "model-use"
+    ],
+    [
+      "MS-REAL-SYSTEM-DATA",
+      "model-use"
+    ],
+    [
+      "MS-RUN-DIAGNOSTICS",
+      "model-use"
+    ],
+    [
+      "MS-RESULT-ASSESSMENT",
+      "model-use"
+    ],
+    [
+      "MS-REQUIREMENTS-MATRIX",
+      "model-use"
+    ],
+    [
+      "MS-RECOMMENDATION-ADOPTION",
+      "model-use"
+    ],
+    [
+      "MS-INFLUENCE",
+      "model-use"
+    ],
+    [
+      "MS-TWO-ASSESSMENTS",
+      "model-use"
+    ],
+    [
+      "MIT-STAKEHOLDER-EXERCISE",
+      "systems"
+    ],
+    [
+      "MIT-REQUIREMENTS-EXERCISE",
+      "systems"
+    ],
+    [
+      "MIT-CONCEPT-EXERCISE",
+      "systems"
+    ],
+    [
+      "MIT-CONCEPT-SELECTION-EXERCISE",
+      "systems"
+    ],
+    [
+      "MIT-PDR-ARTIFACTS",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SW-QUALITY-REQUIREMENTS",
+      "software engineering"
+    ],
+    [
+      "SW-COMPONENT-DESIGN",
+      "software engineering"
+    ],
+    [
+      "SW-VALIDATION-PROCESS",
+      "software engineering"
+    ],
+    [
+      "SW-TARGET-DELIVERY",
+      "software engineering"
+    ],
+    [
+      "SW-SUPPLIER-VERIFICATION",
+      "software engineering"
+    ],
+    [
+      "SW-OPERATIONS-FEEDBACK",
+      "software engineering"
+    ],
+    [
+      "SW-MAINTENANCE-IMPACT",
+      "software engineering"
+    ],
+    [
+      "SW-SECURITY-RESPONSIBILITY",
+      "software engineering"
+    ],
+    [
+      "SWE-REQUIREMENT-BASIS",
+      "software engineering"
+    ],
+    [
+      "SWE-ORPHAN-METRIC",
+      "software engineering"
+    ],
+    [
+      "SWE-METRIC-EVIDENCE",
+      "software engineering"
+    ],
+    [
+      "MS-USE-CRITICALITY",
+      "systems engineering"
+    ],
+    [
+      "MS-REAL-SYSTEM-DATA",
+      "systems engineering"
+    ],
+    [
+      "MS-RUN-DIAGNOSTICS",
+      "systems engineering"
+    ],
+    [
+      "MS-RESULT-ASSESSMENT",
+      "systems engineering"
+    ],
+    [
+      "MS-REQUIREMENTS-MATRIX",
+      "systems engineering"
+    ],
+    [
+      "MS-RECOMMENDATION-ADOPTION",
+      "systems engineering"
+    ],
+    [
+      "MS-INFLUENCE",
+      "systems engineering"
+    ],
+    [
+      "MS-TWO-ASSESSMENTS",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/2d24737323418d0227a301459766cfbd_MIT16_842F15_Assignment1.pdf",
+      "sha256": "9a72e98ea9df40a6d5f920ed6732b40e92f687b8324ef07a2eaecb53b8d60438",
+      "bytes": 512832,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/956bb3854e6b602684becd3bea1f6409_MIT16_842F15_Assignment2.pdf",
+      "sha256": "344a94fbc752097f59e9acb2b8cc246c5967883c9107ed78402dc542d823118b",
+      "bytes": 498257,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/cc1c5857116a634e5fdfdbb6c0178f53_MIT16_842F15_Assignment3.pdf",
+      "sha256": "f63478ebf4a0003aebe3b5dbfa641a6f2cefa3ca623dcd900cf3f1322bc6a46b",
+      "bytes": 503928,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/6efe133badd04e43241d139d90a3054f_MIT16_842F15_Assignment4.pdf",
+      "sha256": "3082f1a7c8a2036eda109da54f2d8ae59fea1904cd061e3e59c3bd902ae0f68d",
+      "bytes": 493454,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    },
+    {
+      "edition_id": "ed-1c6d5f9966733b415e1611d9",
+      "url": "https://ocw.mit.edu/courses/16-842-fundamentals-of-systems-engineering-fall-2015/5aa0cf4268223a0a3a202d88b8bf661c_MIT16_842F15_Assignment5.pdf",
+      "sha256": "ed9abc9625f3e67cd445a01648d8b2def10890b1e7e9c985ec2d20f6378372d3",
+      "bytes": 548179,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

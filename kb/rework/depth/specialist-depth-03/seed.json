@@ -1,0 +1,133 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc9457.txt",
+      "claim": "A consumer ignores unrecognized problem extension members; the standard problem details can still be interpreted.",
+      "id": "SPEC-43-EXTENSION",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.2, Extension Members",
+      "revision": "RFC 9457, July 2023",
+      "scope": "benign review of an unfamiliar extension in a problem report",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Problem Details for HTTP APIs",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc9457.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc5424.txt",
+      "claim": "The first timeQuality example explicitly signals lack of knowledge about the time zone and synchronization. A timestamp alone cannot supply that missing provenance.",
+      "id": "SPEC-44-ZONE",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.1.4 Examples, first example, p. 21",
+      "revision": "RFC 5424, March 2009",
+      "scope": "published syslog example without known zone or synchronization",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The Syslog Protocol",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc5424.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc3463.txt",
+      "claim": "The two permanent address conditions distinguish a nonexistent destination mailbox from a nonexistent or unusable mail system. For Internet addresses the distinction concerns the mailbox and system portions respectively.",
+      "id": "SPEC-45-DESTINATION",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.2 Address Status, X.1.1 and X.1.2",
+      "revision": "RFC 3463, January 2003",
+      "scope": "enhanced mail status identifying a nonexistent destination system",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Enhanced Mail System Status Codes",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc3463.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf",
+      "claim": "The board described a gap in planning and staffing the handoff from development to operations. Its case supports examining explicit transition planning and team continuity.",
+      "id": "SPEC-48-HANDOVER",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Phase I, MCO Observation No. 4: Transition from Development to Operations, pp. 26–27",
+      "revision": "Phase I, November 10, 1999",
+      "scope": "historical MCO development-to-operations transition review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Mars Climate Orbiter Mishap Investigation Board Phase I Report",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf",
+      "claim": "If the ground-system transition moves to a new operations system, the historical review checklist asks whether revalidation of databases and procedures has a plan and schedule.",
+      "id": "SPEC-49-CONTINUITY",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Section 6, Mission Success First management/review checklist (continued), p. 46, Continuity/Handovers",
+      "revision": "Phase II, March 13, 2000",
+      "scope": "historical MCO checklist for transition to a new operations ground system",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Report on Project Management in NASA by the Mars Climate Orbiter Mishap Investigation Board",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf"
+    }
+  ],
+  "rules": [],
+  "source_representations": [],
+  "statement_discipline": [
+    [
+      "SPEC-43-EXTENSION",
+      "software engineering"
+    ],
+    [
+      "SPEC-44-ZONE",
+      "software engineering"
+    ],
+    [
+      "SPEC-45-DESTINATION",
+      "software engineering"
+    ],
+    [
+      "SPEC-48-HANDOVER",
+      "systems engineering"
+    ],
+    [
+      "SPEC-49-CONTINUITY",
+      "systems engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "SPEC-43-EXTENSION",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-44-ZONE",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-45-DESTINATION",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-48-HANDOVER",
+      "interface-record"
+    ],
+    [
+      "SPEC-48-HANDOVER",
+      "workflow-prerequisite"
+    ],
+    [
+      "SPEC-49-CONTINUITY",
+      "interface-record"
+    ],
+    [
+      "SPEC-49-CONTINUITY",
+      "workflow-prerequisite"
+    ]
+  ]
+}

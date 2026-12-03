@@ -1,0 +1,361 @@
+"""Linux project-local CLI tests; each store and every removal target is a disposable fixture."""
+import base64
+import contextlib
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+PKG=Path(__file__).resolve().parents[1]
+SCRIPT=PKG/'skills/verified-improvement/logbook.py'
+KB=PKG/'kb/engineering.sqlite3'
+spec=importlib.util.spec_from_file_location('logbook',SCRIPT)
+log=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(log)
+CONFIG=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
+            context=2048,instructions=100,inputs=100,output=100)
+
+
+class LogbookTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base=Path(self.tmp.name)
+        self.root=self.base/'log'
+        self.reader=self.base/'reader.json'
+        self.reader.write_text(json.dumps(CONFIG))
+        self.cli('init','--reader',self.reader,'--kb',KB,'--kb-sha256',log.digest(KB.read_bytes()))
+        with contextlib.closing(sqlite3.connect(KB.as_uri()+'?mode=ro',uri=True)) as db:
+            self.source,self.edition,self.locator=db.execute(
+                'SELECT statement_id,edition_id,locator FROM source_statement JOIN document_section USING(section_id) '
+                "WHERE statement_id LIKE 'NASA%' ORDER BY statement_id LIMIT 1").fetchone()
+
+    def cli(self,*args,data=None,error=False,root=None):
+        proc=subprocess.run([sys.executable,'-B',SCRIPT,root or self.root,*map(str,args)],
+                            input=json.dumps(data),text=True,capture_output=True,timeout=20)
+        self.assertEqual(proc.returncode,2 if error else 0,proc.stderr)
+        return json.loads(proc.stderr if error else proc.stdout)
+
+    def event(self,**args):
+        return dict(dict(kind='test',author='A',text='fixture operation',project='P',case='A',component='C'),**args)
+
+    def add(self,**args):
+        return self.cli('append',data=self.event(**args))
+
+    @contextlib.contextmanager
+    def store(self):
+        with log.directory(self.root) as fd:
+            yield log.load(fd)
+
+    def batch(self,events=None,dispatch=True):
+        events=events or [[self.event()]]*10
+        with self.store() as s:
+            reader=log.tokenizer(s.state['reader'])
+            for group in events:
+                for event in group:
+                    ref=s.append(event,reader)['ref']
+                n=int(ref.split(':')[0])
+                s.new_segment()
+                if group is not events[-1] or n%10:
+                    s.compress(n)
+        if dispatch:
+            self.cli('compress',n)
+            for _ in range(300):
+                status=self.cli('status')['settings']['jobs'][str(n//10)]
+                if status['state'] in ('success','failure'):
+                    self.assertEqual(status['state'],'success',status)
+                    return status
+                time.sleep(.02)
+            self.fail('worker did not finish')
+        with self.store() as s:
+            s.compress(n)
+            s.finish_boundary()
+
+    def close_result(self,job,**args):
+        report=dict(dict(handoff=job['handoff'],owner='owner',outcome='replayed',test_ref='case:17',
+                         status='closed',dispositions={}),**args)
+        return self.cli('result',1,data=report)
+
+    def test_prefix_and_bounded_append_io_short_writes_and_restart(self):
+        with self.store() as s:
+            token=log.tokenizer(CONFIG)
+            path=self.root/log.seg(1)
+            s.append(self.event(),token)
+            prefix=path.read_bytes()
+            read=s.read
+            consumed=[]
+            def tracked(name):
+                consumed.append(name)
+                return read(name)
+            write=os.write
+            with patch.object(s,'read',side_effect=tracked),patch.object(os,'write',side_effect=lambda fd,v:write(fd,v[:13])):
+                for i in range(4):
+                    s.append(self.event(text=str(i)),token)
+            self.assertTrue(path.read_bytes().startswith(prefix))
+            self.assertNotIn(path.name,consumed)
+            self.assertEqual(s.state['cursors'][path.name]['count'],5)
+        self.assertEqual(self.add(event_id='E')['ref'],self.add(event_id='E')['ref'])
+        with self.store() as s:
+            self.assertEqual(s.state['cursors'][log.seg(1)]['count'],6)
+
+    def test_crash_partial_tail_preserved_and_earlier_corruption_distinct(self):
+        self.add()
+        with self.store() as s:
+            write=os.write
+            def partial(fd,b):
+                write(fd,b[:9])
+                raise OSError('power loss')
+            with patch.object(os,'write',side_effect=partial):
+                with self.assertRaises(OSError):
+                    s.append(self.event(text='crash'),log.tokenizer(CONFIG))
+        path=self.root/log.seg(1)
+        snapshot=path.read_bytes()
+        path.write_bytes(b'!'+snapshot[1:])
+        self.assertIn('earlier segment corruption',self.cli('close',error=True)['error'])
+        path.write_bytes(snapshot)
+        self.assertEqual(self.add()['ref'],'2:1')
+        details=self.cli('status')['settings']['interrupted'][path.name]
+        self.assertEqual((details['offset'],details['tail_bytes']),(len(snapshot)-9,9))
+        self.assertEqual(path.read_bytes(),snapshot)
+        self.cli('compress',1,error=True)
+
+    def test_token_rotation_external_payload_and_space(self):
+        settings=self.cli('status')['settings']
+        self.assertIsNone(settings['budget'])
+        self.assertEqual(settings['reserve'],1_000_000_000)
+        a=self.add(text='ü'*610)
+        b=self.add(text='ü'*610)
+        self.assertEqual((a['ref'],b['ref']),('1:1','2:1'))
+        big=self.add(text='long'*700)
+        self.assertEqual(self.cli('original',big['ref'])['text'],'long'*700)
+        self.assertEqual(self.cli('status')['files'][big['payload']],(self.root/big['payload']).stat().st_size)
+        self.cli('close')
+        meta=self.cli('compress',1)
+        packed=(self.root/(log.seg(1)+'.gz')).read_bytes()
+        self.assertEqual(log.digest(gzip.decompress(packed)),meta['sha256'])
+        self.assertEqual(log.digest(packed),meta['compressed_sha256'])
+        with self.store() as s:
+            s.state['reserve']=2**61
+            (self.root/'state.json').write_bytes(log.encode(s.state))
+        before={p.name:p.read_bytes() for p in self.root.iterdir()}
+        failure=json.loads(self.cli('append',data=self.event(),error=True)['error'])
+        self.assertEqual(len(failure['choices']),3)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.root.iterdir()})
+        self.cli('configure','--reserve',0)
+        self.add()
+        other=self.base/'unsupported'
+        self.reader.write_text(json.dumps(dict(CONFIG,model='unknown')))
+        self.cli('init','--reader',self.reader,root=other,error=True)
+        self.assertFalse(other.exists())
+
+    def test_seal_retry_without_decompress_and_tenth_gate(self):
+        self.add()
+        self.cli('close')
+        with self.store() as s:
+            with patch.object(log.gzip,'compress',return_value=b'invalid'):
+                with self.assertRaisesRegex(ValueError,'gzip framing'):
+                    s.compress(1)
+            save=s.save
+            def stop():
+                if not s.state.get('pending_archive'):
+                    raise OSError('fixture commit')
+                save()
+            with patch.object(s,'save',side_effect=stop),patch.object(gzip,'decompress',side_effect=AssertionError):
+                with self.assertRaisesRegex(OSError,'fixture commit'):
+                    s.compress(1)
+        self.cli('compress',1)
+        self.cli('compress',1)
+        self.assertEqual(self.cli('status')['settings']['order'],[1])
+        self.assertFalse(self.cli('preview')['plan']['items'])
+
+    def test_salvage_and_bounds(self):
+        with self.store() as s:
+            lines=[log.encode(dict(self.event(text=str(i)),date=log.now())) for i in range(3)]
+            raw=lines[0]+b'bad\n'+lines[2]
+            def probe(raw,packed,limit):
+                s.put(log.seg(1)+'.gz',packed)
+                return log.salvage(s,1,dict(records=3,bytes=limit,compressed_sha256=log.digest(packed),sha256=log.digest(raw)))
+            rows,receipt=probe(raw,gzip.compress(raw),len(raw))
+            self.assertEqual([r['ref'] for r in rows],['1:1','1:3'])
+            self.assertEqual(receipt['unreadable'],1)
+            packed=gzip.compress(raw)[:-6]
+            rows,receipt=probe(raw,packed,len(raw))
+            self.assertFalse(receipt['complete'])
+            self.assertTrue(rows)
+            huge=b'z\n'*100000
+            rows,receipt=probe(huge,gzip.compress(huge),120)
+            self.assertLessEqual(len(receipt['errors']),14)
+            self.assertIn('expanded beyond',str(receipt))
+
+    def test_summary_signals_knowledge_pin_prior_and_resolution_gate(self):
+        groups=[
+            [self.event(kind='decision',subject='units',units='mm',conditions='nominal',versions=['v1'])],
+            [self.event(kind='interaction',signal='correction',refs={'request':'R','action':'A','correction':'C','result':'V'},
+                     repair='confirmed',subject='same')]*2,
+            [self.event(kind='interaction',signal='frustration',refs={'request':'R'},repair='unconfirmed')],
+            [self.event(kind='conflict',subject='units',outcome='contradicted')],
+            [self.event(kind='correction',candidate='knowledge',sources=[self.source],versions=[self.edition])],
+            [self.event(kind='failure',candidate='skill',replay_tests=['test_scope'])],
+            [self.event(kind='finding',scope='COMMON',original_needed=True)],
+        ]+[[self.event()]]*3
+        job=self.batch(groups)
+        hand=self.cli('improvement-start',1)
+        citation=hand['knowledge_candidates'][0]['resolution']
+        self.assertEqual((citation['state'],citation['citations'][0]['locator']),('verified',self.locator))
+        self.assertEqual(hand['signals']['correction']['confirmed'],2)
+        self.assertEqual(hand['signals']['frustration']['unconfirmed'],1)
+        self.assertEqual(hand['originals_needed'],['7:1'])
+        self.assertEqual(hand['unreadable'],0)
+        self.assertEqual(hand['expected'],11)
+        self.assertTrue(any(g['count']==2 for g in hand['new']))
+        wrong=log.source_resolution({'ref':'K','sources':[self.source],'versions':['wrong']},self.cli('status')['settings']['kb'])
+        self.assertEqual(wrong['state'],'unresolved')
+        pending=dict(handoff=job['handoff'],owner='O',test_ref='T',outcome='open',status='closed',
+                     dispositions={'5:1':'open','6:1':'accepted'})
+        self.cli('result',1,data=pending,error=True)
+        self.assertFalse(self.cli('preview')['plan']['items'])
+        self.cli('result',1,data=dict(pending,status='open'))
+        self.assertFalse(self.cli('preview')['plan']['items'])
+        self.close_result(job,dispositions={'5:1':'accepted','6:1':'rejected'})
+        self.batch()
+        later=self.cli('improvement-start',2)
+        self.assertTrue(later['prior_decisions_tests'])
+        self.assertEqual(self.cli('status')['settings']['order'],list(range(1,21)))
+
+    def test_worker_overlap_without_writer_lock_and_dedup(self):
+        self.batch(dispatch=False)
+        marker=self.base/'running'
+        release=self.base/'release'
+        code="""import importlib.util,sys,time
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('log',sys.argv[1])
+m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+old=m.build_handoff
+def paused(*args):
+    Path(sys.argv[3]).touch()
+    for i in range(500):
+        if Path(sys.argv[4]).exists(): break
+        time.sleep(.02)
+    return old(*args)
+m.build_handoff=paused
+print(m.worker(sys.argv[2],'1'))"""
+        proc=subprocess.Popen([sys.executable,'-B','-c',code,SCRIPT,self.root,marker,release],stdout=subprocess.PIPE)
+        try:
+            for _ in range(200):
+                if marker.exists(): break
+                time.sleep(.02)
+            self.assertTrue(marker.exists())
+            self.assertEqual(self.cli('worker',1)['state'],'processing')
+            self.assertEqual(self.add()['ref'],'11:1')
+            self.assertIsNone(proc.poll())
+        finally:
+            release.touch()
+            proc.communicate(timeout=5)
+        self.assertEqual(self.cli('worker',1)['state'],'success')
+        self.assertEqual(self.cli('status')['settings']['jobs']['1']['attempts'],1)
+
+    def test_cleanup_protected_refs_stale_open_damage_and_relocation(self):
+        job=self.batch()
+        self.close_result(job)
+        copy=self.cli('register-copy',1)['path']
+        first=self.root/log.seg(1)
+        plan=self.cli('preview')
+        self.assertEqual(len(plan['plan']['items']),11)
+        self.cli('hold',1,'investigation')
+        self.cli('apply',data=plan,error=True)
+        self.assertNotIn(copy,{x['path'] for x in self.cli('preview')['plan']['items']})
+        self.cli('release',1,'investigation')
+        with first.open('rb'):
+            self.assertNotIn(first.name,{x['path'] for x in self.cli('preview')['plan']['items']})
+        to=self.base/'move'
+        self.cli('relocate',to,'--approve-destination','bad',error=True)
+        self.cli('relocate',to,'--approve-destination',to)
+        self.assertEqual(self.cli('original','1:1',root=to),self.cli('original','1:1'))
+        plan=self.cli('preview')
+        packed=self.root/(first.name+'.gz')
+        old=packed.read_bytes()
+        packed.write_bytes(b'bad')
+        self.cli('apply',data=plan,error=True)
+        self.assertTrue(first.exists())
+        packed.write_bytes(old)
+        source=self.base/'project'
+        source.write_text('protected')
+        link=self.root/'disposable-foreign'
+        link.symlink_to(source)
+        self.cli('apply',data=plan,error=True)
+        link.unlink()
+        plan=self.cli('preview')
+        self.assertIn(copy,self.cli('apply',data=plan)['removed'])
+        self.assertFalse(first.exists())
+        self.assertTrue(packed.exists())
+        self.assertTrue((self.root/log.seg(11)).exists())
+        self.assertEqual(source.read_text(),'protected')
+
+    def test_common_zip_and_legacy_preservation(self):
+        self.add(kind='finding',scope='COMMON',text='approved text; secret mixed remarks')
+        settings=self.cli('status')['settings']
+        text='approved text'
+        approval=dict(store=settings['id'],ref='1:1',text=text,reviewer='B',sha256=log.digest(text.encode()))
+        out=self.cli('common-zip',data=approval)
+        data=base64.b64decode(out['base64'])
+        self.assertEqual(log.digest(data),out['sha256'])
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertEqual(z.read('finding.txt').decode(),text)
+            self.assertNotIn(b'secret',b''.join(z.read(n) for n in z.namelist()))
+        priv=self.add(kind='finding')['ref']
+        self.cli('extract',data=dict(approval,ref=priv),error=True)
+        self.cli('extract',data=dict(approval,reviewer='A'),error=True)
+        state=self.root/'state.json'
+        state.write_bytes(b'{"active":1}')
+        saved=state.read_bytes()
+        self.assertIn('legacy 0.4.4',self.cli('append',data=self.event(),error=True)['error'])
+        self.assertEqual(state.read_bytes(),saved)
+
+    def test_unreadable_archive_retention_retry_and_payload_guard(self):
+        groups=[[self.event(text='nested '*1000)]]+[[self.event()]]*9
+        self.batch(groups,dispatch=False)
+        path=self.root/(log.seg(7)+'.gz')
+        packed=path.read_bytes()
+        path.unlink()
+        self.assertTrue(self.cli('status')['blocked_by'])
+        self.assertEqual(self.cli('worker',1)['state'],'failure')
+        h=self.cli('improvement-start',1)
+        self.assertEqual(h['affected_archives'],[7])
+        self.assertEqual((h['unreadable'],h['unreadable_percent']),(1,10.0))
+        self.assertFalse(self.cli('preview')['plan']['items'])
+        path.write_bytes(packed)
+        path.chmod(0o600)
+        self.assertEqual(self.cli('worker',1)['state'],'success')
+        job=self.cli('status')['settings']['jobs']['1']
+        self.close_result(job)
+        plan=self.cli('preview')
+        payload=next(self.root.glob('payload-*'))
+        payload.write_bytes(b'damaged')
+        self.assertIn('payload digest mismatch',self.cli('apply',data=plan,error=True)['error'])
+        self.assertTrue((self.root/log.seg(1)).exists())
+
+    def test_budget_includes_archives_and_forecasts_growth(self):
+        self.add()
+        self.cli('close')
+        self.cli('compress',1)
+        s=self.cli('status')
+        self.assertEqual(s['used'],sum(p.stat().st_size for p in self.root.iterdir()))
+        with self.store() as store:
+            store.state['budget']=s['used']
+            (self.root/'state.json').write_bytes(log.encode(store.state))
+        before=self.cli('status')['files']
+        failure=json.loads(self.cli('append',data=self.event(),error=True)['error'])
+        self.assertIn(log.seg(1)+'.gz',failure['files'])
+        self.assertEqual(self.cli('status')['files'],before)

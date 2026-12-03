@@ -1,0 +1,79 @@
+{
+  "snapshot": "design-handoff-02",
+  "sha256": "98b78e16abe7f8a8d857cb6d676c678e12d653664dc1653c390920790515d596",
+  "database_bytes": 3469312,
+  "decisions": [
+    {
+      "case": "IFC-ROOT-SUBTYPE-NAME-matches",
+      "outcome": "PASS",
+      "resource": "R-IFC-ROOT-SUBTYPE-NAME",
+      "section": "sec-ac83122d87539504dd5b4179"
+    },
+    {
+      "case": "IFC-ROOT-SUBTYPE-NAME-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IFC-ROOT-SUBTYPE-NAME",
+      "section": "sec-ac83122d87539504dd5b4179"
+    },
+    {
+      "case": "IFC-ROOT-SUBTYPE-NAME-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IFC-ROOT-SUBTYPE-NAME",
+      "section": "sec-ac83122d87539504dd5b4179"
+    },
+    {
+      "case": "IFC-ROOT-SUBTYPE-NAME-subtype-requires-name",
+      "outcome": "FAIL",
+      "resource": "R-IFC-ROOT-SUBTYPE-NAME",
+      "section": "sec-ac83122d87539504dd5b4179"
+    },
+    {
+      "case": "CX-ISSUE-DISPOSITION-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-ISSUE-DISPOSITION",
+      "section": "sec-08e69786e7ccf9a7fc560bf9"
+    },
+    {
+      "case": "CX-ISSUE-DISPOSITION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-ISSUE-DISPOSITION",
+      "section": "sec-08e69786e7ccf9a7fc560bf9"
+    },
+    {
+      "case": "CX-ISSUE-DISPOSITION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-ISSUE-DISPOSITION",
+      "section": "sec-08e69786e7ccf9a7fc560bf9"
+    },
+    {
+      "case": "CX-ISSUE-DISPOSITION-owner-rejected",
+      "outcome": "FAIL",
+      "resource": "R-CX-ISSUE-DISPOSITION",
+      "section": "sec-08e69786e7ccf9a7fc560bf9"
+    },
+    {
+      "case": "EP620-HEAT-REPORT-matches",
+      "outcome": "PASS",
+      "resource": "R-EP620-HEAT-REPORT",
+      "section": "sec-53977b850828ee6cb6627c4f"
+    },
+    {
+      "case": "EP620-HEAT-REPORT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP620-HEAT-REPORT",
+      "section": "sec-53977b850828ee6cb6627c4f"
+    },
+    {
+      "case": "EP620-HEAT-REPORT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP620-HEAT-REPORT",
+      "section": "sec-53977b850828ee6cb6627c4f"
+    },
+    {
+      "case": "EP620-HEAT-REPORT-adjacent-case",
+      "outcome": "FAIL",
+      "resource": "R-EP620-HEAT-REPORT",
+      "section": "sec-53977b850828ee6cb6627c4f"
+    }
+  ]
+}

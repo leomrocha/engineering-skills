@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "934d4755869e1397a860434dff997ebe3d77725a9064726a8f97c3bd65a2749c",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "b669a1ff1a613e81154bbf1b223165b1b973dadafd2a6a3f283a0b321388e3d7",
+  "parent": "mco-citation-correction",
+  "reviewed_at": "2026-12-03T19:52:30+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "systems-final-06",
+  "source_seed_sha256": "117dea2b333f76a014f71858317daf6bfcc61a705e07f3c7698a2493dfecd8e8"
+}

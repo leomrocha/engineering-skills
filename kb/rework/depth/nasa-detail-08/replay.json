@@ -1,0 +1,1471 @@
+{
+  "snapshot": "nasa-detail-08",
+  "sha256": "05f883fd45a7a86498225b6d907eeb2156886546d64175228ce40ad1cf0c8bf7",
+  "database_bytes": 8060928,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1",
+      "section": "sec-32a2359e3e6b3f8ad31c6910"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1",
+      "section": "sec-32a2359e3e6b3f8ad31c6910"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1",
+      "section": "sec-32a2359e3e6b3f8ad31c6910"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-1",
+      "section": "sec-32a2359e3e6b3f8ad31c6910"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1",
+      "section": "sec-5ced3b9085701b8f9f3e5b8e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1",
+      "section": "sec-5ced3b9085701b8f9f3e5b8e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1",
+      "section": "sec-5ced3b9085701b8f9f3e5b8e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-1",
+      "section": "sec-5ced3b9085701b8f9f3e5b8e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2",
+      "section": "sec-af32e56f6b03bcf148f0dc92"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2",
+      "section": "sec-af32e56f6b03bcf148f0dc92"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2",
+      "section": "sec-af32e56f6b03bcf148f0dc92"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-2",
+      "section": "sec-af32e56f6b03bcf148f0dc92"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3",
+      "section": "sec-bfe37ee5f26fcbb6187dd6e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3",
+      "section": "sec-bfe37ee5f26fcbb6187dd6e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3",
+      "section": "sec-bfe37ee5f26fcbb6187dd6e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-3",
+      "section": "sec-bfe37ee5f26fcbb6187dd6e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4",
+      "section": "sec-46581355d0a2f51b175b37e3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4",
+      "section": "sec-46581355d0a2f51b175b37e3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4",
+      "section": "sec-46581355d0a2f51b175b37e3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-5-3-1-2-4",
+      "section": "sec-46581355d0a2f51b175b37e3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1",
+      "section": "sec-83c5525b5162896c53348fb4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1",
+      "section": "sec-83c5525b5162896c53348fb4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1",
+      "section": "sec-83c5525b5162896c53348fb4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-1",
+      "section": "sec-83c5525b5162896c53348fb4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1",
+      "section": "sec-47ebd4ef2ac3f61670b90b11"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1",
+      "section": "sec-47ebd4ef2ac3f61670b90b11"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1",
+      "section": "sec-47ebd4ef2ac3f61670b90b11"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-1",
+      "section": "sec-47ebd4ef2ac3f61670b90b11"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2",
+      "section": "sec-1869cb452eb31ff4bc4bd0c1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2",
+      "section": "sec-1869cb452eb31ff4bc4bd0c1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2",
+      "section": "sec-1869cb452eb31ff4bc4bd0c1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-2",
+      "section": "sec-1869cb452eb31ff4bc4bd0c1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3",
+      "section": "sec-157d49475fa77fdaa00150d3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3",
+      "section": "sec-157d49475fa77fdaa00150d3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3",
+      "section": "sec-157d49475fa77fdaa00150d3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-3",
+      "section": "sec-157d49475fa77fdaa00150d3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4",
+      "section": "sec-a7b0c0e0fa07c6ad8a387cc4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4",
+      "section": "sec-a7b0c0e0fa07c6ad8a387cc4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4",
+      "section": "sec-a7b0c0e0fa07c6ad8a387cc4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-4",
+      "section": "sec-a7b0c0e0fa07c6ad8a387cc4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5",
+      "section": "sec-661cb91def53961c15e7f66f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5",
+      "section": "sec-661cb91def53961c15e7f66f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5",
+      "section": "sec-661cb91def53961c15e7f66f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-5",
+      "section": "sec-661cb91def53961c15e7f66f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6",
+      "section": "sec-7ef582ee343e5834c150489e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6",
+      "section": "sec-7ef582ee343e5834c150489e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6",
+      "section": "sec-7ef582ee343e5834c150489e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-6",
+      "section": "sec-7ef582ee343e5834c150489e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7",
+      "section": "sec-4a60851c4d47dcc4da39ec0d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7",
+      "section": "sec-4a60851c4d47dcc4da39ec0d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7",
+      "section": "sec-4a60851c4d47dcc4da39ec0d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-2-7",
+      "section": "sec-4a60851c4d47dcc4da39ec0d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3",
+      "section": "sec-74cfc26976dd06ca4e0ab6b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3",
+      "section": "sec-74cfc26976dd06ca4e0ab6b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3",
+      "section": "sec-74cfc26976dd06ca4e0ab6b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-1-1-3",
+      "section": "sec-74cfc26976dd06ca4e0ab6b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1",
+      "section": "sec-1a3ca7bba08ee4f4d87cd9c6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1",
+      "section": "sec-1a3ca7bba08ee4f4d87cd9c6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1",
+      "section": "sec-1a3ca7bba08ee4f4d87cd9c6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-1",
+      "section": "sec-1a3ca7bba08ee4f4d87cd9c6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1",
+      "section": "sec-1ca59054a9b6a4e67c86a416"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1",
+      "section": "sec-1ca59054a9b6a4e67c86a416"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1",
+      "section": "sec-1ca59054a9b6a4e67c86a416"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-1",
+      "section": "sec-1ca59054a9b6a4e67c86a416"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2",
+      "section": "sec-83da186f25e28fcd207b8388"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2",
+      "section": "sec-83da186f25e28fcd207b8388"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2",
+      "section": "sec-83da186f25e28fcd207b8388"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-2",
+      "section": "sec-83da186f25e28fcd207b8388"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3",
+      "section": "sec-8c12f23ab637de68c6ff266e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3",
+      "section": "sec-8c12f23ab637de68c6ff266e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3",
+      "section": "sec-8c12f23ab637de68c6ff266e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-3",
+      "section": "sec-8c12f23ab637de68c6ff266e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4",
+      "section": "sec-bed4104c1c4a846b5a072fbc"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4",
+      "section": "sec-bed4104c1c4a846b5a072fbc"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4",
+      "section": "sec-bed4104c1c4a846b5a072fbc"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-4",
+      "section": "sec-bed4104c1c4a846b5a072fbc"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5",
+      "section": "sec-e36b04b8d905849c472d107f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5",
+      "section": "sec-e36b04b8d905849c472d107f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5",
+      "section": "sec-e36b04b8d905849c472d107f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-5",
+      "section": "sec-e36b04b8d905849c472d107f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6",
+      "section": "sec-247bed8c5a42586b31239ab7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6",
+      "section": "sec-247bed8c5a42586b31239ab7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6",
+      "section": "sec-247bed8c5a42586b31239ab7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-2-6",
+      "section": "sec-247bed8c5a42586b31239ab7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3",
+      "section": "sec-d51d76c294596c484d046e18"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3",
+      "section": "sec-d51d76c294596c484d046e18"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3",
+      "section": "sec-d51d76c294596c484d046e18"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-2-1-3",
+      "section": "sec-d51d76c294596c484d046e18"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1",
+      "section": "sec-103dc155b8447b894b95534c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1",
+      "section": "sec-103dc155b8447b894b95534c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1",
+      "section": "sec-103dc155b8447b894b95534c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-1",
+      "section": "sec-103dc155b8447b894b95534c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1",
+      "section": "sec-4ed0318c143ce6472e215188"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1",
+      "section": "sec-4ed0318c143ce6472e215188"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1",
+      "section": "sec-4ed0318c143ce6472e215188"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-1",
+      "section": "sec-4ed0318c143ce6472e215188"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2",
+      "section": "sec-db048e87ff07e3929de629e7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2",
+      "section": "sec-db048e87ff07e3929de629e7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2",
+      "section": "sec-db048e87ff07e3929de629e7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-2",
+      "section": "sec-db048e87ff07e3929de629e7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3",
+      "section": "sec-f15b8df7ca5a997340e34f94"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3",
+      "section": "sec-f15b8df7ca5a997340e34f94"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3",
+      "section": "sec-f15b8df7ca5a997340e34f94"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-3",
+      "section": "sec-f15b8df7ca5a997340e34f94"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4",
+      "section": "sec-7465aa32bf4a2acd35b9cf35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4",
+      "section": "sec-7465aa32bf4a2acd35b9cf35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4",
+      "section": "sec-7465aa32bf4a2acd35b9cf35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-4",
+      "section": "sec-7465aa32bf4a2acd35b9cf35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5",
+      "section": "sec-d296978fcaeab9f7b8982e35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5",
+      "section": "sec-d296978fcaeab9f7b8982e35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5",
+      "section": "sec-d296978fcaeab9f7b8982e35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-2-5",
+      "section": "sec-d296978fcaeab9f7b8982e35"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3",
+      "section": "sec-16c85c2d7100c3d5e3ffc0ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3",
+      "section": "sec-16c85c2d7100c3d5e3ffc0ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3",
+      "section": "sec-16c85c2d7100c3d5e3ffc0ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-3-1-3",
+      "section": "sec-16c85c2d7100c3d5e3ffc0ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1",
+      "section": "sec-2296a6196d13d287dea7ac13"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1",
+      "section": "sec-2296a6196d13d287dea7ac13"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1",
+      "section": "sec-2296a6196d13d287dea7ac13"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-1",
+      "section": "sec-2296a6196d13d287dea7ac13"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1",
+      "section": "sec-924cd44af950fffc96bd963f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1",
+      "section": "sec-924cd44af950fffc96bd963f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1",
+      "section": "sec-924cd44af950fffc96bd963f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-1",
+      "section": "sec-924cd44af950fffc96bd963f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2",
+      "section": "sec-2c3b7e10348935e2f85886c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2",
+      "section": "sec-2c3b7e10348935e2f85886c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2",
+      "section": "sec-2c3b7e10348935e2f85886c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-2",
+      "section": "sec-2c3b7e10348935e2f85886c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4",
+      "section": "sec-03b4e82dff6e73a50980f75d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4",
+      "section": "sec-03b4e82dff6e73a50980f75d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4",
+      "section": "sec-03b4e82dff6e73a50980f75d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-4",
+      "section": "sec-03b4e82dff6e73a50980f75d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5",
+      "section": "sec-53cebfc0eab254abfe0ae4ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5",
+      "section": "sec-53cebfc0eab254abfe0ae4ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5",
+      "section": "sec-53cebfc0eab254abfe0ae4ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-5",
+      "section": "sec-53cebfc0eab254abfe0ae4ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6",
+      "section": "sec-3dd84c635f00d1f04cb69e66"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6",
+      "section": "sec-3dd84c635f00d1f04cb69e66"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6",
+      "section": "sec-3dd84c635f00d1f04cb69e66"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-6",
+      "section": "sec-3dd84c635f00d1f04cb69e66"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7",
+      "section": "sec-b21093047dfe7269465fda7c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7",
+      "section": "sec-b21093047dfe7269465fda7c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7",
+      "section": "sec-b21093047dfe7269465fda7c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-2-7",
+      "section": "sec-b21093047dfe7269465fda7c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3",
+      "section": "sec-072f9b365f921e28ab1658f0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3",
+      "section": "sec-072f9b365f921e28ab1658f0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3",
+      "section": "sec-072f9b365f921e28ab1658f0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-4-1-3",
+      "section": "sec-072f9b365f921e28ab1658f0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1",
+      "section": "sec-ea4379b9eacdf41485ecf57b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1",
+      "section": "sec-ea4379b9eacdf41485ecf57b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1",
+      "section": "sec-ea4379b9eacdf41485ecf57b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-1",
+      "section": "sec-ea4379b9eacdf41485ecf57b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1",
+      "section": "sec-668e8dfed284466209ba7af6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1",
+      "section": "sec-668e8dfed284466209ba7af6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1",
+      "section": "sec-668e8dfed284466209ba7af6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-1",
+      "section": "sec-668e8dfed284466209ba7af6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2",
+      "section": "sec-118739b55cb8791421174510"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2",
+      "section": "sec-118739b55cb8791421174510"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2",
+      "section": "sec-118739b55cb8791421174510"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-2",
+      "section": "sec-118739b55cb8791421174510"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3",
+      "section": "sec-a8e5b46e13ed6f3655a66440"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3",
+      "section": "sec-a8e5b46e13ed6f3655a66440"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3",
+      "section": "sec-a8e5b46e13ed6f3655a66440"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-3",
+      "section": "sec-a8e5b46e13ed6f3655a66440"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4",
+      "section": "sec-438f677f22cc4a177aab67ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4",
+      "section": "sec-438f677f22cc4a177aab67ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4",
+      "section": "sec-438f677f22cc4a177aab67ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-5-1-2-4",
+      "section": "sec-438f677f22cc4a177aab67ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1",
+      "section": "sec-7682286c7da31df26e2003d7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1",
+      "section": "sec-7682286c7da31df26e2003d7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1",
+      "section": "sec-7682286c7da31df26e2003d7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-1",
+      "section": "sec-7682286c7da31df26e2003d7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1",
+      "section": "sec-3b4976ceec185765d36a7931"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1",
+      "section": "sec-3b4976ceec185765d36a7931"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1",
+      "section": "sec-3b4976ceec185765d36a7931"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-1",
+      "section": "sec-3b4976ceec185765d36a7931"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2",
+      "section": "sec-7196342633fef7e0ca12fba8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2",
+      "section": "sec-7196342633fef7e0ca12fba8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2",
+      "section": "sec-7196342633fef7e0ca12fba8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-2",
+      "section": "sec-7196342633fef7e0ca12fba8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3",
+      "section": "sec-f0e2161f744d5944ebc0e28e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3",
+      "section": "sec-f0e2161f744d5944ebc0e28e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3",
+      "section": "sec-f0e2161f744d5944ebc0e28e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-2-3",
+      "section": "sec-f0e2161f744d5944ebc0e28e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3",
+      "section": "sec-d0c9a61f712104ad9a57d1f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3",
+      "section": "sec-d0c9a61f712104ad9a57d1f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3",
+      "section": "sec-d0c9a61f712104ad9a57d1f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-6-1-3",
+      "section": "sec-d0c9a61f712104ad9a57d1f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1",
+      "section": "sec-17e7547aa7ae281cb40551d9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1",
+      "section": "sec-17e7547aa7ae281cb40551d9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1",
+      "section": "sec-17e7547aa7ae281cb40551d9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-1",
+      "section": "sec-17e7547aa7ae281cb40551d9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1",
+      "section": "sec-1723e7418cc0b29eee3b1a20"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1",
+      "section": "sec-1723e7418cc0b29eee3b1a20"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1",
+      "section": "sec-1723e7418cc0b29eee3b1a20"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-1",
+      "section": "sec-1723e7418cc0b29eee3b1a20"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2",
+      "section": "sec-83c209e6803b6f3bed95394c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2",
+      "section": "sec-83c209e6803b6f3bed95394c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2",
+      "section": "sec-83c209e6803b6f3bed95394c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-2",
+      "section": "sec-83c209e6803b6f3bed95394c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3",
+      "section": "sec-5cd4f649c1b2563cc80bd494"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3",
+      "section": "sec-5cd4f649c1b2563cc80bd494"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3",
+      "section": "sec-5cd4f649c1b2563cc80bd494"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-2-3",
+      "section": "sec-5cd4f649c1b2563cc80bd494"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3",
+      "section": "sec-a885f8f5823be1cbef68148b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3",
+      "section": "sec-a885f8f5823be1cbef68148b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3",
+      "section": "sec-a885f8f5823be1cbef68148b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-7-1-3",
+      "section": "sec-a885f8f5823be1cbef68148b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1",
+      "section": "sec-bab851afc5cbc2c2f658793f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1",
+      "section": "sec-bab851afc5cbc2c2f658793f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1",
+      "section": "sec-bab851afc5cbc2c2f658793f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-1",
+      "section": "sec-bab851afc5cbc2c2f658793f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1",
+      "section": "sec-237736836fba471a50cec07f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1",
+      "section": "sec-237736836fba471a50cec07f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1",
+      "section": "sec-237736836fba471a50cec07f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-1",
+      "section": "sec-237736836fba471a50cec07f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2",
+      "section": "sec-379424c2f0a2fb37c7489eb8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2",
+      "section": "sec-379424c2f0a2fb37c7489eb8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2",
+      "section": "sec-379424c2f0a2fb37c7489eb8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-2",
+      "section": "sec-379424c2f0a2fb37c7489eb8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3",
+      "section": "sec-3793f0ee0a89cc38249e13c8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3",
+      "section": "sec-3793f0ee0a89cc38249e13c8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3",
+      "section": "sec-3793f0ee0a89cc38249e13c8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-3",
+      "section": "sec-3793f0ee0a89cc38249e13c8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4",
+      "section": "sec-7b022722415c13d7ed67a333"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4",
+      "section": "sec-7b022722415c13d7ed67a333"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4",
+      "section": "sec-7b022722415c13d7ed67a333"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-4",
+      "section": "sec-7b022722415c13d7ed67a333"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5",
+      "section": "sec-413aba83090dec9d185659ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5",
+      "section": "sec-413aba83090dec9d185659ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5",
+      "section": "sec-413aba83090dec9d185659ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-5",
+      "section": "sec-413aba83090dec9d185659ed"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6",
+      "section": "sec-40d65e3ffa4a0a3718994420"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6",
+      "section": "sec-40d65e3ffa4a0a3718994420"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6",
+      "section": "sec-40d65e3ffa4a0a3718994420"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-6",
+      "section": "sec-40d65e3ffa4a0a3718994420"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7",
+      "section": "sec-0879cc049a3064a6f9240be8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7",
+      "section": "sec-0879cc049a3064a6f9240be8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7",
+      "section": "sec-0879cc049a3064a6f9240be8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-2-7",
+      "section": "sec-0879cc049a3064a6f9240be8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1",
+      "section": "sec-ce88edf948a4ca1c7ec15b51"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1",
+      "section": "sec-ce88edf948a4ca1c7ec15b51"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1",
+      "section": "sec-ce88edf948a4ca1c7ec15b51"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-MANAGEMENT-6-8-1-3-1",
+      "section": "sec-ce88edf948a4ca1c7ec15b51"
+    }
+  ]
+}

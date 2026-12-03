@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "dc3b1a728de007955ded79b542f493c75b5fce4c7cfb2e0a15da642f49f9f75b",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "bb85027cc7a86e5eb83a3228c1d82b47a48c7783cc156319e7d90fcb713ed8c0",
+  "parent": "esa-base-03",
+  "reviewed_at": "2026-12-03T19:27:32+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-base-04",
+  "source_seed_sha256": "ec1fabe6aaba6706cc9a3c5bfac16b42e2d48b99975de7e58aa812a5da5cced1"
+}

@@ -1,0 +1,655 @@
+{
+  "snapshot": "esa-base-01",
+  "sha256": "8aa5674573925bcb22f97b7a02b3f0eed4816c5da0003ae9e76a50ca70b1b458",
+  "database_bytes": 1695744,
+  "decisions": [
+    {
+      "case": "ESA-SR-URD-HANDOFF-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-URD-HANDOFF",
+      "section": "sec-1fca17d04eab2231153810ce"
+    },
+    {
+      "case": "ESA-SR-URD-HANDOFF-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-URD-HANDOFF",
+      "section": "sec-1fca17d04eab2231153810ce"
+    },
+    {
+      "case": "ESA-SR-URD-HANDOFF-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-URD-HANDOFF",
+      "section": "sec-1fca17d04eab2231153810ce"
+    },
+    {
+      "case": "ESA-SR-URD-HANDOFF-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-URD-HANDOFF",
+      "section": "sec-1fca17d04eab2231153810ce"
+    },
+    {
+      "case": "ESA-SR-URD-HANDOFF-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-URD-HANDOFF",
+      "section": "sec-1fca17d04eab2231153810ce"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-PATH-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-PATH-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-PATH-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-PATH-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-PATH-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    },
+    {
+      "case": "ESA-SR-CRITICALITY-TRACE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-CRITICALITY-TRACE",
+      "section": "sec-ecefed26727dd160d61fd0e4"
+    },
+    {
+      "case": "ESA-SR-CRITICALITY-TRACE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-CRITICALITY-TRACE",
+      "section": "sec-ecefed26727dd160d61fd0e4"
+    },
+    {
+      "case": "ESA-SR-CRITICALITY-TRACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-CRITICALITY-TRACE",
+      "section": "sec-ecefed26727dd160d61fd0e4"
+    },
+    {
+      "case": "ESA-SR-CRITICALITY-TRACE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-CRITICALITY-TRACE",
+      "section": "sec-ecefed26727dd160d61fd0e4"
+    },
+    {
+      "case": "ESA-SR-CRITICALITY-TRACE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-CRITICALITY-TRACE",
+      "section": "sec-ecefed26727dd160d61fd0e4"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-MEASURE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-PERFORMANCE-MEASURE",
+      "section": "sec-c69a32ec0414b008e1320eec"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-MEASURE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-PERFORMANCE-MEASURE",
+      "section": "sec-c69a32ec0414b008e1320eec"
+    },
+    {
+      "case": "ESA-SR-PERFORMANCE-MEASURE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-PERFORMANCE-MEASURE",
+      "section": "sec-c69a32ec0414b008e1320eec"
+    },
+    {
+      "case": "ESA-SR-VERIFICATION-FACILITY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-VERIFICATION-FACILITY",
+      "section": "sec-f3bd919c9971c098a38af4ea"
+    },
+    {
+      "case": "ESA-SR-VERIFICATION-FACILITY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-VERIFICATION-FACILITY",
+      "section": "sec-f3bd919c9971c098a38af4ea"
+    },
+    {
+      "case": "ESA-SR-VERIFICATION-FACILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-VERIFICATION-FACILITY",
+      "section": "sec-f3bd919c9971c098a38af4ea"
+    },
+    {
+      "case": "ESA-SR-VERIFICATION-FACILITY-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-VERIFICATION-FACILITY",
+      "section": "sec-f3bd919c9971c098a38af4ea"
+    },
+    {
+      "case": "ESA-SR-VERIFICATION-FACILITY-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-VERIFICATION-FACILITY",
+      "section": "sec-f3bd919c9971c098a38af4ea"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-REVIEW-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-REQUIREMENTS-REVIEW",
+      "section": "sec-b1b9ec8e4cbe1776d46c2d11"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-REVIEW-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-REQUIREMENTS-REVIEW",
+      "section": "sec-b1b9ec8e4cbe1776d46c2d11"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-REQUIREMENTS-REVIEW",
+      "section": "sec-b1b9ec8e4cbe1776d46c2d11"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-REVIEW-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-REQUIREMENTS-REVIEW",
+      "section": "sec-b1b9ec8e4cbe1776d46c2d11"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-REVIEW-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-REQUIREMENTS-REVIEW",
+      "section": "sec-b1b9ec8e4cbe1776d46c2d11"
+    },
+    {
+      "case": "ESA-SR-FORMAL-METHOD-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-FORMAL-METHOD",
+      "section": "sec-38e4cd8e2893a3175c616db4"
+    },
+    {
+      "case": "ESA-SR-FORMAL-METHOD-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-FORMAL-METHOD",
+      "section": "sec-38e4cd8e2893a3175c616db4"
+    },
+    {
+      "case": "ESA-SR-FORMAL-METHOD-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-FORMAL-METHOD",
+      "section": "sec-38e4cd8e2893a3175c616db4"
+    },
+    {
+      "case": "ESA-SR-EXPLORATORY-PROTOTYPE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-EXPLORATORY-PROTOTYPE",
+      "section": "sec-8928dd770842722027d33763"
+    },
+    {
+      "case": "ESA-SR-EXPLORATORY-PROTOTYPE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-EXPLORATORY-PROTOTYPE",
+      "section": "sec-8928dd770842722027d33763"
+    },
+    {
+      "case": "ESA-SR-EXPLORATORY-PROTOTYPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-EXPLORATORY-PROTOTYPE",
+      "section": "sec-8928dd770842722027d33763"
+    },
+    {
+      "case": "ESA-SR-CHANGE-CONTROL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-CHANGE-CONTROL",
+      "section": "sec-a4e6f9ae1f723ad50fb14f67"
+    },
+    {
+      "case": "ESA-SR-CHANGE-CONTROL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-CHANGE-CONTROL",
+      "section": "sec-a4e6f9ae1f723ad50fb14f67"
+    },
+    {
+      "case": "ESA-SR-CHANGE-CONTROL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-CHANGE-CONTROL",
+      "section": "sec-a4e6f9ae1f723ad50fb14f67"
+    },
+    {
+      "case": "ESA-SR-CHANGE-CONTROL-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-CHANGE-CONTROL",
+      "section": "sec-a4e6f9ae1f723ad50fb14f67"
+    },
+    {
+      "case": "ESA-SR-CHANGE-CONTROL-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-CHANGE-CONTROL",
+      "section": "sec-a4e6f9ae1f723ad50fb14f67"
+    },
+    {
+      "case": "ESA-SR-SYSTEM-TEST-PLAN-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-SYSTEM-TEST-PLAN",
+      "section": "sec-b5afe87693fd247a7125504b"
+    },
+    {
+      "case": "ESA-SR-SYSTEM-TEST-PLAN-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-SYSTEM-TEST-PLAN",
+      "section": "sec-b5afe87693fd247a7125504b"
+    },
+    {
+      "case": "ESA-SR-SYSTEM-TEST-PLAN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-SYSTEM-TEST-PLAN",
+      "section": "sec-b5afe87693fd247a7125504b"
+    },
+    {
+      "case": "ESA-SR-IMPLEMENTATION-CONSTRAINT-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "section": "sec-5ab08aec02fc12f51ceb8102"
+    },
+    {
+      "case": "ESA-SR-IMPLEMENTATION-CONSTRAINT-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "section": "sec-5ab08aec02fc12f51ceb8102"
+    },
+    {
+      "case": "ESA-SR-IMPLEMENTATION-CONSTRAINT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "section": "sec-5ab08aec02fc12f51ceb8102"
+    },
+    {
+      "case": "ESA-SR-IMPLEMENTATION-CONSTRAINT-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "section": "sec-5ab08aec02fc12f51ceb8102"
+    },
+    {
+      "case": "ESA-SR-IMPLEMENTATION-CONSTRAINT-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-IMPLEMENTATION-CONSTRAINT",
+      "section": "sec-5ab08aec02fc12f51ceb8102"
+    },
+    {
+      "case": "ESA-SR-USER-TRACE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-e5ccbb509a08a43a4cb5538f"
+    },
+    {
+      "case": "ESA-SR-USER-TRACE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-e5ccbb509a08a43a4cb5538f"
+    },
+    {
+      "case": "ESA-SR-USER-TRACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-e5ccbb509a08a43a4cb5538f"
+    },
+    {
+      "case": "ESA-AD-SPECIALIST-HANDOFF-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SPECIALIST-HANDOFF",
+      "section": "sec-8d532dcd54f4894d7f81f18f"
+    },
+    {
+      "case": "ESA-AD-SPECIALIST-HANDOFF-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SPECIALIST-HANDOFF",
+      "section": "sec-8d532dcd54f4894d7f81f18f"
+    },
+    {
+      "case": "ESA-AD-SPECIALIST-HANDOFF-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SPECIALIST-HANDOFF",
+      "section": "sec-8d532dcd54f4894d7f81f18f"
+    },
+    {
+      "case": "ESA-AD-SPECIALIST-HANDOFF-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-SPECIALIST-HANDOFF",
+      "section": "sec-8d532dcd54f4894d7f81f18f"
+    },
+    {
+      "case": "ESA-AD-SPECIALIST-HANDOFF-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-SPECIALIST-HANDOFF",
+      "section": "sec-8d532dcd54f4894d7f81f18f"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRADE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE",
+      "section": "sec-73f6c34585ea2b2caa629a0c"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRADE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE",
+      "section": "sec-73f6c34585ea2b2caa629a0c"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRADE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE",
+      "section": "sec-73f6c34585ea2b2caa629a0c"
+    },
+    {
+      "case": "ESA-AD-FUNCTION-ALLOCATION-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-FUNCTION-ALLOCATION",
+      "section": "sec-692d0b2d29abddfc874ad9ab"
+    },
+    {
+      "case": "ESA-AD-FUNCTION-ALLOCATION-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-FUNCTION-ALLOCATION",
+      "section": "sec-692d0b2d29abddfc874ad9ab"
+    },
+    {
+      "case": "ESA-AD-FUNCTION-ALLOCATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-FUNCTION-ALLOCATION",
+      "section": "sec-692d0b2d29abddfc874ad9ab"
+    },
+    {
+      "case": "ESA-AD-DATA-STRUCTURE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DATA-STRUCTURE",
+      "section": "sec-986ac130dde88439cd1a52b9"
+    },
+    {
+      "case": "ESA-AD-DATA-STRUCTURE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DATA-STRUCTURE",
+      "section": "sec-986ac130dde88439cd1a52b9"
+    },
+    {
+      "case": "ESA-AD-DATA-STRUCTURE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DATA-STRUCTURE",
+      "section": "sec-986ac130dde88439cd1a52b9"
+    },
+    {
+      "case": "ESA-AD-RESOURCE-ESTIMATE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-RESOURCE-ESTIMATE",
+      "section": "sec-2c34802cf506440bdc4fa49b"
+    },
+    {
+      "case": "ESA-AD-RESOURCE-ESTIMATE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-RESOURCE-ESTIMATE",
+      "section": "sec-2c34802cf506440bdc4fa49b"
+    },
+    {
+      "case": "ESA-AD-RESOURCE-ESTIMATE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-RESOURCE-ESTIMATE",
+      "section": "sec-2c34802cf506440bdc4fa49b"
+    },
+    {
+      "case": "ESA-AD-RESOURCE-ESTIMATE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-RESOURCE-ESTIMATE",
+      "section": "sec-2c34802cf506440bdc4fa49b"
+    },
+    {
+      "case": "ESA-AD-RESOURCE-ESTIMATE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-RESOURCE-ESTIMATE",
+      "section": "sec-2c34802cf506440bdc4fa49b"
+    },
+    {
+      "case": "ESA-AD-DESIGN-REVIEW-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-REVIEW",
+      "section": "sec-fa7f17b9ada8e55ddc7fa023"
+    },
+    {
+      "case": "ESA-AD-DESIGN-REVIEW-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-REVIEW",
+      "section": "sec-fa7f17b9ada8e55ddc7fa023"
+    },
+    {
+      "case": "ESA-AD-DESIGN-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-REVIEW",
+      "section": "sec-fa7f17b9ada8e55ddc7fa023"
+    },
+    {
+      "case": "ESA-AD-DESIGN-REVIEW-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-REVIEW",
+      "section": "sec-fa7f17b9ada8e55ddc7fa023"
+    },
+    {
+      "case": "ESA-AD-DESIGN-REVIEW-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-DESIGN-REVIEW",
+      "section": "sec-fa7f17b9ada8e55ddc7fa023"
+    },
+    {
+      "case": "ESA-AD-JACKSON-CONTINUITY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-AD-JACKSON-CONTINUITY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-AD-JACKSON-CONTINUITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-AD-JACKSON-CONTINUITY-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-AD-JACKSON-CONTINUITY-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-AD-MODEL-REPOSITORY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-MODEL-REPOSITORY",
+      "section": "sec-0c973e596bbf59eb777675d7"
+    },
+    {
+      "case": "ESA-AD-MODEL-REPOSITORY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-MODEL-REPOSITORY",
+      "section": "sec-0c973e596bbf59eb777675d7"
+    },
+    {
+      "case": "ESA-AD-MODEL-REPOSITORY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-MODEL-REPOSITORY",
+      "section": "sec-0c973e596bbf59eb777675d7"
+    },
+    {
+      "case": "ESA-AD-MODEL-REPOSITORY-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-MODEL-REPOSITORY",
+      "section": "sec-0c973e596bbf59eb777675d7"
+    },
+    {
+      "case": "ESA-AD-MODEL-REPOSITORY-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-MODEL-REPOSITORY",
+      "section": "sec-0c973e596bbf59eb777675d7"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-CLARITY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-COMPONENT-CLARITY",
+      "section": "sec-f73c2fcda132907455c24a53"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-CLARITY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-COMPONENT-CLARITY",
+      "section": "sec-f73c2fcda132907455c24a53"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-CLARITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-COMPONENT-CLARITY",
+      "section": "sec-f73c2fcda132907455c24a53"
+    },
+    {
+      "case": "ESA-AD-BASELINE-CHANGE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-BASELINE-CHANGE",
+      "section": "sec-d548e5ecbff37cd47564cad9"
+    },
+    {
+      "case": "ESA-AD-BASELINE-CHANGE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-BASELINE-CHANGE",
+      "section": "sec-d548e5ecbff37cd47564cad9"
+    },
+    {
+      "case": "ESA-AD-BASELINE-CHANGE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-BASELINE-CHANGE",
+      "section": "sec-d548e5ecbff37cd47564cad9"
+    },
+    {
+      "case": "ESA-AD-BASELINE-CHANGE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-BASELINE-CHANGE",
+      "section": "sec-d548e5ecbff37cd47564cad9"
+    },
+    {
+      "case": "ESA-AD-BASELINE-CHANGE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-BASELINE-CHANGE",
+      "section": "sec-d548e5ecbff37cd47564cad9"
+    },
+    {
+      "case": "ESA-AD-INTEGRATION-PLAN-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-INTEGRATION-PLAN",
+      "section": "sec-f45bcdfd49b0da1e04881421"
+    },
+    {
+      "case": "ESA-AD-INTEGRATION-PLAN-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-INTEGRATION-PLAN",
+      "section": "sec-f45bcdfd49b0da1e04881421"
+    },
+    {
+      "case": "ESA-AD-INTEGRATION-PLAN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-INTEGRATION-PLAN",
+      "section": "sec-f45bcdfd49b0da1e04881421"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-TRACE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ARCHITECTURE-TRACE",
+      "section": "sec-24b9986ee392dce73db38823"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-TRACE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ARCHITECTURE-TRACE",
+      "section": "sec-24b9986ee392dce73db38823"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-TRACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ARCHITECTURE-TRACE",
+      "section": "sec-24b9986ee392dce73db38823"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-b3dd36ed18a6d3042cb2ae8d"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-b3dd36ed18a6d3042cb2ae8d"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-b3dd36ed18a6d3042cb2ae8d"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-b3dd36ed18a6d3042cb2ae8d"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-b3dd36ed18a6d3042cb2ae8d"
+    },
+    {
+      "case": "ESA-AD-CASE-INTERCHANGE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-CASE-INTERCHANGE",
+      "section": "sec-17034459c0f2c89b830a65ca"
+    },
+    {
+      "case": "ESA-AD-CASE-INTERCHANGE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-CASE-INTERCHANGE",
+      "section": "sec-17034459c0f2c89b830a65ca"
+    },
+    {
+      "case": "ESA-AD-CASE-INTERCHANGE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-CASE-INTERCHANGE",
+      "section": "sec-17034459c0f2c89b830a65ca"
+    },
+    {
+      "case": "ESA-AD-CASE-INTERCHANGE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-CASE-INTERCHANGE",
+      "section": "sec-17034459c0f2c89b830a65ca"
+    },
+    {
+      "case": "ESA-AD-CASE-INTERCHANGE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-CASE-INTERCHANGE",
+      "section": "sec-17034459c0f2c89b830a65ca"
+    }
+  ]
+}

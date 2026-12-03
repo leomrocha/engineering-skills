@@ -1,0 +1,163 @@
+{
+  "snapshot": "building-thermal-01",
+  "sha256": "f966b09a110f9c34808a86eb274d9be90b3cbda8f5dcef7c20aea86b3f5bfe2f",
+  "database_bytes": 2883584,
+  "decisions": [
+    {
+      "case": "THERM-WEATHER-RUN-nominal",
+      "outcome": "PASS",
+      "resource": "R-THERM-WEATHER-RUN",
+      "section": "sec-dc7f1771b9cda9a60fcb3708"
+    },
+    {
+      "case": "THERM-WEATHER-RUN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-WEATHER-RUN",
+      "section": "sec-dc7f1771b9cda9a60fcb3708"
+    },
+    {
+      "case": "THERM-WEATHER-RUN-contradiction",
+      "outcome": "CONFLICT",
+      "resource": "R-THERM-WEATHER-RUN",
+      "section": "sec-dc7f1771b9cda9a60fcb3708"
+    },
+    {
+      "case": "THERM-WEATHER-RUN-wrong-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-THERM-WEATHER-RUN",
+      "section": "sec-dc7f1771b9cda9a60fcb3708"
+    },
+    {
+      "case": "THERM-WEATHER-RUN-negative",
+      "outcome": "FAIL",
+      "resource": "R-THERM-WEATHER-RUN",
+      "section": "sec-dc7f1771b9cda9a60fcb3708"
+    },
+    {
+      "case": "THERM-OS-FRACTION-nominal",
+      "outcome": "PASS",
+      "resource": "R-THERM-OS-FRACTION",
+      "section": "sec-935d38190b91caad1e00d7f1"
+    },
+    {
+      "case": "THERM-OS-FRACTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-OS-FRACTION",
+      "section": "sec-935d38190b91caad1e00d7f1"
+    },
+    {
+      "case": "THERM-OS-FRACTION-contradiction",
+      "outcome": "CONFLICT",
+      "resource": "R-THERM-OS-FRACTION",
+      "section": "sec-935d38190b91caad1e00d7f1"
+    },
+    {
+      "case": "THERM-OS-FRACTION-wrong-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-THERM-OS-FRACTION",
+      "section": "sec-935d38190b91caad1e00d7f1"
+    },
+    {
+      "case": "THERM-OS-FRACTION-negative",
+      "outcome": "FAIL",
+      "resource": "R-THERM-OS-FRACTION",
+      "section": "sec-935d38190b91caad1e00d7f1"
+    },
+    {
+      "case": "THERM-B9-OUTPUTS-nominal",
+      "outcome": "PASS",
+      "resource": "R-THERM-B9-OUTPUTS",
+      "section": "sec-d24e138e05e646e8208fec72"
+    },
+    {
+      "case": "THERM-B9-OUTPUTS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-B9-OUTPUTS",
+      "section": "sec-d24e138e05e646e8208fec72"
+    },
+    {
+      "case": "THERM-B9-OUTPUTS-contradiction",
+      "outcome": "CONFLICT",
+      "resource": "R-THERM-B9-OUTPUTS",
+      "section": "sec-d24e138e05e646e8208fec72"
+    },
+    {
+      "case": "THERM-B9-OUTPUTS-wrong-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-THERM-B9-OUTPUTS",
+      "section": "sec-d24e138e05e646e8208fec72"
+    },
+    {
+      "case": "THERM-B9-OUTPUTS-negative",
+      "outcome": "FAIL",
+      "resource": "R-THERM-B9-OUTPUTS",
+      "section": "sec-d24e138e05e646e8208fec72"
+    },
+    {
+      "case": "THERM-EX-AIRSEAL-nominal",
+      "outcome": "PASS",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    },
+    {
+      "case": "THERM-EX-AIRSEAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    },
+    {
+      "case": "THERM-EX-AIRSEAL-contradiction",
+      "outcome": "CONFLICT",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    },
+    {
+      "case": "THERM-EX-AIRSEAL-wrong-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    },
+    {
+      "case": "THERM-EX-AIRSEAL-negative",
+      "outcome": "FAIL",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    },
+    {
+      "case": "THERM-LBL-STANDARD-nominal",
+      "outcome": "PASS",
+      "resource": "R-THERM-LBL-STANDARD",
+      "section": "sec-57d96db10121951227605982"
+    },
+    {
+      "case": "THERM-LBL-STANDARD-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-LBL-STANDARD",
+      "section": "sec-57d96db10121951227605982"
+    },
+    {
+      "case": "THERM-LBL-STANDARD-contradiction",
+      "outcome": "CONFLICT",
+      "resource": "R-THERM-LBL-STANDARD",
+      "section": "sec-57d96db10121951227605982"
+    },
+    {
+      "case": "THERM-LBL-STANDARD-wrong-context",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-THERM-LBL-STANDARD",
+      "section": "sec-57d96db10121951227605982"
+    },
+    {
+      "case": "THERM-LBL-STANDARD-negative",
+      "outcome": "FAIL",
+      "resource": "R-THERM-LBL-STANDARD",
+      "section": "sec-57d96db10121951227605982"
+    },
+    {
+      "case": "THERM-EX-WRONG-UNITS",
+      "outcome": "UNKNOWN",
+      "resource": "R-THERM-EX-AIRSEAL",
+      "section": "sec-c9b0056248f55d2d3f1f37b5"
+    }
+  ]
+}

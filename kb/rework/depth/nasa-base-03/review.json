@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "8aa5674573925bcb22f97b7a02b3f0eed4816c5da0003ae9e76a50ca70b1b458",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "5a6f71420e229944d574d5266d9885e0c13786fcacb3d9314af7b3e94b69edc0",
+  "parent": "esa-base-01",
+  "reviewed_at": "2026-12-03T19:24:41+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-base-03",
+  "source_seed_sha256": "34103c2a4c1c87bea0c81d3343ba1102ee88c74827944b73f39fc1d9d2b87555"
+}

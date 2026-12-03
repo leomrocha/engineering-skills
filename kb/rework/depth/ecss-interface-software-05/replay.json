@@ -1,0 +1,841 @@
+{
+  "snapshot": "ecss-interface-software-05",
+  "sha256": "d3a04b5de9adb234cb6ddca491ef4cb8bbceb6ea269021040ee2b38cfa2aa8d6",
+  "database_bytes": 4861952,
+  "decisions": [
+    {
+      "case": "IF15-DUPLICATE-SPEC-documented",
+      "outcome": "PASS",
+      "resource": "R-IF15-DUPLICATE-SPEC",
+      "section": "sec-82debc1d10717445de317f01"
+    },
+    {
+      "case": "IF15-DUPLICATE-SPEC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF15-DUPLICATE-SPEC",
+      "section": "sec-82debc1d10717445de317f01"
+    },
+    {
+      "case": "IF15-DUPLICATE-SPEC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF15-DUPLICATE-SPEC",
+      "section": "sec-82debc1d10717445de317f01"
+    },
+    {
+      "case": "IF15-DUPLICATE-SPEC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF15-DUPLICATE-SPEC",
+      "section": "sec-82debc1d10717445de317f01"
+    },
+    {
+      "case": "IF15-DUPLICATE-SPEC-negative",
+      "outcome": "FAIL",
+      "resource": "R-IF15-DUPLICATE-SPEC",
+      "section": "sec-82debc1d10717445de317f01"
+    },
+    {
+      "case": "IF15-APPROVAL-AUTHORITY-documented",
+      "outcome": "PASS",
+      "resource": "R-IF15-APPROVAL-AUTHORITY",
+      "section": "sec-df975d14c8395365f5be9598"
+    },
+    {
+      "case": "IF15-APPROVAL-AUTHORITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF15-APPROVAL-AUTHORITY",
+      "section": "sec-df975d14c8395365f5be9598"
+    },
+    {
+      "case": "IF15-APPROVAL-AUTHORITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF15-APPROVAL-AUTHORITY",
+      "section": "sec-df975d14c8395365f5be9598"
+    },
+    {
+      "case": "IF15-APPROVAL-AUTHORITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF15-APPROVAL-AUTHORITY",
+      "section": "sec-df975d14c8395365f5be9598"
+    },
+    {
+      "case": "IF15-END-DOCUMENT-documented",
+      "outcome": "PASS",
+      "resource": "R-IF15-END-DOCUMENT",
+      "section": "sec-46ef44dde572e1c098fdc16d"
+    },
+    {
+      "case": "IF15-END-DOCUMENT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF15-END-DOCUMENT",
+      "section": "sec-46ef44dde572e1c098fdc16d"
+    },
+    {
+      "case": "IF15-END-DOCUMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF15-END-DOCUMENT",
+      "section": "sec-46ef44dde572e1c098fdc16d"
+    },
+    {
+      "case": "IF15-END-DOCUMENT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF15-END-DOCUMENT",
+      "section": "sec-46ef44dde572e1c098fdc16d"
+    },
+    {
+      "case": "IF24-DOCUMENT-PRECEDENCE-documented",
+      "outcome": "PASS",
+      "resource": "R-IF24-DOCUMENT-PRECEDENCE",
+      "section": "sec-2f28f8dec3dc46c48d3e85bd"
+    },
+    {
+      "case": "IF24-DOCUMENT-PRECEDENCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF24-DOCUMENT-PRECEDENCE",
+      "section": "sec-2f28f8dec3dc46c48d3e85bd"
+    },
+    {
+      "case": "IF24-DOCUMENT-PRECEDENCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF24-DOCUMENT-PRECEDENCE",
+      "section": "sec-2f28f8dec3dc46c48d3e85bd"
+    },
+    {
+      "case": "IF24-DOCUMENT-PRECEDENCE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF24-DOCUMENT-PRECEDENCE",
+      "section": "sec-2f28f8dec3dc46c48d3e85bd"
+    },
+    {
+      "case": "IF24-ICD-RESPONSIBILITY-documented",
+      "outcome": "PASS",
+      "resource": "R-IF24-ICD-RESPONSIBILITY",
+      "section": "sec-5dd77682b86fb9dd6f6c3e61"
+    },
+    {
+      "case": "IF24-ICD-RESPONSIBILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF24-ICD-RESPONSIBILITY",
+      "section": "sec-5dd77682b86fb9dd6f6c3e61"
+    },
+    {
+      "case": "IF24-ICD-RESPONSIBILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF24-ICD-RESPONSIBILITY",
+      "section": "sec-5dd77682b86fb9dd6f6c3e61"
+    },
+    {
+      "case": "IF24-ICD-RESPONSIBILITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF24-ICD-RESPONSIBILITY",
+      "section": "sec-5dd77682b86fb9dd6f6c3e61"
+    },
+    {
+      "case": "IF24-SINGLE-END-OWNER-documented",
+      "outcome": "PASS",
+      "resource": "R-IF24-SINGLE-END-OWNER",
+      "section": "sec-f0ce57bf5325588b3d20d620"
+    },
+    {
+      "case": "IF24-SINGLE-END-OWNER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF24-SINGLE-END-OWNER",
+      "section": "sec-f0ce57bf5325588b3d20d620"
+    },
+    {
+      "case": "IF24-SINGLE-END-OWNER-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF24-SINGLE-END-OWNER",
+      "section": "sec-f0ce57bf5325588b3d20d620"
+    },
+    {
+      "case": "IF24-SINGLE-END-OWNER-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF24-SINGLE-END-OWNER",
+      "section": "sec-f0ce57bf5325588b3d20d620"
+    },
+    {
+      "case": "IF24-IDENTIFICATION-INDEX-documented",
+      "outcome": "PASS",
+      "resource": "R-IF24-IDENTIFICATION-INDEX",
+      "section": "sec-0538d65d6469f428a86f0b19"
+    },
+    {
+      "case": "IF24-IDENTIFICATION-INDEX-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-IF24-IDENTIFICATION-INDEX",
+      "section": "sec-0538d65d6469f428a86f0b19"
+    },
+    {
+      "case": "IF24-IDENTIFICATION-INDEX-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IF24-IDENTIFICATION-INDEX",
+      "section": "sec-0538d65d6469f428a86f0b19"
+    },
+    {
+      "case": "IF24-IDENTIFICATION-INDEX-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-IF24-IDENTIFICATION-INDEX",
+      "section": "sec-0538d65d6469f428a86f0b19"
+    },
+    {
+      "case": "CM-PLAN-BOUNDARIES-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-PLAN-BOUNDARIES",
+      "section": "sec-0951bd966f64aa5e5803356d"
+    },
+    {
+      "case": "CM-PLAN-BOUNDARIES-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-PLAN-BOUNDARIES",
+      "section": "sec-0951bd966f64aa5e5803356d"
+    },
+    {
+      "case": "CM-PLAN-BOUNDARIES-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-PLAN-BOUNDARIES",
+      "section": "sec-0951bd966f64aa5e5803356d"
+    },
+    {
+      "case": "CM-PLAN-BOUNDARIES-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-PLAN-BOUNDARIES",
+      "section": "sec-0951bd966f64aa5e5803356d"
+    },
+    {
+      "case": "CM-ITEM-LIST-SOURCE-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-ITEM-LIST-SOURCE",
+      "section": "sec-9d3f9d171094f6bdb7c4a5f8"
+    },
+    {
+      "case": "CM-ITEM-LIST-SOURCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-ITEM-LIST-SOURCE",
+      "section": "sec-9d3f9d171094f6bdb7c4a5f8"
+    },
+    {
+      "case": "CM-ITEM-LIST-SOURCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-ITEM-LIST-SOURCE",
+      "section": "sec-9d3f9d171094f6bdb7c4a5f8"
+    },
+    {
+      "case": "CM-ITEM-LIST-SOURCE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-ITEM-LIST-SOURCE",
+      "section": "sec-9d3f9d171094f6bdb7c4a5f8"
+    },
+    {
+      "case": "CM-DATA-LIST-DESIGN-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-DATA-LIST-DESIGN",
+      "section": "sec-2a51121badf92f51c07a8d34"
+    },
+    {
+      "case": "CM-DATA-LIST-DESIGN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-DATA-LIST-DESIGN",
+      "section": "sec-2a51121badf92f51c07a8d34"
+    },
+    {
+      "case": "CM-DATA-LIST-DESIGN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-DATA-LIST-DESIGN",
+      "section": "sec-2a51121badf92f51c07a8d34"
+    },
+    {
+      "case": "CM-DATA-LIST-DESIGN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-DATA-LIST-DESIGN",
+      "section": "sec-2a51121badf92f51c07a8d34"
+    },
+    {
+      "case": "CM-AS-BUILT-SERIAL-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-AS-BUILT-SERIAL",
+      "section": "sec-689bd866f51b61eca1e4f6f4"
+    },
+    {
+      "case": "CM-AS-BUILT-SERIAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-AS-BUILT-SERIAL",
+      "section": "sec-689bd866f51b61eca1e4f6f4"
+    },
+    {
+      "case": "CM-AS-BUILT-SERIAL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-AS-BUILT-SERIAL",
+      "section": "sec-689bd866f51b61eca1e4f6f4"
+    },
+    {
+      "case": "CM-AS-BUILT-SERIAL-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-AS-BUILT-SERIAL",
+      "section": "sec-689bd866f51b61eca1e4f6f4"
+    },
+    {
+      "case": "CM-SOFTWARE-ITEM-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-SOFTWARE-ITEM",
+      "section": "sec-d34032f0f7354a3c75817c1e"
+    },
+    {
+      "case": "CM-SOFTWARE-ITEM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-SOFTWARE-ITEM",
+      "section": "sec-d34032f0f7354a3c75817c1e"
+    },
+    {
+      "case": "CM-SOFTWARE-ITEM-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-SOFTWARE-ITEM",
+      "section": "sec-d34032f0f7354a3c75817c1e"
+    },
+    {
+      "case": "CM-SOFTWARE-ITEM-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-SOFTWARE-ITEM",
+      "section": "sec-d34032f0f7354a3c75817c1e"
+    },
+    {
+      "case": "CM-OBSOLETE-DOC-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-OBSOLETE-DOC",
+      "section": "sec-1dfc7ddcf66eebc9cc26c9fe"
+    },
+    {
+      "case": "CM-OBSOLETE-DOC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-OBSOLETE-DOC",
+      "section": "sec-1dfc7ddcf66eebc9cc26c9fe"
+    },
+    {
+      "case": "CM-OBSOLETE-DOC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-OBSOLETE-DOC",
+      "section": "sec-1dfc7ddcf66eebc9cc26c9fe"
+    },
+    {
+      "case": "CM-OBSOLETE-DOC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-OBSOLETE-DOC",
+      "section": "sec-1dfc7ddcf66eebc9cc26c9fe"
+    },
+    {
+      "case": "CM-CHANGE-AFFECTED-TEXT-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-CHANGE-AFFECTED-TEXT",
+      "section": "sec-ceed3b27cf6a89e66cd9b5a8"
+    },
+    {
+      "case": "CM-CHANGE-AFFECTED-TEXT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-CHANGE-AFFECTED-TEXT",
+      "section": "sec-ceed3b27cf6a89e66cd9b5a8"
+    },
+    {
+      "case": "CM-CHANGE-AFFECTED-TEXT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-CHANGE-AFFECTED-TEXT",
+      "section": "sec-ceed3b27cf6a89e66cd9b5a8"
+    },
+    {
+      "case": "CM-CHANGE-AFFECTED-TEXT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-CHANGE-AFFECTED-TEXT",
+      "section": "sec-ceed3b27cf6a89e66cd9b5a8"
+    },
+    {
+      "case": "CM-CHANGE-EFFECTIVITY-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-CHANGE-EFFECTIVITY",
+      "section": "sec-b4fd2cecc1eb4b6918ac153d"
+    },
+    {
+      "case": "CM-CHANGE-EFFECTIVITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-CHANGE-EFFECTIVITY",
+      "section": "sec-b4fd2cecc1eb4b6918ac153d"
+    },
+    {
+      "case": "CM-CHANGE-EFFECTIVITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-CHANGE-EFFECTIVITY",
+      "section": "sec-b4fd2cecc1eb4b6918ac153d"
+    },
+    {
+      "case": "CM-CHANGE-EFFECTIVITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-CHANGE-EFFECTIVITY",
+      "section": "sec-b4fd2cecc1eb4b6918ac153d"
+    },
+    {
+      "case": "CM-DEVIATION-ITEM-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-DEVIATION-ITEM",
+      "section": "sec-380a433e4d05f93c95dd5a59"
+    },
+    {
+      "case": "CM-DEVIATION-ITEM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-DEVIATION-ITEM",
+      "section": "sec-380a433e4d05f93c95dd5a59"
+    },
+    {
+      "case": "CM-DEVIATION-ITEM-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-DEVIATION-ITEM",
+      "section": "sec-380a433e4d05f93c95dd5a59"
+    },
+    {
+      "case": "CM-DEVIATION-ITEM-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-DEVIATION-ITEM",
+      "section": "sec-380a433e4d05f93c95dd5a59"
+    },
+    {
+      "case": "CM-WAIVER-EFFECTIVITY-documented",
+      "outcome": "PASS",
+      "resource": "R-CM-WAIVER-EFFECTIVITY",
+      "section": "sec-7a9b0c829d8370643bad2b73"
+    },
+    {
+      "case": "CM-WAIVER-EFFECTIVITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CM-WAIVER-EFFECTIVITY",
+      "section": "sec-7a9b0c829d8370643bad2b73"
+    },
+    {
+      "case": "CM-WAIVER-EFFECTIVITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CM-WAIVER-EFFECTIVITY",
+      "section": "sec-7a9b0c829d8370643bad2b73"
+    },
+    {
+      "case": "CM-WAIVER-EFFECTIVITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CM-WAIVER-EFFECTIVITY",
+      "section": "sec-7a9b0c829d8370643bad2b73"
+    },
+    {
+      "case": "SW-SYSTEM-SPEC-SCOPE-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-SYSTEM-SPEC-SCOPE",
+      "section": "sec-9391e64b21f41b6b0ac43d0a"
+    },
+    {
+      "case": "SW-SYSTEM-SPEC-SCOPE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-SYSTEM-SPEC-SCOPE",
+      "section": "sec-9391e64b21f41b6b0ac43d0a"
+    },
+    {
+      "case": "SW-SYSTEM-SPEC-SCOPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-SYSTEM-SPEC-SCOPE",
+      "section": "sec-9391e64b21f41b6b0ac43d0a"
+    },
+    {
+      "case": "SW-SYSTEM-SPEC-SCOPE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-SYSTEM-SPEC-SCOPE",
+      "section": "sec-9391e64b21f41b6b0ac43d0a"
+    },
+    {
+      "case": "SW-INTERFACE-REQUIREMENT-DOC-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-INTERFACE-REQUIREMENT-DOC",
+      "section": "sec-a1fc73264069b5756cb8bad0"
+    },
+    {
+      "case": "SW-INTERFACE-REQUIREMENT-DOC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-INTERFACE-REQUIREMENT-DOC",
+      "section": "sec-a1fc73264069b5756cb8bad0"
+    },
+    {
+      "case": "SW-INTERFACE-REQUIREMENT-DOC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-INTERFACE-REQUIREMENT-DOC",
+      "section": "sec-a1fc73264069b5756cb8bad0"
+    },
+    {
+      "case": "SW-INTERFACE-REQUIREMENT-DOC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-INTERFACE-REQUIREMENT-DOC",
+      "section": "sec-a1fc73264069b5756cb8bad0"
+    },
+    {
+      "case": "SW-REQUIREMENT-DOC-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-REQUIREMENT-DOC",
+      "section": "sec-5ca94e0fca3a1f09b7f3b6f1"
+    },
+    {
+      "case": "SW-REQUIREMENT-DOC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-REQUIREMENT-DOC",
+      "section": "sec-5ca94e0fca3a1f09b7f3b6f1"
+    },
+    {
+      "case": "SW-REQUIREMENT-DOC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-REQUIREMENT-DOC",
+      "section": "sec-5ca94e0fca3a1f09b7f3b6f1"
+    },
+    {
+      "case": "SW-REQUIREMENT-DOC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-REQUIREMENT-DOC",
+      "section": "sec-5ca94e0fca3a1f09b7f3b6f1"
+    },
+    {
+      "case": "SW-INTERFACE-CONTROL-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-INTERFACE-CONTROL",
+      "section": "sec-3cc3a94151038900c14beb29"
+    },
+    {
+      "case": "SW-INTERFACE-CONTROL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-INTERFACE-CONTROL",
+      "section": "sec-3cc3a94151038900c14beb29"
+    },
+    {
+      "case": "SW-INTERFACE-CONTROL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-INTERFACE-CONTROL",
+      "section": "sec-3cc3a94151038900c14beb29"
+    },
+    {
+      "case": "SW-INTERFACE-CONTROL-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-INTERFACE-CONTROL",
+      "section": "sec-3cc3a94151038900c14beb29"
+    },
+    {
+      "case": "SW-ARCHITECTURE-VIEWS-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-ARCHITECTURE-VIEWS",
+      "section": "sec-3173cfcc920a78d8f1caa6a6"
+    },
+    {
+      "case": "SW-ARCHITECTURE-VIEWS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-ARCHITECTURE-VIEWS",
+      "section": "sec-3173cfcc920a78d8f1caa6a6"
+    },
+    {
+      "case": "SW-ARCHITECTURE-VIEWS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-ARCHITECTURE-VIEWS",
+      "section": "sec-3173cfcc920a78d8f1caa6a6"
+    },
+    {
+      "case": "SW-ARCHITECTURE-VIEWS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-ARCHITECTURE-VIEWS",
+      "section": "sec-3173cfcc920a78d8f1caa6a6"
+    },
+    {
+      "case": "SW-RELEASE-OVERVIEW-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-RELEASE-OVERVIEW",
+      "section": "sec-4d8339599b5d2ae9f2110657"
+    },
+    {
+      "case": "SW-RELEASE-OVERVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-RELEASE-OVERVIEW",
+      "section": "sec-4d8339599b5d2ae9f2110657"
+    },
+    {
+      "case": "SW-RELEASE-OVERVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-RELEASE-OVERVIEW",
+      "section": "sec-4d8339599b5d2ae9f2110657"
+    },
+    {
+      "case": "SW-RELEASE-OVERVIEW-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-RELEASE-OVERVIEW",
+      "section": "sec-4d8339599b5d2ae9f2110657"
+    },
+    {
+      "case": "SW-STARTUP-GUIDE-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-STARTUP-GUIDE",
+      "section": "sec-4ccea42ff36e4212bd12bd63"
+    },
+    {
+      "case": "SW-STARTUP-GUIDE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-STARTUP-GUIDE",
+      "section": "sec-4ccea42ff36e4212bd12bd63"
+    },
+    {
+      "case": "SW-STARTUP-GUIDE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-STARTUP-GUIDE",
+      "section": "sec-4ccea42ff36e4212bd12bd63"
+    },
+    {
+      "case": "SW-STARTUP-GUIDE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-STARTUP-GUIDE",
+      "section": "sec-4ccea42ff36e4212bd12bd63"
+    },
+    {
+      "case": "SW-VERIFICATION-ORGANIZATION-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-VERIFICATION-ORGANIZATION",
+      "section": "sec-9cf09be78bc8b20bdc196353"
+    },
+    {
+      "case": "SW-VERIFICATION-ORGANIZATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-VERIFICATION-ORGANIZATION",
+      "section": "sec-9cf09be78bc8b20bdc196353"
+    },
+    {
+      "case": "SW-VERIFICATION-ORGANIZATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-VERIFICATION-ORGANIZATION",
+      "section": "sec-9cf09be78bc8b20bdc196353"
+    },
+    {
+      "case": "SW-VERIFICATION-ORGANIZATION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-VERIFICATION-ORGANIZATION",
+      "section": "sec-9cf09be78bc8b20bdc196353"
+    },
+    {
+      "case": "SW-VALIDATION-FACILITIES-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-VALIDATION-FACILITIES",
+      "section": "sec-be59aa3879de7f6b438571b3"
+    },
+    {
+      "case": "SW-VALIDATION-FACILITIES-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-VALIDATION-FACILITIES",
+      "section": "sec-be59aa3879de7f6b438571b3"
+    },
+    {
+      "case": "SW-VALIDATION-FACILITIES-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-VALIDATION-FACILITIES",
+      "section": "sec-be59aa3879de7f6b438571b3"
+    },
+    {
+      "case": "SW-VALIDATION-FACILITIES-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-VALIDATION-FACILITIES",
+      "section": "sec-be59aa3879de7f6b438571b3"
+    },
+    {
+      "case": "SW-UNIT-TEST-ENVIRONMENT-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-UNIT-TEST-ENVIRONMENT",
+      "section": "sec-c7368dfef0921fb88a166a2a"
+    },
+    {
+      "case": "SW-UNIT-TEST-ENVIRONMENT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-UNIT-TEST-ENVIRONMENT",
+      "section": "sec-c7368dfef0921fb88a166a2a"
+    },
+    {
+      "case": "SW-UNIT-TEST-ENVIRONMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-UNIT-TEST-ENVIRONMENT",
+      "section": "sec-c7368dfef0921fb88a166a2a"
+    },
+    {
+      "case": "SW-UNIT-TEST-ENVIRONMENT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-UNIT-TEST-ENVIRONMENT",
+      "section": "sec-c7368dfef0921fb88a166a2a"
+    },
+    {
+      "case": "SW-VALIDATION-GROUPING-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-VALIDATION-GROUPING",
+      "section": "sec-b8a398bd39f0c155930bb89c"
+    },
+    {
+      "case": "SW-VALIDATION-GROUPING-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-VALIDATION-GROUPING",
+      "section": "sec-b8a398bd39f0c155930bb89c"
+    },
+    {
+      "case": "SW-VALIDATION-GROUPING-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-VALIDATION-GROUPING",
+      "section": "sec-b8a398bd39f0c155930bb89c"
+    },
+    {
+      "case": "SW-VALIDATION-GROUPING-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-VALIDATION-GROUPING",
+      "section": "sec-b8a398bd39f0c155930bb89c"
+    },
+    {
+      "case": "SW-VERIFICATION-MARGINS-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-VERIFICATION-MARGINS",
+      "section": "sec-61486a60a339071521d0e17f"
+    },
+    {
+      "case": "SW-VERIFICATION-MARGINS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-VERIFICATION-MARGINS",
+      "section": "sec-61486a60a339071521d0e17f"
+    },
+    {
+      "case": "SW-VERIFICATION-MARGINS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-VERIFICATION-MARGINS",
+      "section": "sec-61486a60a339071521d0e17f"
+    },
+    {
+      "case": "SW-VERIFICATION-MARGINS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-VERIFICATION-MARGINS",
+      "section": "sec-61486a60a339071521d0e17f"
+    },
+    {
+      "case": "SW-REUSE-REQUIREMENTS-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-REUSE-REQUIREMENTS",
+      "section": "sec-9ff9654ef1ba7243c965f271"
+    },
+    {
+      "case": "SW-REUSE-REQUIREMENTS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-REUSE-REQUIREMENTS",
+      "section": "sec-9ff9654ef1ba7243c965f271"
+    },
+    {
+      "case": "SW-REUSE-REQUIREMENTS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-REUSE-REQUIREMENTS",
+      "section": "sec-9ff9654ef1ba7243c965f271"
+    },
+    {
+      "case": "SW-REUSE-REQUIREMENTS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-REUSE-REQUIREMENTS",
+      "section": "sec-9ff9654ef1ba7243c965f271"
+    },
+    {
+      "case": "SW-LIFECYCLE-VERSIONING-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-LIFECYCLE-VERSIONING",
+      "section": "sec-7803234174ac0d2d8e492326"
+    },
+    {
+      "case": "SW-LIFECYCLE-VERSIONING-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-LIFECYCLE-VERSIONING",
+      "section": "sec-7803234174ac0d2d8e492326"
+    },
+    {
+      "case": "SW-LIFECYCLE-VERSIONING-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-LIFECYCLE-VERSIONING",
+      "section": "sec-7803234174ac0d2d8e492326"
+    },
+    {
+      "case": "SW-LIFECYCLE-VERSIONING-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-LIFECYCLE-VERSIONING",
+      "section": "sec-7803234174ac0d2d8e492326"
+    },
+    {
+      "case": "SW-REVIEW-PLAN-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-REVIEW-PLAN",
+      "section": "sec-cd8d66214bde0a66d7c15864"
+    },
+    {
+      "case": "SW-REVIEW-PLAN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-REVIEW-PLAN",
+      "section": "sec-cd8d66214bde0a66d7c15864"
+    },
+    {
+      "case": "SW-REVIEW-PLAN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-REVIEW-PLAN",
+      "section": "sec-cd8d66214bde0a66d7c15864"
+    },
+    {
+      "case": "SW-REVIEW-PLAN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-REVIEW-PLAN",
+      "section": "sec-cd8d66214bde0a66d7c15864"
+    },
+    {
+      "case": "SW-CRITICALITY-TAILOR-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-CRITICALITY-TAILOR",
+      "section": "sec-57b842d6e2271e4d6bdaa9e8"
+    },
+    {
+      "case": "SW-CRITICALITY-TAILOR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-CRITICALITY-TAILOR",
+      "section": "sec-57b842d6e2271e4d6bdaa9e8"
+    },
+    {
+      "case": "SW-CRITICALITY-TAILOR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-CRITICALITY-TAILOR",
+      "section": "sec-57b842d6e2271e4d6bdaa9e8"
+    },
+    {
+      "case": "SW-CRITICALITY-TAILOR-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-CRITICALITY-TAILOR",
+      "section": "sec-57b842d6e2271e4d6bdaa9e8"
+    },
+    {
+      "case": "SW-MAINTENANCE-ENTRY-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-MAINTENANCE-ENTRY",
+      "section": "sec-f4bcde42ef89ae8794f22bcf"
+    },
+    {
+      "case": "SW-MAINTENANCE-ENTRY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-MAINTENANCE-ENTRY",
+      "section": "sec-f4bcde42ef89ae8794f22bcf"
+    },
+    {
+      "case": "SW-MAINTENANCE-ENTRY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-MAINTENANCE-ENTRY",
+      "section": "sec-f4bcde42ef89ae8794f22bcf"
+    },
+    {
+      "case": "SW-MAINTENANCE-ENTRY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-MAINTENANCE-ENTRY",
+      "section": "sec-f4bcde42ef89ae8794f22bcf"
+    },
+    {
+      "case": "IF24-SINGLE-END-OWNER-wrong-linked-item",
+      "outcome": "FAIL",
+      "resource": "R-IF24-SINGLE-END-OWNER",
+      "section": "sec-f0ce57bf5325588b3d20d620"
+    },
+    {
+      "case": "CM-DEVIATION-ITEM-wrong-linked-item",
+      "outcome": "FAIL",
+      "resource": "R-CM-DEVIATION-ITEM",
+      "section": "sec-380a433e4d05f93c95dd5a59"
+    }
+  ]
+}

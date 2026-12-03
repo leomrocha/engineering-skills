@@ -1,0 +1,139 @@
+{
+  "snapshot": "statistics-01",
+  "sha256": "bdbcfeffb2a9610965e32c9b99b226a7556805a07508a22fea2b1a558831df24",
+  "database_bytes": 4534272,
+  "decisions": [
+    {
+      "case": "SPEC-25-RUN-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-RUN",
+      "section": "sec-a85397425011313a5217399e"
+    },
+    {
+      "case": "SPEC-25-RUN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-RUN",
+      "section": "sec-a85397425011313a5217399e"
+    },
+    {
+      "case": "SPEC-25-RUN-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-RUN",
+      "section": "sec-a85397425011313a5217399e"
+    },
+    {
+      "case": "SPEC-25-LAG-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-LAG",
+      "section": "sec-61bf5f12e620b1ab058dffb5"
+    },
+    {
+      "case": "SPEC-25-LAG-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-LAG",
+      "section": "sec-61bf5f12e620b1ab058dffb5"
+    },
+    {
+      "case": "SPEC-25-LAG-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-LAG",
+      "section": "sec-61bf5f12e620b1ab058dffb5"
+    },
+    {
+      "case": "SPEC-25-NORMAL-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-NORMAL",
+      "section": "sec-bc80e1bcf91919678ef12a13"
+    },
+    {
+      "case": "SPEC-25-NORMAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-NORMAL",
+      "section": "sec-bc80e1bcf91919678ef12a13"
+    },
+    {
+      "case": "SPEC-25-NORMAL-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-NORMAL",
+      "section": "sec-bc80e1bcf91919678ef12a13"
+    },
+    {
+      "case": "SPEC-25-SCATTER-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-SCATTER",
+      "section": "sec-612402598eb7aa364f6766f9"
+    },
+    {
+      "case": "SPEC-25-SCATTER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-SCATTER",
+      "section": "sec-612402598eb7aa364f6766f9"
+    },
+    {
+      "case": "SPEC-25-SCATTER-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-SCATTER",
+      "section": "sec-612402598eb7aa364f6766f9"
+    },
+    {
+      "case": "SPEC-25-BLOCK-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-BLOCK",
+      "section": "sec-4cd943d39579fb6f31553e5b"
+    },
+    {
+      "case": "SPEC-25-BLOCK-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-BLOCK",
+      "section": "sec-4cd943d39579fb6f31553e5b"
+    },
+    {
+      "case": "SPEC-25-BLOCK-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-BLOCK",
+      "section": "sec-4cd943d39579fb6f31553e5b"
+    },
+    {
+      "case": "SPEC-25-BLOCK-EX-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-BLOCK-EX",
+      "section": "sec-6e481c4fa27e8479eac02ef1"
+    },
+    {
+      "case": "SPEC-25-BLOCK-EX-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-BLOCK-EX",
+      "section": "sec-6e481c4fa27e8479eac02ef1"
+    },
+    {
+      "case": "SPEC-25-BLOCK-EX-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-BLOCK-EX",
+      "section": "sec-6e481c4fa27e8479eac02ef1"
+    },
+    {
+      "case": "SPEC-25-FOUR-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-FOUR",
+      "section": "sec-40ef6018853b99169d59c431"
+    },
+    {
+      "case": "SPEC-25-FOUR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-FOUR",
+      "section": "sec-40ef6018853b99169d59c431"
+    },
+    {
+      "case": "NIST-EDA-four-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-SPEC-25-FOUR",
+      "section": "sec-40ef6018853b99169d59c431"
+    },
+    {
+      "case": "NIST-EDA-four-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-25-FOUR",
+      "section": "sec-40ef6018853b99169d59c431"
+    }
+  ]
+}

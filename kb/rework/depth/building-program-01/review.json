@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "dfb3a7f95ee0b7fa93705c53660bd6c259db06969626045cf3f16f049df3d4d9",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "c6223fdaf6256ae1543e22a82128d17ae6243a988217af0060b50ca7a395ca4a",
+  "parent": "nasa-ntrs-01",
+  "reviewed_at": "2026-12-03T19:32:15+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "building-program-01",
+  "source_seed_sha256": "384fc5e2261d998137230af67f084fa9cee9577b253518d3b5bf711b78899b74"
+}

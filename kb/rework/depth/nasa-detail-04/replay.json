@@ -1,0 +1,103 @@
+{
+  "snapshot": "nasa-detail-04",
+  "sha256": "1cea31b1acf321896ba2abcc96ff4066eb2714c887cad522677c6a26b242325c",
+  "database_bytes": 6746112,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-FORMALITY-OVERRIDE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-FORMALITY-OVERRIDE",
+      "section": "sec-314be2a498fc18a4130171ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FORMALITY-OVERRIDE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-FORMALITY-OVERRIDE",
+      "section": "sec-314be2a498fc18a4130171ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FORMALITY-OVERRIDE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-FORMALITY-OVERRIDE",
+      "section": "sec-314be2a498fc18a4130171ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FORMALITY-OVERRIDE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-FORMALITY-OVERRIDE",
+      "section": "sec-314be2a498fc18a4130171ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-VENDOR-VERIFICATION-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-VENDOR-VERIFICATION",
+      "section": "sec-17803a6d31a5e18f23015694"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-VENDOR-VERIFICATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-VENDOR-VERIFICATION",
+      "section": "sec-17803a6d31a5e18f23015694"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-VENDOR-VERIFICATION-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-VENDOR-VERIFICATION",
+      "section": "sec-17803a6d31a5e18f23015694"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-VENDOR-VERIFICATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-VENDOR-VERIFICATION",
+      "section": "sec-17803a6d31a5e18f23015694"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION",
+      "section": "sec-6dbe980a06585c38a2dde24a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION",
+      "section": "sec-6dbe980a06585c38a2dde24a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION",
+      "section": "sec-6dbe980a06585c38a2dde24a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION",
+      "section": "sec-6dbe980a06585c38a2dde24a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM",
+      "section": "sec-d00079ad732278ad6dd78c85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM",
+      "section": "sec-d00079ad732278ad6dd78c85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM",
+      "section": "sec-d00079ad732278ad6dd78c85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM",
+      "section": "sec-d00079ad732278ad6dd78c85"
+    }
+  ]
+}

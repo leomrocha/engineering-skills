@@ -1,0 +1,589 @@
+{
+  "snapshot": "systems-final-06",
+  "sha256": "833630b10b8c10770f4a43fcbbba979bee40d3b1833a2f615021eb84615cb30d",
+  "database_bytes": 5386240,
+  "decisions": [
+    {
+      "case": "SW-QUALITY-REQUIREMENTS-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-QUALITY-REQUIREMENTS",
+      "section": "sec-d64684741d978f95de8ac4de"
+    },
+    {
+      "case": "SW-QUALITY-REQUIREMENTS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-QUALITY-REQUIREMENTS",
+      "section": "sec-d64684741d978f95de8ac4de"
+    },
+    {
+      "case": "SW-QUALITY-REQUIREMENTS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-QUALITY-REQUIREMENTS",
+      "section": "sec-d64684741d978f95de8ac4de"
+    },
+    {
+      "case": "SW-QUALITY-REQUIREMENTS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-QUALITY-REQUIREMENTS",
+      "section": "sec-d64684741d978f95de8ac4de"
+    },
+    {
+      "case": "SW-COMPONENT-DESIGN-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-COMPONENT-DESIGN",
+      "section": "sec-0d122e4c909c48b2feb45867"
+    },
+    {
+      "case": "SW-COMPONENT-DESIGN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-COMPONENT-DESIGN",
+      "section": "sec-0d122e4c909c48b2feb45867"
+    },
+    {
+      "case": "SW-COMPONENT-DESIGN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-COMPONENT-DESIGN",
+      "section": "sec-0d122e4c909c48b2feb45867"
+    },
+    {
+      "case": "SW-COMPONENT-DESIGN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-COMPONENT-DESIGN",
+      "section": "sec-0d122e4c909c48b2feb45867"
+    },
+    {
+      "case": "SW-VALIDATION-PROCESS-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-VALIDATION-PROCESS",
+      "section": "sec-47ee807da9b2b613ca4c7368"
+    },
+    {
+      "case": "SW-VALIDATION-PROCESS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-VALIDATION-PROCESS",
+      "section": "sec-47ee807da9b2b613ca4c7368"
+    },
+    {
+      "case": "SW-VALIDATION-PROCESS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-VALIDATION-PROCESS",
+      "section": "sec-47ee807da9b2b613ca4c7368"
+    },
+    {
+      "case": "SW-VALIDATION-PROCESS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-VALIDATION-PROCESS",
+      "section": "sec-47ee807da9b2b613ca4c7368"
+    },
+    {
+      "case": "SW-TARGET-DELIVERY-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-TARGET-DELIVERY",
+      "section": "sec-51600a93c2bf58bfba5592f6"
+    },
+    {
+      "case": "SW-TARGET-DELIVERY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-TARGET-DELIVERY",
+      "section": "sec-51600a93c2bf58bfba5592f6"
+    },
+    {
+      "case": "SW-TARGET-DELIVERY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-TARGET-DELIVERY",
+      "section": "sec-51600a93c2bf58bfba5592f6"
+    },
+    {
+      "case": "SW-TARGET-DELIVERY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-TARGET-DELIVERY",
+      "section": "sec-51600a93c2bf58bfba5592f6"
+    },
+    {
+      "case": "SW-SUPPLIER-VERIFICATION-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-SUPPLIER-VERIFICATION",
+      "section": "sec-29c8e434e27ff0fe3e73d2b0"
+    },
+    {
+      "case": "SW-SUPPLIER-VERIFICATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-SUPPLIER-VERIFICATION",
+      "section": "sec-29c8e434e27ff0fe3e73d2b0"
+    },
+    {
+      "case": "SW-SUPPLIER-VERIFICATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-SUPPLIER-VERIFICATION",
+      "section": "sec-29c8e434e27ff0fe3e73d2b0"
+    },
+    {
+      "case": "SW-SUPPLIER-VERIFICATION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-SUPPLIER-VERIFICATION",
+      "section": "sec-29c8e434e27ff0fe3e73d2b0"
+    },
+    {
+      "case": "SW-OPERATIONS-FEEDBACK-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-OPERATIONS-FEEDBACK",
+      "section": "sec-aa8c2dbfcab78dfbd55712bd"
+    },
+    {
+      "case": "SW-OPERATIONS-FEEDBACK-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-OPERATIONS-FEEDBACK",
+      "section": "sec-aa8c2dbfcab78dfbd55712bd"
+    },
+    {
+      "case": "SW-OPERATIONS-FEEDBACK-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-OPERATIONS-FEEDBACK",
+      "section": "sec-aa8c2dbfcab78dfbd55712bd"
+    },
+    {
+      "case": "SW-OPERATIONS-FEEDBACK-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-OPERATIONS-FEEDBACK",
+      "section": "sec-aa8c2dbfcab78dfbd55712bd"
+    },
+    {
+      "case": "SW-MAINTENANCE-IMPACT-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-MAINTENANCE-IMPACT",
+      "section": "sec-1d8417026e54cef570c7e0e4"
+    },
+    {
+      "case": "SW-MAINTENANCE-IMPACT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-MAINTENANCE-IMPACT",
+      "section": "sec-1d8417026e54cef570c7e0e4"
+    },
+    {
+      "case": "SW-MAINTENANCE-IMPACT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-MAINTENANCE-IMPACT",
+      "section": "sec-1d8417026e54cef570c7e0e4"
+    },
+    {
+      "case": "SW-MAINTENANCE-IMPACT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-MAINTENANCE-IMPACT",
+      "section": "sec-1d8417026e54cef570c7e0e4"
+    },
+    {
+      "case": "SW-SECURITY-RESPONSIBILITY-documented",
+      "outcome": "PASS",
+      "resource": "R-SW-SECURITY-RESPONSIBILITY",
+      "section": "sec-4c72aab8fa88de11ffb0e325"
+    },
+    {
+      "case": "SW-SECURITY-RESPONSIBILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SW-SECURITY-RESPONSIBILITY",
+      "section": "sec-4c72aab8fa88de11ffb0e325"
+    },
+    {
+      "case": "SW-SECURITY-RESPONSIBILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SW-SECURITY-RESPONSIBILITY",
+      "section": "sec-4c72aab8fa88de11ffb0e325"
+    },
+    {
+      "case": "SW-SECURITY-RESPONSIBILITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SW-SECURITY-RESPONSIBILITY",
+      "section": "sec-4c72aab8fa88de11ffb0e325"
+    },
+    {
+      "case": "SWE-REQUIREMENT-BASIS-documented",
+      "outcome": "PASS",
+      "resource": "R-SWE-REQUIREMENT-BASIS",
+      "section": "sec-0b2a1bbe7b37d3dc779bfe3a"
+    },
+    {
+      "case": "SWE-REQUIREMENT-BASIS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SWE-REQUIREMENT-BASIS",
+      "section": "sec-0b2a1bbe7b37d3dc779bfe3a"
+    },
+    {
+      "case": "SWE-REQUIREMENT-BASIS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SWE-REQUIREMENT-BASIS",
+      "section": "sec-0b2a1bbe7b37d3dc779bfe3a"
+    },
+    {
+      "case": "SWE-REQUIREMENT-BASIS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SWE-REQUIREMENT-BASIS",
+      "section": "sec-0b2a1bbe7b37d3dc779bfe3a"
+    },
+    {
+      "case": "SWE-ORPHAN-METRIC-documented",
+      "outcome": "PASS",
+      "resource": "R-SWE-ORPHAN-METRIC",
+      "section": "sec-804233fc931e7fbbd6230929"
+    },
+    {
+      "case": "SWE-ORPHAN-METRIC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SWE-ORPHAN-METRIC",
+      "section": "sec-804233fc931e7fbbd6230929"
+    },
+    {
+      "case": "SWE-ORPHAN-METRIC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SWE-ORPHAN-METRIC",
+      "section": "sec-804233fc931e7fbbd6230929"
+    },
+    {
+      "case": "SWE-ORPHAN-METRIC-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SWE-ORPHAN-METRIC",
+      "section": "sec-804233fc931e7fbbd6230929"
+    },
+    {
+      "case": "SWE-METRIC-EVIDENCE-documented",
+      "outcome": "PASS",
+      "resource": "R-SWE-METRIC-EVIDENCE",
+      "section": "sec-d82743da5b575c87e9c2e35d"
+    },
+    {
+      "case": "SWE-METRIC-EVIDENCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SWE-METRIC-EVIDENCE",
+      "section": "sec-d82743da5b575c87e9c2e35d"
+    },
+    {
+      "case": "SWE-METRIC-EVIDENCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SWE-METRIC-EVIDENCE",
+      "section": "sec-d82743da5b575c87e9c2e35d"
+    },
+    {
+      "case": "SWE-METRIC-EVIDENCE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SWE-METRIC-EVIDENCE",
+      "section": "sec-d82743da5b575c87e9c2e35d"
+    },
+    {
+      "case": "MS-USE-CRITICALITY-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-USE-CRITICALITY",
+      "section": "sec-0af476be7611d179a6094663"
+    },
+    {
+      "case": "MS-USE-CRITICALITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-USE-CRITICALITY",
+      "section": "sec-0af476be7611d179a6094663"
+    },
+    {
+      "case": "MS-USE-CRITICALITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-USE-CRITICALITY",
+      "section": "sec-0af476be7611d179a6094663"
+    },
+    {
+      "case": "MS-USE-CRITICALITY-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-USE-CRITICALITY",
+      "section": "sec-0af476be7611d179a6094663"
+    },
+    {
+      "case": "MS-REAL-SYSTEM-DATA-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-REAL-SYSTEM-DATA",
+      "section": "sec-01572f8980b08e8627f91014"
+    },
+    {
+      "case": "MS-REAL-SYSTEM-DATA-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-REAL-SYSTEM-DATA",
+      "section": "sec-01572f8980b08e8627f91014"
+    },
+    {
+      "case": "MS-REAL-SYSTEM-DATA-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-REAL-SYSTEM-DATA",
+      "section": "sec-01572f8980b08e8627f91014"
+    },
+    {
+      "case": "MS-REAL-SYSTEM-DATA-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-REAL-SYSTEM-DATA",
+      "section": "sec-01572f8980b08e8627f91014"
+    },
+    {
+      "case": "MS-RUN-DIAGNOSTICS-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-RUN-DIAGNOSTICS",
+      "section": "sec-86f184799cc0897c98539eda"
+    },
+    {
+      "case": "MS-RUN-DIAGNOSTICS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-RUN-DIAGNOSTICS",
+      "section": "sec-86f184799cc0897c98539eda"
+    },
+    {
+      "case": "MS-RUN-DIAGNOSTICS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-RUN-DIAGNOSTICS",
+      "section": "sec-86f184799cc0897c98539eda"
+    },
+    {
+      "case": "MS-RUN-DIAGNOSTICS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-RUN-DIAGNOSTICS",
+      "section": "sec-86f184799cc0897c98539eda"
+    },
+    {
+      "case": "MS-RESULT-ASSESSMENT-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-RESULT-ASSESSMENT",
+      "section": "sec-260482524691f506015a711b"
+    },
+    {
+      "case": "MS-RESULT-ASSESSMENT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-RESULT-ASSESSMENT",
+      "section": "sec-260482524691f506015a711b"
+    },
+    {
+      "case": "MS-RESULT-ASSESSMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-RESULT-ASSESSMENT",
+      "section": "sec-260482524691f506015a711b"
+    },
+    {
+      "case": "MS-RESULT-ASSESSMENT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-RESULT-ASSESSMENT",
+      "section": "sec-260482524691f506015a711b"
+    },
+    {
+      "case": "MS-REQUIREMENTS-MATRIX-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-REQUIREMENTS-MATRIX",
+      "section": "sec-39b1b84b29b18eefccfeada6"
+    },
+    {
+      "case": "MS-REQUIREMENTS-MATRIX-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-REQUIREMENTS-MATRIX",
+      "section": "sec-39b1b84b29b18eefccfeada6"
+    },
+    {
+      "case": "MS-REQUIREMENTS-MATRIX-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-REQUIREMENTS-MATRIX",
+      "section": "sec-39b1b84b29b18eefccfeada6"
+    },
+    {
+      "case": "MS-REQUIREMENTS-MATRIX-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-REQUIREMENTS-MATRIX",
+      "section": "sec-39b1b84b29b18eefccfeada6"
+    },
+    {
+      "case": "MS-RECOMMENDATION-ADOPTION-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-RECOMMENDATION-ADOPTION",
+      "section": "sec-576227f5db1c05af5c2a1b0a"
+    },
+    {
+      "case": "MS-RECOMMENDATION-ADOPTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-RECOMMENDATION-ADOPTION",
+      "section": "sec-576227f5db1c05af5c2a1b0a"
+    },
+    {
+      "case": "MS-RECOMMENDATION-ADOPTION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-RECOMMENDATION-ADOPTION",
+      "section": "sec-576227f5db1c05af5c2a1b0a"
+    },
+    {
+      "case": "MS-RECOMMENDATION-ADOPTION-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-RECOMMENDATION-ADOPTION",
+      "section": "sec-576227f5db1c05af5c2a1b0a"
+    },
+    {
+      "case": "MS-INFLUENCE-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-INFLUENCE",
+      "section": "sec-94e93a3f5b568a73ebf1f230"
+    },
+    {
+      "case": "MS-INFLUENCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-INFLUENCE",
+      "section": "sec-94e93a3f5b568a73ebf1f230"
+    },
+    {
+      "case": "MS-INFLUENCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-INFLUENCE",
+      "section": "sec-94e93a3f5b568a73ebf1f230"
+    },
+    {
+      "case": "MS-INFLUENCE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-INFLUENCE",
+      "section": "sec-94e93a3f5b568a73ebf1f230"
+    },
+    {
+      "case": "MS-TWO-ASSESSMENTS-documented",
+      "outcome": "PASS",
+      "resource": "R-MS-TWO-ASSESSMENTS",
+      "section": "sec-93355105b733a836c087be3a"
+    },
+    {
+      "case": "MS-TWO-ASSESSMENTS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MS-TWO-ASSESSMENTS",
+      "section": "sec-93355105b733a836c087be3a"
+    },
+    {
+      "case": "MS-TWO-ASSESSMENTS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MS-TWO-ASSESSMENTS",
+      "section": "sec-93355105b733a836c087be3a"
+    },
+    {
+      "case": "MS-TWO-ASSESSMENTS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MS-TWO-ASSESSMENTS",
+      "section": "sec-93355105b733a836c087be3a"
+    },
+    {
+      "case": "MIT-STAKEHOLDER-EXERCISE-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-STAKEHOLDER-EXERCISE",
+      "section": "sec-b03376318cd5334c959ab67b"
+    },
+    {
+      "case": "MIT-STAKEHOLDER-EXERCISE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-STAKEHOLDER-EXERCISE",
+      "section": "sec-b03376318cd5334c959ab67b"
+    },
+    {
+      "case": "MIT-STAKEHOLDER-EXERCISE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-STAKEHOLDER-EXERCISE",
+      "section": "sec-b03376318cd5334c959ab67b"
+    },
+    {
+      "case": "MIT-STAKEHOLDER-EXERCISE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-STAKEHOLDER-EXERCISE",
+      "section": "sec-b03376318cd5334c959ab67b"
+    },
+    {
+      "case": "MIT-REQUIREMENTS-EXERCISE-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-REQUIREMENTS-EXERCISE",
+      "section": "sec-77a82c4bc16a12164161632c"
+    },
+    {
+      "case": "MIT-REQUIREMENTS-EXERCISE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-REQUIREMENTS-EXERCISE",
+      "section": "sec-77a82c4bc16a12164161632c"
+    },
+    {
+      "case": "MIT-REQUIREMENTS-EXERCISE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-REQUIREMENTS-EXERCISE",
+      "section": "sec-77a82c4bc16a12164161632c"
+    },
+    {
+      "case": "MIT-REQUIREMENTS-EXERCISE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-REQUIREMENTS-EXERCISE",
+      "section": "sec-77a82c4bc16a12164161632c"
+    },
+    {
+      "case": "MIT-CONCEPT-EXERCISE-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-CONCEPT-EXERCISE",
+      "section": "sec-f756daf80ad04011f93c7ead"
+    },
+    {
+      "case": "MIT-CONCEPT-EXERCISE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-CONCEPT-EXERCISE",
+      "section": "sec-f756daf80ad04011f93c7ead"
+    },
+    {
+      "case": "MIT-CONCEPT-EXERCISE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-CONCEPT-EXERCISE",
+      "section": "sec-f756daf80ad04011f93c7ead"
+    },
+    {
+      "case": "MIT-CONCEPT-EXERCISE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-CONCEPT-EXERCISE",
+      "section": "sec-f756daf80ad04011f93c7ead"
+    },
+    {
+      "case": "MIT-CONCEPT-SELECTION-EXERCISE-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-CONCEPT-SELECTION-EXERCISE",
+      "section": "sec-dba72abe27ba17f7d8efadce"
+    },
+    {
+      "case": "MIT-CONCEPT-SELECTION-EXERCISE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-CONCEPT-SELECTION-EXERCISE",
+      "section": "sec-dba72abe27ba17f7d8efadce"
+    },
+    {
+      "case": "MIT-CONCEPT-SELECTION-EXERCISE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-CONCEPT-SELECTION-EXERCISE",
+      "section": "sec-dba72abe27ba17f7d8efadce"
+    },
+    {
+      "case": "MIT-CONCEPT-SELECTION-EXERCISE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-CONCEPT-SELECTION-EXERCISE",
+      "section": "sec-dba72abe27ba17f7d8efadce"
+    },
+    {
+      "case": "MIT-PDR-ARTIFACTS-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-PDR-ARTIFACTS",
+      "section": "sec-d410751488452fb57caa5113"
+    },
+    {
+      "case": "MIT-PDR-ARTIFACTS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-PDR-ARTIFACTS",
+      "section": "sec-d410751488452fb57caa5113"
+    },
+    {
+      "case": "MIT-PDR-ARTIFACTS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-PDR-ARTIFACTS",
+      "section": "sec-d410751488452fb57caa5113"
+    },
+    {
+      "case": "MIT-PDR-ARTIFACTS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-PDR-ARTIFACTS",
+      "section": "sec-d410751488452fb57caa5113"
+    },
+    {
+      "case": "SW-COMPONENT-DESIGN-wrong-linked-item",
+      "outcome": "FAIL",
+      "resource": "R-SW-COMPONENT-DESIGN",
+      "section": "sec-0d122e4c909c48b2feb45867"
+    }
+  ]
+}

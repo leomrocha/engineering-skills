@@ -1,0 +1,355 @@
+{
+  "snapshot": "esa-official-06",
+  "sha256": "8fc51dcc8ec3fc5bf42c8a962bb362ab213f0568b1d4030a672aeb09b15bbb8b",
+  "database_bytes": 2646016,
+  "decisions": [
+    {
+      "case": "ESA-SR-USER-TRACE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-84ffbc58166d2e5d451f0dbd"
+    },
+    {
+      "case": "ESA-SR-USER-TRACE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-84ffbc58166d2e5d451f0dbd"
+    },
+    {
+      "case": "ESA-SR-USER-TRACE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-USER-TRACE",
+      "section": "sec-84ffbc58166d2e5d451f0dbd"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-6bf5cd89b1127a1eb448bb2b"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-6bf5cd89b1127a1eb448bb2b"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-6bf5cd89b1127a1eb448bb2b"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-negative-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-6bf5cd89b1127a1eb448bb2b"
+    },
+    {
+      "case": "ESA-SR-CASE-INTERCHANGE-conflict-esac-rev2",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-CASE-INTERCHANGE",
+      "section": "sec-6bf5cd89b1127a1eb448bb2b"
+    },
+    {
+      "case": "ESA-AD-SERVICE-PERFORMANCE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SERVICE-PERFORMANCE",
+      "section": "sec-3923f55b9570019da06a2ea4"
+    },
+    {
+      "case": "ESA-AD-SERVICE-PERFORMANCE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SERVICE-PERFORMANCE",
+      "section": "sec-3923f55b9570019da06a2ea4"
+    },
+    {
+      "case": "ESA-AD-SERVICE-PERFORMANCE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SERVICE-PERFORMANCE",
+      "section": "sec-3923f55b9570019da06a2ea4"
+    },
+    {
+      "case": "ESA-AD-INTERFACE-DESIGN-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-INTERFACE-DESIGN",
+      "section": "sec-2a02e860446987c34bdbade0"
+    },
+    {
+      "case": "ESA-AD-INTERFACE-DESIGN-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-INTERFACE-DESIGN",
+      "section": "sec-2a02e860446987c34bdbade0"
+    },
+    {
+      "case": "ESA-AD-INTERFACE-DESIGN-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-INTERFACE-DESIGN",
+      "section": "sec-2a02e860446987c34bdbade0"
+    },
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-81231ab1da41261a5947fb19"
+    },
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-81231ab1da41261a5947fb19"
+    },
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-81231ab1da41261a5947fb19"
+    },
+    {
+      "case": "ESA-AD-TEST-INTERFACE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-TEST-INTERFACE",
+      "section": "sec-2bf2a9ea87cd18ac152feaac"
+    },
+    {
+      "case": "ESA-AD-TEST-INTERFACE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-TEST-INTERFACE",
+      "section": "sec-2bf2a9ea87cd18ac152feaac"
+    },
+    {
+      "case": "ESA-AD-TEST-INTERFACE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-TEST-INTERFACE",
+      "section": "sec-2bf2a9ea87cd18ac152feaac"
+    },
+    {
+      "case": "ESA-AD-PLATFORM-ISOLATION-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-PLATFORM-ISOLATION",
+      "section": "sec-f370aee41bc12f28147d51f6"
+    },
+    {
+      "case": "ESA-AD-PLATFORM-ISOLATION-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-PLATFORM-ISOLATION",
+      "section": "sec-f370aee41bc12f28147d51f6"
+    },
+    {
+      "case": "ESA-AD-PLATFORM-ISOLATION-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-PLATFORM-ISOLATION",
+      "section": "sec-f370aee41bc12f28147d51f6"
+    },
+    {
+      "case": "ESA-AD-REUSE-QUALITY-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-REUSE-QUALITY",
+      "section": "sec-0b4645f625d8b2ce3c2d4b4b"
+    },
+    {
+      "case": "ESA-AD-REUSE-QUALITY-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-REUSE-QUALITY",
+      "section": "sec-0b4645f625d8b2ce3c2d4b4b"
+    },
+    {
+      "case": "ESA-AD-REUSE-QUALITY-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-REUSE-QUALITY",
+      "section": "sec-0b4645f625d8b2ce3c2d4b4b"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-negative-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-conflict-esac-rev2",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-SCENARIO-complexity-claimed-as-observed-repair-time-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-cfbd2898d91bc352f5a145af"
+    },
+    {
+      "case": "ESA-AD-SAFETY-OPERATING-STATES-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SAFETY-OPERATING-STATES",
+      "section": "sec-e4fc4c3a5c162a5629c73c77"
+    },
+    {
+      "case": "ESA-AD-SAFETY-OPERATING-STATES-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SAFETY-OPERATING-STATES",
+      "section": "sec-e4fc4c3a5c162a5629c73c77"
+    },
+    {
+      "case": "ESA-AD-SAFETY-OPERATING-STATES-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SAFETY-OPERATING-STATES",
+      "section": "sec-e4fc4c3a5c162a5629c73c77"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-PURPOSE-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-COMPONENT-PURPOSE",
+      "section": "sec-1180946c29f6b65c1c6d3448"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-PURPOSE-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-COMPONENT-PURPOSE",
+      "section": "sec-1180946c29f6b65c1c6d3448"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-PURPOSE-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-COMPONENT-PURPOSE",
+      "section": "sec-1180946c29f6b65c1c6d3448"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-PURPOSE-negative-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-COMPONENT-PURPOSE",
+      "section": "sec-1180946c29f6b65c1c6d3448"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-PURPOSE-conflict-esac-rev2",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-COMPONENT-PURPOSE",
+      "section": "sec-1180946c29f6b65c1c6d3448"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-COUPLING-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-COMPONENT-COUPLING",
+      "section": "sec-882b9454ecba09af44e58294"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-COUPLING-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-COMPONENT-COUPLING",
+      "section": "sec-882b9454ecba09af44e58294"
+    },
+    {
+      "case": "ESA-AD-COMPONENT-COUPLING-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-COMPONENT-COUPLING",
+      "section": "sec-882b9454ecba09af44e58294"
+    },
+    {
+      "case": "ESA-AD-DUPLICATE-DESIGN-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DUPLICATE-DESIGN",
+      "section": "sec-6400e9857af25a57c4f5c0be"
+    },
+    {
+      "case": "ESA-AD-DUPLICATE-DESIGN-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DUPLICATE-DESIGN",
+      "section": "sec-6400e9857af25a57c4f5c0be"
+    },
+    {
+      "case": "ESA-AD-DUPLICATE-DESIGN-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DUPLICATE-DESIGN",
+      "section": "sec-6400e9857af25a57c4f5c0be"
+    },
+    {
+      "case": "ESA-AD-HIDDEN-DECISIONS-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-HIDDEN-DECISIONS",
+      "section": "sec-585658bf68ffa7393d31762f"
+    },
+    {
+      "case": "ESA-AD-HIDDEN-DECISIONS-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-HIDDEN-DECISIONS",
+      "section": "sec-585658bf68ffa7393d31762f"
+    },
+    {
+      "case": "ESA-AD-HIDDEN-DECISIONS-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-HIDDEN-DECISIONS",
+      "section": "sec-585658bf68ffa7393d31762f"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-negative-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-conflict-esac-rev2",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-SCENARIO-indirect-dependency-esac-rev2",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-e668e073d1fec20c85931147"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-complete-esac-rev2",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-8407101eded199789c2b6e61"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-missing-final-esac-rev2",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-8407101eded199789c2b6e61"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-outside-esac-rev2",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-8407101eded199789c2b6e61"
+    }
+  ]
+}

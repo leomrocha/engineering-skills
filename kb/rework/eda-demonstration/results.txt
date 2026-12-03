@@ -1,0 +1,1 @@
+PASS: deterministic output, adjacent pairs, four bin counts, unit-area density, ordered responses, symmetric theoretical endpoints, and three invalid-input cases.

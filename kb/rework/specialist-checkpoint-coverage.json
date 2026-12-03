@@ -1,0 +1,107 @@
+[
+  {
+    "checkpoint": "01",
+    "prior_indexed_statements": 15,
+    "specialist_new_decisions": 7,
+    "cases": 25,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "02",
+    "prior_indexed_statements": 1,
+    "specialist_new_decisions": 0,
+    "cases": 0,
+    "note": "NASA handbook historical edition handled by NASA lane."
+  },
+  {
+    "checkpoint": "03",
+    "prior_indexed_statements": 2,
+    "specialist_new_decisions": 0,
+    "cases": 0,
+    "note": "Historical ESA manuals handled by ESA lane."
+  },
+  {
+    "checkpoint": "04",
+    "prior_indexed_statements": 0,
+    "specialist_new_decisions": 0,
+    "cases": 0,
+    "note": "No separately numbered relational checkpoint. Packaged precursor and separate legacy category are inventoried."
+  },
+  {
+    "checkpoint": "05",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 0,
+    "cases": 0,
+    "note": "Model approval and commissioning appear in the systems/architecture lanes."
+  },
+  {
+    "checkpoint": "06",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 4,
+    "cases": 13,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "07",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 2,
+    "cases": 6,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "08",
+    "prior_indexed_statements": 10,
+    "specialist_new_decisions": 2,
+    "cases": 6,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "09",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 1,
+    "cases": 2,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "10",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 1,
+    "cases": 3,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "11",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 3,
+    "cases": 10,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "12",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 0,
+    "cases": 0,
+    "note": "Building simulation guidance appears in the thermal lane."
+  },
+  {
+    "checkpoint": "13",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 2,
+    "cases": 8,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "14",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 2,
+    "cases": 6,
+    "note": "See priority ledger for its individual sections and replay cases."
+  },
+  {
+    "checkpoint": "15",
+    "prior_indexed_statements": 6,
+    "specialist_new_decisions": 4,
+    "cases": 13,
+    "note": "See priority ledger for its individual sections and replay cases."
+  }
+]

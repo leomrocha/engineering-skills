@@ -1,0 +1,199 @@
+{
+  "snapshot": "esa-07",
+  "sha256": "773653db9e654278e8f39eed84d33806173f69de4e4fffe18458d4769a35eb89",
+  "database_bytes": 6197248,
+  "decisions": [
+    {
+      "case": "ESA-SR-PRACTICE-ORIGIN-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-PRACTICE-ORIGIN-HIST",
+      "section": "sec-feb5c52f7cc4fd10a791adca"
+    },
+    {
+      "case": "ESA-SR-PRACTICE-ORIGIN-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-PRACTICE-ORIGIN-HIST",
+      "section": "sec-feb5c52f7cc4fd10a791adca"
+    },
+    {
+      "case": "ESA-SR-PRACTICE-ORIGIN-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-PRACTICE-ORIGIN-HIST",
+      "section": "sec-feb5c52f7cc4fd10a791adca"
+    },
+    {
+      "case": "ESA-SR-PRACTICE-ORIGIN-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-PRACTICE-ORIGIN-HIST",
+      "section": "sec-feb5c52f7cc4fd10a791adca"
+    },
+    {
+      "case": "ESA-SR-TEST-PLAN-HANDOFF-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-7fcf34fed39ec528bbbcef5f"
+    },
+    {
+      "case": "ESA-SR-TEST-PLAN-HANDOFF-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-7fcf34fed39ec528bbbcef5f"
+    },
+    {
+      "case": "ESA-SR-TEST-PLAN-HANDOFF-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-7fcf34fed39ec528bbbcef5f"
+    },
+    {
+      "case": "ESA-SR-TEST-PLAN-HANDOFF-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-7fcf34fed39ec528bbbcef5f"
+    },
+    {
+      "case": "ESA-SR-NEXT-PHASE-SET-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-NEXT-PHASE-SET-HIST",
+      "section": "sec-0abe173b17f86ffd6f487a6b"
+    },
+    {
+      "case": "ESA-SR-NEXT-PHASE-SET-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-NEXT-PHASE-SET-HIST",
+      "section": "sec-0abe173b17f86ffd6f487a6b"
+    },
+    {
+      "case": "ESA-SR-NEXT-PHASE-SET-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-NEXT-PHASE-SET-HIST",
+      "section": "sec-0abe173b17f86ffd6f487a6b"
+    },
+    {
+      "case": "ESA-SR-NEXT-PHASE-SET-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-NEXT-PHASE-SET-HIST",
+      "section": "sec-0abe173b17f86ffd6f487a6b"
+    },
+    {
+      "case": "ESA-SR-ACTIVE-PLAN-BASELINE-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-0f619d7dfe6b147feabc6c95"
+    },
+    {
+      "case": "ESA-SR-ACTIVE-PLAN-BASELINE-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-0f619d7dfe6b147feabc6c95"
+    },
+    {
+      "case": "ESA-SR-ACTIVE-PLAN-BASELINE-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-0f619d7dfe6b147feabc6c95"
+    },
+    {
+      "case": "ESA-SR-ACTIVE-PLAN-BASELINE-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-0f619d7dfe6b147feabc6c95"
+    },
+    {
+      "case": "ESA-AD-PRACTICE-ORIGIN-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-PRACTICE-ORIGIN-HIST",
+      "section": "sec-bd7459563e226cd87dc01395"
+    },
+    {
+      "case": "ESA-AD-PRACTICE-ORIGIN-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-PRACTICE-ORIGIN-HIST",
+      "section": "sec-bd7459563e226cd87dc01395"
+    },
+    {
+      "case": "ESA-AD-PRACTICE-ORIGIN-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-PRACTICE-ORIGIN-HIST",
+      "section": "sec-bd7459563e226cd87dc01395"
+    },
+    {
+      "case": "ESA-AD-PRACTICE-ORIGIN-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-PRACTICE-ORIGIN-HIST",
+      "section": "sec-bd7459563e226cd87dc01395"
+    },
+    {
+      "case": "ESA-AD-TEST-PLAN-HANDOFF-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-e8fcb8c6117f9a3f3f1b54e7"
+    },
+    {
+      "case": "ESA-AD-TEST-PLAN-HANDOFF-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-e8fcb8c6117f9a3f3f1b54e7"
+    },
+    {
+      "case": "ESA-AD-TEST-PLAN-HANDOFF-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-e8fcb8c6117f9a3f3f1b54e7"
+    },
+    {
+      "case": "ESA-AD-TEST-PLAN-HANDOFF-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-TEST-PLAN-HANDOFF-HIST",
+      "section": "sec-e8fcb8c6117f9a3f3f1b54e7"
+    },
+    {
+      "case": "ESA-AD-NEXT-PHASE-SET-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-NEXT-PHASE-SET-HIST",
+      "section": "sec-ad0beee5347b9a2cb8c32618"
+    },
+    {
+      "case": "ESA-AD-NEXT-PHASE-SET-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-NEXT-PHASE-SET-HIST",
+      "section": "sec-ad0beee5347b9a2cb8c32618"
+    },
+    {
+      "case": "ESA-AD-NEXT-PHASE-SET-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-NEXT-PHASE-SET-HIST",
+      "section": "sec-ad0beee5347b9a2cb8c32618"
+    },
+    {
+      "case": "ESA-AD-NEXT-PHASE-SET-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-NEXT-PHASE-SET-HIST",
+      "section": "sec-ad0beee5347b9a2cb8c32618"
+    },
+    {
+      "case": "ESA-AD-ACTIVE-PLAN-BASELINE-HIST-supported",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-be1751fc388aaaf69c69a6c3"
+    },
+    {
+      "case": "ESA-AD-ACTIVE-PLAN-BASELINE-HIST-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-be1751fc388aaaf69c69a6c3"
+    },
+    {
+      "case": "ESA-AD-ACTIVE-PLAN-BASELINE-HIST-contrary",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-be1751fc388aaaf69c69a6c3"
+    },
+    {
+      "case": "ESA-AD-ACTIVE-PLAN-BASELINE-HIST-wrong-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ACTIVE-PLAN-BASELINE-HIST",
+      "section": "sec-be1751fc388aaaf69c69a6c3"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "author": "corpus-and-integration",
+  "base_sha256": "91f3fd3dba6234cfec08c0db0f99d516ff0ecf557e03c12bd460e446d5f0042e",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "18f1deda38761f275686641ce646e353fd8f65fe41d283c35ebd2a581a17fa79",
+  "parent": "specialists-03",
+  "reviewed_at": "2026-12-03T19:43:38+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "lineage-01",
+  "source_seed_sha256": "7dbf9c0e811bf4059336fad3feae1962ddce498d125c2c9caf004d52a6da8dfb"
+}

@@ -1,0 +1,318 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-REQ-EDIT",
+      "locator": "Appendix C, C.2 Editorial Checklist, p. 197",
+      "statement_kind": "recommendation",
+      "claim": "Check the product, action and bounds in a performance requirement and distinguish the needed result from an unnecessarily prescribed implementation.",
+      "scope": "draft product performance requirement",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-REQ-TRACE",
+      "locator": "\u00a76.2.1.2.3, Conduct Expectations and Requirements Traceability, pp. 132\u2013133",
+      "statement_kind": "recommendation",
+      "claim": "Trace an allocated requirement in both directions to a baselined parent or stakeholder expectation. Self-derived requirements use the separate concurrence path.",
+      "scope": "allocated requirement trace review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-SELF-DERIVED",
+      "locator": "\u00a76.2.1.2.3, Conduct Expectations and Requirements Traceability, p. 132",
+      "statement_kind": "recommendation",
+      "claim": "A self-derived requirement is identified explicitly and concurrence sought from the next higher level source.",
+      "scope": "self-derived requirement review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-VERIFY-MATRIX",
+      "locator": "Appendix D, introductory guidance p. 201 and Table D-1, p. 202",
+      "statement_kind": "recommendation",
+      "claim": "The example matrix connects a uniquely identified shall requirement and source paragraph with a chosen method and success criterion.",
+      "scope": "verification planning for a shall requirement",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-VERIFY-READY",
+      "locator": "\u00a75.3.1.2.1, Product Verification Preparation, pp. 92\u201393",
+      "statement_kind": "recommendation",
+      "claim": "Collect the plan and specified requirements, obtain the product and enabling resources, and finalize and approve the detailed procedure.",
+      "scope": "product verification preparation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-VERIFY-CONDUCT",
+      "locator": "\u00a75.3.1.2.2, Perform Product Verification, p. 95",
+      "statement_kind": "recommendation",
+      "claim": "The verification lead checks that the planned procedure was followed, the instruments were correctly calibrated and the required measurements were recorded.",
+      "scope": "instrumented product verification conduct review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-DISCREPANCY",
+      "locator": "\u00a75.3.1.2.3, Analyze Product Verification Results and Report, pp. 97\u201398",
+      "statement_kind": "recommendation",
+      "claim": "Review unexpected results to distinguish problems in the product from problems in test conduct, facilities or conditions; record the discrepancy and its disposition.",
+      "scope": "unexpected product verification result",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-VALIDATION-PLAN",
+      "locator": "Appendix E, pp. 203\u2013204, Table E-1",
+      "statement_kind": "recommendation",
+      "claim": "The example validation matrix records the stakeholder evaluation objective, activity, method, phase and responsible organization. The ConOps and stakeholder goals are possible inputs.",
+      "scope": "stakeholder validation planning",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-VALIDATION-RESULT",
+      "locator": "\u00a75.4.1.2.3, Analyze Product Validation Results, pp. 103\u2013104",
+      "statement_kind": "recommendation",
+      "claim": "Compare actual and expected stakeholder results in the intended environment. Investigate configuration or analysis assumptions if they differ before attributing the difference to the product.",
+      "scope": "stakeholder validation result review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-CHANGE-IMPACT",
+      "locator": "\u00a76.2.1.2.4, Managing Expectations and Requirement Changes, pp. 133\u2013134",
+      "statement_kind": "recommendation",
+      "claim": "Evaluate a proposed change across related requirements, architecture, operations, interfaces, cost and schedule before the review and approval cycle.",
+      "scope": "baselined requirement change impact review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-INTERFACE",
+      "locator": "\u00a76.3.1.2.2, Conduct Interface Management during System Design Activities, p. 137",
+      "statement_kind": "recommendation",
+      "claim": "Use the ConOps to locate interface origin, destination, stimuli and special characteristics; maintain these records as architecture evolves.",
+      "scope": "interface review during system formulation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-INTEGRATE",
+      "locator": "\u00a75.2.1.2.2\u20135.2.1.2.5, pp. 87\u201388",
+      "statement_kind": "recommendation",
+      "claim": "Inspect received products for transit damage, confirm validation, and check the integration environment before assembly under controlled requirements and interface records.",
+      "scope": "received product assembly readiness",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-CLOSE-TRADE",
+      "locator": "\u00a76.8.1.2.4\u20136.8.1.2.5, Evaluate Alternative Solutions and Select Recommended Solutions, pp. 168\u2013169",
+      "statement_kind": "recommendation",
+      "claim": "When uncertainty could change the ranking, include the closely ranked alternatives in the recommendation and explain the uncertainty to the decision maker.",
+      "scope": "trade review where uncertainty may change the ranking",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SEH-REQ-EDIT",
+      "systems"
+    ],
+    [
+      "SEH-REQ-TRACE",
+      "systems"
+    ],
+    [
+      "SEH-SELF-DERIVED",
+      "systems"
+    ],
+    [
+      "SEH-VERIFY-MATRIX",
+      "systems"
+    ],
+    [
+      "SEH-VERIFY-READY",
+      "systems"
+    ],
+    [
+      "SEH-VERIFY-CONDUCT",
+      "systems"
+    ],
+    [
+      "SEH-DISCREPANCY",
+      "systems"
+    ],
+    [
+      "SEH-VALIDATION-PLAN",
+      "systems"
+    ],
+    [
+      "SEH-VALIDATION-RESULT",
+      "systems"
+    ],
+    [
+      "SEH-CHANGE-IMPACT",
+      "systems"
+    ],
+    [
+      "SEH-INTERFACE",
+      "systems"
+    ],
+    [
+      "SEH-INTEGRATE",
+      "systems"
+    ],
+    [
+      "SEH-CLOSE-TRADE",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SEH-REQ-EDIT",
+      "systems engineering"
+    ],
+    [
+      "SEH-REQ-TRACE",
+      "systems engineering"
+    ],
+    [
+      "SEH-SELF-DERIVED",
+      "systems engineering"
+    ],
+    [
+      "SEH-VERIFY-MATRIX",
+      "systems engineering"
+    ],
+    [
+      "SEH-VERIFY-READY",
+      "systems engineering"
+    ],
+    [
+      "SEH-VERIFY-CONDUCT",
+      "systems engineering"
+    ],
+    [
+      "SEH-DISCREPANCY",
+      "systems engineering"
+    ],
+    [
+      "SEH-VALIDATION-PLAN",
+      "systems engineering"
+    ],
+    [
+      "SEH-VALIDATION-RESULT",
+      "systems engineering"
+    ],
+    [
+      "SEH-CHANGE-IMPACT",
+      "systems engineering"
+    ],
+    [
+      "SEH-INTERFACE",
+      "systems engineering"
+    ],
+    [
+      "SEH-INTEGRATE",
+      "systems engineering"
+    ],
+    [
+      "SEH-CLOSE-TRADE",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-77c03d3f587b97b31348706e",
+      "url": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf",
+      "sha256": "8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688",
+      "bytes": 3773440,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

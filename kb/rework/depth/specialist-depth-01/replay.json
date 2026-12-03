@@ -1,0 +1,151 @@
+{
+  "snapshot": "specialist-depth-01",
+  "sha256": "d18e6f479c8bab89a2097010d75592413f08e39871f716c4d2d4f752d0b523cd",
+  "database_bytes": 4911104,
+  "decisions": [
+    {
+      "case": "SPEC-26-K-SELECT-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-26-K-SELECT",
+      "section": "sec-35bc95fc263087701df33649"
+    },
+    {
+      "case": "SPEC-26-K-SELECT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-26-K-SELECT",
+      "section": "sec-35bc95fc263087701df33649"
+    },
+    {
+      "case": "SPEC-26-K-SELECT-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-26-K-SELECT",
+      "section": "sec-35bc95fc263087701df33649"
+    },
+    {
+      "case": "SPEC-27-NORMAL-CASE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-27-NORMAL-CASE",
+      "section": "sec-87387fba7c7906d8918f6512"
+    },
+    {
+      "case": "SPEC-27-NORMAL-CASE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-27-NORMAL-CASE",
+      "section": "sec-87387fba7c7906d8918f6512"
+    },
+    {
+      "case": "SPEC-27-NORMAL-CASE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-27-NORMAL-CASE",
+      "section": "sec-87387fba7c7906d8918f6512"
+    },
+    {
+      "case": "SPEC-28-DECIMAL-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-28-DECIMAL",
+      "section": "sec-b33a488770d789f964a33b21"
+    },
+    {
+      "case": "SPEC-28-DECIMAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-28-DECIMAL",
+      "section": "sec-b33a488770d789f964a33b21"
+    },
+    {
+      "case": "SPEC-28-DECIMAL-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-28-DECIMAL",
+      "section": "sec-b33a488770d789f964a33b21"
+    },
+    {
+      "case": "SPEC-29-DIMENSIONS-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-29-DIMENSIONS",
+      "section": "sec-21bf37703e2c0eaf5270e293"
+    },
+    {
+      "case": "SPEC-29-DIMENSIONS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-29-DIMENSIONS",
+      "section": "sec-21bf37703e2c0eaf5270e293"
+    },
+    {
+      "case": "SPEC-29-DIMENSIONS-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-29-DIMENSIONS",
+      "section": "sec-21bf37703e2c0eaf5270e293"
+    },
+    {
+      "case": "SPEC-30-APPROX-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-30-APPROX",
+      "section": "sec-224c1261b1965e652d04a238"
+    },
+    {
+      "case": "SPEC-30-APPROX-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-30-APPROX",
+      "section": "sec-224c1261b1965e652d04a238"
+    },
+    {
+      "case": "SPEC-30-APPROX-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-30-APPROX",
+      "section": "sec-224c1261b1965e652d04a238"
+    },
+    {
+      "case": "SPEC-31-EQUALITY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-31-EQUALITY",
+      "section": "sec-1e1a17b7bb06a9deaf427fed"
+    },
+    {
+      "case": "SPEC-31-EQUALITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-31-EQUALITY",
+      "section": "sec-1e1a17b7bb06a9deaf427fed"
+    },
+    {
+      "case": "SPEC-31-EQUALITY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-31-EQUALITY",
+      "section": "sec-1e1a17b7bb06a9deaf427fed"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U6-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-32-LIMIT-U6",
+      "section": "sec-0476d85de95338bd36b8c81a"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-32-LIMIT-U6",
+      "section": "sec-0476d85de95338bd36b8c81a"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U6-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-32-LIMIT-U6",
+      "section": "sec-0476d85de95338bd36b8c81a"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U7-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-32-LIMIT-U7",
+      "section": "sec-98aee51250092954db6c990c"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-32-LIMIT-U7",
+      "section": "sec-98aee51250092954db6c990c"
+    },
+    {
+      "case": "SPEC-32-LIMIT-U7-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-32-LIMIT-U7",
+      "section": "sec-98aee51250092954db6c990c"
+    }
+  ]
+}

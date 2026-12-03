@@ -1,0 +1,23 @@
+"""Compare evidence available to the same synthetic review before and after retrieval."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[1]
+
+
+def run(*args):
+    return json.loads(subprocess.check_output([sys.executable,'-B',*args]))
+
+
+case = json.loads((root/'kb/example.json').read_text())
+role = run(root/'scripts/package.py','route','mechanical-engineer','--mode','local-retrieval')
+proof = run(root/'kb/knowledge.py','infer',root/'kb/example.json')
+hits = run(root/'kb/knowledge.py','search','FHWA-METHOD')
+applied = [r for r in proof['proof'] if r['applicability']=='applicable']
+print(json.dumps(dict(role=role['role'], procedure=role['procedure']['id'], search=hits[0]['id'],
+                      fixture=dict(publisher_locators=len(case.get('citations',[])),
+                                   versioned_derivations=len(case.get('proof',[])), decision='OPEN'),
+                      with_kb=dict(publisher_locators=len({r['citation']['locator'] for r in applied}),
+                                   versioned_derivations=len(applied),decision=proof['decision'])),indent=2))

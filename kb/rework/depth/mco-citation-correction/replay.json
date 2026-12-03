@@ -1,0 +1,31 @@
+{
+  "snapshot": "mco-citation-correction",
+  "sha256": "934d4755869e1397a860434dff997ebe3d77725a9064726a8f97c3bd65a2749c",
+  "database_bytes": 5386240,
+  "decisions": [
+    {
+      "case": "MCO2-VALIDATE-no-verification-arrangement-record-corrected",
+      "outcome": "UNKNOWN",
+      "resource": "R-MCO2-VALIDATE",
+      "section": "sec-5817d4f3482930d6d5edf633"
+    },
+    {
+      "case": "SPEC-49-PEER-supported-corrected",
+      "outcome": "PASS",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-ea424ded10243e51f1723235"
+    },
+    {
+      "case": "SPEC-49-PEER-missing-corrected",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-ea424ded10243e51f1723235"
+    },
+    {
+      "case": "SPEC-49-PEER-contrary-corrected",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-49-PEER",
+      "section": "sec-ea424ded10243e51f1723235"
+    }
+  ]
+}

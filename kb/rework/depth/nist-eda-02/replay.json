@@ -1,0 +1,169 @@
+{
+  "snapshot": "nist-eda-02",
+  "sha256": "cdf57b45820aee7e478698af882d9daf45a7ca40d6773d60924e37bdf6763529",
+  "database_bytes": 6078464,
+  "decisions": [
+    {
+      "case": "SPEC-25-CHECK-BASE-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-CHECK-BASE",
+      "section": "sec-8a049d710192fe0a0a1a6f6e"
+    },
+    {
+      "case": "SPEC-25-CHECK-BASE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-CHECK-BASE",
+      "section": "sec-8a049d710192fe0a0a1a6f6e"
+    },
+    {
+      "case": "SPEC-25-CHECK-BASE-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-CHECK-BASE",
+      "section": "sec-8a049d710192fe0a0a1a6f6e"
+    },
+    {
+      "case": "SPEC-25-STABILITY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-STABILITY",
+      "section": "sec-444b74308f2aee059abc30ea"
+    },
+    {
+      "case": "SPEC-25-STABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-STABILITY",
+      "section": "sec-444b74308f2aee059abc30ea"
+    },
+    {
+      "case": "SPEC-25-STABILITY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-STABILITY",
+      "section": "sec-444b74308f2aee059abc30ea"
+    },
+    {
+      "case": "SPEC-25-RESIDUALS-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-RESIDUALS",
+      "section": "sec-79d9163bd5586e7e110eaf42"
+    },
+    {
+      "case": "SPEC-25-RESIDUALS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-RESIDUALS",
+      "section": "sec-79d9163bd5586e7e110eaf42"
+    },
+    {
+      "case": "SPEC-25-RESIDUALS-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-RESIDUALS",
+      "section": "sec-79d9163bd5586e7e110eaf42"
+    },
+    {
+      "case": "SPEC-25-FACTORIAL-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-FACTORIAL",
+      "section": "sec-c79f99ac752ac0513f9417d0"
+    },
+    {
+      "case": "SPEC-25-FACTORIAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-FACTORIAL",
+      "section": "sec-c79f99ac752ac0513f9417d0"
+    },
+    {
+      "case": "SPEC-25-FACTORIAL-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-FACTORIAL",
+      "section": "sec-c79f99ac752ac0513f9417d0"
+    },
+    {
+      "case": "SPEC-25-CAPABILITY-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-CAPABILITY",
+      "section": "sec-3e743ef8eaf5a6e90fad53a2"
+    },
+    {
+      "case": "SPEC-25-CAPABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-CAPABILITY",
+      "section": "sec-3e743ef8eaf5a6e90fad53a2"
+    },
+    {
+      "case": "SPEC-25-CAPABILITY-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-CAPABILITY",
+      "section": "sec-3e743ef8eaf5a6e90fad53a2"
+    },
+    {
+      "case": "SPEC-25-LOT-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-LOT",
+      "section": "sec-9f242390ba3bfbb82bbff2c3"
+    },
+    {
+      "case": "SPEC-25-LOT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-LOT",
+      "section": "sec-9f242390ba3bfbb82bbff2c3"
+    },
+    {
+      "case": "SPEC-25-LOT-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-LOT",
+      "section": "sec-9f242390ba3bfbb82bbff2c3"
+    },
+    {
+      "case": "SPEC-25-PAIRED-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-PAIRED",
+      "section": "sec-20a04f2e6160b95ea68c230b"
+    },
+    {
+      "case": "SPEC-25-PAIRED-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-PAIRED",
+      "section": "sec-20a04f2e6160b95ea68c230b"
+    },
+    {
+      "case": "SPEC-25-PAIRED-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-PAIRED",
+      "section": "sec-20a04f2e6160b95ea68c230b"
+    },
+    {
+      "case": "SPEC-25-CENSOR-supported",
+      "outcome": "PASS",
+      "resource": "R-SPEC-25-CENSOR",
+      "section": "sec-d7b930b6702c87470c930fa3"
+    },
+    {
+      "case": "SPEC-25-CENSOR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SPEC-25-CENSOR",
+      "section": "sec-d7b930b6702c87470c930fa3"
+    },
+    {
+      "case": "SPEC-25-CENSOR-contrary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-CENSOR",
+      "section": "sec-d7b930b6702c87470c930fa3"
+    },
+    {
+      "case": "stability-count-boundary",
+      "outcome": "FAIL",
+      "resource": "R-SPEC-25-STABILITY",
+      "section": "sec-444b74308f2aee059abc30ea"
+    },
+    {
+      "case": "lot-not-process-capability",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SPEC-25-LOT",
+      "section": "sec-9f242390ba3bfbb82bbff2c3"
+    },
+    {
+      "case": "conflicting-survival-reports",
+      "outcome": "CONFLICT",
+      "resource": "R-SPEC-25-CENSOR",
+      "section": "sec-d7b930b6702c87470c930fa3"
+    }
+  ]
+}

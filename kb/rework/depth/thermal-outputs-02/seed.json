@@ -1,0 +1,88 @@
+{
+  "evidence": [
+    {
+      "id": "EP-OUTPUT-RDD",
+      "issuer": "EnergyPlus",
+      "title": "Input Output Reference",
+      "revision": "v24.1.0",
+      "type": "software reference",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex",
+      "locator": "Input for Output / Group \u2013 Reports / Variable Dictionary Reports; Output:Variable / Field: Variable Name",
+      "claim": "For a regular output variable, match the requested name to the dictionary for that model. Available names can depend on the model inputs.",
+      "scope": "EnergyPlus v24.1.0 exact dictionary-spelling review of one regular output variable",
+      "limits": "Exact token comparison in a prepared reporting record. It does not validate the parser\u2019s accepted spelling variants. The case uses an already available RDD record. It does not execute EnergyPlus or imply that all models expose the same variables.",
+      "status": "active",
+      "statement_kind": "scope_description",
+      "acquisition": "Release v24.1.0 documentation source, https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/input-for-output.tex; SHA-256 c3750f886cd79203f307a881f178efb4b3619d196e3b5583b75b5a01ccde3e74."
+    },
+    {
+      "id": "EP-OUTPUT-TIMESTEP",
+      "issuer": "EnergyPlus",
+      "title": "Input Output Reference",
+      "revision": "v24.1.0",
+      "type": "software reference",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex",
+      "locator": "Input for Output / Group \u2013 Reports / Output:Variable / Field: Reporting Frequency",
+      "claim": "Detailed reports each calculation step. With Timestep, HVAC values are aggregated to zone steps; the omitted reporting-frequency default is hourly.",
+      "scope": "EnergyPlus v24.1.0 canonical frequency label for an HVAC variable at individual calculation steps",
+      "limits": "The record uses canonical frequency labels. Other input spellings require a prior normalization step. Scope is a request for individual HVAC steps. Other reporting goals can select other frequencies.",
+      "status": "active",
+      "statement_kind": "scope_description",
+      "acquisition": "Release v24.1.0 documentation source, https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/input-for-output.tex; SHA-256 c3750f886cd79203f307a881f178efb4b3619d196e3b5583b75b5a01ccde3e74."
+    },
+    {
+      "id": "EP-OUTPUT-CUMULATIVE",
+      "issuer": "EnergyPlus",
+      "title": "Input Output Reference",
+      "revision": "v24.1.0",
+      "type": "software reference",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex",
+      "locator": "Input for Output / Group \u2013 Reports / Output:Meter:Cumulative and Output:Meter:Cumulative:MeterFileOnly, introductory comparison",
+      "claim": "A cumulative meter accumulates within each environment. The final accumulation and the value for that same meter at run-period frequency should agree.",
+      "scope": "EnergyPlus v24.1.0 same environment and meter, exact synthetic reporting comparison in joules",
+      "limits": "Exact comparison of synthetic integers without rounding. Actual output precision and case identity must be resolved separately. A project meter observation is outside scope.",
+      "status": "active",
+      "statement_kind": "scope_description",
+      "acquisition": "Release v24.1.0 documentation source, https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/input-for-output.tex; SHA-256 c3750f886cd79203f307a881f178efb4b3619d196e3b5583b75b5a01ccde3e74."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "EP-OUTPUT-RDD",
+      "model-input"
+    ],
+    [
+      "EP-OUTPUT-TIMESTEP",
+      "model-input"
+    ],
+    [
+      "EP-OUTPUT-CUMULATIVE",
+      "model-input"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "EP-OUTPUT-RDD",
+      "building thermal simulation"
+    ],
+    [
+      "EP-OUTPUT-TIMESTEP",
+      "building thermal simulation"
+    ],
+    [
+      "EP-OUTPUT-CUMULATIVE",
+      "building thermal simulation"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-ef94b8c45e8c61dca1f1242f",
+      "url": "https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/input-for-output.tex",
+      "sha256": "c3750f886cd79203f307a881f178efb4b3619d196e3b5583b75b5a01ccde3e74",
+      "bytes": 141110,
+      "content_type": "text/plain",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

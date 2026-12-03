@@ -1,0 +1,387 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-TAILOR",
+      "locator": "\u00a73.11.2\u20133.11.3, pp. 34\u201336; \u00a73.11.6, pp. 40\u201341",
+      "statement_kind": "recommendation",
+      "claim": "Assess project objectives, risk and constraints, record proposed tailoring in the compliance matrix, and submit requested relief to the corresponding authority. The handbook describes the approval structure of its edition.",
+      "scope": "historical NASA SE tailoring preparation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-EXPECT",
+      "locator": "\u00a74.1.1.2.2, Understand Stakeholder Expectations, p. 47",
+      "statement_kind": "recommendation",
+      "claim": "Review and summarize stakeholder discussions so the parties can agree what the product is expected to deliver, including relevant operating and support constraints.",
+      "scope": "stakeholder expectation capture",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-REQ-DEFINE",
+      "locator": "\u00a74.2.1.2.4, Validate Technical Requirements, pp. 59\u201360",
+      "statement_kind": "recommendation",
+      "claim": "Validate the technical requirements against stakeholder expectations and the ConOps; correct discrepancies before baselining.",
+      "scope": "technical requirement validation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-DECOMPOSE",
+      "locator": "\u00a74.3.1.2, Functional Analysis, p. 64",
+      "statement_kind": "recommendation",
+      "claim": "Translate the requirement into functions, allocate them at lower levels, and identify interfaces. Describe inputs, outputs and failure consequences for each function.",
+      "scope": "functional decomposition review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-DESIGN-TRADE",
+      "locator": "\u00a74.4.1.2.3, Analyze Each Alternative Design Solution, p. 69",
+      "statement_kind": "recommendation",
+      "claim": "Evaluate feasible alternatives against the measures of performance and life-cycle cost and rank by the stated criteria. Retain engineering judgement when choosing which concepts to refine.",
+      "scope": "preliminary design alternative review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-REUSE",
+      "locator": "\u00a75.1.1.1, Inputs Needed If Reusing an End Product, p. 80",
+      "statement_kind": "recommendation",
+      "claim": "Obtain the existing product and its documentation and examine whether the current specifications and environment are compatible with its reuse.",
+      "scope": "existing product reuse evaluation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-RISK-SCENARIO",
+      "locator": "\u00a76.4, Figures 6.4-1 and 6.4-2, p. 139",
+      "statement_kind": "recommendation",
+      "claim": "Describe what could happen, its likelihood and consequences, and the uncertainties in the likelihood and consequence assessments.",
+      "scope": "technical risk scenario record",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-CM-IMPLEMENT",
+      "locator": "\u00a76.5.1.2.3, Manage Configuration Change Control, pp. 148\u2013149",
+      "statement_kind": "recommendation",
+      "claim": "The change workflow evaluates the proposed change before approval, implements approved changes and verifies incorporation in the controlled configuration.",
+      "scope": "approved configuration change follow-up",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-DATA-CALL",
+      "locator": "\u00a76.6.1, Data Call, p. 154",
+      "statement_kind": "recommendation",
+      "claim": "For a contract data call, project stakeholders identify and justify the need for data items; approved items are described for the contract.",
+      "scope": "NASA contracted procurement data call",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-ASSESS-TREND",
+      "locator": "\u00a76.7.1.2, Assess Product Quality and Conduct Progress Reviews, p. 159",
+      "statement_kind": "recommendation",
+      "claim": "Review the technical measure over time, scrutinize trends at reviews and begin corrective action where the trend indicates a likely unfavorable outcome.",
+      "scope": "unfavorable technical trend review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-INTEGRATION-PLAN",
+      "locator": "Appendix H, H.2 Questions/Checklist, p. 214; H.3 step description, p. 215",
+      "statement_kind": "recommendation",
+      "claim": "Identify products, participants and responsibilities, sequence, resources and the planned follow-on verification for an integration step.",
+      "scope": "integration step planning review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-IRD-UNITS",
+      "locator": "Appendix L, \u00a7\u00a73.1.3\u20133.1.4, p. 236",
+      "statement_kind": "recommendation",
+      "claim": "Define coordinate systems on each side, engineering units and tolerances, and the conversion where measurement systems differ.",
+      "scope": "interface record requiring measurement system conversion",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-CM-REVIEW",
+      "locator": "Appendix M, CM Plan Outline, p. 239",
+      "statement_kind": "recommendation",
+      "claim": "Reevaluate configuration planning when changes to suppliers, resource availability, the product or other significant circumstances alter its context.",
+      "scope": "significant configuration planning context change",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-CONOPS-ENV",
+      "locator": "Appendix S, \u00a74.0 Physical Environment, p. 252",
+      "statement_kind": "recommendation",
+      "claim": "The ConOps outline distinguishes the expected physical environment from off-nominal conditions and identifies whether operation, degraded performance or survival is expected.",
+      "scope": "off-nominal ConOps environmental scenario",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-TRANSITION",
+      "locator": "\u00a75.5.1.2.1\u20135.5.1.2.2, p. 109",
+      "statement_kind": "recommendation",
+      "claim": "Identify whether the delivery is to a higher integration level or to the operational user. Prepare the receiving site for its actual role and life-cycle phase.",
+      "scope": "product transition planning",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    },
+    {
+      "id": "SEH-PLAN-WORK",
+      "locator": "\u00a76.1.1.2.2, Define the Technical Work, p. 120",
+      "statement_kind": "recommendation",
+      "claim": "Use detail suited to the phase and realistic cost, schedule and labor estimates. Base contingency on the complexity and criticality of the effort.",
+      "scope": "technical work estimation review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf (PDF SHA-256 8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688). Original paraphrase of inspected NASA publisher PDF. No images or original pages distributed."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "SEH-TAILOR",
+      "systems"
+    ],
+    [
+      "SEH-EXPECT",
+      "systems"
+    ],
+    [
+      "SEH-REQ-DEFINE",
+      "systems"
+    ],
+    [
+      "SEH-DECOMPOSE",
+      "systems"
+    ],
+    [
+      "SEH-DESIGN-TRADE",
+      "systems"
+    ],
+    [
+      "SEH-REUSE",
+      "systems"
+    ],
+    [
+      "SEH-RISK-SCENARIO",
+      "systems"
+    ],
+    [
+      "SEH-CM-IMPLEMENT",
+      "systems"
+    ],
+    [
+      "SEH-DATA-CALL",
+      "systems"
+    ],
+    [
+      "SEH-ASSESS-TREND",
+      "systems"
+    ],
+    [
+      "SEH-INTEGRATION-PLAN",
+      "systems"
+    ],
+    [
+      "SEH-IRD-UNITS",
+      "systems"
+    ],
+    [
+      "SEH-CM-REVIEW",
+      "systems"
+    ],
+    [
+      "SEH-CONOPS-ENV",
+      "systems"
+    ],
+    [
+      "SEH-TRANSITION",
+      "systems"
+    ],
+    [
+      "SEH-PLAN-WORK",
+      "systems"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "SEH-TAILOR",
+      "systems engineering"
+    ],
+    [
+      "SEH-EXPECT",
+      "systems engineering"
+    ],
+    [
+      "SEH-REQ-DEFINE",
+      "systems engineering"
+    ],
+    [
+      "SEH-DECOMPOSE",
+      "systems engineering"
+    ],
+    [
+      "SEH-DESIGN-TRADE",
+      "systems engineering"
+    ],
+    [
+      "SEH-REUSE",
+      "systems engineering"
+    ],
+    [
+      "SEH-RISK-SCENARIO",
+      "systems engineering"
+    ],
+    [
+      "SEH-CM-IMPLEMENT",
+      "systems engineering"
+    ],
+    [
+      "SEH-DATA-CALL",
+      "systems engineering"
+    ],
+    [
+      "SEH-ASSESS-TREND",
+      "systems engineering"
+    ],
+    [
+      "SEH-INTEGRATION-PLAN",
+      "systems engineering"
+    ],
+    [
+      "SEH-IRD-UNITS",
+      "systems engineering"
+    ],
+    [
+      "SEH-CM-REVIEW",
+      "systems engineering"
+    ],
+    [
+      "SEH-CONOPS-ENV",
+      "systems engineering"
+    ],
+    [
+      "SEH-TRANSITION",
+      "systems engineering"
+    ],
+    [
+      "SEH-PLAN-WORK",
+      "systems engineering"
+    ]
+  ],
+  "source_representations": [
+    {
+      "edition_id": "ed-77c03d3f587b97b31348706e",
+      "url": "https://www.nasa.gov/wp-content/uploads/2018/09/nasa_systems_engineering_handbook_0.pdf",
+      "sha256": "8eeb4887a4dc57a23049da7dd2ed556833cf98e214b240468d987873164ff688",
+      "bytes": 3773440,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

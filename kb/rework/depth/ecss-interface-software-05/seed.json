@@ -1,0 +1,792 @@
+{
+  "evidence": [
+    {
+      "id": "IF15-DUPLICATE-SPEC",
+      "locator": "Annex A A.2.1 item 2(d), printed p. 28",
+      "statement_kind": "requirement",
+      "claim": "For the first-issue interface requirements document, compare its requirements with technical specifications for each interface end to identify duplication or conflict.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C, first issue / IF15-DUPLICATE-SPEC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C, first issue",
+      "url": "https://ecss.nl/wp-content/uploads/2015/06/ECSS-E-ST-10-24C1June2015.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 f430f882878de3a35ba5c52fbd4f89690465ad3243f64a346e1f2c530fd04e5f."
+    },
+    {
+      "id": "IF15-APPROVAL-AUTHORITY",
+      "locator": "Annex B B.2.1 item 2, printed p. 31",
+      "statement_kind": "requirement",
+      "claim": "Record the interfacing organizations’ responsibilities for the control document and identify the authority for its initial approval and changes.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C, first issue / IF15-APPROVAL-AUTHORITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C, first issue",
+      "url": "https://ecss.nl/wp-content/uploads/2015/06/ECSS-E-ST-10-24C1June2015.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 f430f882878de3a35ba5c52fbd4f89690465ad3243f64a346e1f2c530fd04e5f."
+    },
+    {
+      "id": "IF15-END-DOCUMENT",
+      "locator": "Annex C C.2.1 item 2, printed p. 35",
+      "statement_kind": "requirement",
+      "claim": "Identify the interface-end supplier who issues and controls the single-end definition and record who approves changes.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C, first issue / IF15-END-DOCUMENT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C, first issue",
+      "url": "https://ecss.nl/wp-content/uploads/2015/06/ECSS-E-ST-10-24C1June2015.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 f430f882878de3a35ba5c52fbd4f89690465ad3243f64a346e1f2c530fd04e5f."
+    },
+    {
+      "id": "IF24-DOCUMENT-PRECEDENCE",
+      "locator": "Annex A A.2.1 item 2(b–c), printed p. 38",
+      "statement_kind": "requirement",
+      "claim": "Identify the precedence of the interface requirements document and its relevant specification and coordinate-system references.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / IF24-DOCUMENT-PRECEDENCE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "IF24-ICD-RESPONSIBILITY",
+      "locator": "Annex B B.2.1 item 2, printed p. 42",
+      "statement_kind": "requirement",
+      "claim": "Identify who develops the interface control document on each side and who has approval authority for that document.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / IF24-ICD-RESPONSIBILITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "IF24-SINGLE-END-OWNER",
+      "locator": "Annex C C.1.1 and C.2.1 item 2, printed pp. 47–48",
+      "statement_kind": "requirement",
+      "claim": "Identify the supplier that owns the interface end and the supplier recorded as issuing and controlling its single-end definition.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / IF24-SINGLE-END-OWNER",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "IF24-IDENTIFICATION-INDEX",
+      "locator": "Annex D D.1, printed p. 50",
+      "statement_kind": "recommendation",
+      "claim": "The informative identification document may index the interfaces and point to each interface’s records. Check that the intended record can be located from the index.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-24C Rev.1 / IF24-IDENTIFICATION-INDEX",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Interface management",
+      "revision": "ECSS-E-ST-10-24C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2024/12/ECSS-E-ST-10-24C-Rev.1(15November2024).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 436680223150ce4b1a10f6cc3745a50476f725fe76d79faa110e8191be6ce572."
+    },
+    {
+      "id": "CM-PLAN-BOUNDARIES",
+      "locator": "Annex A A.2.1, printed p. 50",
+      "statement_kind": "requirement",
+      "claim": "Locate how the configuration management organization interfaces with its customer, supplier and internal project functions.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-PLAN-BOUNDARIES",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-ITEM-LIST-SOURCE",
+      "locator": "Annex B B.2.1, printed pp. 56–57",
+      "statement_kind": "requirement",
+      "claim": "Trace a configuration-item list entry to the identified supplier and applicable specification.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-ITEM-LIST-SOURCE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-DATA-LIST-DESIGN",
+      "locator": "Annex C C.2.1, printed pp. 58–59",
+      "statement_kind": "requirement",
+      "claim": "Identify the design documentation and verification plans supporting the configuration item in its data list.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-DATA-LIST-DESIGN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-AS-BUILT-SERIAL",
+      "locator": "Annex D D.2.1, printed p. 61",
+      "statement_kind": "requirement",
+      "claim": "Identify the serial-numbered item in the as-built list so its realized configuration can be distinguished from the design definition.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-AS-BUILT-SERIAL",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-SOFTWARE-ITEM",
+      "locator": "Annex E E.2.1 item 4, printed p. 63",
+      "statement_kind": "requirement",
+      "claim": "Identify which software configuration item is described by the software configuration file.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-SOFTWARE-ITEM",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-OBSOLETE-DOC",
+      "locator": "Annex F F.2.1, printed p. 66",
+      "statement_kind": "requirement",
+      "claim": "Identify the issue and revision of a controlled document and preserve the designation of obsolete documents in status accounting.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-OBSOLETE-DOC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-CHANGE-AFFECTED-TEXT",
+      "locator": "Annex G, change request data items 8–10, printed p. 69",
+      "statement_kind": "requirement",
+      "claim": "Locate the affected document and its issue, the changed paragraph or requirement and the stated reason for the change request.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-CHANGE-AFFECTED-TEXT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-CHANGE-EFFECTIVITY",
+      "locator": "Annex H, change proposal data items 9–12, printed p. 71",
+      "statement_kind": "requirement",
+      "claim": "Identify where a change will take effect and the configuration item and documents that would be affected by the proposal.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-CHANGE-EFFECTIVITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-DEVIATION-ITEM",
+      "locator": "Annex I, request for deviation data items 7–10, printed p. 73",
+      "statement_kind": "requirement",
+      "claim": "Link a deviation request to the supply agreement and identify the affected item against its configuration data list.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-DEVIATION-ITEM",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "CM-WAIVER-EFFECTIVITY",
+      "locator": "Annex J, request for waiver data items 9–11, printed p. 75",
+      "statement_kind": "requirement",
+      "claim": "Record the identified configuration item and the effectivity of the requested waiver.",
+      "scope": "Applicable project baseline adopts ECSS-M-ST-40C Rev.1 / CM-WAIVER-EFFECTIVITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Configuration and information management",
+      "revision": "ECSS-M-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-m/ECSS-M-ST-40C_Rev.16March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 8adee2710a58f1a048d7c62f0ff2bddb215806634c369da7bbb5c0e06216d375."
+    },
+    {
+      "id": "SW-SYSTEM-SPEC-SCOPE",
+      "locator": "Annex B B.2.1, printed pp. 106–107",
+      "statement_kind": "requirement",
+      "claim": "Identify the software system specification and the system context to which it applies.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-SYSTEM-SPEC-SCOPE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-INTERFACE-REQUIREMENT-DOC",
+      "locator": "Annex C C.1 and C.2.1, printed pp. 116–117",
+      "statement_kind": "requirement",
+      "claim": "Distinguish the software interface requirements document from the design definition of the interface.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-INTERFACE-REQUIREMENT-DOC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-REQUIREMENT-DOC",
+      "locator": "Annex D D.1–D.2, printed pp. 120–121",
+      "statement_kind": "requirement",
+      "claim": "Identify the software requirements specification for the software product under review.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-REQUIREMENT-DOC",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-INTERFACE-CONTROL",
+      "locator": "Annex E E.1–E.2, printed pp. 129–130",
+      "statement_kind": "requirement",
+      "claim": "Locate the control document for the software interface under review.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-INTERFACE-CONTROL",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-ARCHITECTURE-VIEWS",
+      "locator": "Annex F F.2.1, ECSS-E-ST-40_0860355, printed p. 138",
+      "statement_kind": "requirement",
+      "claim": "Identify the static, dynamic and behavioral architecture descriptions made using the selected design method.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-ARCHITECTURE-VIEWS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-RELEASE-OVERVIEW",
+      "locator": "Annex G G.2.1 item 4, printed p. 145",
+      "statement_kind": "requirement",
+      "claim": "Identify which software release the release overview describes before using its documentation.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-RELEASE-OVERVIEW",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-STARTUP-GUIDE",
+      "locator": "Annex H H.2.1, ECSS-E-ST-40_0860413, printed p. 150",
+      "statement_kind": "requirement",
+      "claim": "Locate the user’s startup procedure, available options and problem-determination checklist.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-STARTUP-GUIDE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-VERIFICATION-ORGANIZATION",
+      "locator": "Annex I I.2.1, ECSS-E-ST-40_0860432–0860433, printed p. 156",
+      "statement_kind": "requirement",
+      "claim": "Identify the roles and reporting channels for review, proof and tracing activities in the verification plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-VERIFICATION-ORGANIZATION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-VALIDATION-FACILITIES",
+      "locator": "Annex J J.2.1, ECSS-E-ST-40_0860463, printed p. 162",
+      "statement_kind": "requirement",
+      "claim": "Identify the validation methods and the hardware, input data and support software needed for the planned validation.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-VALIDATION-FACILITIES",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-UNIT-TEST-ENVIRONMENT",
+      "locator": "Annex K K.2.1, ECSS-E-ST-40_0860492, printed p. 168",
+      "statement_kind": "requirement",
+      "claim": "Identify the hardware platforms and tools selected for the software unit or integration test activities.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-UNIT-TEST-ENVIRONMENT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-VALIDATION-GROUPING",
+      "locator": "Annex L L.2.1, ECSS-E-ST-40_0860546, printed p. 177",
+      "statement_kind": "requirement",
+      "claim": "Record how validation tests are grouped against the technical specification or requirements baseline being tested.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-VALIDATION-GROUPING",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-VERIFICATION-MARGINS",
+      "locator": "Annex M M.2.1, ECSS-E-ST-40_0860588–0860589, printed p. 187",
+      "statement_kind": "requirement",
+      "claim": "The software verification report identifies the budget and margin computation method and the resulting margin status.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-VERIFICATION-MARGINS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-REUSE-REQUIREMENTS",
+      "locator": "Annex N N.2.1, ECSS-E-ST-40_0860600, printed p. 191",
+      "statement_kind": "requirement",
+      "claim": "Trace the proposed reused software to the project requirements it is intended to implement.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-REUSE-REQUIREMENTS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-LIFECYCLE-VERSIONING",
+      "locator": "Annex O O.2.1, ECSS-E-ST-40_0860622–0860623, printed p. 197",
+      "statement_kind": "requirement",
+      "claim": "Identify the development lifecycle and versioning approach recorded in the software development plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-LIFECYCLE-VERSIONING",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-REVIEW-PLAN",
+      "locator": "Annex P P.2.1, printed pp. 202–204",
+      "statement_kind": "requirement",
+      "claim": "Locate the review plan and the issues that its planned software review is to evaluate.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-REVIEW-PLAN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-CRITICALITY-TAILOR",
+      "locator": "Annex R, printed pp. 227–228",
+      "statement_kind": "requirement",
+      "claim": "Identify the assigned software criticality category and review the corresponding tailoring matrix before applying a provision.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-CRITICALITY-TAILOR",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    },
+    {
+      "id": "SW-MAINTENANCE-ENTRY",
+      "locator": "Annex T T.2.1 item 6.2, ECSS-E-ST-40_0860810, printed p. 245",
+      "statement_kind": "requirement",
+      "claim": "Before maintenance, identify the system and its initial status in the maintenance plan.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-40C Rev.1 / SW-MAINTENANCE-ENTRY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Software",
+      "revision": "ECSS-E-ST-40C Rev.1",
+      "url": "https://ecss.nl/wp-content/uploads/2025/05/ECSS-E-ST-40C-Rev.1(30April2025).pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 44933b0dadc02e813b2b525235e6f20b9229118406941970d8547fd03a6f8fbd."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "IF15-DUPLICATE-SPEC",
+      "interface-record"
+    ],
+    [
+      "IF15-APPROVAL-AUTHORITY",
+      "interface-record"
+    ],
+    [
+      "IF15-END-DOCUMENT",
+      "interface-record"
+    ],
+    [
+      "IF24-DOCUMENT-PRECEDENCE",
+      "interface-record"
+    ],
+    [
+      "IF24-ICD-RESPONSIBILITY",
+      "interface-record"
+    ],
+    [
+      "IF24-SINGLE-END-OWNER",
+      "interface-record"
+    ],
+    [
+      "IF24-IDENTIFICATION-INDEX",
+      "interface-record"
+    ],
+    [
+      "CM-PLAN-BOUNDARIES",
+      "configuration-control"
+    ],
+    [
+      "CM-ITEM-LIST-SOURCE",
+      "configuration-control"
+    ],
+    [
+      "CM-DATA-LIST-DESIGN",
+      "configuration-control"
+    ],
+    [
+      "CM-AS-BUILT-SERIAL",
+      "configuration-control"
+    ],
+    [
+      "CM-SOFTWARE-ITEM",
+      "configuration-control"
+    ],
+    [
+      "CM-OBSOLETE-DOC",
+      "configuration-control"
+    ],
+    [
+      "CM-CHANGE-AFFECTED-TEXT",
+      "configuration-control"
+    ],
+    [
+      "CM-CHANGE-EFFECTIVITY",
+      "configuration-control"
+    ],
+    [
+      "CM-DEVIATION-ITEM",
+      "configuration-control"
+    ],
+    [
+      "CM-WAIVER-EFFECTIVITY",
+      "configuration-control"
+    ],
+    [
+      "SW-SYSTEM-SPEC-SCOPE",
+      "software-test-plan"
+    ],
+    [
+      "SW-INTERFACE-REQUIREMENT-DOC",
+      "software-test-plan"
+    ],
+    [
+      "SW-REQUIREMENT-DOC",
+      "software-test-plan"
+    ],
+    [
+      "SW-INTERFACE-CONTROL",
+      "software-test-plan"
+    ],
+    [
+      "SW-ARCHITECTURE-VIEWS",
+      "software-test-plan"
+    ],
+    [
+      "SW-RELEASE-OVERVIEW",
+      "software-test-plan"
+    ],
+    [
+      "SW-STARTUP-GUIDE",
+      "software-test-plan"
+    ],
+    [
+      "SW-VERIFICATION-ORGANIZATION",
+      "software-test-plan"
+    ],
+    [
+      "SW-VALIDATION-FACILITIES",
+      "software-test-plan"
+    ],
+    [
+      "SW-UNIT-TEST-ENVIRONMENT",
+      "software-test-plan"
+    ],
+    [
+      "SW-VALIDATION-GROUPING",
+      "software-test-plan"
+    ],
+    [
+      "SW-VERIFICATION-MARGINS",
+      "software-test-plan"
+    ],
+    [
+      "SW-REUSE-REQUIREMENTS",
+      "software-test-plan"
+    ],
+    [
+      "SW-LIFECYCLE-VERSIONING",
+      "software-test-plan"
+    ],
+    [
+      "SW-REVIEW-PLAN",
+      "software-test-plan"
+    ],
+    [
+      "SW-CRITICALITY-TAILOR",
+      "software-test-plan"
+    ],
+    [
+      "SW-MAINTENANCE-ENTRY",
+      "software-test-plan"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "IF15-DUPLICATE-SPEC",
+      "systems engineering"
+    ],
+    [
+      "IF15-APPROVAL-AUTHORITY",
+      "systems engineering"
+    ],
+    [
+      "IF15-END-DOCUMENT",
+      "systems engineering"
+    ],
+    [
+      "IF24-DOCUMENT-PRECEDENCE",
+      "systems engineering"
+    ],
+    [
+      "IF24-ICD-RESPONSIBILITY",
+      "systems engineering"
+    ],
+    [
+      "IF24-SINGLE-END-OWNER",
+      "systems engineering"
+    ],
+    [
+      "IF24-IDENTIFICATION-INDEX",
+      "systems engineering"
+    ],
+    [
+      "CM-PLAN-BOUNDARIES",
+      "software engineering"
+    ],
+    [
+      "CM-ITEM-LIST-SOURCE",
+      "software engineering"
+    ],
+    [
+      "CM-DATA-LIST-DESIGN",
+      "software engineering"
+    ],
+    [
+      "CM-AS-BUILT-SERIAL",
+      "software engineering"
+    ],
+    [
+      "CM-SOFTWARE-ITEM",
+      "software engineering"
+    ],
+    [
+      "CM-OBSOLETE-DOC",
+      "software engineering"
+    ],
+    [
+      "CM-CHANGE-AFFECTED-TEXT",
+      "software engineering"
+    ],
+    [
+      "CM-CHANGE-EFFECTIVITY",
+      "software engineering"
+    ],
+    [
+      "CM-DEVIATION-ITEM",
+      "software engineering"
+    ],
+    [
+      "CM-WAIVER-EFFECTIVITY",
+      "software engineering"
+    ],
+    [
+      "SW-SYSTEM-SPEC-SCOPE",
+      "software engineering"
+    ],
+    [
+      "SW-INTERFACE-REQUIREMENT-DOC",
+      "software engineering"
+    ],
+    [
+      "SW-REQUIREMENT-DOC",
+      "software engineering"
+    ],
+    [
+      "SW-INTERFACE-CONTROL",
+      "software engineering"
+    ],
+    [
+      "SW-ARCHITECTURE-VIEWS",
+      "software engineering"
+    ],
+    [
+      "SW-RELEASE-OVERVIEW",
+      "software engineering"
+    ],
+    [
+      "SW-STARTUP-GUIDE",
+      "software engineering"
+    ],
+    [
+      "SW-VERIFICATION-ORGANIZATION",
+      "software engineering"
+    ],
+    [
+      "SW-VALIDATION-FACILITIES",
+      "software engineering"
+    ],
+    [
+      "SW-UNIT-TEST-ENVIRONMENT",
+      "software engineering"
+    ],
+    [
+      "SW-VALIDATION-GROUPING",
+      "software engineering"
+    ],
+    [
+      "SW-VERIFICATION-MARGINS",
+      "software engineering"
+    ],
+    [
+      "SW-REUSE-REQUIREMENTS",
+      "software engineering"
+    ],
+    [
+      "SW-LIFECYCLE-VERSIONING",
+      "software engineering"
+    ],
+    [
+      "SW-REVIEW-PLAN",
+      "software engineering"
+    ],
+    [
+      "SW-CRITICALITY-TAILOR",
+      "software engineering"
+    ],
+    [
+      "SW-MAINTENANCE-ENTRY",
+      "software engineering"
+    ]
+  ],
+  "source_representations": []
+}

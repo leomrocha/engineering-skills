@@ -1,0 +1,319 @@
+{
+  "snapshot": "esa-base-02",
+  "sha256": "f905353b4c8dfe4a1a7632c092b9775df87683a49b6a6797a3075f09caeb81da",
+  "database_bytes": 1937408,
+  "decisions": [
+    {
+      "case": "ESA-SR-REPLACEMENT-MODEL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-REPLACEMENT-MODEL",
+      "section": "sec-a709be42aa8a552141284592"
+    },
+    {
+      "case": "ESA-SR-REPLACEMENT-MODEL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-REPLACEMENT-MODEL",
+      "section": "sec-a709be42aa8a552141284592"
+    },
+    {
+      "case": "ESA-SR-REPLACEMENT-MODEL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-REPLACEMENT-MODEL",
+      "section": "sec-a709be42aa8a552141284592"
+    },
+    {
+      "case": "ESA-SR-REPLACEMENT-MODEL-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-REPLACEMENT-MODEL",
+      "section": "sec-a709be42aa8a552141284592"
+    },
+    {
+      "case": "ESA-SR-REPLACEMENT-MODEL-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-REPLACEMENT-MODEL",
+      "section": "sec-a709be42aa8a552141284592"
+    },
+    {
+      "case": "ESA-SR-EVENT-RESPONSE-MODEL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-EVENT-RESPONSE-MODEL",
+      "section": "sec-6fe8e7a6bd586236f6e641a8"
+    },
+    {
+      "case": "ESA-SR-EVENT-RESPONSE-MODEL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-EVENT-RESPONSE-MODEL",
+      "section": "sec-6fe8e7a6bd586236f6e641a8"
+    },
+    {
+      "case": "ESA-SR-EVENT-RESPONSE-MODEL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-EVENT-RESPONSE-MODEL",
+      "section": "sec-6fe8e7a6bd586236f6e641a8"
+    },
+    {
+      "case": "ESA-SR-SADT-BOUNDARY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-SADT-BOUNDARY",
+      "section": "sec-414a9d041a6bca64af54559d"
+    },
+    {
+      "case": "ESA-SR-SADT-BOUNDARY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-SADT-BOUNDARY",
+      "section": "sec-414a9d041a6bca64af54559d"
+    },
+    {
+      "case": "ESA-SR-SADT-BOUNDARY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-SADT-BOUNDARY",
+      "section": "sec-414a9d041a6bca64af54559d"
+    },
+    {
+      "case": "ESA-SR-SADT-BOUNDARY-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-SADT-BOUNDARY",
+      "section": "sec-414a9d041a6bca64af54559d"
+    },
+    {
+      "case": "ESA-SR-SADT-BOUNDARY-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-SADT-BOUNDARY",
+      "section": "sec-414a9d041a6bca64af54559d"
+    },
+    {
+      "case": "ESA-SR-OMT-EVENT-TRACE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-OMT-EVENT-TRACE",
+      "section": "sec-c361e88e065dfbf88fe02c72"
+    },
+    {
+      "case": "ESA-SR-OMT-EVENT-TRACE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-OMT-EVENT-TRACE",
+      "section": "sec-c361e88e065dfbf88fe02c72"
+    },
+    {
+      "case": "ESA-SR-OMT-EVENT-TRACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-OMT-EVENT-TRACE",
+      "section": "sec-c361e88e065dfbf88fe02c72"
+    },
+    {
+      "case": "ESA-SR-OMT-EVENT-TRACE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-OMT-EVENT-TRACE",
+      "section": "sec-c361e88e065dfbf88fe02c72"
+    },
+    {
+      "case": "ESA-SR-OMT-EVENT-TRACE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-OMT-EVENT-TRACE",
+      "section": "sec-c361e88e065dfbf88fe02c72"
+    },
+    {
+      "case": "ESA-SR-DOMAIN-ANALYSIS-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-DOMAIN-ANALYSIS",
+      "section": "sec-a0fa2332d0ac564819a92266"
+    },
+    {
+      "case": "ESA-SR-DOMAIN-ANALYSIS-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-DOMAIN-ANALYSIS",
+      "section": "sec-a0fa2332d0ac564819a92266"
+    },
+    {
+      "case": "ESA-SR-DOMAIN-ANALYSIS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-DOMAIN-ANALYSIS",
+      "section": "sec-a0fa2332d0ac564819a92266"
+    },
+    {
+      "case": "ESA-SR-TERMINOLOGY-CONSISTENCY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "section": "sec-44dac83018cffb0f788a53a4"
+    },
+    {
+      "case": "ESA-SR-TERMINOLOGY-CONSISTENCY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "section": "sec-44dac83018cffb0f788a53a4"
+    },
+    {
+      "case": "ESA-SR-TERMINOLOGY-CONSISTENCY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "section": "sec-44dac83018cffb0f788a53a4"
+    },
+    {
+      "case": "ESA-SR-TERMINOLOGY-CONSISTENCY-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "section": "sec-44dac83018cffb0f788a53a4"
+    },
+    {
+      "case": "ESA-SR-TERMINOLOGY-CONSISTENCY-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-TERMINOLOGY-CONSISTENCY",
+      "section": "sec-44dac83018cffb0f788a53a4"
+    },
+    {
+      "case": "ESA-AD-FEATURE-PROTOTYPE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-FEATURE-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-FEATURE-PROTOTYPE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-FEATURE-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-FEATURE-PROTOTYPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-FEATURE-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-FEATURE-PROTOTYPE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-FEATURE-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-FEATURE-PROTOTYPE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-FEATURE-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-SYSTEM-PROTOTYPE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SYSTEM-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-SYSTEM-PROTOTYPE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SYSTEM-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-SYSTEM-PROTOTYPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SYSTEM-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-SYSTEM-PROTOTYPE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-SYSTEM-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-SYSTEM-PROTOTYPE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-SYSTEM-PROTOTYPE",
+      "section": "sec-cc859cade57f0b9718daf3a1"
+    },
+    {
+      "case": "ESA-AD-CONTROL-PATH-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-CONTROL-PATH",
+      "section": "sec-8205ab71ac0996f51ffa0718"
+    },
+    {
+      "case": "ESA-AD-CONTROL-PATH-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-CONTROL-PATH",
+      "section": "sec-8205ab71ac0996f51ffa0718"
+    },
+    {
+      "case": "ESA-AD-CONTROL-PATH-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-CONTROL-PATH",
+      "section": "sec-8205ab71ac0996f51ffa0718"
+    },
+    {
+      "case": "ESA-AD-LANGUAGE-REVIEW-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-LANGUAGE-REVIEW",
+      "section": "sec-be607fd8925ed5b007dfc1c3"
+    },
+    {
+      "case": "ESA-AD-LANGUAGE-REVIEW-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-LANGUAGE-REVIEW",
+      "section": "sec-be607fd8925ed5b007dfc1c3"
+    },
+    {
+      "case": "ESA-AD-LANGUAGE-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-LANGUAGE-REVIEW",
+      "section": "sec-be607fd8925ed5b007dfc1c3"
+    },
+    {
+      "case": "ESA-AD-LANGUAGE-REVIEW-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-LANGUAGE-REVIEW",
+      "section": "sec-be607fd8925ed5b007dfc1c3"
+    },
+    {
+      "case": "ESA-AD-LANGUAGE-REVIEW-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-LANGUAGE-REVIEW",
+      "section": "sec-be607fd8925ed5b007dfc1c3"
+    },
+    {
+      "case": "ESA-AD-OMT-ALLOCATION-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-OMT-ALLOCATION",
+      "section": "sec-7d1632e5ce5b9585add80edc"
+    },
+    {
+      "case": "ESA-AD-OMT-ALLOCATION-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-OMT-ALLOCATION",
+      "section": "sec-7d1632e5ce5b9585add80edc"
+    },
+    {
+      "case": "ESA-AD-OMT-ALLOCATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-OMT-ALLOCATION",
+      "section": "sec-7d1632e5ce5b9585add80edc"
+    },
+    {
+      "case": "ESA-AD-DESIGN-DOCUMENT-READINESS-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "section": "sec-508cc0e085d5a0fd2c66b7d1"
+    },
+    {
+      "case": "ESA-AD-DESIGN-DOCUMENT-READINESS-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "section": "sec-508cc0e085d5a0fd2c66b7d1"
+    },
+    {
+      "case": "ESA-AD-DESIGN-DOCUMENT-READINESS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "section": "sec-508cc0e085d5a0fd2c66b7d1"
+    },
+    {
+      "case": "ESA-AD-DESIGN-DOCUMENT-READINESS-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "section": "sec-508cc0e085d5a0fd2c66b7d1"
+    },
+    {
+      "case": "ESA-AD-DESIGN-DOCUMENT-READINESS-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-DESIGN-DOCUMENT-READINESS",
+      "section": "sec-508cc0e085d5a0fd2c66b7d1"
+    }
+  ]
+}

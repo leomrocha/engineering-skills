@@ -1,0 +1,198 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf/cb0ef43f-baa5-11cf-3f85-4dcd86f77bd6",
+      "claim": "Choose a coverage factor in light of the required interval confidence and intended use. A conventional factor is insufficient as a justification by itself.",
+      "id": "SPEC-26-K-SELECT",
+      "issuer": "JCGM",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "6.3.1, Choosing a coverage factor",
+      "revision": "JCGM 100:2008, first edition September 2008, corrected text",
+      "scope": "selection of expanded-uncertainty factor",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Evaluation of measurement data — Guide to the expression of uncertainty in measurement",
+      "type": "metrology guide",
+      "url": "https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf/cb0ef43f-baa5-11cf-3f85-4dcd86f77bd6"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.nist.gov/pml/nist-technical-note-1297/nist-tn-1297-7-reporting-uncertainty",
+      "claim": "The first worked mass example associates the expanded interval with approximately 95 percent confidence under its stated normal-distribution approximation; a factor of two alone does not justify transfer of that confidence.",
+      "id": "SPEC-27-NORMAL-CASE",
+      "issuer": "NIST",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.3, first nominal 100 g mass example, distribution assumptions",
+      "revision": "Technical Note 1297, 1994 edition",
+      "scope": "reuse of the distribution assumptions of TN 1297 example 1",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Guidelines for Evaluating and Expressing the Uncertainty of NIST Measurement Results",
+      "type": "measurement reporting guidance",
+      "url": "https://www.nist.gov/pml/nist-technical-note-1297/nist-tn-1297-7-reporting-uncertainty"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.bipm.org/documents/d/guest/si-brochure-9-en-pdf",
+      "claim": "For a magnitude smaller than one, write a leading zero before the decimal marker. Number grouping is optional; a column should use consistent formatting.",
+      "id": "SPEC-28-DECIMAL",
+      "issuer": "BIPM",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "5.4.4, p. 145, Formatting numbers and the decimal marker",
+      "revision": "9th edition, version 4.01, June 2026",
+      "scope": "SI editing of a quantity between minus one and one",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The International System of Units (SI)",
+      "type": "SI brochure",
+      "url": "https://www.bipm.org/documents/d/guest/si-brochure-9-en-pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication811e2008.pdf",
+      "claim": "The historical SP 811 example writes each of three dimensions with its unit so readers can identify the unit of every edge.",
+      "id": "SPEC-29-DIMENSIONS",
+      "issuer": "NIST",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.7, p. 18, first dimensional example",
+      "revision": "SP 811, March 2008 edition, November 2008 second printing",
+      "scope": "review of the SP 811 rectangular dimension example",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Guide for the Use of the International System of Units (SI)",
+      "type": "style guide",
+      "url": "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication811e2008.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.bipm.org/documents/20126/2071204/JCGM_GUM_6_2020.pdf/d4e77d99-3870-0908-ff37-c1b6a230a337",
+      "claim": "When a convenient model replaces a more appropriate one, consider the uncertainty introduced by the simplification and incorporate a corresponding term as far as possible.",
+      "id": "SPEC-30-APPROX",
+      "issuer": "JCGM",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "8.2.1–8.2.2, Fitness for purpose and approximations",
+      "revision": "JCGM GUM-6:2020, first edition",
+      "scope": "simplified measurement model selected because the ideal method is impractical",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Guide to the expression of uncertainty in measurement — Part 6: Developing and using measurement models",
+      "type": "metrology guide",
+      "url": "https://www.bipm.org/documents/20126/2071204/JCGM_GUM_6_2020.pdf/d4e77d99-3870-0908-ff37-c1b6a230a337"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735",
+      "claim": "In this NIST comparison program the calibration variance divided by the historical within variance must be strictly below 2.5 in the stated short-term test. Equality does not satisfy the test.",
+      "id": "SPEC-31-EQUALITY",
+      "issuer": "NIST",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "4.5, second test, equation (4.24), p. 66",
+      "revision": "Monograph 180, publisher copy 820735",
+      "scope": "boundary replay for the Gage Block Handbook short-term comparison test",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The Gage Block Handbook",
+      "type": "technical handbook",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=820735"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=930478",
+      "claim": "This basic syntax diagnostic omits other schema validation rules; an empty diagnostic cannot support a claim of complete validation.",
+      "id": "SPEC-32-LIMIT-U6",
+      "issuer": "NIST",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7 Syntax Checker, p. 67, exclusions from syntax checks",
+      "revision": "Update 6, NIST AMS 200-10, June 2020",
+      "scope": "U6 STEP report offered for full schema validation",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "STEP File Analyzer and Viewer User Guide",
+      "type": "software user guide",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=930478"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=933550",
+      "claim": "This basic syntax diagnostic omits other schema validation rules; an empty diagnostic cannot support a claim of complete validation.",
+      "id": "SPEC-32-LIMIT-U7",
+      "issuer": "NIST",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7 Syntax Checker, p. 70, exclusions from syntax checks",
+      "revision": "Update 7, NIST AMS 200-12, October 2021",
+      "scope": "U7 STEP report offered for full schema validation",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "STEP File Analyzer and Viewer User Guide",
+      "type": "software user guide",
+      "url": "https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=933550"
+    }
+  ],
+  "rules": [],
+  "source_representations": [],
+  "statement_discipline": [
+    [
+      "SPEC-26-K-SELECT",
+      "metrology"
+    ],
+    [
+      "SPEC-27-NORMAL-CASE",
+      "metrology"
+    ],
+    [
+      "SPEC-28-DECIMAL",
+      "metrology"
+    ],
+    [
+      "SPEC-29-DIMENSIONS",
+      "metrology"
+    ],
+    [
+      "SPEC-30-APPROX",
+      "metrology"
+    ],
+    [
+      "SPEC-31-EQUALITY",
+      "mechanical engineering"
+    ],
+    [
+      "SPEC-32-LIMIT-U6",
+      "mechanical engineering"
+    ],
+    [
+      "SPEC-32-LIMIT-U7",
+      "mechanical engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "SPEC-26-K-SELECT",
+      "measurement-report"
+    ],
+    [
+      "SPEC-26-K-SELECT",
+      "quantity-record"
+    ],
+    [
+      "SPEC-27-NORMAL-CASE",
+      "measurement-report"
+    ],
+    [
+      "SPEC-28-DECIMAL",
+      "quantity-record"
+    ],
+    [
+      "SPEC-29-DIMENSIONS",
+      "quantity-record"
+    ],
+    [
+      "SPEC-30-APPROX",
+      "model-input"
+    ],
+    [
+      "SPEC-31-EQUALITY",
+      "gage-block"
+    ],
+    [
+      "SPEC-32-LIMIT-U6",
+      "model-exchange"
+    ],
+    [
+      "SPEC-32-LIMIT-U7",
+      "model-exchange"
+    ]
+  ]
+}

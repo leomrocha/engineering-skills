@@ -1,0 +1,313 @@
+{
+  "snapshot": "esa-base-05",
+  "sha256": "22e3784bd4ff3e083cbab17b5c7f794e2f2cfaa2e5951356d59c5d1f0929974a",
+  "database_bytes": 2396160,
+  "decisions": [
+    {
+      "case": "ESA-SR-REQUIREMENTS-PHASE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-REQUIREMENTS-PHASE",
+      "section": "sec-7534570a9d0e26fd693ccf1b"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-PHASE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-REQUIREMENTS-PHASE",
+      "section": "sec-7534570a9d0e26fd693ccf1b"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-PHASE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-REQUIREMENTS-PHASE",
+      "section": "sec-7534570a9d0e26fd693ccf1b"
+    },
+    {
+      "case": "ESA-SR-ACCESS-REQUIREMENT-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ACCESS-REQUIREMENT",
+      "section": "sec-2640ec63259a798d64dc7f81"
+    },
+    {
+      "case": "ESA-SR-ACCESS-REQUIREMENT-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ACCESS-REQUIREMENT",
+      "section": "sec-2640ec63259a798d64dc7f81"
+    },
+    {
+      "case": "ESA-SR-ACCESS-REQUIREMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-ACCESS-REQUIREMENT",
+      "section": "sec-2640ec63259a798d64dc7f81"
+    },
+    {
+      "case": "ESA-SR-REPAIR-CONDITIONS-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-REPAIR-CONDITIONS",
+      "section": "sec-eee78a4d5ce2f168a597f2b8"
+    },
+    {
+      "case": "ESA-SR-REPAIR-CONDITIONS-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-REPAIR-CONDITIONS",
+      "section": "sec-eee78a4d5ce2f168a597f2b8"
+    },
+    {
+      "case": "ESA-SR-REPAIR-CONDITIONS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-REPAIR-CONDITIONS",
+      "section": "sec-eee78a4d5ce2f168a597f2b8"
+    },
+    {
+      "case": "ESA-SR-LOGICAL-MODEL-TOOL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-LOGICAL-MODEL-TOOL",
+      "section": "sec-d7ef9e5e92aa52da957e9533"
+    },
+    {
+      "case": "ESA-SR-LOGICAL-MODEL-TOOL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-LOGICAL-MODEL-TOOL",
+      "section": "sec-d7ef9e5e92aa52da957e9533"
+    },
+    {
+      "case": "ESA-SR-LOGICAL-MODEL-TOOL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-LOGICAL-MODEL-TOOL",
+      "section": "sec-d7ef9e5e92aa52da957e9533"
+    },
+    {
+      "case": "ESA-SR-LOGICAL-MODEL-TOOL-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-LOGICAL-MODEL-TOOL",
+      "section": "sec-d7ef9e5e92aa52da957e9533"
+    },
+    {
+      "case": "ESA-SR-LOGICAL-MODEL-TOOL-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-LOGICAL-MODEL-TOOL",
+      "section": "sec-d7ef9e5e92aa52da957e9533"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-DOCUMENT-TOOL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-REQUIREMENTS-DOCUMENT-TOOL",
+      "section": "sec-d553709710f1caeeb9f0a899"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-DOCUMENT-TOOL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-REQUIREMENTS-DOCUMENT-TOOL",
+      "section": "sec-d553709710f1caeeb9f0a899"
+    },
+    {
+      "case": "ESA-SR-REQUIREMENTS-DOCUMENT-TOOL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-REQUIREMENTS-DOCUMENT-TOOL",
+      "section": "sec-d553709710f1caeeb9f0a899"
+    },
+    {
+      "case": "ESA-SR-SRD-REVIEW-CONTENT-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-SRD-REVIEW-CONTENT",
+      "section": "sec-c240bb9af36d095600f6c623"
+    },
+    {
+      "case": "ESA-SR-SRD-REVIEW-CONTENT-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-SRD-REVIEW-CONTENT",
+      "section": "sec-c240bb9af36d095600f6c623"
+    },
+    {
+      "case": "ESA-SR-SRD-REVIEW-CONTENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-SRD-REVIEW-CONTENT",
+      "section": "sec-c240bb9af36d095600f6c623"
+    },
+    {
+      "case": "ESA-SR-SRD-REVIEW-CONTENT-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-SRD-REVIEW-CONTENT",
+      "section": "sec-c240bb9af36d095600f6c623"
+    },
+    {
+      "case": "ESA-SR-SRD-REVIEW-CONTENT-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-SRD-REVIEW-CONTENT",
+      "section": "sec-c240bb9af36d095600f6c623"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURAL-TRANSFORMATION-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ARCHITECTURAL-TRANSFORMATION",
+      "section": "sec-58fb0486e39a4cee5244c587"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURAL-TRANSFORMATION-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ARCHITECTURAL-TRANSFORMATION",
+      "section": "sec-58fb0486e39a4cee5244c587"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURAL-TRANSFORMATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ARCHITECTURAL-TRANSFORMATION",
+      "section": "sec-58fb0486e39a4cee5244c587"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-ENTRY-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ARCHITECTURE-ENTRY",
+      "section": "sec-0b1bfa033dc975bca7e68858"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-ENTRY-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ARCHITECTURE-ENTRY",
+      "section": "sec-0b1bfa033dc975bca7e68858"
+    },
+    {
+      "case": "ESA-AD-ARCHITECTURE-ENTRY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ARCHITECTURE-ENTRY",
+      "section": "sec-0b1bfa033dc975bca7e68858"
+    },
+    {
+      "case": "ESA-AD-YOURDON-PHYSICAL-DESIGN-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-YOURDON-PHYSICAL-DESIGN",
+      "section": "sec-ed40259750a63bbf604f55a2"
+    },
+    {
+      "case": "ESA-AD-YOURDON-PHYSICAL-DESIGN-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-YOURDON-PHYSICAL-DESIGN",
+      "section": "sec-ed40259750a63bbf604f55a2"
+    },
+    {
+      "case": "ESA-AD-YOURDON-PHYSICAL-DESIGN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-YOURDON-PHYSICAL-DESIGN",
+      "section": "sec-ed40259750a63bbf604f55a2"
+    },
+    {
+      "case": "ESA-AD-SADT-DESIGN-BEHAVIOR-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SADT-DESIGN-BEHAVIOR",
+      "section": "sec-ac459fa898c90722133411e3"
+    },
+    {
+      "case": "ESA-AD-SADT-DESIGN-BEHAVIOR-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SADT-DESIGN-BEHAVIOR",
+      "section": "sec-ac459fa898c90722133411e3"
+    },
+    {
+      "case": "ESA-AD-SADT-DESIGN-BEHAVIOR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SADT-DESIGN-BEHAVIOR",
+      "section": "sec-ac459fa898c90722133411e3"
+    },
+    {
+      "case": "ESA-AD-SSADM-CROSS-CHECK-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-SSADM-CROSS-CHECK",
+      "section": "sec-925663ae2ee563a69799cb17"
+    },
+    {
+      "case": "ESA-AD-SSADM-CROSS-CHECK-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-SSADM-CROSS-CHECK",
+      "section": "sec-925663ae2ee563a69799cb17"
+    },
+    {
+      "case": "ESA-AD-SSADM-CROSS-CHECK-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-SSADM-CROSS-CHECK",
+      "section": "sec-925663ae2ee563a69799cb17"
+    },
+    {
+      "case": "ESA-AD-SSADM-CROSS-CHECK-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-SSADM-CROSS-CHECK",
+      "section": "sec-925663ae2ee563a69799cb17"
+    },
+    {
+      "case": "ESA-AD-SSADM-CROSS-CHECK-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-SSADM-CROSS-CHECK",
+      "section": "sec-925663ae2ee563a69799cb17"
+    },
+    {
+      "case": "ESA-AD-BOOCH-PROCESSOR-ALLOCATION-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-BOOCH-PROCESSOR-ALLOCATION",
+      "section": "sec-c9ab31cd7e722abe796f9495"
+    },
+    {
+      "case": "ESA-AD-BOOCH-PROCESSOR-ALLOCATION-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-BOOCH-PROCESSOR-ALLOCATION",
+      "section": "sec-c9ab31cd7e722abe796f9495"
+    },
+    {
+      "case": "ESA-AD-BOOCH-PROCESSOR-ALLOCATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-BOOCH-PROCESSOR-ALLOCATION",
+      "section": "sec-c9ab31cd7e722abe796f9495"
+    },
+    {
+      "case": "ESA-AD-COAD-DESIGN-VIEWS-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-COAD-DESIGN-VIEWS",
+      "section": "sec-c9aa3f16ef1038dc82e9c716"
+    },
+    {
+      "case": "ESA-AD-COAD-DESIGN-VIEWS-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-COAD-DESIGN-VIEWS",
+      "section": "sec-c9aa3f16ef1038dc82e9c716"
+    },
+    {
+      "case": "ESA-AD-COAD-DESIGN-VIEWS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-COAD-DESIGN-VIEWS",
+      "section": "sec-c9aa3f16ef1038dc82e9c716"
+    },
+    {
+      "case": "ESA-AD-OODLE-CLASS-MODEL-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-OODLE-CLASS-MODEL",
+      "section": "sec-11986f7054e3bd1b07c53f9c"
+    },
+    {
+      "case": "ESA-AD-OODLE-CLASS-MODEL-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-OODLE-CLASS-MODEL",
+      "section": "sec-11986f7054e3bd1b07c53f9c"
+    },
+    {
+      "case": "ESA-AD-OODLE-CLASS-MODEL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-OODLE-CLASS-MODEL",
+      "section": "sec-11986f7054e3bd1b07c53f9c"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-a3e551eaf8aeb2fab111e4c6"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-a3e551eaf8aeb2fab111e4c6"
+    },
+    {
+      "case": "ESA-AD-DESIGN-TRACE-PRACTICES-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRACE-PRACTICES",
+      "section": "sec-a3e551eaf8aeb2fab111e4c6"
+    }
+  ]
+}

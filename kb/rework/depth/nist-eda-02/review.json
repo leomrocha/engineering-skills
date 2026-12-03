@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "833630b10b8c10770f4a43fcbbba979bee40d3b1833a2f615021eb84615cb30d",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "cc59ddd12ab6a2504581241d59f95a9c007a9b6cfaeb3047ac99548faa870b32",
+  "parent": "systems-final-06",
+  "reviewed_at": "2026-12-03T19:57:18+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nist-eda-02",
+  "source_seed_sha256": "be8b1b1023eec5249acf0bba519079ba02eae28626e6d3cbe739cbfc748e2a5c"
+}

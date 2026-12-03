@@ -1,0 +1,235 @@
+{
+  "snapshot": "nasa-base-02",
+  "sha256": "36cc7cdc57971d28d629d87154d7b3f0e0042779e93d61bb488f824779a767e4",
+  "database_bytes": 1392640,
+  "decisions": [
+    {
+      "case": "SEH-TAILOR-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-TAILOR",
+      "section": "sec-a181bf3ed0b9acf21f52c921"
+    },
+    {
+      "case": "SEH-TAILOR-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-TAILOR",
+      "section": "sec-a181bf3ed0b9acf21f52c921"
+    },
+    {
+      "case": "SEH-EXPECT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-EXPECT",
+      "section": "sec-452263e174b8bb35c351b630"
+    },
+    {
+      "case": "SEH-EXPECT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-EXPECT",
+      "section": "sec-452263e174b8bb35c351b630"
+    },
+    {
+      "case": "SEH-EXPECT-agreement-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-EXPECT",
+      "section": "sec-452263e174b8bb35c351b630"
+    },
+    {
+      "case": "SEH-REQ-DEFINE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-REQ-DEFINE",
+      "section": "sec-c404b09b13ad699e1b4cefb3"
+    },
+    {
+      "case": "SEH-REQ-DEFINE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-REQ-DEFINE",
+      "section": "sec-c404b09b13ad699e1b4cefb3"
+    },
+    {
+      "case": "SEH-REQ-DEFINE-agreed-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-REQ-DEFINE",
+      "section": "sec-c404b09b13ad699e1b4cefb3"
+    },
+    {
+      "case": "SEH-DECOMPOSE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-DECOMPOSE",
+      "section": "sec-3fca60358b603a460e5ae53a"
+    },
+    {
+      "case": "SEH-DECOMPOSE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-DECOMPOSE",
+      "section": "sec-3fca60358b603a460e5ae53a"
+    },
+    {
+      "case": "SEH-DESIGN-TRADE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-DESIGN-TRADE",
+      "section": "sec-61a8e89c37f9972e786b429f"
+    },
+    {
+      "case": "SEH-DESIGN-TRADE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-DESIGN-TRADE",
+      "section": "sec-61a8e89c37f9972e786b429f"
+    },
+    {
+      "case": "SEH-REUSE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-REUSE",
+      "section": "sec-824583e1ec1025085a4e42f4"
+    },
+    {
+      "case": "SEH-REUSE-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-REUSE",
+      "section": "sec-824583e1ec1025085a4e42f4"
+    },
+    {
+      "case": "SEH-REUSE-specs_fit-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-REUSE",
+      "section": "sec-824583e1ec1025085a4e42f4"
+    },
+    {
+      "case": "SEH-RISK-SCENARIO-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-RISK-SCENARIO",
+      "section": "sec-2481e4eb67d8c512e4386f3b"
+    },
+    {
+      "case": "SEH-RISK-SCENARIO-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-RISK-SCENARIO",
+      "section": "sec-2481e4eb67d8c512e4386f3b"
+    },
+    {
+      "case": "SEH-CM-IMPLEMENT-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-CM-IMPLEMENT",
+      "section": "sec-ea04812267674bd500da60e8"
+    },
+    {
+      "case": "SEH-CM-IMPLEMENT-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CM-IMPLEMENT",
+      "section": "sec-ea04812267674bd500da60e8"
+    },
+    {
+      "case": "SEH-CM-IMPLEMENT-verified-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CM-IMPLEMENT",
+      "section": "sec-ea04812267674bd500da60e8"
+    },
+    {
+      "case": "SEH-DATA-CALL-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-DATA-CALL",
+      "section": "sec-bb217ed112ecf57bbca74b42"
+    },
+    {
+      "case": "SEH-DATA-CALL-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-DATA-CALL",
+      "section": "sec-bb217ed112ecf57bbca74b42"
+    },
+    {
+      "case": "SEH-DATA-CALL-approval-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-DATA-CALL",
+      "section": "sec-bb217ed112ecf57bbca74b42"
+    },
+    {
+      "case": "SEH-ASSESS-TREND-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-ASSESS-TREND",
+      "section": "sec-3bc89565dae7f167b0f549e6"
+    },
+    {
+      "case": "SEH-ASSESS-TREND-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-ASSESS-TREND",
+      "section": "sec-3bc89565dae7f167b0f549e6"
+    },
+    {
+      "case": "SEH-INTEGRATION-PLAN-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTEGRATION-PLAN",
+      "section": "sec-95a8bdd2c7d4a12f859cb84f"
+    },
+    {
+      "case": "SEH-INTEGRATION-PLAN-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTEGRATION-PLAN",
+      "section": "sec-95a8bdd2c7d4a12f859cb84f"
+    },
+    {
+      "case": "SEH-IRD-UNITS-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-IRD-UNITS",
+      "section": "sec-4de6e0c1095194723de7ba28"
+    },
+    {
+      "case": "SEH-IRD-UNITS-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-IRD-UNITS",
+      "section": "sec-4de6e0c1095194723de7ba28"
+    },
+    {
+      "case": "SEH-CM-REVIEW-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-CM-REVIEW",
+      "section": "sec-e0ff82b197177231885fe38f"
+    },
+    {
+      "case": "SEH-CM-REVIEW-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CM-REVIEW",
+      "section": "sec-e0ff82b197177231885fe38f"
+    },
+    {
+      "case": "SEH-CONOPS-ENV-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-CONOPS-ENV",
+      "section": "sec-23f78b37f8196bb0f4947022"
+    },
+    {
+      "case": "SEH-CONOPS-ENV-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CONOPS-ENV",
+      "section": "sec-23f78b37f8196bb0f4947022"
+    },
+    {
+      "case": "SEH-TRANSITION-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-TRANSITION",
+      "section": "sec-3221c35120c08a0f30b43e58"
+    },
+    {
+      "case": "SEH-TRANSITION-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-TRANSITION",
+      "section": "sec-3221c35120c08a0f30b43e58"
+    },
+    {
+      "case": "SEH-TRANSITION-ready-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-TRANSITION",
+      "section": "sec-3221c35120c08a0f30b43e58"
+    },
+    {
+      "case": "SEH-PLAN-WORK-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-PLAN-WORK",
+      "section": "sec-1c353b975f771f24ef495db9"
+    },
+    {
+      "case": "SEH-PLAN-WORK-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-PLAN-WORK",
+      "section": "sec-1c353b975f771f24ef495db9"
+    }
+  ]
+}

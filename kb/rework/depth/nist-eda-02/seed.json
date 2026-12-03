@@ -1,0 +1,161 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/mpc/section2/mpc221.htm",
+      "claim": "Use the historical mean of at least 100 observations of this check standard to establish its accepted value. Repeated short-term readings do not establish long-term process variability.",
+      "id": "SPEC-25-CHECK-BASE",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "2.2.2.1, Baseline is the average from historical data",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "accepted value for an individual check-standard chart",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/ppc/section4/ppc45.htm",
+      "claim": "The graphical procedure asks for more than 100 independent observations across a sufficiently long period. Changes in level or spread over time undermine stability.",
+      "id": "SPEC-25-STABILITY",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.4.5, Assessing Process Stability, graphical approach",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "time-ordered production stability assessment before capability",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/pmd/section4/pmd44.htm",
+      "claim": "For this case compute observed response minus fitted response and inspect residual patterns. A large coefficient of determination alone cannot establish fit.",
+      "id": "SPEC-25-RESIDUALS",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "4.4.4, Main Tool: Graphical Residual Analysis; Residuals",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "ordinary continuous-response regression with interpretable residual plots",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/pri/section3/pri334.htm",
+      "claim": "Six two-level factors require 64 distinct corner combinations for a full factorial. Repeats and added center points do not fill missing corners.",
+      "id": "SPEC-25-FACTORIAL",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "5.3.3.4, Full factorial designs, six-factor example",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "six distinct two-level factors full factorial corner coverage",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/pmc/section1/pmc16.htm",
+      "claim": "Cp describes specification width relative to process spread. For an off-center mean Cpk uses the smaller distance to either specification limit.",
+      "id": "SPEC-25-CAPABILITY",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "6.1.6, What is Process Capability? Cp and Cpk definitions",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "two-sided normal stable process with potentially off-center mean",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/pmc/section2/pmc22.htm",
+      "claim": "For a single (n,c) random sample, more than c defective units gives the rejection branch. The values 50 and 1 here are illustrative project inputs.",
+      "id": "SPEC-25-LOT",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "6.2.2, Single sampling plans",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "synthetic approved single random sampling plan n=50 c=1, valid integer counts",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/prc/section3/prc311.htm",
+      "claim": "A paired comparison follows the same object between observations. Differences are first minus second; matching unrelated records by position does not supply a natural pair.",
+      "id": "SPEC-25-PAIRED",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.3.1.1, Definition of paired comparisons; Basic statistics for the test",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "before and after measurements on the same objects",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.itl.nist.gov/div898/handbook/apr/section1/apr131.htm",
+      "claim": "When time is fixed in advance, each unit still running at the end supplies a right-censored observation at that time. Its ultimate lifetime is unknown.",
+      "id": "SPEC-25-CENSOR",
+      "issuer": "NIST/SEMATECH",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "8.1.3.1, Censored Type I Data",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "fixed-duration nonrepairable reliability test, surviving unit",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "e-Handbook of Statistical Methods",
+      "type": "engineering handbook",
+      "url": "https://www.itl.nist.gov/div898/handbook/eda/section3/eda33e.htm"
+    }
+  ],
+  "rules": [],
+  "source_representations": [],
+  "statement_discipline": [],
+  "statement_subject": [
+    [
+      "SPEC-25-CHECK-BASE",
+      "statistics"
+    ],
+    [
+      "SPEC-25-STABILITY",
+      "statistics"
+    ],
+    [
+      "SPEC-25-RESIDUALS",
+      "statistics"
+    ],
+    [
+      "SPEC-25-FACTORIAL",
+      "statistics"
+    ],
+    [
+      "SPEC-25-CAPABILITY",
+      "statistics"
+    ],
+    [
+      "SPEC-25-LOT",
+      "statistics"
+    ],
+    [
+      "SPEC-25-PAIRED",
+      "statistics"
+    ],
+    [
+      "SPEC-25-CENSOR",
+      "statistics"
+    ]
+  ]
+}

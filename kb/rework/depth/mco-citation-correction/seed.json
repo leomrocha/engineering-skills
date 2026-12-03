@@ -1,0 +1,65 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Publisher table of contents, p. 2, and checklist on pp. 44\u201346 confirm section 6. Source edition unchanged. Corrects our prior section number.",
+      "claim": "Review whether the project has developed processes for validating system interfaces, including the supporting verification arrangements.",
+      "id": "MCO2-VALIDATE-SECTION6",
+      "issuer": "NASA",
+      "limits": "Board review prompts for NASA project management. A documented process does not demonstrate successful validation.",
+      "locator": "Section 6, Mission Success First management/review checklist, Validation and Verification, p. 45",
+      "revision": "Phase II, March 13, 2000",
+      "scope": "mco_board_management_review",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "supersedes": "MCO2-VALIDATE",
+      "title": "Report on Project Management in NASA by the Mars Climate Orbiter Mishap Investigation Board",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf"
+    },
+    {
+      "acquisition": "Publisher table of contents, p. 2, and checklist on pp. 44\u201346 confirm section 6. Source edition unchanged. Corrects our prior section number.",
+      "claim": "The board checklist asks whether the proper experts participate in peer reviews and whether results reach the higher-level reviews.",
+      "id": "SPEC-49-PEER-SECTION6",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Section 6, Mission Success First management/review checklist (continued), p. 46, Independent/Peer Review",
+      "revision": "Phase II, March 13, 2000",
+      "scope": "desk review using the historical MCO Phase II checklist",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "supersedes": "SPEC-49-PEER",
+      "title": "Report on Project Management in NASA by the Mars Climate Orbiter Mishap Investigation Board",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf"
+    }
+  ],
+  "rules": [],
+  "statement_discipline": [
+    [
+      "MCO2-VALIDATE-SECTION6",
+      "systems engineering"
+    ],
+    [
+      "SPEC-49-PEER-SECTION6",
+      "systems engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "MCO2-VALIDATE-SECTION6",
+      "interface-record"
+    ],
+    [
+      "MCO2-VALIDATE-SECTION6",
+      "workflow-prerequisite"
+    ],
+    [
+      "SPEC-49-PEER-SECTION6",
+      "interface-record"
+    ],
+    [
+      "SPEC-49-PEER-SECTION6",
+      "workflow-prerequisite"
+    ]
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "evidence": [
+    {
+      "id": "IFC-ROOT-SUBTYPE-NAME",
+      "issuer": "buildingSMART International",
+      "title": "Industry Foundation Classes",
+      "type": "schema documentation",
+      "revision": "IFC 4.3.2.0 (IFC4X3_ADD2)",
+      "url": "https://standards.buildingsmart.org/IFC/RELEASE/IFC4_3/HTML/lexical/IfcRoot.htm",
+      "locator": "5.1.3.44.3 Attributes, Table A, Name and OwnerHistory",
+      "claim": "Name is optional at the root, although a subtype can require it through an additional rule. OwnerHistory is optional and describes the latest change when supplied.",
+      "scope": "IFC 4.3.2.0 rooted object, name omitted; reviewing subtype constraint",
+      "limits": "Only a field-scope review. A synthetic subtype stands for an independently reviewed schema rule. No IFC file conformance or geometry assessment.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "CX-ISSUE-DISPOSITION",
+      "issuer": "WBDG Commissioning Committee",
+      "title": "Commissioning Documents: Process, Contents, and Acceptance",
+      "type": "practice guidance",
+      "revision": "Legacy page retrieved 2026-12-03",
+      "url": "https://legacy.wbdg.org/building-commissioning/commissioning-documents",
+      "locator": "Documentation Contents / Issues and Resolution Logs and Reports",
+      "claim": "The commissioning issue log tracks the concern, date, correction responsibility, issuing party and status. The guide places review and approval of the resolution with the owner.",
+      "scope": "commissioning issue proposed for closure",
+      "limits": "Record completeness only; the project owner decides acceptance in the adopted commissioning plan.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "EP620-HEAT-REPORT",
+      "issuer": "EnergyPlus",
+      "title": "Testing with Building Thermal Envelope and Fabric Load Tests from ANSI/ASHRAE Standard 140-2011",
+      "type": "comparative test report",
+      "revision": "EnergyPlus 8.3.0-b45b06b780, May 2015",
+      "url": "https://energyplus.net/assets/nrel_custom/eplus_files/current_testing_reports/ASHRAE140-Envelope-8.3.0-b45b06b780.pdf",
+      "locator": "2 Results and Discussion, exceptions table, test 620, annual heating",
+      "claim": "For the low-mass east/west-window case the report gives 4.55 MWh annual heating for EnergyPlus, below the reported 4.61 to 5.94 MWh comparison group.",
+      "scope": "EnergyPlus 8.3.0 historical Case 620 east/west windows annual heating comparison",
+      "limits": "The recorded spread describes a historical inter-program comparison. It is neither a measured building result nor a project design limit.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "reported_result"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "IFC-ROOT-SUBTYPE-NAME",
+      "model-exchange"
+    ],
+    [
+      "CX-ISSUE-DISPOSITION",
+      "commissioning"
+    ],
+    [
+      "EP620-HEAT-REPORT",
+      "building-benchmark"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "IFC-ROOT-SUBTYPE-NAME",
+      "building architecture"
+    ],
+    [
+      "CX-ISSUE-DISPOSITION",
+      "building architecture"
+    ],
+    [
+      "EP620-HEAT-REPORT",
+      "building thermal simulation"
+    ]
+  ]
+}

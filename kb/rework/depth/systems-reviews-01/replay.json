@@ -1,0 +1,403 @@
+{
+  "snapshot": "systems-reviews-01",
+  "sha256": "ac1b9397203e7f661cc3d8c3758766e7bc445fdbf2b0e800ba4266e2f9415574",
+  "database_bytes": 3117056,
+  "decisions": [
+    {
+      "case": "CDF-SESSION-MODEL-documented",
+      "outcome": "PASS",
+      "resource": "R-CDF-SESSION-MODEL",
+      "section": "sec-cffbeb25e7ab61ff2784948f"
+    },
+    {
+      "case": "CDF-SESSION-MODEL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CDF-SESSION-MODEL",
+      "section": "sec-cffbeb25e7ab61ff2784948f"
+    },
+    {
+      "case": "CDF-SESSION-MODEL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CDF-SESSION-MODEL",
+      "section": "sec-cffbeb25e7ab61ff2784948f"
+    },
+    {
+      "case": "CDF-SESSION-MODEL-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-CDF-SESSION-MODEL",
+      "section": "sec-cffbeb25e7ab61ff2784948f"
+    },
+    {
+      "case": "ECSS-SYSTEM-TRACE-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-SYSTEM-TRACE",
+      "section": "sec-ac714fa9eb52d2cfea4bb432"
+    },
+    {
+      "case": "ECSS-SYSTEM-TRACE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SYSTEM-TRACE",
+      "section": "sec-ac714fa9eb52d2cfea4bb432"
+    },
+    {
+      "case": "ECSS-SYSTEM-TRACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-SYSTEM-TRACE",
+      "section": "sec-ac714fa9eb52d2cfea4bb432"
+    },
+    {
+      "case": "ECSS-SYSTEM-TRACE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-SYSTEM-TRACE",
+      "section": "sec-ac714fa9eb52d2cfea4bb432"
+    },
+    {
+      "case": "ECSS-TRADE-REVIEW-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-TRADE-REVIEW",
+      "section": "sec-803c7f727a451da698eb56c4"
+    },
+    {
+      "case": "ECSS-TRADE-REVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-TRADE-REVIEW",
+      "section": "sec-803c7f727a451da698eb56c4"
+    },
+    {
+      "case": "ECSS-TRADE-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-TRADE-REVIEW",
+      "section": "sec-803c7f727a451da698eb56c4"
+    },
+    {
+      "case": "ECSS-TRADE-REVIEW-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-TRADE-REVIEW",
+      "section": "sec-803c7f727a451da698eb56c4"
+    },
+    {
+      "case": "ECSS-LOWER-LEVEL-CLOSE-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-LOWER-LEVEL-CLOSE",
+      "section": "sec-76a0d0786f3d03f97898e76e"
+    },
+    {
+      "case": "ECSS-LOWER-LEVEL-CLOSE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-LOWER-LEVEL-CLOSE",
+      "section": "sec-76a0d0786f3d03f97898e76e"
+    },
+    {
+      "case": "ECSS-LOWER-LEVEL-CLOSE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-LOWER-LEVEL-CLOSE",
+      "section": "sec-76a0d0786f3d03f97898e76e"
+    },
+    {
+      "case": "ECSS-LOWER-LEVEL-CLOSE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-LOWER-LEVEL-CLOSE",
+      "section": "sec-76a0d0786f3d03f97898e76e"
+    },
+    {
+      "case": "ECSS-LOWER-LEVEL-CLOSE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-LOWER-LEVEL-CLOSE",
+      "section": "sec-76a0d0786f3d03f97898e76e"
+    },
+    {
+      "case": "ECSS-VERIFICATION-TOOLS-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-TOOLS",
+      "section": "sec-903bac106d2579d35688c740"
+    },
+    {
+      "case": "ECSS-VERIFICATION-TOOLS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-TOOLS",
+      "section": "sec-903bac106d2579d35688c740"
+    },
+    {
+      "case": "ECSS-VERIFICATION-TOOLS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-TOOLS",
+      "section": "sec-903bac106d2579d35688c740"
+    },
+    {
+      "case": "ECSS-VERIFICATION-TOOLS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-VERIFICATION-TOOLS",
+      "section": "sec-903bac106d2579d35688c740"
+    },
+    {
+      "case": "ECSS-HB-TEAM-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-HB-TEAM",
+      "section": "sec-96e828cc43eaa46b98db33ba"
+    },
+    {
+      "case": "ECSS-HB-TEAM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-HB-TEAM",
+      "section": "sec-96e828cc43eaa46b98db33ba"
+    },
+    {
+      "case": "ECSS-HB-TEAM-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-HB-TEAM",
+      "section": "sec-96e828cc43eaa46b98db33ba"
+    },
+    {
+      "case": "ECSS-HB-TEAM-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-HB-TEAM",
+      "section": "sec-96e828cc43eaa46b98db33ba"
+    },
+    {
+      "case": "ECSS-INTERFACE-LIST-2015-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-INTERFACE-LIST-2015",
+      "section": "sec-ee25cd573e35682886470f9b"
+    },
+    {
+      "case": "ECSS-INTERFACE-LIST-2015-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-INTERFACE-LIST-2015",
+      "section": "sec-ee25cd573e35682886470f9b"
+    },
+    {
+      "case": "ECSS-INTERFACE-LIST-2015-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-INTERFACE-LIST-2015",
+      "section": "sec-ee25cd573e35682886470f9b"
+    },
+    {
+      "case": "ECSS-INTERFACE-LIST-2015-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-INTERFACE-LIST-2015",
+      "section": "sec-ee25cd573e35682886470f9b"
+    },
+    {
+      "case": "ECSS-INTERFACE-COMPAT-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-INTERFACE-COMPAT",
+      "section": "sec-8eb1e9fd709dbf5623c1aebf"
+    },
+    {
+      "case": "ECSS-INTERFACE-COMPAT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-INTERFACE-COMPAT",
+      "section": "sec-8eb1e9fd709dbf5623c1aebf"
+    },
+    {
+      "case": "ECSS-INTERFACE-COMPAT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-INTERFACE-COMPAT",
+      "section": "sec-8eb1e9fd709dbf5623c1aebf"
+    },
+    {
+      "case": "ECSS-INTERFACE-COMPAT-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-INTERFACE-COMPAT",
+      "section": "sec-8eb1e9fd709dbf5623c1aebf"
+    },
+    {
+      "case": "ECSS-CM-STATUS-RETRIEVAL-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-CM-STATUS-RETRIEVAL",
+      "section": "sec-8ab4b9083dcf60e33557d004"
+    },
+    {
+      "case": "ECSS-CM-STATUS-RETRIEVAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-CM-STATUS-RETRIEVAL",
+      "section": "sec-8ab4b9083dcf60e33557d004"
+    },
+    {
+      "case": "ECSS-CM-STATUS-RETRIEVAL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-CM-STATUS-RETRIEVAL",
+      "section": "sec-8ab4b9083dcf60e33557d004"
+    },
+    {
+      "case": "ECSS-CM-STATUS-RETRIEVAL-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-CM-STATUS-RETRIEVAL",
+      "section": "sec-8ab4b9083dcf60e33557d004"
+    },
+    {
+      "case": "ECSS-CM-STATUS-RETRIEVAL-negative",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-CM-STATUS-RETRIEVAL",
+      "section": "sec-8ab4b9083dcf60e33557d004"
+    },
+    {
+      "case": "ECSS-SW-CUSTOMER-REVIEW-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-SW-CUSTOMER-REVIEW",
+      "section": "sec-38d033420d6d2a9e0330dba8"
+    },
+    {
+      "case": "ECSS-SW-CUSTOMER-REVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SW-CUSTOMER-REVIEW",
+      "section": "sec-38d033420d6d2a9e0330dba8"
+    },
+    {
+      "case": "ECSS-SW-CUSTOMER-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-SW-CUSTOMER-REVIEW",
+      "section": "sec-38d033420d6d2a9e0330dba8"
+    },
+    {
+      "case": "ECSS-SW-CUSTOMER-REVIEW-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-SW-CUSTOMER-REVIEW",
+      "section": "sec-38d033420d6d2a9e0330dba8"
+    },
+    {
+      "case": "ECSS-SW-MARGIN-documented",
+      "outcome": "PASS",
+      "resource": "R-ECSS-SW-MARGIN",
+      "section": "sec-c696167b3b0cf1f9eaa60537"
+    },
+    {
+      "case": "ECSS-SW-MARGIN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-SW-MARGIN",
+      "section": "sec-c696167b3b0cf1f9eaa60537"
+    },
+    {
+      "case": "ECSS-SW-MARGIN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-SW-MARGIN",
+      "section": "sec-c696167b3b0cf1f9eaa60537"
+    },
+    {
+      "case": "ECSS-SW-MARGIN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-ECSS-SW-MARGIN",
+      "section": "sec-c696167b3b0cf1f9eaa60537"
+    },
+    {
+      "case": "SWE-TRACE-GAPS-documented",
+      "outcome": "PASS",
+      "resource": "R-SWE-TRACE-GAPS",
+      "section": "sec-103dd8cc2fdf99f20620d41e"
+    },
+    {
+      "case": "SWE-TRACE-GAPS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SWE-TRACE-GAPS",
+      "section": "sec-103dd8cc2fdf99f20620d41e"
+    },
+    {
+      "case": "SWE-TRACE-GAPS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SWE-TRACE-GAPS",
+      "section": "sec-103dd8cc2fdf99f20620d41e"
+    },
+    {
+      "case": "SWE-TRACE-GAPS-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SWE-TRACE-GAPS",
+      "section": "sec-103dd8cc2fdf99f20620d41e"
+    },
+    {
+      "case": "NASA-MS-VERIFICATION-DOMAIN-documented",
+      "outcome": "PASS",
+      "resource": "R-NASA-MS-VERIFICATION-DOMAIN",
+      "section": "sec-575e5704bb66673b5c96180d"
+    },
+    {
+      "case": "NASA-MS-VERIFICATION-DOMAIN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-MS-VERIFICATION-DOMAIN",
+      "section": "sec-575e5704bb66673b5c96180d"
+    },
+    {
+      "case": "NASA-MS-VERIFICATION-DOMAIN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NASA-MS-VERIFICATION-DOMAIN",
+      "section": "sec-575e5704bb66673b5c96180d"
+    },
+    {
+      "case": "NASA-MS-VERIFICATION-DOMAIN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-NASA-MS-VERIFICATION-DOMAIN",
+      "section": "sec-575e5704bb66673b5c96180d"
+    },
+    {
+      "case": "NASA-MS-VALIDATION-DOMAIN-documented",
+      "outcome": "PASS",
+      "resource": "R-NASA-MS-VALIDATION-DOMAIN",
+      "section": "sec-44f3ec0aa485f012da152d0e"
+    },
+    {
+      "case": "NASA-MS-VALIDATION-DOMAIN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-MS-VALIDATION-DOMAIN",
+      "section": "sec-44f3ec0aa485f012da152d0e"
+    },
+    {
+      "case": "NASA-MS-VALIDATION-DOMAIN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NASA-MS-VALIDATION-DOMAIN",
+      "section": "sec-44f3ec0aa485f012da152d0e"
+    },
+    {
+      "case": "NASA-MS-VALIDATION-DOMAIN-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-NASA-MS-VALIDATION-DOMAIN",
+      "section": "sec-44f3ec0aa485f012da152d0e"
+    },
+    {
+      "case": "NASA-MS-UNCERTAINTY-SCOPE-documented",
+      "outcome": "PASS",
+      "resource": "R-NASA-MS-UNCERTAINTY-SCOPE",
+      "section": "sec-28bc5964b83c7b1873b42b10"
+    },
+    {
+      "case": "NASA-MS-UNCERTAINTY-SCOPE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-MS-UNCERTAINTY-SCOPE",
+      "section": "sec-28bc5964b83c7b1873b42b10"
+    },
+    {
+      "case": "NASA-MS-UNCERTAINTY-SCOPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NASA-MS-UNCERTAINTY-SCOPE",
+      "section": "sec-28bc5964b83c7b1873b42b10"
+    },
+    {
+      "case": "NASA-MS-UNCERTAINTY-SCOPE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-NASA-MS-UNCERTAINTY-SCOPE",
+      "section": "sec-28bc5964b83c7b1873b42b10"
+    },
+    {
+      "case": "MIT-PDR-EXERCISE-documented",
+      "outcome": "PASS",
+      "resource": "R-MIT-PDR-EXERCISE",
+      "section": "sec-efccab39403c91d4afbd1d97"
+    },
+    {
+      "case": "MIT-PDR-EXERCISE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-MIT-PDR-EXERCISE",
+      "section": "sec-efccab39403c91d4afbd1d97"
+    },
+    {
+      "case": "MIT-PDR-EXERCISE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MIT-PDR-EXERCISE",
+      "section": "sec-efccab39403c91d4afbd1d97"
+    },
+    {
+      "case": "MIT-PDR-EXERCISE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-MIT-PDR-EXERCISE",
+      "section": "sec-efccab39403c91d4afbd1d97"
+    }
+  ]
+}

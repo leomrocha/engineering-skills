@@ -1,0 +1,895 @@
+{
+  "snapshot": "nasa-sections-02",
+  "sha256": "4e8cf04fa119eb55e74f5714d920e8b293a5b727f80b3b4cb8a544f3be20e626",
+  "database_bytes": 3092480,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-PROCESS-SET-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PROCESS-SET",
+      "section": "sec-893125ca527f372083eed941"
+    },
+    {
+      "case": "SEH-NTRS-PROCESS-SET-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PROCESS-SET",
+      "section": "sec-893125ca527f372083eed941"
+    },
+    {
+      "case": "SEH-NTRS-PROCESS-SET-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PROCESS-SET",
+      "section": "sec-893125ca527f372083eed941"
+    },
+    {
+      "case": "SEH-NTRS-PROCESS-SET-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PROCESS-SET",
+      "section": "sec-893125ca527f372083eed941"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-MATURITY-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-MATURITY",
+      "section": "sec-6746e4b98bbfdc40877b755d"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-MATURITY-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-MATURITY",
+      "section": "sec-6746e4b98bbfdc40877b755d"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-MATURITY-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PHASE-MATURITY",
+      "section": "sec-6746e4b98bbfdc40877b755d"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-MATURITY-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PHASE-MATURITY",
+      "section": "sec-6746e4b98bbfdc40877b755d"
+    },
+    {
+      "case": "SEH-NTRS-ENGINE-EXAMPLE-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-ENGINE-EXAMPLE",
+      "section": "sec-178c38dd9556cdeea0f22a75"
+    },
+    {
+      "case": "SEH-NTRS-ENGINE-EXAMPLE-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-ENGINE-EXAMPLE",
+      "section": "sec-178c38dd9556cdeea0f22a75"
+    },
+    {
+      "case": "SEH-NTRS-ENGINE-EXAMPLE-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-ENGINE-EXAMPLE",
+      "section": "sec-178c38dd9556cdeea0f22a75"
+    },
+    {
+      "case": "SEH-NTRS-ENGINE-EXAMPLE-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-ENGINE-EXAMPLE",
+      "section": "sec-178c38dd9556cdeea0f22a75"
+    },
+    {
+      "case": "SEH-NTRS-COST-EFFECTIVENESS-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-COST-EFFECTIVENESS",
+      "section": "sec-b81b37b4ee8f1713b5311ce7"
+    },
+    {
+      "case": "SEH-NTRS-COST-EFFECTIVENESS-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-COST-EFFECTIVENESS",
+      "section": "sec-b81b37b4ee8f1713b5311ce7"
+    },
+    {
+      "case": "SEH-NTRS-COST-EFFECTIVENESS-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-COST-EFFECTIVENESS",
+      "section": "sec-b81b37b4ee8f1713b5311ce7"
+    },
+    {
+      "case": "SEH-NTRS-COST-EFFECTIVENESS-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-COST-EFFECTIVENESS",
+      "section": "sec-b81b37b4ee8f1713b5311ce7"
+    },
+    {
+      "case": "SEH-NTRS-HUMAN-ELEMENT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-HUMAN-ELEMENT",
+      "section": "sec-0967777367e06843da99b4f4"
+    },
+    {
+      "case": "SEH-NTRS-HUMAN-ELEMENT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-HUMAN-ELEMENT",
+      "section": "sec-0967777367e06843da99b4f4"
+    },
+    {
+      "case": "SEH-NTRS-HUMAN-ELEMENT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-HUMAN-ELEMENT",
+      "section": "sec-0967777367e06843da99b4f4"
+    },
+    {
+      "case": "SEH-NTRS-HUMAN-ELEMENT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-HUMAN-ELEMENT",
+      "section": "sec-0967777367e06843da99b4f4"
+    },
+    {
+      "case": "SEH-NTRS-TEAM-COMPETENCE-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-TEAM-COMPETENCE",
+      "section": "sec-45439cbfe3e1e24f0ad83448"
+    },
+    {
+      "case": "SEH-NTRS-TEAM-COMPETENCE-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-TEAM-COMPETENCE",
+      "section": "sec-45439cbfe3e1e24f0ad83448"
+    },
+    {
+      "case": "SEH-NTRS-TEAM-COMPETENCE-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-TEAM-COMPETENCE",
+      "section": "sec-45439cbfe3e1e24f0ad83448"
+    },
+    {
+      "case": "SEH-NTRS-TEAM-COMPETENCE-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-TEAM-COMPETENCE",
+      "section": "sec-45439cbfe3e1e24f0ad83448"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-AUTHORIZATION-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "section": "sec-5c4253e9330f360b6a9f11be"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-AUTHORIZATION-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "section": "sec-5c4253e9330f360b6a9f11be"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-AUTHORIZATION-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "section": "sec-5c4253e9330f360b6a9f11be"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-AUTHORIZATION-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PROGRAM-AUTHORIZATION",
+      "section": "sec-5c4253e9330f360b6a9f11be"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-REVIEW-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PROGRAM-REVIEW",
+      "section": "sec-f706383c49be62e6ee196d2e"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-REVIEW-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PROGRAM-REVIEW",
+      "section": "sec-f706383c49be62e6ee196d2e"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-REVIEW-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PROGRAM-REVIEW",
+      "section": "sec-f706383c49be62e6ee196d2e"
+    },
+    {
+      "case": "SEH-NTRS-PROGRAM-REVIEW-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PROGRAM-REVIEW",
+      "section": "sec-f706383c49be62e6ee196d2e"
+    },
+    {
+      "case": "SEH-NTRS-TAILORING-OPTIONS-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-TAILORING-OPTIONS",
+      "section": "sec-22184f984d6ad0f9d83dede7"
+    },
+    {
+      "case": "SEH-NTRS-TAILORING-OPTIONS-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-TAILORING-OPTIONS",
+      "section": "sec-22184f984d6ad0f9d83dede7"
+    },
+    {
+      "case": "SEH-NTRS-TAILORING-OPTIONS-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-TAILORING-OPTIONS",
+      "section": "sec-22184f984d6ad0f9d83dede7"
+    },
+    {
+      "case": "SEH-NTRS-TAILORING-OPTIONS-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-TAILORING-OPTIONS",
+      "section": "sec-22184f984d6ad0f9d83dede7"
+    },
+    {
+      "case": "SEH-NTRS-REVIEW-CUSTOMIZATION-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "section": "sec-df3b4a40341df4a0949b553e"
+    },
+    {
+      "case": "SEH-NTRS-REVIEW-CUSTOMIZATION-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "section": "sec-df3b4a40341df4a0949b553e"
+    },
+    {
+      "case": "SEH-NTRS-REVIEW-CUSTOMIZATION-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "section": "sec-df3b4a40341df4a0949b553e"
+    },
+    {
+      "case": "SEH-NTRS-REVIEW-CUSTOMIZATION-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "section": "sec-df3b4a40341df4a0949b553e"
+    },
+    {
+      "case": "SEH-NTRS-REVIEW-CUSTOMIZATION-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-REVIEW-CUSTOMIZATION",
+      "section": "sec-df3b4a40341df4a0949b553e"
+    },
+    {
+      "case": "SEH-NTRS-EXPECTATION-COMMITMENT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-EXPECTATION-COMMITMENT",
+      "section": "sec-88cace5ded1a8d9ee375df7f"
+    },
+    {
+      "case": "SEH-NTRS-EXPECTATION-COMMITMENT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-EXPECTATION-COMMITMENT",
+      "section": "sec-88cace5ded1a8d9ee375df7f"
+    },
+    {
+      "case": "SEH-NTRS-EXPECTATION-COMMITMENT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-EXPECTATION-COMMITMENT",
+      "section": "sec-88cace5ded1a8d9ee375df7f"
+    },
+    {
+      "case": "SEH-NTRS-EXPECTATION-COMMITMENT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-EXPECTATION-COMMITMENT",
+      "section": "sec-88cace5ded1a8d9ee375df7f"
+    },
+    {
+      "case": "SEH-NTRS-EXPECTATION-COMMITMENT-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-EXPECTATION-COMMITMENT",
+      "section": "sec-88cace5ded1a8d9ee375df7f"
+    },
+    {
+      "case": "SEH-NTRS-PERFORMANCE-MEASURES-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PERFORMANCE-MEASURES",
+      "section": "sec-a075f41a8ede0e38a6eeafd5"
+    },
+    {
+      "case": "SEH-NTRS-PERFORMANCE-MEASURES-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PERFORMANCE-MEASURES",
+      "section": "sec-a075f41a8ede0e38a6eeafd5"
+    },
+    {
+      "case": "SEH-NTRS-PERFORMANCE-MEASURES-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PERFORMANCE-MEASURES",
+      "section": "sec-a075f41a8ede0e38a6eeafd5"
+    },
+    {
+      "case": "SEH-NTRS-PERFORMANCE-MEASURES-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PERFORMANCE-MEASURES",
+      "section": "sec-a075f41a8ede0e38a6eeafd5"
+    },
+    {
+      "case": "SEH-NTRS-ALLOCATION-CONFLICT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-ALLOCATION-CONFLICT",
+      "section": "sec-6383ad262bbd48588962b1c9"
+    },
+    {
+      "case": "SEH-NTRS-ALLOCATION-CONFLICT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-ALLOCATION-CONFLICT",
+      "section": "sec-6383ad262bbd48588962b1c9"
+    },
+    {
+      "case": "SEH-NTRS-ALLOCATION-CONFLICT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-ALLOCATION-CONFLICT",
+      "section": "sec-6383ad262bbd48588962b1c9"
+    },
+    {
+      "case": "SEH-NTRS-ALLOCATION-CONFLICT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-ALLOCATION-CONFLICT",
+      "section": "sec-6383ad262bbd48588962b1c9"
+    },
+    {
+      "case": "SEH-NTRS-ALLOCATION-CONFLICT-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-ALLOCATION-CONFLICT",
+      "section": "sec-6383ad262bbd48588962b1c9"
+    },
+    {
+      "case": "SEH-NTRS-ENABLING-PRODUCTS-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-ENABLING-PRODUCTS",
+      "section": "sec-0b9eb41308e3530cb76988b5"
+    },
+    {
+      "case": "SEH-NTRS-ENABLING-PRODUCTS-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-ENABLING-PRODUCTS",
+      "section": "sec-0b9eb41308e3530cb76988b5"
+    },
+    {
+      "case": "SEH-NTRS-ENABLING-PRODUCTS-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-ENABLING-PRODUCTS",
+      "section": "sec-0b9eb41308e3530cb76988b5"
+    },
+    {
+      "case": "SEH-NTRS-ENABLING-PRODUCTS-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-ENABLING-PRODUCTS",
+      "section": "sec-0b9eb41308e3530cb76988b5"
+    },
+    {
+      "case": "SEH-NTRS-IMPLEMENTATION-READINESS-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-IMPLEMENTATION-READINESS",
+      "section": "sec-e6daa42daef773d01e6919f3"
+    },
+    {
+      "case": "SEH-NTRS-IMPLEMENTATION-READINESS-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-IMPLEMENTATION-READINESS",
+      "section": "sec-e6daa42daef773d01e6919f3"
+    },
+    {
+      "case": "SEH-NTRS-IMPLEMENTATION-READINESS-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-IMPLEMENTATION-READINESS",
+      "section": "sec-e6daa42daef773d01e6919f3"
+    },
+    {
+      "case": "SEH-NTRS-IMPLEMENTATION-READINESS-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-IMPLEMENTATION-READINESS",
+      "section": "sec-e6daa42daef773d01e6919f3"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-SUPPORT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-INTEGRATION-SUPPORT",
+      "section": "sec-9fb088cf732f85d7d8bd4007"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-SUPPORT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-INTEGRATION-SUPPORT",
+      "section": "sec-9fb088cf732f85d7d8bd4007"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-SUPPORT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-INTEGRATION-SUPPORT",
+      "section": "sec-9fb088cf732f85d7d8bd4007"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-SUPPORT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-INTEGRATION-SUPPORT",
+      "section": "sec-9fb088cf732f85d7d8bd4007"
+    },
+    {
+      "case": "SEH-NTRS-VERIFICATION-WORK-PRODUCT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "section": "sec-7e1a0ed91b0860197ebb0bd1"
+    },
+    {
+      "case": "SEH-NTRS-VERIFICATION-WORK-PRODUCT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "section": "sec-7e1a0ed91b0860197ebb0bd1"
+    },
+    {
+      "case": "SEH-NTRS-VERIFICATION-WORK-PRODUCT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "section": "sec-7e1a0ed91b0860197ebb0bd1"
+    },
+    {
+      "case": "SEH-NTRS-VERIFICATION-WORK-PRODUCT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-VERIFICATION-WORK-PRODUCT",
+      "section": "sec-7e1a0ed91b0860197ebb0bd1"
+    },
+    {
+      "case": "SEH-NTRS-VALIDATION-READINESS-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-VALIDATION-READINESS",
+      "section": "sec-434d92701933431fd23e327f"
+    },
+    {
+      "case": "SEH-NTRS-VALIDATION-READINESS-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-VALIDATION-READINESS",
+      "section": "sec-434d92701933431fd23e327f"
+    },
+    {
+      "case": "SEH-NTRS-VALIDATION-READINESS-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-VALIDATION-READINESS",
+      "section": "sec-434d92701933431fd23e327f"
+    },
+    {
+      "case": "SEH-NTRS-VALIDATION-READINESS-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-VALIDATION-READINESS",
+      "section": "sec-434d92701933431fd23e327f"
+    },
+    {
+      "case": "SEH-NTRS-TRANSITION-RECORD-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-TRANSITION-RECORD",
+      "section": "sec-abb35b5a2223540451e16a7d"
+    },
+    {
+      "case": "SEH-NTRS-TRANSITION-RECORD-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-TRANSITION-RECORD",
+      "section": "sec-abb35b5a2223540451e16a7d"
+    },
+    {
+      "case": "SEH-NTRS-TRANSITION-RECORD-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-TRANSITION-RECORD",
+      "section": "sec-abb35b5a2223540451e16a7d"
+    },
+    {
+      "case": "SEH-NTRS-TRANSITION-RECORD-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-TRANSITION-RECORD",
+      "section": "sec-abb35b5a2223540451e16a7d"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-COMMITMENT-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PLAN-COMMITMENT",
+      "section": "sec-46ba21ac2187881134e0200e"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-COMMITMENT-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PLAN-COMMITMENT",
+      "section": "sec-46ba21ac2187881134e0200e"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-COMMITMENT-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PLAN-COMMITMENT",
+      "section": "sec-46ba21ac2187881134e0200e"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-COMMITMENT-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PLAN-COMMITMENT",
+      "section": "sec-46ba21ac2187881134e0200e"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-COMMITMENT-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PLAN-COMMITMENT",
+      "section": "sec-46ba21ac2187881134e0200e"
+    },
+    {
+      "case": "SEH-NTRS-MANAGEMENT-PREPARATION-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-MANAGEMENT-PREPARATION",
+      "section": "sec-c9f247ad628b3048862f4f63"
+    },
+    {
+      "case": "SEH-NTRS-MANAGEMENT-PREPARATION-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-MANAGEMENT-PREPARATION",
+      "section": "sec-c9f247ad628b3048862f4f63"
+    },
+    {
+      "case": "SEH-NTRS-MANAGEMENT-PREPARATION-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-MANAGEMENT-PREPARATION",
+      "section": "sec-c9f247ad628b3048862f4f63"
+    },
+    {
+      "case": "SEH-NTRS-MANAGEMENT-PREPARATION-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-MANAGEMENT-PREPARATION",
+      "section": "sec-c9f247ad628b3048862f4f63"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-INTERFACE-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-INTEGRATION-INTERFACE",
+      "section": "sec-a1d561d4d42769e6e7e0af5c"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-INTERFACE-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-INTEGRATION-INTERFACE",
+      "section": "sec-a1d561d4d42769e6e7e0af5c"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-INTERFACE-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-INTEGRATION-INTERFACE",
+      "section": "sec-a1d561d4d42769e6e7e0af5c"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-INTERFACE-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-INTEGRATION-INTERFACE",
+      "section": "sec-a1d561d4d42769e6e7e0af5c"
+    },
+    {
+      "case": "SEH-NTRS-INTEGRATION-INTERFACE-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-INTEGRATION-INTERFACE",
+      "section": "sec-a1d561d4d42769e6e7e0af5c"
+    },
+    {
+      "case": "SEH-NTRS-RISK-MONITORING-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-RISK-MONITORING",
+      "section": "sec-1a6849c1bcc2c4521ce38047"
+    },
+    {
+      "case": "SEH-NTRS-RISK-MONITORING-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-RISK-MONITORING",
+      "section": "sec-1a6849c1bcc2c4521ce38047"
+    },
+    {
+      "case": "SEH-NTRS-RISK-MONITORING-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-RISK-MONITORING",
+      "section": "sec-1a6849c1bcc2c4521ce38047"
+    },
+    {
+      "case": "SEH-NTRS-RISK-MONITORING-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-RISK-MONITORING",
+      "section": "sec-1a6849c1bcc2c4521ce38047"
+    },
+    {
+      "case": "SEH-NTRS-STATUS-ACCOUNTING-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-STATUS-ACCOUNTING",
+      "section": "sec-e4cd4cf5f6c2f54ea176c625"
+    },
+    {
+      "case": "SEH-NTRS-STATUS-ACCOUNTING-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-STATUS-ACCOUNTING",
+      "section": "sec-e4cd4cf5f6c2f54ea176c625"
+    },
+    {
+      "case": "SEH-NTRS-STATUS-ACCOUNTING-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-STATUS-ACCOUNTING",
+      "section": "sec-e4cd4cf5f6c2f54ea176c625"
+    },
+    {
+      "case": "SEH-NTRS-STATUS-ACCOUNTING-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-STATUS-ACCOUNTING",
+      "section": "sec-e4cd4cf5f6c2f54ea176c625"
+    },
+    {
+      "case": "SEH-NTRS-AUTHORIZED-DATA-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-AUTHORIZED-DATA",
+      "section": "sec-4292283418f1ae36acc990d0"
+    },
+    {
+      "case": "SEH-NTRS-AUTHORIZED-DATA-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-AUTHORIZED-DATA",
+      "section": "sec-4292283418f1ae36acc990d0"
+    },
+    {
+      "case": "SEH-NTRS-AUTHORIZED-DATA-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-AUTHORIZED-DATA",
+      "section": "sec-4292283418f1ae36acc990d0"
+    },
+    {
+      "case": "SEH-NTRS-AUTHORIZED-DATA-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-AUTHORIZED-DATA",
+      "section": "sec-4292283418f1ae36acc990d0"
+    },
+    {
+      "case": "SEH-NTRS-AUTHORIZED-DATA-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-AUTHORIZED-DATA",
+      "section": "sec-4292283418f1ae36acc990d0"
+    },
+    {
+      "case": "SEH-NTRS-ASSESSMENT-RECORD-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-ASSESSMENT-RECORD",
+      "section": "sec-e33c3f7355d26d32d09abee3"
+    },
+    {
+      "case": "SEH-NTRS-ASSESSMENT-RECORD-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-ASSESSMENT-RECORD",
+      "section": "sec-e33c3f7355d26d32d09abee3"
+    },
+    {
+      "case": "SEH-NTRS-ASSESSMENT-RECORD-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-ASSESSMENT-RECORD",
+      "section": "sec-e33c3f7355d26d32d09abee3"
+    },
+    {
+      "case": "SEH-NTRS-ASSESSMENT-RECORD-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-ASSESSMENT-RECORD",
+      "section": "sec-e33c3f7355d26d32d09abee3"
+    },
+    {
+      "case": "SEH-NTRS-DECISION-CRITERIA-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DECISION-CRITERIA",
+      "section": "sec-82894030178ff5c8b80dccc9"
+    },
+    {
+      "case": "SEH-NTRS-DECISION-CRITERIA-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DECISION-CRITERIA",
+      "section": "sec-82894030178ff5c8b80dccc9"
+    },
+    {
+      "case": "SEH-NTRS-DECISION-CRITERIA-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DECISION-CRITERIA",
+      "section": "sec-82894030178ff5c8b80dccc9"
+    },
+    {
+      "case": "SEH-NTRS-DECISION-CRITERIA-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-DECISION-CRITERIA",
+      "section": "sec-82894030178ff5c8b80dccc9"
+    },
+    {
+      "case": "SEH-NTRS-TECHNOLOGY-ENTRY-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-TECHNOLOGY-ENTRY",
+      "section": "sec-775fb29ebeb30c97a837392e"
+    },
+    {
+      "case": "SEH-NTRS-TECHNOLOGY-ENTRY-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-TECHNOLOGY-ENTRY",
+      "section": "sec-775fb29ebeb30c97a837392e"
+    },
+    {
+      "case": "SEH-NTRS-TECHNOLOGY-ENTRY-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-TECHNOLOGY-ENTRY",
+      "section": "sec-775fb29ebeb30c97a837392e"
+    },
+    {
+      "case": "SEH-NTRS-TECHNOLOGY-ENTRY-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-TECHNOLOGY-ENTRY",
+      "section": "sec-775fb29ebeb30c97a837392e"
+    },
+    {
+      "case": "SEH-NTRS-VVP-PRECEDENCE-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-VVP-PRECEDENCE",
+      "section": "sec-2f3c840c3eccfceaed55c435"
+    },
+    {
+      "case": "SEH-NTRS-VVP-PRECEDENCE-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-VVP-PRECEDENCE",
+      "section": "sec-2f3c840c3eccfceaed55c435"
+    },
+    {
+      "case": "SEH-NTRS-VVP-PRECEDENCE-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-VVP-PRECEDENCE",
+      "section": "sec-2f3c840c3eccfceaed55c435"
+    },
+    {
+      "case": "SEH-NTRS-VVP-PRECEDENCE-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-VVP-PRECEDENCE",
+      "section": "sec-2f3c840c3eccfceaed55c435"
+    },
+    {
+      "case": "SEH-NTRS-VVP-FLOWDOWN-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-VVP-FLOWDOWN",
+      "section": "sec-c91e70f79389537a07ed529e"
+    },
+    {
+      "case": "SEH-NTRS-VVP-FLOWDOWN-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-VVP-FLOWDOWN",
+      "section": "sec-c91e70f79389537a07ed529e"
+    },
+    {
+      "case": "SEH-NTRS-VVP-FLOWDOWN-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-VVP-FLOWDOWN",
+      "section": "sec-c91e70f79389537a07ed529e"
+    },
+    {
+      "case": "SEH-NTRS-VVP-FLOWDOWN-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-VVP-FLOWDOWN",
+      "section": "sec-c91e70f79389537a07ed529e"
+    },
+    {
+      "case": "SEH-NTRS-SEMP-LOCATION-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-SEMP-LOCATION",
+      "section": "sec-4e338e6db01d10740dad3eac"
+    },
+    {
+      "case": "SEH-NTRS-SEMP-LOCATION-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-SEMP-LOCATION",
+      "section": "sec-4e338e6db01d10740dad3eac"
+    },
+    {
+      "case": "SEH-NTRS-SEMP-LOCATION-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-SEMP-LOCATION",
+      "section": "sec-4e338e6db01d10740dad3eac"
+    },
+    {
+      "case": "SEH-NTRS-SEMP-LOCATION-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-SEMP-LOCATION",
+      "section": "sec-4e338e6db01d10740dad3eac"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-MATURITY-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PLAN-MATURITY",
+      "section": "sec-22e289db9c3277d8664334bd"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-MATURITY-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PLAN-MATURITY",
+      "section": "sec-22e289db9c3277d8664334bd"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-MATURITY-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-PLAN-MATURITY",
+      "section": "sec-22e289db9c3277d8664334bd"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-MATURITY-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-PLAN-MATURITY",
+      "section": "sec-22e289db9c3277d8664334bd"
+    },
+    {
+      "case": "SEH-NTRS-PLAN-MATURITY-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PLAN-MATURITY",
+      "section": "sec-22e289db9c3277d8664334bd"
+    },
+    {
+      "case": "SEH-NTRS-CONOPS-OBJECTIVES-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-CONOPS-OBJECTIVES",
+      "section": "sec-58ccfac0147587a64d205b5c"
+    },
+    {
+      "case": "SEH-NTRS-CONOPS-OBJECTIVES-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-CONOPS-OBJECTIVES",
+      "section": "sec-58ccfac0147587a64d205b5c"
+    },
+    {
+      "case": "SEH-NTRS-CONOPS-OBJECTIVES-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-CONOPS-OBJECTIVES",
+      "section": "sec-58ccfac0147587a64d205b5c"
+    },
+    {
+      "case": "SEH-NTRS-CONOPS-OBJECTIVES-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-CONOPS-OBJECTIVES",
+      "section": "sec-58ccfac0147587a64d205b5c"
+    },
+    {
+      "case": "SEH-NTRS-OPERATIONS-REUSE-complete",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-OPERATIONS-REUSE",
+      "section": "sec-f6638f047245a4e6b2050143"
+    },
+    {
+      "case": "SEH-NTRS-OPERATIONS-REUSE-missing-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-OPERATIONS-REUSE",
+      "section": "sec-f6638f047245a4e6b2050143"
+    },
+    {
+      "case": "SEH-NTRS-OPERATIONS-REUSE-unrelated",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-OPERATIONS-REUSE",
+      "section": "sec-f6638f047245a4e6b2050143"
+    },
+    {
+      "case": "SEH-NTRS-OPERATIONS-REUSE-conflicting",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-OPERATIONS-REUSE",
+      "section": "sec-f6638f047245a4e6b2050143"
+    },
+    {
+      "case": "R-SEH-NTRS-APPF-BASELINE-ROUTE-same",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-APPF-BASELINE-ROUTE",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-SEH-NTRS-APPF-BASELINE-ROUTE-different",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-APPF-BASELINE-ROUTE",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-SEH-NTRS-APPF-BASELINE-ROUTE-unrecorded",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-APPF-BASELINE-ROUTE",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-SEH-NTRS-APPF-BASELINE-ROUTE-disputed",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-NTRS-APPF-BASELINE-ROUTE",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    },
+    {
+      "case": "R-SEH-NTRS-APPF-BASELINE-ROUTE-initial-draft",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-APPF-BASELINE-ROUTE",
+      "section": "sec-7792da8c52b2adec3ceec279"
+    }
+  ]
+}

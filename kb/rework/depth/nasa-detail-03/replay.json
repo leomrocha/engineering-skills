@@ -1,0 +1,343 @@
+{
+  "snapshot": "nasa-detail-03",
+  "sha256": "50b20502560bf2033989e478d0cc1d2f22af15681e7fa97a21726bf40f0a9fe6",
+  "database_bytes": 6467584,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-OPEN-VALUE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-OPEN-VALUE",
+      "section": "sec-c892ab3c9b56c2c0dfaeff37"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-OPEN-VALUE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-OPEN-VALUE",
+      "section": "sec-c892ab3c9b56c2c0dfaeff37"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-OPEN-VALUE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-OPEN-VALUE",
+      "section": "sec-c892ab3c9b56c2c0dfaeff37"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-OPEN-VALUE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-OPEN-VALUE",
+      "section": "sec-c892ab3c9b56c2c0dfaeff37"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CLARITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CLARITY",
+      "section": "sec-769a22e2f48c295f69c5c05c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CLARITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CLARITY",
+      "section": "sec-769a22e2f48c295f69c5c05c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CLARITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CLARITY",
+      "section": "sec-769a22e2f48c295f69c5c05c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CLARITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CLARITY",
+      "section": "sec-769a22e2f48c295f69c5c05c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLETENESS-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLETENESS",
+      "section": "sec-4076b50c7d4ce2bbd6b665f6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLETENESS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLETENESS",
+      "section": "sec-4076b50c7d4ce2bbd6b665f6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLETENESS-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLETENESS",
+      "section": "sec-4076b50c7d4ce2bbd6b665f6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLETENESS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLETENESS",
+      "section": "sec-4076b50c7d4ce2bbd6b665f6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLIANCE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLIANCE",
+      "section": "sec-6f7196617c1f4efcb15df9f2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLIANCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLIANCE",
+      "section": "sec-6f7196617c1f4efcb15df9f2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLIANCE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLIANCE",
+      "section": "sec-6f7196617c1f4efcb15df9f2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-COMPLIANCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-COMPLIANCE",
+      "section": "sec-6f7196617c1f4efcb15df9f2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CONSISTENCY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CONSISTENCY",
+      "section": "sec-50af9da3e413807f4c1c6bd1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CONSISTENCY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CONSISTENCY",
+      "section": "sec-50af9da3e413807f4c1c6bd1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CONSISTENCY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CONSISTENCY",
+      "section": "sec-50af9da3e413807f4c1c6bd1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CONSISTENCY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CONSISTENCY",
+      "section": "sec-50af9da3e413807f4c1c6bd1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-TRACEABILITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-TRACEABILITY",
+      "section": "sec-4f3f9702ddb1b9636b655634"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-TRACEABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-TRACEABILITY",
+      "section": "sec-4f3f9702ddb1b9636b655634"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-TRACEABILITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-TRACEABILITY",
+      "section": "sec-4f3f9702ddb1b9636b655634"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-TRACEABILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-TRACEABILITY",
+      "section": "sec-4f3f9702ddb1b9636b655634"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CORRECTNESS-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CORRECTNESS",
+      "section": "sec-c0516863e7faf59575bead0c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CORRECTNESS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CORRECTNESS",
+      "section": "sec-c0516863e7faf59575bead0c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CORRECTNESS-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CORRECTNESS",
+      "section": "sec-c0516863e7faf59575bead0c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-CORRECTNESS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-CORRECTNESS",
+      "section": "sec-c0516863e7faf59575bead0c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY",
+      "section": "sec-c99fa48d6a2c7b17b67d2ada"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY",
+      "section": "sec-c99fa48d6a2c7b17b67d2ada"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY",
+      "section": "sec-c99fa48d6a2c7b17b67d2ada"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-FUNCTIONALITY",
+      "section": "sec-c99fa48d6a2c7b17b67d2ada"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-PERFORMANCE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-PERFORMANCE",
+      "section": "sec-97e5fbf649b5cfebd8348a39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-PERFORMANCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-PERFORMANCE",
+      "section": "sec-97e5fbf649b5cfebd8348a39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-PERFORMANCE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-PERFORMANCE",
+      "section": "sec-97e5fbf649b5cfebd8348a39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-PERFORMANCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-PERFORMANCE",
+      "section": "sec-97e5fbf649b5cfebd8348a39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-INTERFACES-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-INTERFACES",
+      "section": "sec-7ac9020b2b48af8290be135d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-INTERFACES-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-INTERFACES",
+      "section": "sec-7ac9020b2b48af8290be135d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-INTERFACES-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-INTERFACES",
+      "section": "sec-7ac9020b2b48af8290be135d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-INTERFACES-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-INTERFACES",
+      "section": "sec-7ac9020b2b48af8290be135d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY",
+      "section": "sec-b8d91b948076a9e763c16609"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY",
+      "section": "sec-b8d91b948076a9e763c16609"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY",
+      "section": "sec-b8d91b948076a9e763c16609"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-MAINTAINABILITY",
+      "section": "sec-b8d91b948076a9e763c16609"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-RELIABILITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-RELIABILITY",
+      "section": "sec-2056e3080b49f958067a6801"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-RELIABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-RELIABILITY",
+      "section": "sec-2056e3080b49f958067a6801"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-RELIABILITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-RELIABILITY",
+      "section": "sec-2056e3080b49f958067a6801"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-RELIABILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-RELIABILITY",
+      "section": "sec-2056e3080b49f958067a6801"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-VERIFIABILITY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-VERIFIABILITY",
+      "section": "sec-cf80541d93c7cf54daa62693"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-VERIFIABILITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-VERIFIABILITY",
+      "section": "sec-cf80541d93c7cf54daa62693"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-VERIFIABILITY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-VERIFIABILITY",
+      "section": "sec-cf80541d93c7cf54daa62693"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-VERIFIABILITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-VERIFIABILITY",
+      "section": "sec-cf80541d93c7cf54daa62693"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-DATA-USAGE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-DATA-USAGE",
+      "section": "sec-a0eff7f2d7ad5a7e23adfe7f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-DATA-USAGE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-DATA-USAGE",
+      "section": "sec-a0eff7f2d7ad5a7e23adfe7f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-DATA-USAGE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-DATA-USAGE",
+      "section": "sec-a0eff7f2d7ad5a7e23adfe7f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-APP-C-DATA-USAGE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-APP-C-DATA-USAGE",
+      "section": "sec-a0eff7f2d7ad5a7e23adfe7f"
+    }
+  ]
+}

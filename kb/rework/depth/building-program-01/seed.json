@@ -1,0 +1,286 @@
+{
+  "evidence": [
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "The client and programmer identify affected users and establish participation, communication, the committee remit and its decision procedure.",
+      "id": "ARCH-WBDG-AUTH",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > Organizing for the Programming Effort, stakeholder and authority paragraphs",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "building programming kickoff",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "For an unfamiliar building type, use precedents, literature or specialists to establish relevant space criteria, relationships, cost and regional qualifications.",
+      "id": "ARCH-WBDG-TYPE",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 1) Research the Project Type, research topics and sources",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "unfamiliar building-type programming",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "Relate the owner’s goals to the building’s functions, occupants, cost objectives and intended occupancy date. Other goal categories remain available in the guide.",
+      "id": "ARCH-WBDG-BRIEF",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 2) Establish Goals and Objectives, organizational, functional, economic and time goals",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "initial building design brief",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "The site investigation considers legal description, planning restrictions, access, utilities and physical conditions. Gather relevant evidence for the actual site.",
+      "id": "ARCH-WBDG-SITE",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 3) Gather Relevant Information > Site analysis, list of site considerations",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "site-constrained program before option selection",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "Identify the users, activity schedule, equipment and area criterion for a proposed space before building the space schedule.",
+      "id": "ARCH-WBDG-SPACE",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 3) Gather Relevant Information, facility users and space criteria bullets",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "proposed programmed activity space",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "A relationship diagram can capture proximity, circulation, security or acoustic privacy for spaces. Select relationships from the program and its constraints.",
+      "id": "ARCH-WBDG-ADJ",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 4) Identify Strategies, relationship diagram paragraph",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "program relationship diagram review",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "Compare total project cost with available funds. When the scope exceeds funds, review deferral or reduction of area, a change in cost per unit area, or a combination with the owner.",
+      "id": "ARCH-WBDG-BUDGET",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 5) Determine Quantitative Requirements, final paragraph on budget reconciliation",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "whole-building program cost reconciliation",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "The museum example allocates one birthday room for 28 people using 25 square feet per person. Its schedule gives 700 square feet. This row is illustrative.",
+      "id": "ARCH-WBDG-EXHIBIT",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Exhibit A, p. 1, Happy Valley Children’s Museum, row 2.5 Birthday Room",
+      "receipt": {
+        "bytes": 87517,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03",
+        "sha256": "d61cdb679cdd134026d34ccf22898edbdc31e7f078a161d6498c30426917551c",
+        "url": "https://legacy.wbdg.org/files/pdfs/archprogramming_exhibit_a.pdf"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "published museum birthday-room example",
+      "statement_kind": "reported_result",
+      "status": "informative",
+      "title": "Architectural Programming, Exhibit A: Space Requirements",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/files/pdfs/archprogramming_exhibit_a.pdf"
+    },
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "Summarize programming decisions, obtain client sign-off on the scope and carry the approved information into the design process.",
+      "id": "ARCH-WBDG-HANDOFF",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Description > An Architectural Programming Process > A Six-Step Process > 6) Summarize the Program, decision-maker sign-off and design integration paragraphs",
+      "receipt": {
+        "bytes": 85971,
+        "content_type": "text/html",
+        "retrieved": "2026-12-03",
+        "sha256": "1fc60276f4776ad391bf82269f7e37b1e1f4f2694c2fea80cd193e2efaaae80d",
+        "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "building program release for design",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Architectural Programming",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/design-disciplines/architectural-programming"
+    }
+  ],
+  "rules": [],
+  "statement_discipline": [
+    [
+      "ARCH-WBDG-AUTH",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-TYPE",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-BRIEF",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-SITE",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-SPACE",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-ADJ",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-BUDGET",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-EXHIBIT",
+      "building architecture"
+    ],
+    [
+      "ARCH-WBDG-HANDOFF",
+      "building architecture"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "ARCH-WBDG-AUTH",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-TYPE",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-BRIEF",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-SITE",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-SPACE",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-ADJ",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-BUDGET",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-EXHIBIT",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-WBDG-HANDOFF",
+      "architectural-programming"
+    ]
+  ],
+  "subject": [
+    [
+      "architectural-programming",
+      "Architectural programming",
+      null
+    ]
+  ]
+}

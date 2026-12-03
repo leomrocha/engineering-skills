@@ -1,0 +1,6 @@
+CREATE TABLE inference_run(run_id TEXT PRIMARY KEY,case_name TEXT,subject TEXT,snapshot_sha256 TEXT NOT NULL);
+CREATE TABLE project_applicability(run_id TEXT REFERENCES inference_run,scope TEXT,state TEXT NOT NULL,PRIMARY KEY(run_id,scope));
+CREATE TABLE project_observation(run_id TEXT REFERENCES inference_run,predicate TEXT,ordinal INTEGER,observed_value INTEGER NOT NULL,PRIMARY KEY(run_id,predicate,ordinal));
+CREATE TABLE inference_conclusion(run_id TEXT REFERENCES inference_run,rule_id TEXT,version INTEGER,applicability TEXT NOT NULL,result TEXT NOT NULL,PRIMARY KEY(run_id,rule_id,version),FOREIGN KEY(rule_id,version) REFERENCES rule_version);
+CREATE TABLE evaluated_premise(run_id TEXT,rule_id TEXT,version INTEGER,predicate TEXT,state TEXT NOT NULL,PRIMARY KEY(run_id,rule_id,version,predicate),FOREIGN KEY(run_id,rule_id,version) REFERENCES inference_conclusion);
+CREATE VIEW conclusion_trace AS SELECT c.run_id,c.rule_id,c.version,c.result,p.predicate,p.state,prior.rule_id AS upstream_rule_id,obs.ordinal,obs.observed_value,s.statement_id,s.section_id,s.locator FROM inference_conclusion c JOIN evaluated_premise p USING(run_id,rule_id,version) JOIN citation_path s USING(rule_id,version) LEFT JOIN rule_version prior ON prior.conclusion_predicate=p.predicate LEFT JOIN project_observation obs ON obs.run_id=c.run_id AND obs.predicate=p.predicate;

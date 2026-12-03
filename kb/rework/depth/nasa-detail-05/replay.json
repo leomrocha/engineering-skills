@@ -1,0 +1,295 @@
+{
+  "snapshot": "nasa-detail-05",
+  "sha256": "74327b02706d70d1cc1182aa96dc9de9a83b480a647ef39e9b392a1506cdf1e6",
+  "database_bytes": 6746112,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-FLOWDOWN-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-FLOWDOWN",
+      "section": "sec-3c9532123101c4aef6051a6d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FLOWDOWN-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-FLOWDOWN",
+      "section": "sec-3c9532123101c4aef6051a6d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FLOWDOWN-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-FLOWDOWN",
+      "section": "sec-3c9532123101c4aef6051a6d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-FLOWDOWN-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-FLOWDOWN",
+      "section": "sec-3c9532123101c4aef6051a6d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-LAYER-CUSTOMER-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-LAYER-CUSTOMER",
+      "section": "sec-54fa38b67f2e5943cbe3a5ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-LAYER-CUSTOMER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-LAYER-CUSTOMER",
+      "section": "sec-54fa38b67f2e5943cbe3a5ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-LAYER-CUSTOMER-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-LAYER-CUSTOMER",
+      "section": "sec-54fa38b67f2e5943cbe3a5ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-LAYER-CUSTOMER-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-LAYER-CUSTOMER",
+      "section": "sec-54fa38b67f2e5943cbe3a5ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-RECONCILE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-RECONCILE",
+      "section": "sec-4eab03a54da48bdfd830e399"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-RECONCILE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-RECONCILE",
+      "section": "sec-4eab03a54da48bdfd830e399"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-RECONCILE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-RECONCILE",
+      "section": "sec-4eab03a54da48bdfd830e399"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-RECONCILE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-RECONCILE",
+      "section": "sec-4eab03a54da48bdfd830e399"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NEED-VS-TARGET-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NEED-VS-TARGET",
+      "section": "sec-5fc272cefd3e762a495b707c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NEED-VS-TARGET-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NEED-VS-TARGET",
+      "section": "sec-5fc272cefd3e762a495b707c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NEED-VS-TARGET-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NEED-VS-TARGET",
+      "section": "sec-5fc272cefd3e762a495b707c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NEED-VS-TARGET-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NEED-VS-TARGET",
+      "section": "sec-5fc272cefd3e762a495b707c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SCENARIO-GAP-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SCENARIO-GAP",
+      "section": "sec-2504bd6a229196bc88fa55ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SCENARIO-GAP-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SCENARIO-GAP",
+      "section": "sec-2504bd6a229196bc88fa55ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SCENARIO-GAP-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SCENARIO-GAP",
+      "section": "sec-2504bd6a229196bc88fa55ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SCENARIO-GAP-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SCENARIO-GAP",
+      "section": "sec-2504bd6a229196bc88fa55ea"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-ENTRY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-ENTRY",
+      "section": "sec-776d6ce6217f09b7c684bb27"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-ENTRY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-ENTRY",
+      "section": "sec-776d6ce6217f09b7c684bb27"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-ENTRY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-ENTRY",
+      "section": "sec-776d6ce6217f09b7c684bb27"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-ENTRY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-ENTRY",
+      "section": "sec-776d6ce6217f09b7c684bb27"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SUCCESS-MEASURE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SUCCESS-MEASURE",
+      "section": "sec-f969c1bc89dfbd8a825c714f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SUCCESS-MEASURE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SUCCESS-MEASURE",
+      "section": "sec-f969c1bc89dfbd8a825c714f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SUCCESS-MEASURE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SUCCESS-MEASURE",
+      "section": "sec-f969c1bc89dfbd8a825c714f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SUCCESS-MEASURE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SUCCESS-MEASURE",
+      "section": "sec-f969c1bc89dfbd8a825c714f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-SOURCE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-SOURCE",
+      "section": "sec-39f694b8dbd8a6635eca4cab"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-SOURCE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-SOURCE",
+      "section": "sec-39f694b8dbd8a6635eca4cab"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-SOURCE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-SOURCE",
+      "section": "sec-39f694b8dbd8a6635eca4cab"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-EXPECTATION-SOURCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-EXPECTATION-SOURCE",
+      "section": "sec-39f694b8dbd8a6635eca4cab"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY",
+      "section": "sec-5fe8441c8778819b243162b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY",
+      "section": "sec-5fe8441c8778819b243162b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY",
+      "section": "sec-5fe8441c8778819b243162b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-COMMITMENT-BOUNDARY",
+      "section": "sec-5fe8441c8778819b243162b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-POSTBASELINE-PARTIES-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-POSTBASELINE-PARTIES",
+      "section": "sec-1a8f7f02b4da2147e73ca5ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-POSTBASELINE-PARTIES-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-POSTBASELINE-PARTIES",
+      "section": "sec-1a8f7f02b4da2147e73ca5ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-POSTBASELINE-PARTIES-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-POSTBASELINE-PARTIES",
+      "section": "sec-1a8f7f02b4da2147e73ca5ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-POSTBASELINE-PARTIES-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-POSTBASELINE-PARTIES",
+      "section": "sec-1a8f7f02b4da2147e73ca5ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-DECISION-CAPTURE-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-DECISION-CAPTURE",
+      "section": "sec-9dfda02bf02fa9d0b7ed0f21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-DECISION-CAPTURE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-DECISION-CAPTURE",
+      "section": "sec-9dfda02bf02fa9d0b7ed0f21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-DECISION-CAPTURE-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-DECISION-CAPTURE",
+      "section": "sec-9dfda02bf02fa9d0b7ed0f21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-DECISION-CAPTURE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-DECISION-CAPTURE",
+      "section": "sec-9dfda02bf02fa9d0b7ed0f21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-HUMAN-OUTPUT-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-HUMAN-OUTPUT",
+      "section": "sec-8912048072d3c038b398ccd0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-HUMAN-OUTPUT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-HUMAN-OUTPUT",
+      "section": "sec-8912048072d3c038b398ccd0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-HUMAN-OUTPUT-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-HUMAN-OUTPUT",
+      "section": "sec-8912048072d3c038b398ccd0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-HUMAN-OUTPUT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-HUMAN-OUTPUT",
+      "section": "sec-8912048072d3c038b398ccd0"
+    }
+  ]
+}

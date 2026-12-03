@@ -1,0 +1,78 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-AD-OPERATOR-INTERFACE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.2 / Operational requirements, Operational Requirements, printed p. 10",
+      "scope": "Historical ESA software architectural design / operator interface",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "Review how the architectural user interface implements identified operating requirements, including human factors, layouts, interaction language and help.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-REPAIR-TIME-EVIDENCE",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.3.2 / Maintainability requirements, Maintainability Requirements, printed p. 13",
+      "scope": "Historical ESA software architectural design / repair time evidence",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "At design time, a complexity metric can supply indirect evidence about repair time. Direct repair time verification requires observations from operations.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    },
+    {
+      "id": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "2.4.3 / Sequential and parallel control flow, Sequential And Parallel Control Flow, printed p. 28",
+      "scope": "Historical ESA software architectural design / order dependent functions",
+      "limits": "Historical ESA practice. Select only for a review that has adopted this method. The encoded comparisons check a case record.",
+      "claim": "For the manual’s simple functional scheduling example, identify direct and indirect data dependencies before proposing independent execution.",
+      "status": "active",
+      "acquisition": "ESA BSSC 1995 manual, reproduced copy inspected against ESA catalogue on 2026-12-03.",
+      "statement_kind": "recommendation"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ESA-AD-OPERATOR-INTERFACE",
+      "software"
+    ],
+    [
+      "ESA-AD-REPAIR-TIME-EVIDENCE",
+      "software"
+    ],
+    [
+      "ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "software"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "ESA-AD-OPERATOR-INTERFACE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-REPAIR-TIME-EVIDENCE",
+      "software engineering"
+    ],
+    [
+      "ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "software engineering"
+    ]
+  ]
+}

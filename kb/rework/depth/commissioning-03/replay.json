@@ -1,0 +1,271 @@
+{
+  "snapshot": "commissioning-03",
+  "sha256": "71113315d9c2019586eddfe54256da73e0be1531c82b35bb8ac8d63f9a64b8c9",
+  "database_bytes": 4345856,
+  "decisions": [
+    {
+      "case": "CX-OPR-REVISION-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-OPR-REVISION",
+      "section": "sec-d0b221c6a2f51e5b72e3feb2"
+    },
+    {
+      "case": "CX-OPR-REVISION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-OPR-REVISION",
+      "section": "sec-d0b221c6a2f51e5b72e3feb2"
+    },
+    {
+      "case": "CX-OPR-REVISION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-OPR-REVISION",
+      "section": "sec-d0b221c6a2f51e5b72e3feb2"
+    },
+    {
+      "case": "CX-OPR-REVISION-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-OPR-REVISION",
+      "section": "sec-d0b221c6a2f51e5b72e3feb2"
+    },
+    {
+      "case": "CX-PLAN-ASSIGNMENT-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-PLAN-ASSIGNMENT",
+      "section": "sec-cafa29fa425acc5e8ba13dab"
+    },
+    {
+      "case": "CX-PLAN-ASSIGNMENT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-PLAN-ASSIGNMENT",
+      "section": "sec-cafa29fa425acc5e8ba13dab"
+    },
+    {
+      "case": "CX-PLAN-ASSIGNMENT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-PLAN-ASSIGNMENT",
+      "section": "sec-cafa29fa425acc5e8ba13dab"
+    },
+    {
+      "case": "CX-PLAN-ASSIGNMENT-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-PLAN-ASSIGNMENT",
+      "section": "sec-cafa29fa425acc5e8ba13dab"
+    },
+    {
+      "case": "CX-CHECK-READINESS-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-CHECK-READINESS",
+      "section": "sec-df204828e7cac0a444ef5349"
+    },
+    {
+      "case": "CX-CHECK-READINESS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-CHECK-READINESS",
+      "section": "sec-df204828e7cac0a444ef5349"
+    },
+    {
+      "case": "CX-CHECK-READINESS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-CHECK-READINESS",
+      "section": "sec-df204828e7cac0a444ef5349"
+    },
+    {
+      "case": "CX-CHECK-READINESS-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-CHECK-READINESS",
+      "section": "sec-df204828e7cac0a444ef5349"
+    },
+    {
+      "case": "CX-RATING-SCOPE-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-RATING-SCOPE",
+      "section": "sec-768ffcad72aa74d6b533e1ab"
+    },
+    {
+      "case": "CX-RATING-SCOPE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-RATING-SCOPE",
+      "section": "sec-768ffcad72aa74d6b533e1ab"
+    },
+    {
+      "case": "CX-RATING-SCOPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-RATING-SCOPE",
+      "section": "sec-768ffcad72aa74d6b533e1ab"
+    },
+    {
+      "case": "CX-RATING-SCOPE-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-RATING-SCOPE",
+      "section": "sec-768ffcad72aa74d6b533e1ab"
+    },
+    {
+      "case": "CX-SUBMITTAL-DEVIATION-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-SUBMITTAL-DEVIATION",
+      "section": "sec-05ac424604365aad4134a078"
+    },
+    {
+      "case": "CX-SUBMITTAL-DEVIATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-SUBMITTAL-DEVIATION",
+      "section": "sec-05ac424604365aad4134a078"
+    },
+    {
+      "case": "CX-SUBMITTAL-DEVIATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-SUBMITTAL-DEVIATION",
+      "section": "sec-05ac424604365aad4134a078"
+    },
+    {
+      "case": "CX-SUBMITTAL-DEVIATION-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-SUBMITTAL-DEVIATION",
+      "section": "sec-05ac424604365aad4134a078"
+    },
+    {
+      "case": "CX-FIELD-ISSUE-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-FIELD-ISSUE",
+      "section": "sec-9e1d8c79532b6dac858d1f54"
+    },
+    {
+      "case": "CX-FIELD-ISSUE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-FIELD-ISSUE",
+      "section": "sec-9e1d8c79532b6dac858d1f54"
+    },
+    {
+      "case": "CX-FIELD-ISSUE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-FIELD-ISSUE",
+      "section": "sec-9e1d8c79532b6dac858d1f54"
+    },
+    {
+      "case": "CX-FIELD-ISSUE-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-FIELD-ISSUE",
+      "section": "sec-9e1d8c79532b6dac858d1f54"
+    },
+    {
+      "case": "CX-TEST-DISTRIBUTION-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-TEST-DISTRIBUTION",
+      "section": "sec-dbb394d149666e3adab23ba3"
+    },
+    {
+      "case": "CX-TEST-DISTRIBUTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-TEST-DISTRIBUTION",
+      "section": "sec-dbb394d149666e3adab23ba3"
+    },
+    {
+      "case": "CX-TEST-DISTRIBUTION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-TEST-DISTRIBUTION",
+      "section": "sec-dbb394d149666e3adab23ba3"
+    },
+    {
+      "case": "CX-TEST-DISTRIBUTION-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-TEST-DISTRIBUTION",
+      "section": "sec-dbb394d149666e3adab23ba3"
+    },
+    {
+      "case": "CX-MANUAL-RETRIEVAL-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-MANUAL-RETRIEVAL",
+      "section": "sec-f963be74b75e410872e261cc"
+    },
+    {
+      "case": "CX-MANUAL-RETRIEVAL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-MANUAL-RETRIEVAL",
+      "section": "sec-f963be74b75e410872e261cc"
+    },
+    {
+      "case": "CX-MANUAL-RETRIEVAL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-MANUAL-RETRIEVAL",
+      "section": "sec-f963be74b75e410872e261cc"
+    },
+    {
+      "case": "CX-MANUAL-RETRIEVAL-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-MANUAL-RETRIEVAL",
+      "section": "sec-f963be74b75e410872e261cc"
+    },
+    {
+      "case": "CX-TRAINING-SCOPE-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-TRAINING-SCOPE",
+      "section": "sec-cc0f47874b12e96fc3fcaec1"
+    },
+    {
+      "case": "CX-TRAINING-SCOPE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-TRAINING-SCOPE",
+      "section": "sec-cc0f47874b12e96fc3fcaec1"
+    },
+    {
+      "case": "CX-TRAINING-SCOPE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-TRAINING-SCOPE",
+      "section": "sec-cc0f47874b12e96fc3fcaec1"
+    },
+    {
+      "case": "CX-TRAINING-SCOPE-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-TRAINING-SCOPE",
+      "section": "sec-cc0f47874b12e96fc3fcaec1"
+    },
+    {
+      "case": "CX-SEASONAL-DEFER-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-SEASONAL-DEFER",
+      "section": "sec-a826527407014a5143505c73"
+    },
+    {
+      "case": "CX-SEASONAL-DEFER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-SEASONAL-DEFER",
+      "section": "sec-a826527407014a5143505c73"
+    },
+    {
+      "case": "CX-SEASONAL-DEFER-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-SEASONAL-DEFER",
+      "section": "sec-a826527407014a5143505c73"
+    },
+    {
+      "case": "CX-SEASONAL-DEFER-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-SEASONAL-DEFER",
+      "section": "sec-a826527407014a5143505c73"
+    },
+    {
+      "case": "CX-HANDOVER-REVIEW-matches",
+      "outcome": "PASS",
+      "resource": "R-CX-HANDOVER-REVIEW",
+      "section": "sec-e7e11035114a3f7697786b06"
+    },
+    {
+      "case": "CX-HANDOVER-REVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CX-HANDOVER-REVIEW",
+      "section": "sec-e7e11035114a3f7697786b06"
+    },
+    {
+      "case": "CX-HANDOVER-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CX-HANDOVER-REVIEW",
+      "section": "sec-e7e11035114a3f7697786b06"
+    },
+    {
+      "case": "CX-HANDOVER-REVIEW-gap",
+      "outcome": "FAIL",
+      "resource": "R-CX-HANDOVER-REVIEW",
+      "section": "sec-e7e11035114a3f7697786b06"
+    }
+  ]
+}

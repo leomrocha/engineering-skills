@@ -1,0 +1,133 @@
+{
+  "snapshot": "nasa-ntrs-01",
+  "sha256": "dfb3a7f95ee0b7fa93705c53660bd6c259db06969626045cf3f16f049df3d4d9",
+  "database_bytes": 2646016,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-PHASE-PRE-A-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-PRE-A",
+      "section": "sec-b03fed81fb27553b6e34bb45"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-PRE-A-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-PRE-A",
+      "section": "sec-b03fed81fb27553b6e34bb45"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-PRE-A-feasible-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-PRE-A",
+      "section": "sec-b03fed81fb27553b6e34bb45"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-A-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-A",
+      "section": "sec-87b8232d5856814c22bd3f03"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-A-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-A",
+      "section": "sec-87b8232d5856814c22bd3f03"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-A-fits_constraints-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-A",
+      "section": "sec-87b8232d5856814c22bd3f03"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-B-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-B",
+      "section": "sec-df0109b256fb675d10503dcd"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-B-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-B",
+      "section": "sec-df0109b256fb675d10503dcd"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-B-baselines_consistent-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-B",
+      "section": "sec-df0109b256fb675d10503dcd"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-C-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-C",
+      "section": "sec-e6cb38142ceec3e41286239c"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-C-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-C",
+      "section": "sec-e6cb38142ceec3e41286239c"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-C-requirements_reviewed-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-C",
+      "section": "sec-e6cb38142ceec3e41286239c"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-D-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-D",
+      "section": "sec-39877d0f5f3d8a4a010df953"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-D-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-D",
+      "section": "sec-39877d0f5f3d8a4a010df953"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-D-operators_prepared-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-D",
+      "section": "sec-39877d0f5f3d8a4a010df953"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-E-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-E",
+      "section": "sec-18746c661701f6e2dafec485"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-E-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-E",
+      "section": "sec-18746c661701f6e2dafec485"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-E-needs_assessed-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-E",
+      "section": "sec-18746c661701f6e2dafec485"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-F-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-PHASE-F",
+      "section": "sec-33620a14392a8c23d54899f6"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-F-absent-last",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-PHASE-F",
+      "section": "sec-33620a14392a8c23d54899f6"
+    },
+    {
+      "case": "SEH-NTRS-PHASE-F-archive_identified-negative",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-PHASE-F",
+      "section": "sec-33620a14392a8c23d54899f6"
+    }
+  ]
+}

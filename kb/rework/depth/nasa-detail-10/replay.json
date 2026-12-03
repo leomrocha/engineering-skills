@@ -1,0 +1,103 @@
+{
+  "snapshot": "nasa-detail-10",
+  "sha256": "30295c61eaa7258c841d6e5e82b53f3d7f70c01c6a5d783086d4480dc8fa0333",
+  "database_bytes": 8355840,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3",
+      "section": "sec-b963314d5530614fe9c88dcd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3",
+      "section": "sec-b963314d5530614fe9c88dcd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3",
+      "section": "sec-b963314d5530614fe9c88dcd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-3",
+      "section": "sec-b963314d5530614fe9c88dcd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5",
+      "section": "sec-c40b3dfb5f2ea672eb080e93"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5",
+      "section": "sec-c40b3dfb5f2ea672eb080e93"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5",
+      "section": "sec-c40b3dfb5f2ea672eb080e93"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-5",
+      "section": "sec-c40b3dfb5f2ea672eb080e93"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6",
+      "section": "sec-5e6d51228793947472275ce5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6",
+      "section": "sec-5e6d51228793947472275ce5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6",
+      "section": "sec-5e6d51228793947472275ce5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-4-1-2-6",
+      "section": "sec-5e6d51228793947472275ce5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-5-1-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-5-1-3",
+      "section": "sec-e5d6467a546382933a127f01"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-5-1-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-5-1-3",
+      "section": "sec-e5d6467a546382933a127f01"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-5-1-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-5-1-3",
+      "section": "sec-e5d6467a546382933a127f01"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-AUDIT-6-5-1-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-AUDIT-6-5-1-3",
+      "section": "sec-e5d6467a546382933a127f01"
+    }
+  ]
+}

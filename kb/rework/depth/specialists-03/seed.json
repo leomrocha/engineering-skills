@@ -1,0 +1,156 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc9457.txt",
+      "claim": "A relative instance identifier is resolved against the document base. A matching relative string returned from two paths can represent distinct occurrences.",
+      "id": "SPEC-43-URI",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.1.5, instance, relative URI example",
+      "revision": "RFC 9457, July 2023",
+      "scope": "published RFC relative-instance URI example",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Problem Details for HTTP APIs",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc9457.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc5424.txt",
+      "claim": "A synchronized source reports syncAccuracy only when it actually knows the reliability of the external time source. Omitting the field can therefore be appropriate.",
+      "id": "SPEC-44-CLOCK",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.1.3 syncAccuracy, p. 21",
+      "revision": "RFC 5424, March 2009",
+      "scope": "synchronized syslog origin without knowledge of external clock reliability",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The Syslog Protocol",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc5424.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc3463.txt",
+      "claim": "A mailing-list expansion problem uses detail X.2.4; it can be temporary or permanent. The detail alone is insufficient to determine the failure class.",
+      "id": "SPEC-45-LIST",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "3.3, Mailbox Status, X.2.4, p. 8",
+      "revision": "RFC 3463, January 2003",
+      "scope": "mailing list expansion diagnostic",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Enhanced Mail System Status Codes",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc3463.txt"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf",
+      "claim": "In this historical finding, email discussion did not replace the project problem-tracking process when teams detected inconsistent data.",
+      "id": "SPEC-48-FOLLOWUP",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Phase I, MCO Contributing Cause No. 5: Communications Among Project Elements, p. 21, discussion of ISA reporting",
+      "revision": "Phase I, November 10, 1999",
+      "scope": "review of the historical MCO communication finding",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Mars Climate Orbiter Mishap Investigation Board Phase I Report",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf",
+      "claim": "The board checklist asks whether the proper experts participate in peer reviews and whether results reach the higher-level reviews.",
+      "id": "SPEC-49-PEER",
+      "issuer": "NASA",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "Section 5, Mission Success First management/review checklist (continued), p. 46, Independent/Peer Review",
+      "revision": "Phase II, March 13, 2000",
+      "scope": "desk review using the historical MCO Phase II checklist",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Report on Project Management in NASA by the Mars Climate Orbiter Mishap Investigation Board",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc5424.txt",
+      "claim": "In the last example a synchronization accuracy of 60,000,000 microseconds corresponds to a maximum offset of 60 seconds. It is a bound, not a measured clock error.",
+      "id": "SPEC-44-SECONDS",
+      "issuer": "IETF",
+      "limits": "Limited to the cited activity and edition. A record check does not constitute professional approval.",
+      "locator": "7.1.4, Examples, p. 22, final timeQuality example",
+      "revision": "RFC 5424, March 2009",
+      "scope": "RFC 5424 published timeQuality example",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The Syslog Protocol",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc5424.txt"
+    }
+  ],
+  "rules": [],
+  "source_representations": [],
+  "statement_discipline": [
+    [
+      "SPEC-43-URI",
+      "software engineering"
+    ],
+    [
+      "SPEC-44-CLOCK",
+      "software engineering"
+    ],
+    [
+      "SPEC-45-LIST",
+      "software engineering"
+    ],
+    [
+      "SPEC-48-FOLLOWUP",
+      "systems engineering"
+    ],
+    [
+      "SPEC-49-PEER",
+      "systems engineering"
+    ],
+    [
+      "SPEC-44-SECONDS",
+      "software engineering"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "SPEC-43-URI",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-44-CLOCK",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-45-LIST",
+      "failure-report-review"
+    ],
+    [
+      "SPEC-48-FOLLOWUP",
+      "interface-record"
+    ],
+    [
+      "SPEC-48-FOLLOWUP",
+      "workflow-prerequisite"
+    ],
+    [
+      "SPEC-49-PEER",
+      "interface-record"
+    ],
+    [
+      "SPEC-49-PEER",
+      "workflow-prerequisite"
+    ],
+    [
+      "SPEC-44-SECONDS",
+      "failure-report-review"
+    ]
+  ]
+}

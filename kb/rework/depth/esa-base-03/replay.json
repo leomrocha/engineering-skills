@@ -1,0 +1,115 @@
+{
+  "snapshot": "esa-base-03",
+  "sha256": "dc3b1a728de007955ded79b542f493c75b5fce4c7cfb2e0a15da642f49f9f75b",
+  "database_bytes": 1937408,
+  "decisions": [
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-e568c3d9a692dcf36307a325"
+    },
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-e568c3d9a692dcf36307a325"
+    },
+    {
+      "case": "ESA-AD-OPERATOR-INTERFACE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-OPERATOR-INTERFACE",
+      "section": "sec-e568c3d9a692dcf36307a325"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-AD-REPAIR-TIME-EVIDENCE-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-complete",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-missing-final",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-negative",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-AD-ORDER-DEPENDENT-FUNCTIONS-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-SCENARIO-complexity-claimed-as-observed-repair-time",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-REPAIR-TIME-EVIDENCE",
+      "section": "sec-214536f1ecb40147ea80adc5"
+    },
+    {
+      "case": "ESA-SCENARIO-indirect-dependency",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ORDER-DEPENDENT-FUNCTIONS",
+      "section": "sec-7cb9a8c7d7dd9d5132a1ffb6"
+    },
+    {
+      "case": "ESA-SCENARIO-prior-method-was-SADT",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-JACKSON-CONTINUITY",
+      "section": "sec-709bfa9a62f508fcf8220e56"
+    },
+    {
+      "case": "ESA-SCENARIO-initial-value-absent",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DATA-STRUCTURE",
+      "section": "sec-986ac130dde88439cd1a52b9"
+    },
+    {
+      "case": "ESA-SCENARIO-reviewers-disagree-on-shared-output",
+      "outcome": "CONFLICT",
+      "resource": "R-ESA-SR-PERFORMANCE-PATH",
+      "section": "sec-f0e796d04751bf7272693797"
+    }
+  ]
+}

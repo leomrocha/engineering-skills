@@ -1,0 +1,65 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-DETAIL-FORMALITY-OVERRIDE",
+      "locator": "\u00a73.11.4.3, printed p. 43 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Check for a controlling directive before recommending a locally chosen level of review formality.",
+      "scope": "NASA handbook desk review of a project whose governing directive specifies review formality",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-VENDOR-VERIFICATION",
+      "locator": "\u00a75.1.1.3, printed p. 95 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Determine who performs verification before routing a produced item into the verification process. Vendor verification is an exception to this handoff.",
+      "scope": "NASA handbook desk review of product implementation output when the vendor does not perform verification",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-REQUIREMENT-COMMUNICATION",
+      "locator": "\u00a76.6.1.2.1, printed p. 178 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "For communications about a specific requirement, consider their technical-data role before applying the general exclusion for business communications.",
+      "scope": "NASA handbook desk review of classifying a communication tied to a specific technical requirement",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-CONTRACTOR-DATA-SYSTEM",
+      "locator": "\u00a76.6.1.2.1, printed p. 179 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Where an existing contractor data system can meet project requirements, including exchange requirements, retain it under the handbook guidance.",
+      "scope": "NASA handbook desk review of considering an imposed contractor data system change when existing capability meets requirements",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,151 @@
+{
+  "snapshot": "building-program-01",
+  "sha256": "f43232c71f2482588f072528599809d7baaa991408cfb74172b1ff26f858f51b",
+  "database_bytes": 2883584,
+  "decisions": [
+    {
+      "case": "AUTH-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-AUTH",
+      "section": "sec-2268b44c156db72dfba806f1"
+    },
+    {
+      "case": "AUTH-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-AUTH",
+      "section": "sec-2268b44c156db72dfba806f1"
+    },
+    {
+      "case": "R-ARCH-WBDG-AUTH-conflicting-remit",
+      "outcome": "CONFLICT",
+      "resource": "R-ARCH-WBDG-AUTH",
+      "section": "sec-2268b44c156db72dfba806f1"
+    },
+    {
+      "case": "TYPE-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-TYPE",
+      "section": "sec-fee2d64a3d130393f116e037"
+    },
+    {
+      "case": "TYPE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-TYPE",
+      "section": "sec-fee2d64a3d130393f116e037"
+    },
+    {
+      "case": "R-ARCH-WBDG-TYPE-familiar-scoped-out",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-WBDG-TYPE",
+      "section": "sec-fee2d64a3d130393f116e037"
+    },
+    {
+      "case": "BRIEF-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-BRIEF",
+      "section": "sec-2f4cf21fbc8e8344e5cd7d9d"
+    },
+    {
+      "case": "BRIEF-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-BRIEF",
+      "section": "sec-2f4cf21fbc8e8344e5cd7d9d"
+    },
+    {
+      "case": "SITE-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-SITE",
+      "section": "sec-c70afa5f4d3309fb8dcbbbee"
+    },
+    {
+      "case": "SITE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-SITE",
+      "section": "sec-c70afa5f4d3309fb8dcbbbee"
+    },
+    {
+      "case": "SPACE-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-SPACE",
+      "section": "sec-51f77ddc8e681a5823ba4207"
+    },
+    {
+      "case": "SPACE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-SPACE",
+      "section": "sec-51f77ddc8e681a5823ba4207"
+    },
+    {
+      "case": "ADJ-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-ADJ",
+      "section": "sec-498132892351e91e59d0b891"
+    },
+    {
+      "case": "ADJ-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-ADJ",
+      "section": "sec-498132892351e91e59d0b891"
+    },
+    {
+      "case": "BUDGET-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-BUDGET",
+      "section": "sec-1eb30280e85240b92cf2b035"
+    },
+    {
+      "case": "BUDGET-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-BUDGET",
+      "section": "sec-1eb30280e85240b92cf2b035"
+    },
+    {
+      "case": "R-ARCH-WBDG-BUDGET-scope-over-budget",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-WBDG-BUDGET",
+      "section": "sec-1eb30280e85240b92cf2b035"
+    },
+    {
+      "case": "EXHIBIT-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-EXHIBIT",
+      "section": "sec-9cee63484cff603bb570e519"
+    },
+    {
+      "case": "EXHIBIT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-EXHIBIT",
+      "section": "sec-9cee63484cff603bb570e519"
+    },
+    {
+      "case": "R-ARCH-WBDG-EXHIBIT-same-product-wrong-inputs",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-WBDG-EXHIBIT",
+      "section": "sec-9cee63484cff603bb570e519"
+    },
+    {
+      "case": "R-ARCH-WBDG-EXHIBIT-other-brief",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-WBDG-EXHIBIT",
+      "section": "sec-9cee63484cff603bb570e519"
+    },
+    {
+      "case": "HANDOFF-supported",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-HANDOFF",
+      "section": "sec-1e773df2e9681d83d44c7117"
+    },
+    {
+      "case": "HANDOFF-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-HANDOFF",
+      "section": "sec-1e773df2e9681d83d44c7117"
+    },
+    {
+      "case": "R-ARCH-WBDG-HANDOFF-not-signed",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-WBDG-HANDOFF",
+      "section": "sec-1e773df2e9681d83d44c7117"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "7a13d3f3822e8403747ab89eeebfe75dd0cb571cfe8b9e2f28625cf752fc1a13",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "a1b689a9983aedae11e9d0aed45efedf8b37572987e38a7d50a5d8593a9427f0",
+  "parent": "specialists-01",
+  "reviewed_at": "2026-12-03T19:43:17+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "specialists-02",
+  "source_seed_sha256": "6f2797745953cc0ccda43dd5a3a579369e98251cb10f36151aa19beef7d84ccd"
+}

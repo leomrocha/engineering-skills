@@ -1,0 +1,463 @@
+{
+  "evidence": [
+    {
+      "id": "TS-PRODUCT-NEEDS",
+      "locator": "4.1, printed p. 13",
+      "statement_kind": "recommendation",
+      "claim": "Identify whose needs the specification expresses and the environment and constraints within which the product is to operate.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-PRODUCT-NEEDS",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-PRELIMINARY-INPUT",
+      "locator": "5.2, Figure 5-1, task F1.1, printed p. 16",
+      "statement_kind": "recommendation",
+      "claim": "In the preliminary specification workflow, link the initial customer statement to a user need or mission statement and its conditions.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-PRELIMINARY-INPUT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-FUNCTION-MISSION",
+      "locator": "6.2.2–6.2.3, printed pp. 18–19",
+      "statement_kind": "definition",
+      "claim": "A functional requirement describes what a product performs. A mission requirement concerns the mission objectives and operational context.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-FUNCTION-MISSION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-RESPONSIBLE-ENTITY",
+      "locator": "7.2.1(b) and 7.2.2(a), printed p. 22",
+      "statement_kind": "requirement",
+      "claim": "A specification identifies its product or system and the entity responsible for the specification.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-RESPONSIBLE-ENTITY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-PERFORMANCE-METHOD",
+      "locator": "8.2.1(a–b), printed p. 24",
+      "statement_kind": "requirement",
+      "claim": "If a quantitative performance target could be interpreted in more than one way, record the determination method in the requirement.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-PERFORMANCE-METHOD",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-VERIFICATION-ROUTE",
+      "locator": "8.2.9(a), printed p. 26",
+      "statement_kind": "requirement",
+      "claim": "Identify an approved method that can verify the specified requirement.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-VERIFICATION-ROUTE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "TS-NEED-CONTEXT",
+      "locator": "Annex A A.2.1 item 3, printed p. 29",
+      "statement_kind": "requirement",
+      "claim": "Use the specification’s user-need section to explain the product’s relationship with related products.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-06C / TS-NEED-CONTEXT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Technical requirements specification",
+      "revision": "ECSS-E-ST-10-06C",
+      "url": "https://ecss.nl/wp-content/uploads/standards/ecss-e/ECSS-E-ST-10-06C6March2009.pdf",
+      "type": "technical standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 d65d71a229619e629411c7634f1109d814e0946bf64ca7d6a3772bf22f51bc31."
+    },
+    {
+      "id": "VER-LEVEL-CONTEXT",
+      "locator": "4.2.3, printed p. 12",
+      "statement_kind": "recommendation",
+      "claim": "Identify which level of the product breakdown provides the proposed verification evidence before claiming coverage at another level.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-LEVEL-CONTEXT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-REOPEN-RECORD",
+      "locator": "5.4.3, printed pp. 24–25",
+      "statement_kind": "requirement",
+      "claim": "For a requirement selected for re-verification, identify the reopened control record and preserve the disposition until re-verification and customer close-out.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-REOPEN-RECORD",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-PLAN-OPEN-ISSUES",
+      "locator": "Annex A A.2.1 item 1, printed p. 36",
+      "statement_kind": "requirement",
+      "claim": "Review the verification plan for its open issues, assumptions and constraints.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-PLAN-OPEN-ISSUES",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-CONTROL-TRACE",
+      "locator": "Annex B B.2.1, printed pp. 40–41",
+      "statement_kind": "requirement",
+      "claim": "Trace the requirement referenced in the verification control record to its verification activity and recorded status.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-CONTROL-TRACE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-TEST-RESULT",
+      "locator": "Annex C C.2.1 item 4, printed p. 43",
+      "statement_kind": "requirement",
+      "claim": "Identify the test results in the report for the planned test activity.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-TEST-RESULT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-DESIGN-REVIEW-METHOD",
+      "locator": "Annex D D.2.1 items 4–5, printed p. 45",
+      "statement_kind": "requirement",
+      "claim": "For a review-of-design report, identify the method and procedure actually used and record the conclusion.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-DESIGN-REVIEW-METHOD",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-INSPECTION-OBSERVATION",
+      "locator": "Annex E E.2.1, printed p. 47",
+      "statement_kind": "requirement",
+      "claim": "Link the inspection result and conclusion to the inspection performed.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-INSPECTION-OBSERVATION",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "VER-VERIFICATION-SUMMARY",
+      "locator": "Annex F F.2.1, printed p. 49",
+      "statement_kind": "requirement",
+      "claim": "Identify the verification results that support the verification report’s conclusions.",
+      "scope": "Applicable project baseline adopts ECSS-E-ST-10-02C Rev.1, 2018-02-01 / VER-VERIFICATION-SUMMARY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification",
+      "revision": "ECSS-E-ST-10-02C Rev.1, 2018-02-01",
+      "url": "https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1(1February2018).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 caa2fc8e44310a12525c3b71a4cce502ba8bed786927975cfdd922f518f67193."
+    },
+    {
+      "id": "HB-VER-DOMAIN",
+      "locator": "4, printed pp. 12–13",
+      "statement_kind": "recommendation",
+      "claim": "Use the handbook’s general verification approach with the engineering domain and product under review explicitly identified.",
+      "scope": "informative ECSS verification handbook example / HB-VER-DOMAIN",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    },
+    {
+      "id": "HB-VER-METHOD-CHOICE",
+      "locator": "5.2.2.1, printed p. 19",
+      "statement_kind": "recommendation",
+      "claim": "Identify the method or combination of methods selected for the verification activity before interpreting its results.",
+      "scope": "informative ECSS verification handbook example / HB-VER-METHOD-CHOICE",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    },
+    {
+      "id": "HB-VER-DOCUMENT-FAMILY",
+      "locator": "6.1, printed p. 56",
+      "statement_kind": "recommendation",
+      "claim": "Distinguish the plan for verification work from the documents that record its execution and control.",
+      "scope": "informative ECSS verification handbook example / HB-VER-DOCUMENT-FAMILY",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    },
+    {
+      "id": "HB-VER-TAILORING-CONTEXT",
+      "locator": "Annex B, printed p. 82",
+      "statement_kind": "recommendation",
+      "claim": "Before applying a verification provision, identify the project conditions that make it relevant and record the tailoring decision.",
+      "scope": "informative ECSS verification handbook example / HB-VER-TAILORING-CONTEXT",
+      "limits": "The case evaluates recorded evidence for this particular source and scope. A decision owner assesses adequacy.",
+      "issuer": "ECSS",
+      "title": "Verification guidelines",
+      "revision": "ECSS-E-HB-10-02A",
+      "url": "https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-10-02A17December2010.pdf",
+      "type": "informative handbook",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 5f0a29f6ec6b1819219e6a7e5ae31d33db44c8ee020707b662413c0e73f23f94."
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "TS-PRODUCT-NEEDS",
+      "requirement-review"
+    ],
+    [
+      "TS-PRELIMINARY-INPUT",
+      "requirement-review"
+    ],
+    [
+      "TS-FUNCTION-MISSION",
+      "requirement-review"
+    ],
+    [
+      "TS-RESPONSIBLE-ENTITY",
+      "requirement-review"
+    ],
+    [
+      "TS-PERFORMANCE-METHOD",
+      "requirement-review"
+    ],
+    [
+      "TS-VERIFICATION-ROUTE",
+      "requirement-review"
+    ],
+    [
+      "TS-NEED-CONTEXT",
+      "requirement-review"
+    ],
+    [
+      "VER-LEVEL-CONTEXT",
+      "verification"
+    ],
+    [
+      "VER-REOPEN-RECORD",
+      "verification"
+    ],
+    [
+      "VER-PLAN-OPEN-ISSUES",
+      "verification"
+    ],
+    [
+      "VER-CONTROL-TRACE",
+      "verification"
+    ],
+    [
+      "VER-TEST-RESULT",
+      "verification"
+    ],
+    [
+      "VER-DESIGN-REVIEW-METHOD",
+      "verification"
+    ],
+    [
+      "VER-INSPECTION-OBSERVATION",
+      "verification"
+    ],
+    [
+      "VER-VERIFICATION-SUMMARY",
+      "verification"
+    ],
+    [
+      "HB-VER-DOMAIN",
+      "commissioning"
+    ],
+    [
+      "HB-VER-DOMAIN",
+      "verification"
+    ],
+    [
+      "HB-VER-METHOD-CHOICE",
+      "commissioning"
+    ],
+    [
+      "HB-VER-METHOD-CHOICE",
+      "verification"
+    ],
+    [
+      "HB-VER-DOCUMENT-FAMILY",
+      "commissioning"
+    ],
+    [
+      "HB-VER-DOCUMENT-FAMILY",
+      "verification"
+    ],
+    [
+      "HB-VER-TAILORING-CONTEXT",
+      "commissioning"
+    ],
+    [
+      "HB-VER-TAILORING-CONTEXT",
+      "verification"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "TS-PRODUCT-NEEDS",
+      "systems engineering"
+    ],
+    [
+      "TS-PRELIMINARY-INPUT",
+      "systems engineering"
+    ],
+    [
+      "TS-FUNCTION-MISSION",
+      "systems engineering"
+    ],
+    [
+      "TS-RESPONSIBLE-ENTITY",
+      "systems engineering"
+    ],
+    [
+      "TS-PERFORMANCE-METHOD",
+      "systems engineering"
+    ],
+    [
+      "TS-VERIFICATION-ROUTE",
+      "systems engineering"
+    ],
+    [
+      "TS-NEED-CONTEXT",
+      "systems engineering"
+    ],
+    [
+      "VER-LEVEL-CONTEXT",
+      "systems engineering"
+    ],
+    [
+      "VER-REOPEN-RECORD",
+      "systems engineering"
+    ],
+    [
+      "VER-PLAN-OPEN-ISSUES",
+      "systems engineering"
+    ],
+    [
+      "VER-CONTROL-TRACE",
+      "systems engineering"
+    ],
+    [
+      "VER-TEST-RESULT",
+      "systems engineering"
+    ],
+    [
+      "VER-DESIGN-REVIEW-METHOD",
+      "systems engineering"
+    ],
+    [
+      "VER-INSPECTION-OBSERVATION",
+      "systems engineering"
+    ],
+    [
+      "VER-VERIFICATION-SUMMARY",
+      "systems engineering"
+    ],
+    [
+      "HB-VER-DOMAIN",
+      "space systems"
+    ],
+    [
+      "HB-VER-METHOD-CHOICE",
+      "space systems"
+    ],
+    [
+      "HB-VER-DOCUMENT-FAMILY",
+      "space systems"
+    ],
+    [
+      "HB-VER-TAILORING-CONTEXT",
+      "space systems"
+    ]
+  ],
+  "source_representations": []
+}
