@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+import os
 
-ROOT=Path(__file__).resolve().parents[2]
+ROOT=Path(os.environ.get('ENGINEERING_SKILLS_RUNTIME', Path(__file__).resolve().parents[2])).resolve()
 sys.path.insert(0,str(ROOT/'kb'))
 from resources import query
 from resource_store import dbopen,parse_json,verify_common

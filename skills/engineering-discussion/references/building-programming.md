@@ -1,8 +1,8 @@
 # Building programming
 
-1. A role-only request selects the architect and waits. For an authorized briefing discussion run `python -B scripts/package.py route architect --mode discussion`. For permitted local evidence use the same route with `--mode local-retrieval`. Read the owner’s building use, site, project stage and pending decision.
+1. A role-only request selects the architect and waits. For an authorized briefing discussion run `python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py route architect --mode discussion`. For permitted local evidence use the same route with `--mode local-retrieval`. Read the owner’s building use, site, project stage and pending decision.
 
-2. From the installation, send `{"kind":"checklist","term":"building program","snapshot":"building-program-01"}` on stdin to `python -B kb/resources.py discover`. Use `get` for a resource’s exact scope, checklist and source pin. Use `evaluate` with the pinned ID, revision, snapshot, declared scope and actual facts. A building program concerns activities and physical spaces. A request about software components has a different scope and requires a separately applicable procedure.
+2. From the installation, send `{"kind":"checklist","term":"building program","snapshot":"building-program-01"}` on stdin to `python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py discover`. Use `get` for a resource’s exact scope, checklist and source pin. Use `evaluate` with the pinned ID, revision, snapshot, declared scope and actual facts. A building program concerns activities and physical spaces. A request about software components has a different scope and requires a separately applicable procedure.
 
 3. At kickoff use `R-ARCH-WBDG-AUTH` to distinguish the people advising on the brief from the owner deciding it. For site constraints use `R-ARCH-WBDG-SITE`. If an easement or other applicable restriction is unknown, report the missing fact and ask the responsible party for the controlling record. Keep the affected layout decision open.
 

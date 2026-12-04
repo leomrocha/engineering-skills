@@ -62,7 +62,7 @@ For a handoff, carry the owner’s decisions, assumptions, source editions, comp
 
 ## Structural engineer review of a worked calculation
 
-For the JRC footing B2 worked example, select the structural engineer role and request local retrieval. With the owner's authorization to reproduce the published arithmetic, pin snapshot `structural-footing-b2`, revision 1, and select `R-JRC-B2-PRESSURE`, `R-JRC-B2-ROTATION` or `R-JRC-B2-ELASTIC`. Return the equation, source locator, input quantities, units and numerical result. Identify 17 mm as the published settlement input to the rotation check. For the elastic check, preserve the discrepancy between the printed intermediate decimal and the final rounded 2.8 mm. See the [worked-example scope](../../kb/rework/depth/structural-footing-b2/scope.md).
+For the JRC footing B2 worked example, select the structural engineer role and request local retrieval. With the owner's authorization to reproduce the published arithmetic, pin snapshot `structural-footing-b2`, revision 1, and select `R-JRC-B2-PRESSURE`, `R-JRC-B2-ROTATION` or `R-JRC-B2-ELASTIC`. Return the equation, source locator, input quantities, units and numerical result. Identify 17 mm as the published settlement input to the rotation check. For the elastic check, preserve the discrepancy between the printed intermediate decimal and the final rounded 2.8 mm. See `kb/rework/depth/structural-footing-b2/scope.md` under the path recorded as `runtime_path` in the project binding.
 
 An absent input or unsupported unit leaves the calculation unresolved. For a project design decision, obtain the site investigation, loading basis, current jurisdiction and adopted national annex from the project owner before selecting a project method.
 

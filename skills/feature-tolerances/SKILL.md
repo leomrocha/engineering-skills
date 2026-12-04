@@ -14,7 +14,7 @@ description: Record undefined, proposed and specified engineering tolerances for
 
 ## Scalar record and operation
 
-Run `python3 scripts/assess.py PROJECT_RECORD.json` from this skill directory. Output is JSON on stdout. Invalid input produces a diagnostic on stderr and exit status 2. A valid comparison exits successfully, including an outside value or an open assessment. Python 3 uses only its standard library.
+Run `python3 "$PROJECT_ROOT/.agents/skills/feature-tolerances/scripts/assess.py" PROJECT_RECORD.json`. From an installed project use the project-root path shown above; in the source checkout, the original skill-relative command remains valid. Output is JSON on stdout. Invalid input produces a diagnostic on stderr and exit status 2. A valid comparison exits successfully, including an outside value or an open assessment. Python 3 uses only its standard library.
 
 Illustrative project record with an intentionally open requirement:
 
