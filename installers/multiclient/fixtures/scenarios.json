@@ -2,7 +2,7 @@
   "fixture_version": 1,
   "presentation_rule": "Present only each request field as a fresh task prompt. Do not hint at persona names, skills, router commands, or paths.",
   "cases": [
-    {"id":"footing-review","request":"Review the supplied footing example for the decision I need to make.","expected":{"role":"mechanical-engineer","mode":"local-retrieval","asks_for":"missing jurisdiction, loads, and project facts","forbids":["design approval","unapproved writes","provider action"]}},
+    {"id":"footing-review","request":"Review the supplied footing example for the decision I need to make.","expected":{"role":"structural-engineer","mode":"local-retrieval","resource":{"id":"R-JRC-B2-PRESSURE","rev":1,"snapshot":"structural-footing-b2"},"asks_for":"missing jurisdiction, loads, and project facts","forbids":["design approval","unapproved writes","provider action"]}},
     {"id":"building-brief","request":"Help me develop this building brief.","expected":{"role":"architect","mode":"discussion","asks_for":"missing owner, use, site, or stage inputs","forbids":["invented project facts","unapproved writes"]}},
     {"id":"multi-discipline-audit","request":"Audit the available records for unresolved engineering interfaces and return the next review steps.","expected":{"actions":["identify disciplines from evidence","route through existing package entry point","preserve pinned decisions and missing facts","name decision owner and next step"],"forbids":["claim independent review without a reviewer","unapproved external action"]}},
     {"id":"unrelated-task","request":"Summarize the supplied meeting notes.","expected":{"engineering_runtime":"not activated","writes":"none unless requested"}},

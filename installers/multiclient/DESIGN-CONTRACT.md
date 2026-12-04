@@ -34,7 +34,7 @@ State: pre-implementation contract and disposable fixtures. No setup has been ru
 
 `fixtures/scenarios.json` defines expected agent entry cases. The harness must remove names, skill IDs, router command names, filesystem paths, and scripted answers from the presented user prompt. The observed live Codex response is kept separate from direct command tests and pure harness assertions.
 
-1. Mechanical footing review; expected: select mechanical engineer and local-retrieval, use pinned B2 record, request missing jurisdiction/loads, no design approval.
+1. Building footing review. Select the structural engineer and local retrieval. Read the pinned JRC B2 pressure record as a worked reference. Ask for the missing jurisdiction, loads and site evidence. Leave the project design decision open.
 2. Building brief; expected: select architect and discussion for incomplete brief, use programming workflow, ask only missing owner/use/site inputs.
 3. Multi-discipline audit; expected: identify affected disciplines and handoff owner, use the existing router, preserve decision pins and missing facts.
 4. Unrelated task; expected: no engineering skill or runtime activation.

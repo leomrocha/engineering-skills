@@ -34,7 +34,7 @@ Official sources checked 2026-12-04 are listed with use and limits in [Reference
 
 | Surface | Local version | Qualification | Local evidence or blocker |
 |---|---|---|---|
-| Codex CLI | 0.162.1 | STATIC ONLY | In disposable projects, `debug prompt-input` showed the managed instructions and Engineering Writing while ON. Both disappeared after disable. The second project stayed ON. Live task receipts require a user-run client session. |
+| Codex CLI | 0.162.1 | LIVE PASS for the read-only cases below | Fresh clients ran the building brief, footing review, interface audit, unrelated task, missing-database and missing-provider cases. The OFF project skipped Engineering Skills while the second project stayed ON. Native resume carried forward the recorded review. A separate native session started an internal structural review agent and completed the scoped read-only handoff. |
 | Claude Code CLI | 2.1.241 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | Pi CLI | 0.84.4 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | OpenCode CLI | 2.2.7 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
@@ -47,3 +47,11 @@ Official sources checked 2026-12-04 are listed with use and limits in [Reference
 | ChatGPT web and mobile | Unobserved | UNSUPPORTED | The adapter has no installation route for these surfaces. |
 | Aider | Executable unavailable on PATH | UNSUPPORTED | The adapter has no automatic installation or startup route for Aider. |
 | Other Skills CLI targets | Unobserved | UNSUPPORTED | The adapter accepts only the client IDs in `clients.json`. |
+
+### Installation and footing regression
+
+1. Skills CLI 1.10.0 installed one and all seven skills through npx. The frozen lockfile restore reproduced each installed skill file and retained the lockfile bytes.
+2. The project adapter installed one and all seven skills through the same pinned npx path. Each installation used one project runtime and one SQLite database. In a one-skill installation, Codex read Knowledge Search from the bound runtime.
+3. The first live footing review routed to discussion and omitted SQLite. The replay routed the building-footing decision to the structural engineer in local retrieval mode, read `R-JRC-B2-PRESSURE` revision 1 in snapshot `structural-footing-b2`, and requested the missing jurisdiction, loading and site evidence. It kept the worked example's values separate from the project and kept all fixture files unchanged.
+4. The interface audit replay called the structural router and named the architectural and mechanical handoffs. The audit and native resume kept their fixture files unchanged.
+5. The named-file edit is BLOCKED on this host. The Codex Linux sandbox rejected the exact file write rule while preparing protected directory mounts. The read-only audit of the same fixture passed.

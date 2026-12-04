@@ -10,11 +10,22 @@ From the repository root, build a packaged runtime in a separate directory. Keep
 python3 scripts/package.py build /path/to/engineering-skills-runtime.zip
 unzip -q /path/to/engineering-skills-runtime.zip -d /path/to/engineering-skills-runtime
 (cd installers/multiclient/tooling && DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npm ci --ignore-scripts --no-audit --no-fund)
-cli="$PWD/installers/multiclient/tooling/node_modules/skills/bin/cli.mjs"
+cli="$PWD/installers/multiclient/tooling/skills-npx.mjs"
 node "$cli" --version
 ```
 
 The packaged runtime includes one common database. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Knowledge procedures require the project runtime and its pinned SQLite database. Keep project and private observations in separate files.
+
+## Install skills from the packaged runtime with npx
+
+Run from the target project. The launcher uses the lockfile-pinned Skills CLI through npx:
+
+```sh
+node "$cli" add /path/to/engineering-skills-runtime --agent codex --copy --yes --skill engineering-discussion
+node "$cli" install --agent codex --yes --frozen-lockfile
+```
+
+Choose `--skill '*'` to install all seven skills. Keep the selected runtime source available for lockfile restore. This command installs the skill files and writes the Skills CLI lockfile. Use the project setup below in a fresh destination to create the project instructions, runtime and SQLite binding for automatic startup.
 
 ## Preview and apply project setup
 
