@@ -12,7 +12,7 @@ npx skills add leomrocha/engineering-skills
 
 Choose the skills and AI agent in the installer.
 
-Then tell your agent to use those skills.
+For project startup instructions and SQLite access, follow the [project setup guide](installers/multiclient/README.md). If you start with `npx skills add`, stage setup in the same project with `--adopt-installed` to verify and register the installed copies.
 
 ## License
 

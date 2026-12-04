@@ -32,9 +32,11 @@ Official sources checked 2026-12-04 are listed with use and limits in [Reference
 
 ## Local qualification on 2026-12-04
 
+Current live validation covers Codex. Other client rows describe documented integration paths and earlier recorded evidence.
+
 | Surface | Local version | Qualification | Local evidence or blocker |
 |---|---|---|---|
-| Codex CLI | 0.162.1 | LIVE PASS for the read-only cases below | Fresh clients ran the building brief, footing review, interface audit, unrelated task, missing-database and missing-provider cases. The OFF project skipped Engineering Skills while the second project stayed ON. Native resume carried forward the recorded review. A separate native session started an internal structural review agent and completed the scoped read-only handoff. |
+| Codex CLI | 0.162.1 | LIVE PASS | Fresh clients ran the building brief, footing review, interface audit, unrelated task, missing-database and missing-provider cases. The OFF project skipped Engineering Skills while the second project stayed ON. Native resume preserved scope and carried forward the recorded review. A separate native session completed an internal structural handoff. The exact-file edit passed through a session-only write tool with the shell kept read-only. |
 | Codex app-server stdio | 0.162.1 | LIVE PASS for the approved one-file edit | The model read the fixture and used a test tool constrained to the approved file and replacement. Shell access stayed read-only. The before-and-after hashes showed exactly one changed file. This covers the stdio test harness. |
 | Claude Code CLI | 2.1.241 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | Pi CLI | 0.84.4 | STATIC ONLY | Seven project skills were installed. Pi's offline RPC command list showed zero project skills in an unapproved fixture. Pi gates project skills behind project trust. Its one-run approval and a live task remain to be tested. |
@@ -52,7 +54,9 @@ Official sources checked 2026-12-04 are listed with use and limits in [Reference
 ### Installation and footing regression
 
 1. Skills CLI 1.10.0 installed one and all seven skills through npx. The frozen lockfile restore reproduced each installed skill file and retained the lockfile bytes.
-2. The project adapter installed one and all seven skills through the same pinned npx path. Each installation used one project runtime and one SQLite database. In a one-skill installation, Codex read Knowledge Search from the bound runtime.
+2. The project adapter installed one and all seven skills through the same pinned npx path. Each installation used one project runtime and one SQLite database. In a one-skill installation, Codex read Knowledge Search from the bound runtime. The adapter also adopted an existing seven-skill npx install from a committed repository snapshot and preserved the skill files in place. Frozen lockfile restore succeeded offline from the project runtime after the original source was moved aside.
 3. The first live footing review routed to discussion and omitted SQLite. The replay routed the building-footing decision to the structural engineer in local retrieval mode, read `R-JRC-B2-PRESSURE` revision 1 in snapshot `structural-footing-b2`, and requested the missing jurisdiction, loading and site evidence. It kept the worked example's values separate from the project and kept all fixture files unchanged.
 4. The interface audit replay called the structural router and named the architectural and mechanical handoffs. The audit and native resume kept their fixture files unchanged.
-5. The standard `codex exec` named-file edit is BLOCKED on this host. The Linux sandbox rejected the exact file write rule while preparing protected directory mounts. The read-only audit of the same fixture passed. The separate app-server stdio test completed the edit through an exact-file tool with a read-only shell and preserved every other fixture file.
+5. A Codex CLI session started with the ordinary footing-review prompt after repository-root npx installation, adoption and frozen offline restore. It selected the structural role in local retrieval mode, read the pinned pressure record, requested the missing inputs and preserved the fixture files.
+6. The Codex Linux shell sandbox rejected a writable-file root while preparing protected directory mounts. The live `codex exec` exact-file case passed using a session-only MCP tool for the one approved file and replacement. The shell stayed read-only. The separate app-server stdio case passed with an equivalent exact-file tool. The audit fixture preserved every file.
+7. Project activation is controlled by the managed instructions and binding. Use the reviewed project disable plan to turn it off. A session-only switch for the managed project setup is unsupported.

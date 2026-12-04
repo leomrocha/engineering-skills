@@ -112,6 +112,65 @@ class MultiClientSetup(unittest.TestCase):
         self.assertTrue((a / '.agents/skills/engineering-writing/SKILL.md').is_file())
         self.assertEqual(removed_plan['scope'], 'project')
 
+    def test_adopt_codex_npx_copy_rebinds_lock_without_replacing_files(self):
+        project = self.project('npx-adoption')
+        raw = self.root / 'raw-npx-source'
+        shutil.copytree(RUNTIME / 'skills/engineering-writing', raw / 'skills/engineering-writing')
+        (project / 'AGENTS.md').write_bytes(b'# Owner instructions\r\nKeep these bytes.\r\n')
+        owner_bytes = (project / 'AGENTS.md').read_bytes()
+        run(['node', str(CLI), 'add', str(raw), '--agent', 'codex', '--yes',
+             '--skill', 'engineering-writing'], cwd=project)
+        owner_source = self.root / 'owner-skill-source'
+        owner_skill = owner_source / 'skills/owner-notes'
+        owner_skill.mkdir(parents=True)
+        owner_skill.joinpath('SKILL.md').write_text('---\nname: owner-notes\ndescription: Track owner notes.\n---\nKeep these owner notes.\n')
+        run(['node', str(CLI), 'add', str(owner_source), '--agent', 'codex', '--yes',
+             '--skill', 'owner-notes'], cwd=project)
+        installed = project / '.agents/skills/engineering-writing/SKILL.md'
+        raw_bytes = installed.read_bytes()
+        raw_lock = (project / 'skills-lock.json').read_bytes()
+        owner_lock = json.loads(raw_lock)['skills']['owner-notes']
+        owner_installed = project / '.agents/skills/owner-notes/SKILL.md'
+        owner_skill_bytes = owner_installed.read_bytes()
+        inode = installed.stat().st_ino
+        stage = self.root / 'adopt-stage'
+        stage_command = [sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
+                         '--project', str(project), '--stage-dir', str(stage), '--cli', str(CLI),
+                         '--runtime', str(RUNTIME), '--skill', 'engineering-writing',
+                         '--skill', 'engineering-discussion']
+        collision = run(stage_command, ok=False)
+        self.assertIn('skill collision', collision.stderr)
+        plan = json.loads(run([*stage_command, '--adopt-installed']).stdout)
+        self.assertEqual(plan['adopted_paths'], ['.agents/skills/engineering-writing'])
+        self.assertNotIn('.agents/skills/engineering-writing', plan['planned_paths'])
+        self.assertIn('.agents/skills/engineering-discussion', plan['planned_paths'])
+        apply_command = [sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
+                         '--approval', plan['plan_id'], '--cli', str(CLI)]
+        installed.write_bytes(raw_bytes + b'\nOwner edit.\n')
+        stale = run(apply_command, ok=False)
+        self.assertIn('adopted skill changed since plan', stale.stderr)
+        self.assertEqual((project / 'skills-lock.json').read_bytes(), raw_lock)
+        self.assertEqual((project / 'AGENTS.md').read_bytes(), owner_bytes)
+        self.assertFalse((project / '.engineering-skills').exists())
+        installed.write_bytes(raw_bytes)
+        result = json.loads(run(apply_command).stdout)
+        self.assertEqual(result['status'], 'APPLIED')
+        self.assertEqual(installed.read_bytes(), raw_bytes)
+        self.assertEqual(installed.stat().st_ino, inode)
+        self.assertTrue((project / 'AGENTS.md').read_bytes().startswith(owner_bytes))
+        lock = json.loads((project / 'skills-lock.json').read_text())
+        self.assertEqual(lock['skills']['owner-notes'], owner_lock)
+        self.assertEqual(owner_installed.read_bytes(), owner_skill_bytes)
+        for skill in ('engineering-writing', 'engineering-discussion'):
+            self.assertEqual(Path(lock['skills'][skill]['source']), Path(result['runtime']))
+        shutil.rmtree(raw)
+        self.disable('codex-cli', project, 'adopt-disable')
+        self.assertEqual((project / 'AGENTS.md').read_bytes(), owner_bytes)
+        self.assertFalse(installed.exists())
+        self.assertEqual(owner_installed.read_bytes(), owner_skill_bytes)
+        run(['node', str(CLI), 'install', '--agent', 'codex', '--yes', '--frozen-lockfile'], cwd=project)
+        self.assertEqual(installed.read_bytes(), raw_bytes)
+
     def test_bad_approval_stale_plan_and_collision_write_nothing(self):
         project = self.project('guarded')
         stage = self.root / 'guarded-stage'
