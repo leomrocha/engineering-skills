@@ -1,0 +1,20 @@
+{
+  "candidate_id": "engineering-skills-multiclient-project-setup",
+  "candidate_version": "0.5.23-multiclient-setup-candidate.2",
+  "base_package_version": "0.5.23",
+  "base_package_sha256": "d9484c64201fd86b85c9a9078849ba4d20610c71b16e84db4399d30dc8c52d7c",
+  "reference_candidate_zip_sha256": "f52c95d77a1d710001095925b429b842afce16987c069f9ed06341d1315cdedc",
+  "common_database_sha256": "cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a",
+  "reference_archive_sha256": "2435dd9a323a08f8053c27faa81a21bbb44ce81a2193d6f43c3bebe8cf93a885",
+  "skills_cli": {
+    "package": "skills",
+    "version": "1.10.0",
+    "integrity": "sha512-GCi3k1IoaJuRlra9ebby+ANYphAnkBiehRm6ql+FIGA33pM6cLGTWLyrzC+Pxt5HIT95q5o92niW8B0oKWM2fQ=="
+  },
+  "client_scope": ["Codex CLI", "Claude Code", "Pi", "OpenCode", "Gemini CLI", "GitHub Copilot CLI", "Zed", "Kiro", "Continue", "Cline"],
+  "skills_cli_fixture_targets": ["codex", "claude-code", "pi", "opencode", "gemini-cli", "github-copilot", "zed", "kiro-cli", "continue", "cline"],
+  "codex_cli_version": "0.172.0-alpha.2",
+  "gate_status": "project setup and skills CLI targets fixture-tested; Codex prompt-input static visibility observed; no live client task qualification",
+  "preserved_baseline_modified": false,
+  "publication": "none"
+}

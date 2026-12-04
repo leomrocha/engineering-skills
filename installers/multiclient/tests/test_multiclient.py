@@ -1,0 +1,222 @@
+"""Disposable project tests for the generic project-scoped setup lifecycle."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import shutil
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ROOT / 'adapter' / 'project_setup.py'
+CLI = Path(os.environ.get('SKILLS_CLI_PATH', ROOT / 'tooling/node_modules/skills/bin/cli.mjs')).resolve()
+RUNTIME = Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME', ROOT / 'release' / 'engineering-skills')).resolve()
+CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
+
+
+def run(args, cwd=None, ok=True):
+    env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
+    p = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True)
+    if ok and p.returncode:
+        raise AssertionError(f'{args}: exit {p.returncode}\n{p.stdout}\n{p.stderr}')
+    return p
+
+
+class MultiClientSetup(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='engineering-skills-multi-')
+        self.root = Path(self.temp.name)
+        self.addCleanup(self.temp.cleanup)
+
+    def project(self, name):
+        p = self.root / name
+        p.mkdir()
+        return p
+
+    def install(self, client, project, name, skills=None):
+        stage = self.root / (name + '-stage')
+        args = [sys.executable, str(SETUP), 'stage', '--client', client,
+                '--project', str(project), '--stage-dir', str(stage),
+                '--cli', str(CLI), '--runtime', str(RUNTIME)]
+        for skill in skills or []:
+            args.extend(['--skill', skill])
+        staged = run(args)
+        plan = json.loads(staged.stdout)
+        applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
+                       '--approval', plan['plan_id'], '--cli', str(CLI)], cwd=project)
+        shutil.rmtree(stage)
+        return json.loads(applied.stdout), stage
+
+    def disable(self, client, project, name):
+        stage = self.root / (name + '-disable-stage')
+        staged = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
+                      '--client', client, '--stage-dir', str(stage)])
+        plan = json.loads(staged.stdout)
+        applied = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
+                       '--approval', plan['plan_id'], '--cli', str(CLI)], cwd=project)
+        return plan, json.loads(applied.stdout)
+
+    def test_all_priority_and_documented_targets_install_to_cli_path(self):
+        expected = {
+            'codex-cli': '.agents/skills', 'claude-code': '.claude/skills',
+            'pi': '.agents/skills', 'opencode': '.agents/skills',
+            'gemini-cli': '.agents/skills', 'copilot-cli': '.agents/skills',
+            'zed': '.agents/skills', 'kiro': '.kiro/skills',
+            'continue': '.continue/skills', 'cline': '.agents/skills'
+        }
+        for client, skills_dir in expected.items():
+            with self.subTest(client=client):
+                project = self.project('fresh-' + client)
+                result, _ = self.install(client, project, 'install-' + client, ['engineering-writing'])
+                dest = project / skills_dir / 'engineering-writing'
+                self.assertTrue((dest / 'SKILL.md').is_file())
+                self.assertTrue((project / CLIENTS[client]['instruction_file']).is_file())
+                self.assertTrue((project / 'skills-lock.json').is_file())
+                self.assertTrue((project / '.engineering-skills/binding.json').is_file())
+                self.assertEqual(result['status'], 'APPLIED')
+                shutil.rmtree(project)
+
+    def test_all_seven_skills_install_and_existing_instruction_is_preserved(self):
+        clean = self.project('all-skills-clean')
+        clean_result, _ = self.install('codex-cli', clean, 'all-skills-clean')
+        expected_skills = {p.name for p in (RUNTIME / 'skills').iterdir() if (p / 'SKILL.md').is_file()}
+        self.assertEqual(set(clean_result['skills']), expected_skills)
+        self.assertTrue(all((clean / '.agents/skills' / name / 'SKILL.md').is_file() for name in expected_skills))
+        shutil.rmtree(clean)
+        project = self.project('preconfigured')
+        owner_text = '# Owner instructions\nKeep these bytes.\n'
+        (project / 'AGENTS.md').write_text(owner_text)
+        result, _ = self.install('codex-cli', project, 'all-skills')
+        self.assertEqual(set(result['skills']), expected_skills)
+        self.assertTrue((project / 'AGENTS.md').read_text().startswith(owner_text))
+        for name in result['skills']:
+            self.assertTrue((project / '.agents/skills' / name / 'SKILL.md').is_file())
+
+    def test_lock_restore_reinstall_and_project_isolation_one_off(self):
+        a, b = self.project('project-a'), self.project('project-b')
+        self.install('codex-cli', a, 'project-a-install', ['engineering-writing'])
+        self.install('claude-code', b, 'project-b-install', ['engineering-writing'])
+        shared = run([sys.executable, str(SETUP), 'stage', '--client', 'pi', '--project', str(a),
+                      '--stage-dir', str(self.root/'project-a-pi-stage'), '--cli', str(CLI),
+                      '--runtime', str(RUNTIME), '--skill', 'engineering-writing'], ok=False)
+        self.assertIn('shares this project skill directory', shared.stderr)
+        removed_plan, removed = self.disable('codex-cli', a, 'project-a-disable')
+        self.assertEqual(removed['status'], 'DISABLED')
+        self.assertFalse((a / 'AGENTS.md').exists(), 'setup-created startup file should be removed on disable')
+        self.assertTrue((a / '.engineering-skills/runtime').is_dir())
+        self.assertTrue((b / '.claude/skills/engineering-writing/SKILL.md').is_file())
+        self.assertNotIn('codex-cli', json.loads((a / '.engineering-skills/registry.json').read_text())['clients'])
+        # Restore the client skill through the official lockfile, then reinstall is not duplicated.
+        r = run(['node', str(CLI), 'install', '--agent', 'codex', '--yes'], cwd=a)
+        self.assertTrue((a / '.agents/skills/engineering-writing/SKILL.md').is_file())
+        self.assertEqual(removed_plan['scope'], 'project')
+
+    def test_bad_approval_stale_plan_and_collision_write_nothing(self):
+        project = self.project('guarded')
+        stage = self.root / 'guarded-stage'
+        staged = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
+                      '--project', str(project), '--stage-dir', str(stage), '--cli', str(CLI),
+                      '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
+        plan = json.loads(staged.stdout)
+        bad = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
+                   '--approval', 'wrong', '--cli', str(CLI)], ok=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertFalse((project / 'AGENTS.md').exists())
+        (project / 'AGENTS.md').write_text('owner changed after review\n')
+        stale = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
+                     '--approval', plan['plan_id'], '--cli', str(CLI)], ok=False)
+        self.assertIn('changed since plan', stale.stderr)
+        self.assertEqual((project / 'AGENTS.md').read_text(), 'owner changed after review\n')
+        tamper_project = self.project('tamper-plan')
+        tamper_stage = self.root / 'tamper-stage'
+        staged2 = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
+                       '--project', str(tamper_project), '--stage-dir', str(tamper_stage),
+                       '--cli', str(CLI), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
+        plan2 = json.loads(staged2.stdout)
+        plan_path = tamper_stage / 'plan.json'
+        plan2['instruction_file'] = 'OWNER.md'
+        plan_path.write_text(json.dumps(plan2))
+        tampered = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(tamper_stage),
+                        '--approval', plan2['plan_id'], '--cli', str(CLI)], ok=False)
+        self.assertIn('staged plan changed after review', tampered.stderr)
+        self.assertFalse((tamper_project / 'OWNER.md').exists())
+        shutil.rmtree(tamper_stage)
+        collision = self.project('collision')
+        existing = collision / '.agents/skills/engineering-writing'
+        existing.mkdir(parents=True)
+        (existing / 'SKILL.md').write_text('owner skill\n')
+        fail = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
+                    '--project', str(collision), '--stage-dir', str(self.root/'collision-stage'),
+                    '--cli', str(CLI), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'], ok=False)
+        self.assertIn('skill collision', fail.stderr)
+        self.assertEqual((existing / 'SKILL.md').read_text(), 'owner skill\n')
+        self.assertFalse((collision / 'AGENTS.md').exists())
+
+    def test_disable_preserves_owner_modified_skill_and_stale_preview(self):
+        project = self.project('disable-guard')
+        self.install('claude-code', project, 'disable-guard-install', ['engineering-writing'])
+        skill = project / '.claude/skills/engineering-writing/SKILL.md'
+        skill.write_text(skill.read_text() + '\nOwner addition.\n')
+        stage = self.root / 'disable-preview'
+        preview = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
+                       '--client', 'claude-code', '--stage-dir', str(stage)])
+        plan = json.loads(preview.stdout)
+        self.assertEqual(plan['removable_skills'], [])
+        self.assertTrue(plan['preserve'])
+        # A stale startup instruction blocks apply and leaves the skill and registry intact.
+        instructions = project / 'CLAUDE.md'
+        instructions.write_text(instructions.read_text() + '\nowner edit\n')
+        stale = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
+                     '--approval', plan['plan_id'], '--cli', str(CLI)], ok=False)
+        self.assertIn('changed since disable preview', stale.stderr)
+        self.assertIn('Owner addition.', skill.read_text())
+        self.assertIn('claude-code', json.loads((project/'.engineering-skills/registry.json').read_text())['clients'])
+
+    def test_ambiguous_instruction_blocks_disable_without_writes(self):
+        project = self.project('ambiguous-disable')
+        self.install('codex-cli', project, 'ambiguous-disable-install', ['engineering-writing'])
+        instruction = project / 'AGENTS.md'
+        original = instruction.read_text()
+        instruction.write_text(original + '\n<!-- Engineering Skills managed block: codex-cli --> BEGIN\n')
+        before = (project / '.agents/skills/engineering-writing/SKILL.md').read_bytes()
+        stage = self.root / 'ambiguous-disable-stage'
+        failed = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
+                      '--client', 'codex-cli', '--stage-dir', str(stage)], ok=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('managed instruction block or surrounding bytes changed', failed.stderr)
+        self.assertFalse(stage.exists())
+        self.assertEqual((project / '.agents/skills/engineering-writing/SKILL.md').read_bytes(), before)
+        self.assertIn('codex-cli', json.loads((project/'.engineering-skills/registry.json').read_text())['clients'])
+
+    def test_disable_restores_original_instruction_bytes(self):
+        project = self.project('crlf-disable')
+        original = b'# Owner policy\r\nKeep the exact line endings.\r\n'
+        (project / 'AGENTS.md').write_bytes(original)
+        self.install('codex-cli', project, 'crlf-disable-install', ['engineering-writing'])
+        self.assertTrue((project / 'AGENTS.md').read_bytes().startswith(original))
+        self.disable('codex-cli', project, 'crlf-disable')
+        self.assertEqual((project / 'AGENTS.md').read_bytes(), original)
+
+    def test_disable_cli_failure_rolls_back_all_managed_bytes(self):
+        project = self.project('disable-rollback')
+        self.install('codex-cli', project, 'disable-rollback-install', ['engineering-writing'])
+        stage = self.root / 'disable-rollback-stage'
+        staged = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
+                      '--client', 'codex-cli', '--stage-dir', str(stage)])
+        plan = json.loads(staged.stdout)
+        paths = [project / 'AGENTS.md', project / '.engineering-skills/registry.json',
+                 project / '.engineering-skills/binding.json', project / 'skills-lock.json',
+                 project / '.agents/skills/engineering-writing/SKILL.md']
+        before = {p.relative_to(project).as_posix(): p.read_bytes() for p in paths}
+        fake = self.root / 'failing-cli.mjs'
+        fake.write_text("if (process.argv.includes('--version')) console.log('1.10.0'); else process.exit(1);\n")
+        failed = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
+                      '--approval', plan['plan_id'], '--cli', str(fake)], ok=False)
+        self.assertNotEqual(failed.returncode, 0)
+        for p in paths:
+            self.assertEqual(p.read_bytes(), before[p.relative_to(project).as_posix()])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
