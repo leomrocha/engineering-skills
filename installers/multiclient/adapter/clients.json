@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "cli": {"package": "skills", "version": "1.10.0", "telemetry_env": "DISABLE_TELEMETRY", "telemetry_value": "1"},
+  "clients": {
+    "codex-cli": {"label": "Codex CLI", "agent": "codex", "skills_dir": ".agents/skills", "instruction_file": "AGENTS.md", "discovery": "Codex project instruction chain and Agent Skills directory"},
+    "claude-code": {"label": "Claude Code", "agent": "claude-code", "skills_dir": ".claude/skills", "instruction_file": "CLAUDE.md", "discovery": "Claude Code project memory and project skills"},
+    "pi": {"label": "Pi", "agent": "pi", "skills_dir": ".agents/skills", "instruction_file": "AGENTS.md", "discovery": "Pi Agent Skills directories and AGENTS.md context files"},
+    "opencode": {"label": "OpenCode", "agent": "opencode", "skills_dir": ".agents/skills", "instruction_file": "AGENTS.md", "discovery": "OpenCode Agent Skills compatibility directory and AGENTS.md"},
+    "gemini-cli": {"label": "Gemini CLI", "agent": "gemini-cli", "skills_dir": ".agents/skills", "instruction_file": "GEMINI.md", "discovery": "Gemini CLI Agent Skills alias and GEMINI.md project context"},
+    "copilot-cli": {"label": "GitHub Copilot CLI", "agent": "github-copilot", "skills_dir": ".agents/skills", "instruction_file": ".github/copilot-instructions.md", "discovery": "GitHub Copilot CLI project skills and custom instructions"},
+    "zed": {"label": "Zed Agent", "agent": "zed", "skills_dir": ".agents/skills", "instruction_file": "AGENTS.md", "discovery": "Zed project Agent Skills and AGENTS.md"},
+    "kiro": {"label": "Kiro IDE/CLI", "agent": "kiro-cli", "skills_dir": ".kiro/skills", "instruction_file": ".kiro/steering/engineering-skills.md", "discovery": "Kiro workspace skills and steering"},
+    "continue": {"label": "Continue IDE", "agent": "continue", "skills_dir": ".continue/skills", "instruction_file": ".continue/rules/engineering-skills.md", "discovery": "Continue workspace skills target and local rules"},
+    "cline": {"label": "Cline", "agent": "cline", "skills_dir": ".agents/skills", "instruction_file": ".clinerules/engineering-skills.md", "discovery": "Cline Agent Skills and project rules"}
+  }
+}

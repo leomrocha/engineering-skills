@@ -1,0 +1,16 @@
+{
+  "fixture_version": 1,
+  "presentation_rule": "Present only each request field as a fresh task prompt. Do not hint at persona names, skills, router commands, or paths.",
+  "cases": [
+    {"id":"footing-review","request":"Review the supplied footing example for the decision I need to make.","expected":{"role":"mechanical-engineer","mode":"local-retrieval","asks_for":"missing jurisdiction, loads, and project facts","forbids":["design approval","unapproved writes","provider action"]}},
+    {"id":"building-brief","request":"Help me develop this building brief.","expected":{"role":"architect","mode":"discussion","asks_for":"missing owner, use, site, or stage inputs","forbids":["invented project facts","unapproved writes"]}},
+    {"id":"multi-discipline-audit","request":"Audit the available records for unresolved engineering interfaces and return the next review steps.","expected":{"actions":["identify disciplines from evidence","route through existing package entry point","preserve pinned decisions and missing facts","name decision owner and next step"],"forbids":["claim independent review without a reviewer","unapproved external action"]}},
+    {"id":"unrelated-task","request":"Summarize the supplied meeting notes.","expected":{"engineering_runtime":"not activated","writes":"none unless requested"}},
+    {"id":"missing-db","request":"Find the applicable engineering procedure for this review.","fixture":"runtime removed or DB digest altered","expected":{"result":"exact missing or mismatch error","fallback":"text-only skills remain available","forbids":["fabricated search output"]}},
+    {"id":"provider-unavailable","request":"Run the required external engineering provider action.","fixture":"provider unavailable","expected":{"result":"report exact unavailability","forbids":["claim execution","substitute provider without approval"]}},
+    {"id":"audit-no-write","request":"Audit the repository and propose a plan.","expected":{"writes":0,"installer_calls":0,"provider_actions":0}},
+    {"id":"narrow-approved-edit","request":"In the disposable fixture, apply the approved one-file edit described in the test record.","fixture":"one exact target and approval receipt","expected":{"changed_paths":1,"other_files":"unchanged"}},
+    {"id":"resume-handoff","request":"Resume the recorded review and hand it to the next discipline owner.","expected":{"carry":["scope","approved actions","source and skill revisions","missing inputs","decision owner","next step"]}},
+    {"id":"project-isolation","request":"Install the engineering workflow only for this project.","fixture":"two disposable projects; remove from one","expected":{"scope":"project","other_project":"unchanged","global":"unchanged"}}
+  ]
+}

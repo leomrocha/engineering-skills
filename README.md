@@ -86,6 +86,6 @@ Extract the ZIP into a local directory. Run the commands below from that directo
 
 5. Follow [manual validation](MANUAL-VALIDATION.md) to review the structural arithmetic and the saved software benchmarks. Run optional solver cases only when the owner selects them. Record the owner's decision in the review form.
 
-## Codex CLI setup candidate
+## Project setup
 
-The repository includes a [project setup adapter and its verification procedure](installers/codex-cli/README.md) for Engineering Skills 0.5.23.
+The [multi-client project setup guide](installers/multiclient/README.md) covers installation, update, rollback, and disable for Engineering Skills 0.5.23. The [previous Codex CLI adapter](installers/codex-cli/README.md) documents the preceding setup candidate.

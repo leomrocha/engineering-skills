@@ -1,0 +1,543 @@
+#!/usr/bin/env python3
+"""Review-gated project setup using the official skills CLI for each client."""
+from __future__ import annotations
+import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+RUNTIME_DEFAULT = ROOT / 'release' / 'engineering-skills'
+MAP = json.loads((HERE / 'clients.json').read_text())
+FRAGMENT = (HERE / 'AGENTS.fragment.md').read_text()
+MARKER_PREFIX = '<!-- Engineering Skills managed block: '
+MARKER_SUFFIX = ' -->'
+
+def sha_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+def sha_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(b)
+    return h.hexdigest()
+
+def tree_hash(root: Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(root.rglob('*')):
+        if p.is_symlink():
+            raise ValueError(f'symlink in package tree: {p}')
+        if not (p.is_file() or p.is_dir()):
+            raise ValueError(f'unsupported entry in package tree: {p}')
+        if p.is_file():
+            rel = p.relative_to(root).as_posix().encode()
+            data = p.read_bytes()
+            h.update(len(rel).to_bytes(4, 'big')); h.update(rel)
+            h.update(len(data).to_bytes(8, 'big')); h.update(data)
+    return h.hexdigest()
+
+def copy_tree_checked(src: Path, dst: Path) -> None:
+    for p in src.rglob('*'):
+        if p.is_symlink() or not (p.is_file() or p.is_dir()) or not p.resolve().is_relative_to(src.resolve()):
+            raise ValueError(f'unsafe package entry: {p}')
+    shutil.copytree(src, dst)
+
+def checked_relative(value: str) -> Path:
+    p = Path(value)
+    if p.is_absolute() or '..' in p.parts or not p.parts:
+        raise ValueError(f'unsafe relative path: {value}')
+    return p
+
+def ensure_no_symlink_ancestors(project: Path, rel: Path) -> None:
+    cur = project
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f'symlink at managed path; no write: {cur}')
+
+def marker(client: str) -> tuple[str, str]:
+    return MARKER_PREFIX + client + MARKER_SUFFIX + ' BEGIN', MARKER_PREFIX + client + MARKER_SUFFIX + ' END'
+
+def block_for(client: str) -> str:
+    begin, end = marker(client)
+    return begin + '\n' + FRAGMENT.rstrip() + '\n' + end
+
+def line_ending(data: bytes) -> bytes:
+    return b'\r\n' if b'\r\n' in data and data.count(b'\n') == data.count(b'\r\n') else b'\n'
+
+def block_bytes(client: str, newline: bytes) -> bytes:
+    return block_for(client).replace('\n', newline.decode('ascii')).encode('utf-8')
+
+def merged_instruction(old: bytes, client: str) -> tuple[bytes, bytes]:
+    text = old.decode('utf-8')
+    begin, end = marker(client)
+    if begin in text or end in text:
+        raise ValueError(f'managed instruction block already exists for {client}')
+    newline = line_ending(old)
+    suffix = b''
+    if old:
+        if not old.endswith(newline): suffix += newline
+        if not (old + suffix).endswith(newline + newline): suffix += newline
+    block = block_bytes(client, newline)
+    suffix += block + newline
+    return old + suffix, suffix
+
+def atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.engineering-skills.tmp')
+    if tmp.exists() or tmp.is_symlink():
+        raise ValueError(f'temporary write collision: {tmp}')
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+def cli_version(cli: Path) -> str:
+    if not cli.is_file():
+        raise ValueError(f'pinned skills CLI not found: {cli}')
+    r = subprocess.run(['node', str(cli), '--version'], text=True, capture_output=True)
+    if r.returncode:
+        raise ValueError('skills CLI version check failed: ' + (r.stderr or r.stdout).strip())
+    return (r.stdout or r.stderr).strip().splitlines()[-1]
+
+def available_skills(runtime: Path) -> set[str]:
+    return {p.name for p in (runtime / 'skills').iterdir() if (p / 'SKILL.md').is_file()}
+
+def plan_stage(args) -> None:
+    client = MAP['clients'].get(args.client)
+    if not client:
+        raise ValueError(f'unsupported setup client: {args.client}')
+    project, stage_dir = Path(args.project).resolve(), Path(args.stage_dir).resolve()
+    if not project.is_dir():
+        raise ValueError('project directory must already exist')
+    if project == stage_dir or project in stage_dir.parents or stage_dir in project.parents:
+        raise ValueError('staging directory must be outside the project tree and not its ancestor')
+    if stage_dir.exists():
+        raise ValueError('staging directory already exists')
+    runtime = Path(args.runtime).resolve()
+    manifest = json.loads((runtime / 'engineering-package.json').read_text())
+    if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.get('version'))):
+        raise ValueError('runtime version must be a major.minor.patch package version')
+    db = runtime / 'kb' / 'engineering.sqlite3'
+    if not db.is_file():
+        raise ValueError('common SQLite database is missing')
+    known = available_skills(runtime)
+    selected = args.skill or sorted(known)
+    if len(selected) != len(set(selected)) or set(selected) - known:
+        raise ValueError('unknown or repeated selected skill')
+    cli = Path(args.cli).resolve()
+    ver = cli_version(cli)
+    expected_cli = MAP['cli']['version']
+    if ver != expected_cli:
+        raise ValueError(f'skills CLI version {ver!r} does not match pinned {expected_cli}')
+    runtime_sha = tree_hash(runtime)
+    db_sha = sha_file(db)
+    runtime_rel = Path('.engineering-skills') / 'runtime' / f"{manifest['version']}-{runtime_sha[:12]}"
+    instruction_rel = checked_relative(client['instruction_file'])
+    skills_dir_rel = checked_relative(client['skills_dir'])
+    lock_path = project / 'skills-lock.json'
+    ensure_no_symlink_ancestors(project, Path('skills-lock.json'))
+    if lock_path.exists() and not lock_path.is_file():
+        raise ValueError('skills-lock.json is not a regular file')
+    reg_path = project / '.engineering-skills' / 'registry.json'
+    ensure_no_symlink_ancestors(project, Path('.engineering-skills/registry.json'))
+    registry_hash = sha_file(reg_path) if reg_path.is_file() else None
+    if reg_path.exists() and registry_hash is None:
+        raise ValueError('registry path is not a regular file')
+    registry = json.loads(reg_path.read_text()) if registry_hash else {'schema': 1, 'clients': {}}
+    if args.client in registry.get('clients', {}):
+        raise ValueError('client already registered; use the reviewed update workflow')
+    shared_target = [name for name, item in registry.get('clients', {}).items()
+                     if item.get('skills_dir') == client['skills_dir']]
+    if shared_target:
+        raise ValueError('another registered client shares this project skill directory: ' + ','.join(shared_target))
+    for rel in (instruction_rel, skills_dir_rel, runtime_rel, Path('.engineering-skills/binding.json'), Path('.engineering-skills/run.py')):
+        ensure_no_symlink_ancestors(project, rel)
+    instruction_path = project / instruction_rel
+    if instruction_path.exists() and not instruction_path.is_file():
+        raise ValueError(f'instruction path is not a regular file: {instruction_path}')
+    old_instruction_hash = sha_file(instruction_path) if instruction_path.exists() else None
+    old_instruction = instruction_path.read_text() if instruction_path.exists() else ''
+    begin, _ = marker(args.client)
+    if begin in old_instruction:
+        raise ValueError('existing managed block needs review before install')
+    target_paths = [skills_dir_rel / name for name in selected]
+    for rel in target_paths:
+        ensure_no_symlink_ancestors(project, rel)
+        if (project / rel).exists():
+            raise ValueError(f'skill collision; no writes staged: {project / rel}')
+    runtime_path = project / runtime_rel
+    if runtime_path.exists() and tree_hash(runtime_path) != runtime_sha:
+        raise ValueError(f'versioned runtime path exists with different bytes: {runtime_path}')
+    binding = project / '.engineering-skills' / 'binding.json'
+    if binding.exists():
+        try:
+            existing = json.loads(binding.read_text())
+        except Exception as e:
+            raise ValueError(f'existing runtime binding is invalid: {e}')
+        if (existing.get('package_version') != manifest['version'] or existing.get('database_sha256') != db_sha
+                or existing.get('runtime_path') != runtime_rel.as_posix()):
+            raise ValueError('existing runtime binding differs; stage a separate versioned runtime')
+    helper = project / '.engineering-skills' / 'run.py'
+    helper_sha = sha_file(HERE / 'run.py')
+    if helper.exists() and (not helper.is_file() or sha_file(helper) != helper_sha):
+        raise ValueError('existing runtime helper differs; no overwrite allowed')
+    stage_dir.mkdir(parents=True)
+    copy_tree_checked(runtime, stage_dir / 'runtime')
+    plan = {
+        'status': 'STAGED', 'client': args.client,
+        'client_label': client['label'], 'skills_cli_agent': client['agent'],
+        'skills_cli_version': ver, 'project': str(project), 'stage_dir': str(stage_dir),
+        'runtime_source': str(runtime), 'runtime_relative': runtime_rel.as_posix(),
+        'runtime_tree_sha256': runtime_sha, 'package_version': manifest['version'],
+        'database_sha256': db_sha, 'selected_skills': selected,
+        'skills_dir': skills_dir_rel.as_posix(), 'instruction_file': instruction_rel.as_posix(),
+        'existing_instruction_sha256': old_instruction_hash,
+        'existing_registry_sha256': registry_hash,
+        'existing_binding_sha256': sha_file(binding) if binding.is_file() else None,
+        'existing_helper_sha256': sha_file(helper) if helper.is_file() else None,
+        'staged_helper_sha256': helper_sha,
+        'existing_lock_sha256': sha_file(project / 'skills-lock.json') if (project / 'skills-lock.json').is_file() else None,
+        'planned_paths': [runtime_rel.as_posix(), '.engineering-skills/binding.json', '.engineering-skills/run.py', '.engineering-skills/registry.json', instruction_rel.as_posix(), 'skills-lock.json'] + [p.as_posix() for p in target_paths],
+        'scope': 'project', 'telemetry': 'disabled', 'activation_note': 'Reopen or refresh the selected client; file installation alone does not prove skill activation.'
+    }
+    plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
+    atomic_write(stage_dir / 'plan.json', (json.dumps(plan, indent=2) + '\n').encode())
+    shutil.copy2(HERE / 'run.py', stage_dir / 'run.py')
+    print(json.dumps(plan, indent=2))
+
+def apply_stage(args) -> None:
+    stage = Path(args.stage_dir).resolve()
+    plan_path = stage / 'plan.json'
+    plan = json.loads(plan_path.read_text())
+    project = Path(plan['project'])
+    if stage == project or stage in project.parents or project in stage.parents:
+        raise ValueError('staging directory must be outside the project tree and not its ancestor')
+    claimed_id = plan.get('plan_id')
+    unsigned_plan = dict(plan); unsigned_plan.pop('plan_id', None)
+    expected_id = sha_bytes(json.dumps(unsigned_plan, sort_keys=True, separators=(',', ':')).encode())[:24]
+    if claimed_id != expected_id:
+        raise ValueError('staged plan changed after review')
+    client = MAP['clients'][plan['client']]
+    if args.approval != plan['plan_id']:
+        raise ValueError('approval token does not match staged plan')
+    if plan['status'] != 'STAGED':
+        raise ValueError('plan is no longer staged')
+    cli = Path(args.cli).resolve()
+    if cli_version(cli) != plan['skills_cli_version']:
+        raise ValueError('skills CLI version changed since staging')
+    source, runtime = stage / 'runtime', project / plan['runtime_relative']
+    if tree_hash(source) != plan['runtime_tree_sha256'] or sha_file(source / 'kb/engineering.sqlite3') != plan['database_sha256']:
+        raise ValueError('staged runtime or database digest changed')
+    instruction_rel = checked_relative(plan['instruction_file'])
+    skills_rel = checked_relative(plan['skills_dir'])
+    registry_rel = Path('.engineering-skills/registry.json')
+    binding_rel = Path('.engineering-skills/binding.json')
+    helper_rel = Path('.engineering-skills/run.py')
+    for rel in (instruction_rel, skills_rel, Path(plan['runtime_relative']), registry_rel, binding_rel, helper_rel, Path('skills-lock.json')):
+        ensure_no_symlink_ancestors(project, rel)
+    instruction = project / instruction_rel
+    got_instr = sha_file(instruction) if instruction.is_file() else None
+    if got_instr != plan['existing_instruction_sha256']:
+        raise ValueError('instruction file changed since plan; no writes made')
+    reg = project / registry_rel
+    got_reg = sha_file(reg) if reg.is_file() else None
+    if got_reg != plan['existing_registry_sha256']:
+        raise ValueError('project registry changed since plan; no writes made')
+    lock = project / 'skills-lock.json'
+    got_lock = sha_file(lock) if lock.is_file() else None
+    if got_lock != plan['existing_lock_sha256']:
+        raise ValueError('skills-lock.json changed since plan; no writes made')
+    for name in plan['selected_skills']:
+        ensure_no_symlink_ancestors(project, skills_rel / name)
+        if (project / skills_rel / name).exists():
+            raise ValueError(f'skill path changed since plan; no writes made: {project / skills_rel / name}')
+    if runtime.exists() and tree_hash(runtime) != plan['runtime_tree_sha256']:
+        raise ValueError('versioned runtime path collision; no writes made')
+    binding_path, helper_path = project / binding_rel, project / helper_rel
+    for path, expected in ((binding_path, plan['existing_binding_sha256']),
+                           (helper_path, plan['existing_helper_sha256'])):
+        if path.exists() and not path.is_file():
+            raise ValueError(f'managed path is not a regular file: {path}')
+        if (sha_file(path) if path.is_file() else None) != expected:
+            raise ValueError(f'managed file changed since plan: {path}')
+    if (stage / 'run.py').is_symlink() or sha_file(stage / 'run.py') != plan['staged_helper_sha256']:
+        raise ValueError('staged runtime helper changed')
+    old_files = {}
+    for path in (instruction, reg, binding_path, helper_path, lock):
+        old_files[path] = path.read_bytes() if path.is_file() else None
+    created_runtime = not runtime.exists()
+    if created_runtime:
+        runtime.parent.mkdir(parents=True, exist_ok=True)
+        temp = runtime.with_name(runtime.name + '.installing')
+        if temp.exists() or temp.is_symlink():
+            raise ValueError(f'runtime temporary collision: {temp}')
+        copy_tree_checked(source, temp)
+        os.replace(temp, runtime)
+    try:
+        instruction_before = instruction.read_bytes() if instruction.is_file() else b''
+        instruction_data, instruction_suffix = merged_instruction(instruction_before, plan['client'])
+        atomic_write(instruction, instruction_data)
+        env = dict(os.environ, **{MAP['cli']['telemetry_env']: MAP['cli']['telemetry_value'], 'DO_NOT_TRACK': '1'})
+        command = ['node', str(cli), 'add', str(runtime), '--agent', plan['skills_cli_agent'], '--copy', '--yes']
+        for name in plan['selected_skills']:
+            command.extend(['--skill', name])
+        run = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True)
+        (stage / 'skills-cli.stdout').write_text(run.stdout)
+        (stage / 'skills-cli.stderr').write_text(run.stderr)
+        if run.returncode:
+            raise RuntimeError(f'skills CLI failed ({run.returncode}): {run.stderr.strip()}')
+        for name in plan['selected_skills']:
+            dest = project / skills_rel / name
+            if not dest.is_dir() or dest.is_symlink() or tree_hash(dest) != tree_hash(runtime / 'skills' / name):
+                raise RuntimeError(f'installed skill failed exact tree verification: {dest}')
+        binding = json.loads(binding_path.read_text()) if binding_path.exists() else {
+            'package_version': plan['package_version'], 'runtime_path': plan['runtime_relative'],
+            'database_sha256': plan['database_sha256'], 'scope': 'project', 'clients': []
+        }
+        if binding.get('package_version') != plan['package_version'] or binding.get('database_sha256') != plan['database_sha256']:
+            raise RuntimeError('existing binding changed during apply')
+        registry = json.loads(reg.read_text()) if reg.exists() else {'schema': 1, 'clients': {}}
+        registry['clients'][plan['client']] = {
+            'label': plan['client_label'], 'skills_cli_agent': plan['skills_cli_agent'],
+            'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
+            'selected_skills': plan['selected_skills'], 'package_version': plan['package_version'],
+            'runtime_tree_sha256': plan['runtime_tree_sha256'], 'database_sha256': plan['database_sha256'],
+            'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
+            'prior_instruction_bytes': len(instruction_before),
+            'prior_instruction_sha256': plan['existing_instruction_sha256'],
+            'managed_instruction_suffix_bytes': len(instruction_suffix),
+            'managed_instruction_suffix_sha256': sha_bytes(instruction_suffix)
+        }
+        binding['runtime_helper_sha256'] = plan['staged_helper_sha256']
+        binding['clients'] = sorted(registry['clients'])
+        binding['selected_skills'] = sorted({s for item in registry['clients'].values() for s in item['selected_skills']})
+        atomic_write(reg, (json.dumps(registry, indent=2) + '\n').encode())
+        atomic_write(binding_path, (json.dumps(binding, indent=2) + '\n').encode())
+        if not helper_path.exists():
+            atomic_write(helper_path, (stage / 'run.py').read_bytes())
+        plan['status'] = 'APPLIED'
+        plan['installed_paths'] = plan['planned_paths']
+        atomic_write(plan_path, (json.dumps(plan, indent=2) + '\n').encode())
+        print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'instruction': plan['instruction_file'], 'activation': plan['activation_note']}, indent=2))
+    except Exception:
+        # Remove only newly created package copies; restore every pre-existing managed file byte-for-byte.
+        for name in plan['selected_skills']:
+            dest = project / skills_rel / name
+            if dest.exists() and not dest.is_symlink():
+                shutil.rmtree(dest, ignore_errors=True)
+        for path, old in old_files.items():
+            if old is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write(path, old)
+        if created_runtime:
+            shutil.rmtree(runtime, ignore_errors=True)
+        raise
+
+def preview_disable(args) -> None:
+    project, stage = Path(args.project).resolve(), Path(args.stage_dir).resolve()
+    if project == stage or project in stage.parents or stage in project.parents:
+        raise ValueError('staging directory must be outside the project tree and not its ancestor')
+    registry_path = project / '.engineering-skills/registry.json'
+    ensure_no_symlink_ancestors(project, Path('.engineering-skills/registry.json'))
+    if registry_path.is_symlink() or not registry_path.is_file():
+        raise ValueError('project registry is missing or unsafe')
+    registry = json.loads(registry_path.read_text())
+    entry = registry.get('clients', {}).get(args.client)
+    if not entry:
+        raise ValueError(f'client not registered in this project: {args.client}')
+    config = MAP['clients'][args.client]
+    same_dir = [k for k,v in registry['clients'].items() if k != args.client and v['skills_dir'] == entry['skills_dir']]
+    if same_dir:
+        raise ValueError('cannot disable one client while another registered client shares its skill directory: ' + ','.join(same_dir))
+    binding_rel = Path('.engineering-skills/binding.json')
+    ensure_no_symlink_ancestors(project, binding_rel)
+    binding_path = project / binding_rel
+    if binding_path.is_symlink() or not binding_path.is_file():
+        raise ValueError('runtime binding is missing or unsafe')
+    runtime_rel = checked_relative(json.loads(binding_path.read_text())['runtime_path'])
+    runtime = project / runtime_rel
+    ensure_no_symlink_ancestors(project, runtime_rel)
+    removable, preserve = [], []
+    skills_dir = project / checked_relative(entry['skills_dir'])
+    for name in entry['selected_skills']:
+        dest, canonical = skills_dir / name, runtime / 'skills' / name
+        ensure_no_symlink_ancestors(project, checked_relative(Path(entry['skills_dir']).as_posix() + '/' + name))
+        if dest.is_symlink() or not dest.is_dir() or tree_hash(dest) != tree_hash(canonical):
+            preserve.append({'path': dest.relative_to(project).as_posix(), 'reason': 'missing, symlinked, or owner-modified; preserve'})
+        else:
+            removable.append({'name': name, 'tree_sha256': tree_hash(dest)})
+    inst_rel = checked_relative(entry['instruction_file']); inst_path = project / inst_rel
+    ensure_no_symlink_ancestors(project, inst_rel)
+    if inst_path.exists() and not inst_path.is_file():
+        raise ValueError('instruction path is not a regular file')
+    if not inst_path.is_file():
+        raise ValueError('managed instruction file is missing; no disable plan created')
+    current_instruction = inst_path.read_bytes()
+    newline = line_ending(current_instruction)
+    block = block_bytes(args.client, newline).decode('utf-8')
+    prior_len = entry.get('prior_instruction_bytes')
+    suffix_len = entry.get('managed_instruction_suffix_bytes')
+    if not isinstance(prior_len, int) or not isinstance(suffix_len, int):
+        raise ValueError('registry lacks byte-preserving instruction metadata; no disable plan created')
+    prior_prefix, managed_suffix = current_instruction[:prior_len], current_instruction[prior_len:]
+    if len(managed_suffix) != suffix_len or sha_bytes(managed_suffix) != entry.get('managed_instruction_suffix_sha256'):
+        raise ValueError('managed instruction block or surrounding bytes changed; no disable plan created')
+    if entry.get('prior_instruction_present'):
+        if sha_bytes(prior_prefix) != entry.get('prior_instruction_sha256'):
+            raise ValueError('owner instruction prefix changed; no disable plan created')
+    elif prior_len != 0:
+        raise ValueError('registry instruction metadata is inconsistent; no disable plan created')
+    text = current_instruction.decode('utf-8')
+    block_hash = sha_bytes(block.encode())
+    instruction_remove = text.count(block) == 1 and text.count(marker(args.client)[0]) == 1 and text.count(marker(args.client)[1]) == 1
+    if not instruction_remove:
+        raise ValueError('managed instruction block is ambiguous or edited; no disable plan created')
+    if stage.exists():
+        raise ValueError('disable staging directory already exists')
+    stage.mkdir(parents=True)
+    plan = {'status': 'STAGED_DISABLE', 'client': args.client,
+        'project': str(project), 'skills_cli_agent': entry['skills_cli_agent'],
+        'skills_dir': entry['skills_dir'], 'instruction_file': entry['instruction_file'],
+        'removable_skills': removable, 'preserve': preserve,
+        'registry_sha256': sha_file(registry_path), 'instruction_sha256': sha_file(inst_path) if inst_path.is_file() else None,
+        'binding_sha256': sha_file(project/'.engineering-skills/binding.json'),
+        'lock_sha256': sha_file(project/'skills-lock.json') if (project/'skills-lock.json').is_file() else None,
+        'instruction_block_sha256': block_hash if instruction_remove else None,
+        'prior_instruction_present': entry.get('prior_instruction_present'),
+        'prior_instruction_bytes': prior_len,
+        'prior_instruction_sha256': entry.get('prior_instruction_sha256'),
+        'managed_instruction_suffix_bytes': suffix_len,
+        'managed_instruction_suffix_sha256': entry.get('managed_instruction_suffix_sha256'),
+        'removable_skills': removable,
+        'runtime_path': runtime_rel.as_posix(), 'scope': 'project',
+        'planned_remove_paths': [str((Path(entry['skills_dir'])/row['name'])) for row in removable] + ([inst_rel.as_posix()] if instruction_remove else []),
+        'runtime_retained': True}
+    plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
+    atomic_write(stage/'plan.json', (json.dumps(plan, indent=2)+'\n').encode())
+    print(json.dumps(plan, indent=2))
+
+def apply_disable(args) -> None:
+    stage=Path(args.stage_dir).resolve(); plan_path=stage/'plan.json'; plan=json.loads(plan_path.read_text())
+    project=Path(plan['project']); reg_rel=Path('.engineering-skills/registry.json'); reg_path=project/reg_rel
+    if stage == project or stage in project.parents or project in stage.parents:
+        raise ValueError('staging directory must be outside the project tree and not its ancestor')
+    claimed_id=plan.get('plan_id'); unsigned_plan=dict(plan); unsigned_plan.pop('plan_id',None)
+    expected_id=sha_bytes(json.dumps(unsigned_plan,sort_keys=True,separators=(',',':')).encode())[:24]
+    if claimed_id != expected_id:
+        raise ValueError('disable plan changed after review')
+    binding_rel=Path('.engineering-skills/binding.json'); lock_rel=Path('skills-lock.json')
+    for rel in (reg_rel, binding_rel, lock_rel, checked_relative(plan['instruction_file']),
+                checked_relative(plan['skills_dir']), checked_relative(plan['runtime_path'])):
+        ensure_no_symlink_ancestors(project, rel)
+    if reg_path.is_symlink() or not reg_path.is_file():
+        raise ValueError('project registry is missing or unsafe')
+    if args.approval != plan['plan_id'] or plan['status'] != 'STAGED_DISABLE':
+        raise ValueError('disable approval token or plan state is invalid')
+    if sha_file(reg_path) != plan['registry_sha256']:
+        raise ValueError('registry changed since disable preview; no writes made')
+    instruction=project/checked_relative(plan['instruction_file'])
+    current_instr_hash=sha_file(instruction) if instruction.is_file() else None
+    if current_instr_hash != plan['instruction_sha256']:
+        raise ValueError('instruction file changed since disable preview; no writes made')
+    binding_path=project/binding_rel
+    if binding_path.is_symlink():
+        raise ValueError('runtime binding is unsafe')
+    if not binding_path.is_file() or sha_file(binding_path) != plan['binding_sha256']:
+        raise ValueError('runtime binding changed since disable preview; no writes made')
+    lock_path=project/lock_rel
+    if lock_path.is_symlink():
+        raise ValueError('skills-lock.json is unsafe')
+    got_lock=sha_file(lock_path) if lock_path.is_file() else None
+    if got_lock != plan['lock_sha256']:
+        raise ValueError('skills-lock.json changed since disable preview; no writes made')
+    cli=Path(args.cli).resolve()
+    if cli_version(cli) != MAP['cli']['version']:
+        raise ValueError('skills CLI version does not match pin')
+    skills_dir=project/checked_relative(plan['skills_dir'])
+    runtime=project/checked_relative(plan['runtime_path'])
+    for row in plan['removable_skills']:
+        dest=skills_dir/row['name']
+        ensure_no_symlink_ancestors(project, checked_relative(Path(plan['skills_dir']).as_posix() + '/' + row['name']))
+        if dest.is_symlink() or not dest.is_dir() or tree_hash(dest)!=row['tree_sha256'] or tree_hash(dest)!=tree_hash(runtime/'skills'/row['name']):
+            raise ValueError(f'skill changed since preview: {dest}')
+    old_lock=lock_path.read_bytes() if lock_path.is_file() else None
+    old_registry=reg_path.read_bytes(); old_instruction=instruction.read_bytes() if instruction.is_file() else None
+    old_binding=binding_path.read_bytes()
+    prefix_bytes=plan['prior_instruction_bytes']
+    if old_instruction is None or len(old_instruction[prefix_bytes:]) != plan['managed_instruction_suffix_bytes'] or sha_bytes(old_instruction[prefix_bytes:]) != plan['managed_instruction_suffix_sha256']:
+        raise ValueError('managed instruction bytes changed since preview')
+    if plan['prior_instruction_present'] and sha_bytes(old_instruction[:prefix_bytes]) != plan['prior_instruction_sha256']:
+        raise ValueError('owner instruction bytes changed since preview')
+    env=dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
+    try:
+        for row in plan['removable_skills']:
+            name=row['name']
+            r=subprocess.run(['node',str(cli),'remove',name,'--agent',plan['skills_cli_agent'],'--yes'],cwd=project,env=env,text=True,capture_output=True)
+            if r.returncode: raise RuntimeError(f'skills CLI removal failed ({r.returncode}): {r.stderr.strip()}')
+        # The official CLI mutates its lock during removal. Keep the reviewed pre-disable
+        # lock as the user's explicit reinstall/restore record; activation still requires
+        # an explicit skills CLI install command.
+        if old_lock is not None:
+            atomic_write(lock_path, old_lock)
+        else:
+            lock_path.unlink(missing_ok=True)
+        if plan['instruction_block_sha256']:
+            content=instruction.read_bytes(); block=block_bytes(plan['client'], line_ending(content))
+            decoded=content.decode('utf-8')
+            if decoded.count(block.decode('utf-8')) != 1 or decoded.count(marker(plan['client'])[0]) != 1 or decoded.count(marker(plan['client'])[1]) != 1 or sha_bytes(block) != plan['instruction_block_sha256']:
+                raise RuntimeError('instruction block differs from reviewed bytes')
+            if plan['prior_instruction_present']:
+                atomic_write(instruction, content[:prefix_bytes])
+            else:
+                instruction.unlink()
+        reg=json.loads(reg_path.read_text());reg['clients'].pop(plan['client'])
+        atomic_write(reg_path,(json.dumps(reg,indent=2)+'\n').encode())
+        binding=json.loads(binding_path.read_text())
+        binding['clients']=sorted(reg['clients'])
+        binding['selected_skills']=sorted({s for item in reg['clients'].values() for s in item['selected_skills']})
+        atomic_write(binding_path,(json.dumps(binding,indent=2)+'\n').encode())
+        plan['status']='DISABLED'; atomic_write(plan_path,(json.dumps(plan,indent=2)+'\n').encode())
+        print(json.dumps({'status':'DISABLED','client':plan['client'],'runtime_retained':True,'preserved':plan['preserve']},indent=2))
+    except Exception:
+        if old_lock is None: lock_path.unlink(missing_ok=True)
+        else: atomic_write(lock_path,old_lock)
+        for row in plan['removable_skills']:
+            dest=skills_dir/row['name']
+            source=runtime/'skills'/row['name']
+            if dest.is_symlink(): continue
+            if dest.exists() and tree_hash(dest) != tree_hash(source):
+                shutil.rmtree(dest,ignore_errors=True)
+            if not dest.exists(): shutil.copytree(source,dest)
+        atomic_write(reg_path,old_registry)
+        atomic_write(binding_path,old_binding)
+        if old_instruction is None: instruction.unlink(missing_ok=True)
+        else: atomic_write(instruction,old_instruction)
+        raise
+
+def main() -> int:
+    parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
+    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--cli',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.set_defaults(fn=plan_stage)
+    p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.add_argument('--cli',required=True);p.set_defaults(fn=apply_stage)
+    p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
+    p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.add_argument('--cli',required=True);p.set_defaults(fn=apply_disable)
+    args=parser.parse_args()
+    try:
+        if args.cmd in ('apply', 'apply-disable'):
+            plan = json.loads((Path(args.stage_dir) / 'plan.json').read_text())
+            project = Path(plan['project'])
+            descriptor = os.open(project, os.O_RDONLY)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                journal = Path('.engineering-skills/update-journal.json')
+                ensure_no_symlink_ancestors(project, journal)
+                if (project / journal).exists():
+                    raise ValueError('recover the interrupted project update first')
+                args.fn(args)
+            finally:
+                os.close(descriptor)
+        else:
+            args.fn(args)
+    except Exception as e: print(f'project setup failed: {e}',file=sys.stderr); return 2
+    return 0
+
+if __name__ == '__main__': raise SystemExit(main())

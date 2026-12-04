@@ -1,0 +1,49 @@
+# Client compatibility and evidence
+
+“Documented” is a source claim about a client surface. “CLI fixture pass” means the pinned `skills` CLI wrote and verified files in a disposable project. “Client tested” requires launching that client and observing a fresh task-only result. These statuses are independent. No external client received an automatic activation claim from the current fixture suite.
+
+| Surface | Documented project discovery | Setup target in package | Setup fixture | Client launch / task-only flow |
+|---|---|---|---|---|
+| Codex CLI | `AGENTS.md`, `.agents/skills` | `codex-cli` | Pass: official CLI install fixture; static `debug prompt-input` distinguished ON/OFF files | Installed at `/opt/codex/bin/codex`; no model task run, no activation claim |
+| Claude Code CLI | `CLAUDE.md`, `.claude/skills` | `claude-code` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| Pi CLI | Agent Skills directories; AGENTS.md context files | `pi` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| OpenCode CLI | `AGENTS.md`; native and `.agents/skills` compatibility sources | `opencode` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| Gemini CLI | `GEMINI.md`; workspace `.agents/skills` alias | `gemini-cli` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| GitHub Copilot CLI | Project skills under `.github/skills`, `.claude/skills`, or `.agents/skills`; `.github/copilot-instructions.md` | `copilot-cli` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| Zed Agent | Agent Skills and `AGENTS.md` | `zed` | Pass: official CLI target installed and byte-verified in disposable project | Desktop host unavailable; not launch-tested |
+| Kiro IDE / CLI / Web | `.kiro/skills`; `.kiro/steering` | `kiro` | Pass: official CLI target installed and byte-verified in disposable project | Kiro host unavailable; not launch-tested |
+| Continue IDE | `.continue/rules`; CLI target `.continue/skills` | `continue` | Pass: official CLI target installed and byte-verified in disposable project | Continue host unavailable; not launch-tested |
+| Cline | Cline skills, project rules | `cline` | Pass: official CLI target installed and byte-verified in disposable project | Cline host unavailable; not launch-tested |
+| Cursor desktop / CLI | Cursor 2.4 release notes document Agent Skills; install paths/always-on startup were not qualified here | Not enabled in setup | Not run | Not launch-tested; cloud agent scope unknown |
+| Codex Desktop / IDE | Codex project instructions/skills are a shared format; client-specific loading not tested here | Not separately selected | Not run | Not launch-tested |
+| Codex Cloud | Project package can be present in repository context; session/attachment discovery not proven by this package | Not enabled | Not run | Not launch-tested |
+| GitHub Copilot VS Code / coding agent | GitHub documents project Agent Skills and custom instructions | CLI target is not proof for these surfaces | Not run | Not launch-tested |
+| ChatGPT web / mobile | No local project installation route is implemented | Unsupported here | Not run | Not tested |
+| Aider | `CONVENTIONS.md` can be manually read or configured; no automatic Agent Skills workflow in this package | Unsupported here | Not run | Not tested |
+| Other Skills CLI targets | CLI can write to its agent-specific paths; this package only exposes IDs in `clients.json` | Explicit known IDs only | Only rows recorded in test receipt count | Unknown clients rejected; no general discovery guarantee |
+
+## Activation and approval boundary
+
+The installer can verify paths and bytes only. A fresh client session or client-native reload is needed after project files change. Some clients advertise skills for automatic use; others require a user activation/permission step. The package does not add hooks, pre-approve tools, change client permissions, sign in, or infer that the selected skill was actually invoked.
+
+## Sources checked
+
+Official sources checked 2026-12-04 are listed with use and limits in [References](../REFERENCES.md). This table intentionally distinguishes the Skills CLI target mapping from each client's own runtime behavior.
+
+## Local qualification on 2026-12-04
+
+| Surface | Local version | Qualification | Local evidence or blocker |
+|---|---|---|---|
+| Codex CLI | 0.162.1 | STATIC ONLY | In disposable projects, `debug prompt-input` showed the managed instructions and Engineering Writing while ON. Both disappeared after disable. The second project stayed ON. Live task receipts require a user-run client session. |
+| Claude Code CLI | 2.1.241 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
+| Pi CLI | 0.84.4 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
+| OpenCode CLI | 2.2.7 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
+| Gemini CLI | Unavailable from version probe | STATIC ONLY | The Skills CLI fixture checks installation. The local client version probe timed out. |
+| GitHub Copilot CLI, Zed, Kiro | Executable unavailable on PATH | STATIC ONLY | The Skills CLI fixture checks the target files. Client startup and task execution require the respective client. |
+| Continue and Cline IDE | Unobserved | STATIC ONLY | The Skills CLI fixture checks target files. IDE startup and task execution require an IDE session. |
+| Codex Desktop, IDE, and Cloud | Unobserved | BLOCKED | Each surface requires its own live session and task receipt. |
+| GitHub Copilot VS Code and coding agent | Unobserved | BLOCKED | Each surface requires its own live session and task receipt. |
+| Cursor desktop, CLI, and cloud | Unobserved | BLOCKED | Cursor CLI was unavailable on PATH. The adapter has no Cursor setup target. |
+| ChatGPT web and mobile | Unobserved | UNSUPPORTED | The adapter has no installation route for these surfaces. |
+| Aider | Executable unavailable on PATH | UNSUPPORTED | The adapter has no automatic installation or startup route for Aider. |
+| Other Skills CLI targets | Unobserved | UNSUPPORTED | The adapter accepts only the client IDs in `clients.json`. |
