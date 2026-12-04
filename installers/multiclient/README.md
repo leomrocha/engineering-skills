@@ -25,7 +25,7 @@ node "$cli" add /path/to/engineering-skills-runtime --agent codex --copy --yes -
 node "$cli" install --agent codex --yes --frozen-lockfile
 ```
 
-Choose `--skill '*'` to install all seven skills. Keep the selected runtime source available for lockfile restore. This command installs the skill files and writes the Skills CLI lockfile. Use the project setup below in a fresh destination to create the project instructions, runtime and SQLite binding for automatic startup.
+Choose `--skill '*'` to install all seven skills. Keep the selected runtime source available for lockfile restore. This command installs the skill files and writes `skills-lock.json`. To add automatic startup and SQLite access in the same project, stage project setup with `--adopt-installed` as described below.
 
 ## Preview and apply project setup
 
@@ -43,6 +43,8 @@ Omit `--skill` to install all seven skills. Inspect the printed plan and `plan.j
 python3 installers/multiclient/adapter/project_setup.py apply \
   --stage-dir /path/to/setup-stage --approval PLAN_ID --cli "$cli"
 ```
+
+Add `--adopt-installed` to `stage` when the selected skills already exist from a Skills CLI install. The plan lists adopted skill directories separately from new writes. Adoption requires byte-identical skill files and matching lockfile content hashes. Approval transfers those copies into project setup management and points their lock entries at the verified project runtime. Apply preserves the adopted files. Disable may remove unchanged adopted copies, which the retained lockfile can restore from the project runtime.
 
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
 

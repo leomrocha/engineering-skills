@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review-gated project setup using the official skills CLI for each client."""
 from __future__ import annotations
-import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys
+import argparse, fcntl, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,6 +101,21 @@ def cli_version(cli: Path) -> str:
 def available_skills(runtime: Path) -> set[str]:
     return {p.name for p in (runtime / 'skills').iterdir() if (p / 'SKILL.md').is_file()}
 
+def skills_add(cli: Path, runtime: Path, agent: str, selected: list[str], project: Path):
+    command = ['node', str(cli), 'add', str(runtime), '--agent', agent, '--copy', '--yes']
+    for name in selected:
+        command.extend(['--skill', name])
+    env = dict(os.environ, **{MAP['cli']['telemetry_env']: MAP['cli']['telemetry_value'], 'DO_NOT_TRACK': '1'})
+    return subprocess.run(command, cwd=project, env=env, text=True, capture_output=True)
+
+
+def read_skill_lock(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or data.get('version') != 2 or not isinstance(data.get('skills'), dict):
+        raise ValueError(f'expected a Skills CLI lockfile version 2: {path}')
+    return data
+
+
 def plan_stage(args) -> None:
     client = MAP['clients'].get(args.client)
     if not client:
@@ -159,11 +174,31 @@ def plan_stage(args) -> None:
     begin, _ = marker(args.client)
     if begin in old_instruction:
         raise ValueError('existing managed block needs review before install')
-    target_paths = [skills_dir_rel / name for name in selected]
-    for rel in target_paths:
+    adopt = getattr(args, 'adopt_installed', False)
+    adopted = {}
+    new_skills = []
+    other_skill_dirs = {checked_relative(c['skills_dir']) for c in MAP['clients'].values()} - {skills_dir_rel}
+    for name in selected:
+        rel = skills_dir_rel / name
         ensure_no_symlink_ancestors(project, rel)
-        if (project / rel).exists():
-            raise ValueError(f'skill collision; no writes staged: {project / rel}')
+        installed = project / rel
+        if not installed.exists():
+            new_skills.append(name)
+            continue
+        if not adopt or not installed.is_dir():
+            raise ValueError(f'skill collision; no writes staged: {installed}')
+        digest = tree_hash(installed)
+        if digest != tree_hash(runtime / 'skills' / name):
+            raise ValueError(f'cannot adopt skill with different installed bytes: {installed}')
+        if any((project / directory / name).exists() for directory in other_skill_dirs):
+            raise ValueError(f'cannot adopt shared lock entry for a skill in another client directory: {name}')
+        adopted[name] = digest
+    if adopt and not adopted:
+        raise ValueError('no matching installed skills to adopt')
+    original_lock = read_skill_lock(lock_path) if adopted and lock_path.is_file() else None
+    if adopted and (not original_lock or any(name not in original_lock['skills'] for name in adopted)):
+        raise ValueError('adoption requires a Skills CLI lockfile entry for every selected installed skill')
+    target_paths = [skills_dir_rel / name for name in new_skills]
     runtime_path = project / runtime_rel
     if runtime_path.exists() and tree_hash(runtime_path) != runtime_sha:
         raise ValueError(f'versioned runtime path exists with different bytes: {runtime_path}')
@@ -182,6 +217,20 @@ def plan_stage(args) -> None:
         raise ValueError('existing runtime helper differs; no overwrite allowed')
     stage_dir.mkdir(parents=True)
     copy_tree_checked(runtime, stage_dir / 'runtime')
+    adopted_entries = {}
+    if adopted:
+        with tempfile.TemporaryDirectory(prefix='adoption-lock-', dir=stage_dir) as temporary:
+            shadow = Path(temporary)
+            run = skills_add(cli, stage_dir / 'runtime', client['agent'], list(adopted), shadow)
+            if run.returncode:
+                raise RuntimeError(f'Skills CLI could not prepare the adoption lockfile: {run.stderr.strip()}')
+            entries = read_skill_lock(shadow / 'skills-lock.json')['skills']
+            for name in adopted:
+                entry = entries[name]
+                original = original_lock['skills'][name]
+                if not isinstance(original, dict) or not entry.get('computedHash') or original.get('computedHash') != entry['computedHash']:
+                    raise ValueError(f'installed lockfile hash does not match the reviewed skill: {name}')
+                adopted_entries[name] = dict(entry, source='./' + runtime_rel.as_posix())
     plan = {
         'status': 'STAGED', 'client': args.client,
         'client_label': client['label'], 'skills_cli_agent': client['agent'],
@@ -195,7 +244,9 @@ def plan_stage(args) -> None:
         'existing_binding_sha256': sha_file(binding) if binding.is_file() else None,
         'existing_helper_sha256': sha_file(helper) if helper.is_file() else None,
         'staged_helper_sha256': helper_sha,
-        'existing_lock_sha256': sha_file(project / 'skills-lock.json') if (project / 'skills-lock.json').is_file() else None,
+        'existing_lock_sha256': sha_file(lock_path) if lock_path.is_file() else None,
+        'adopted_skill_hashes': adopted, 'adopted_lock_entries': adopted_entries,
+        'adopted_paths': [(skills_dir_rel / name).as_posix() for name in adopted],
         'planned_paths': [runtime_rel.as_posix(), '.engineering-skills/binding.json', '.engineering-skills/run.py', '.engineering-skills/registry.json', instruction_rel.as_posix(), 'skills-lock.json'] + [p.as_posix() for p in target_paths],
         'scope': 'project', 'telemetry': 'disabled', 'activation_note': 'Reopen or refresh the selected client; file installation alone does not prove skill activation.'
     }
@@ -246,10 +297,19 @@ def apply_stage(args) -> None:
     got_lock = sha_file(lock) if lock.is_file() else None
     if got_lock != plan['existing_lock_sha256']:
         raise ValueError('skills-lock.json changed since plan; no writes made')
+    adopted = plan.get('adopted_skill_hashes', {})
+    new_skills = [name for name in plan['selected_skills'] if name not in adopted]
     for name in plan['selected_skills']:
         ensure_no_symlink_ancestors(project, skills_rel / name)
-        if (project / skills_rel / name).exists():
-            raise ValueError(f'skill path changed since plan; no writes made: {project / skills_rel / name}')
+        dest = project / skills_rel / name
+        if name in adopted:
+            if not dest.is_dir() or tree_hash(dest) != adopted[name] or adopted[name] != tree_hash(source / 'skills' / name):
+                raise ValueError(f'adopted skill changed since plan; no writes made: {dest}')
+            other_skill_dirs = {checked_relative(c['skills_dir']) for c in MAP['clients'].values()} - {skills_rel}
+            if any((project / directory / name).exists() for directory in other_skill_dirs):
+                raise ValueError(f'adopted skill now shares a lock entry with another client: {name}')
+        elif dest.exists():
+            raise ValueError(f'skill path changed since plan; no writes made: {dest}')
     if runtime.exists() and tree_hash(runtime) != plan['runtime_tree_sha256']:
         raise ValueError('versioned runtime path collision; no writes made')
     binding_path, helper_path = project / binding_rel, project / helper_rel
@@ -276,15 +336,16 @@ def apply_stage(args) -> None:
         instruction_before = instruction.read_bytes() if instruction.is_file() else b''
         instruction_data, instruction_suffix = merged_instruction(instruction_before, plan['client'])
         atomic_write(instruction, instruction_data)
-        env = dict(os.environ, **{MAP['cli']['telemetry_env']: MAP['cli']['telemetry_value'], 'DO_NOT_TRACK': '1'})
-        command = ['node', str(cli), 'add', str(runtime), '--agent', plan['skills_cli_agent'], '--copy', '--yes']
-        for name in plan['selected_skills']:
-            command.extend(['--skill', name])
-        run = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True)
-        (stage / 'skills-cli.stdout').write_text(run.stdout)
-        (stage / 'skills-cli.stderr').write_text(run.stderr)
-        if run.returncode:
-            raise RuntimeError(f'skills CLI failed ({run.returncode}): {run.stderr.strip()}')
+        if new_skills:
+            run = skills_add(cli, runtime, plan['skills_cli_agent'], new_skills, project)
+            (stage / 'skills-cli.stdout').write_text(run.stdout)
+            (stage / 'skills-cli.stderr').write_text(run.stderr)
+            if run.returncode:
+                raise RuntimeError(f'skills CLI failed ({run.returncode}): {run.stderr.strip()}')
+        if adopted:
+            updated_lock = read_skill_lock(lock)
+            updated_lock['skills'].update(plan['adopted_lock_entries'])
+            atomic_write(lock, (json.dumps(updated_lock, indent=2) + '\n').encode())
         for name in plan['selected_skills']:
             dest = project / skills_rel / name
             if not dest.is_dir() or dest.is_symlink() or tree_hash(dest) != tree_hash(runtime / 'skills' / name):
@@ -316,11 +377,12 @@ def apply_stage(args) -> None:
             atomic_write(helper_path, (stage / 'run.py').read_bytes())
         plan['status'] = 'APPLIED'
         plan['installed_paths'] = plan['planned_paths']
+        plan['managed_skill_paths'] = [str(skills_rel / name) for name in plan['selected_skills']]
         atomic_write(plan_path, (json.dumps(plan, indent=2) + '\n').encode())
         print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'instruction': plan['instruction_file'], 'activation': plan['activation_note']}, indent=2))
     except Exception:
         # Remove only newly created package copies; restore every pre-existing managed file byte-for-byte.
-        for name in plan['selected_skills']:
+        for name in new_skills:
             dest = project / skills_rel / name
             if dest.exists() and not dest.is_symlink():
                 shutil.rmtree(dest, ignore_errors=True)
@@ -516,7 +578,7 @@ def apply_disable(args) -> None:
 
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--cli',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.set_defaults(fn=plan_stage)
+    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--cli',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage)
     p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.add_argument('--cli',required=True);p.set_defaults(fn=apply_stage)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.add_argument('--cli',required=True);p.set_defaults(fn=apply_disable)
