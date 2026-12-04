@@ -1,0 +1,37 @@
+{
+  "snapshot": "volklingen-heritage",
+  "sha256": "3b5237035b2880f93b91857d4ca37a0b337cc330eb3bd5a2703c21607329e059",
+  "database_bytes": 41283584,
+  "decisions": [
+    {
+      "case": "volklingen-heritage-record-complete",
+      "outcome": "PASS",
+      "resource": "R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT",
+      "section": "sec-515f7978bc11e8396a8de0c5"
+    },
+    {
+      "case": "volklingen-area-conflated-as-survey",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT",
+      "section": "sec-515f7978bc11e8396a8de0c5"
+    },
+    {
+      "case": "volklingen-unsupported-condition-claim",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT",
+      "section": "sec-515f7978bc11e8396a8de0c5"
+    },
+    {
+      "case": "volklingen-missing-rights-status",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT",
+      "section": "sec-515f7978bc11e8396a8de0c5"
+    },
+    {
+      "case": "volklingen-other-site",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT",
+      "section": "sec-515f7978bc11e8396a8de0c5"
+    }
+  ]
+}

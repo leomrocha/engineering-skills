@@ -1,0 +1,15 @@
+{
+  "author": "Historic England source integration",
+  "base_sha256": "63bd80ceeb1f01df5dc31ff70f4cbfe0c9a08b1334ffab33f6632bd664c41590",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "bb11a2eebd3c51cecceee61355668d6d10f95e57f9504e2bd489078514da3888",
+  "parent": "modern-movement-components",
+  "reviewed_at": "2026-12-03T22:44:21+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nhle-legacy-descriptions",
+  "source_seed_sha256": "d40a690a095e55f79eb2a2d448e03fa86a46a975134162951f9e27e861f09bbe"
+}

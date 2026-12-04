@@ -1,0 +1,55 @@
+{
+  "evidence": [
+    {
+      "acquisition": "RAIC copyright notice applies. This exchange uses original paraphrases and exact section headings only; it does not redistribute chapter text or figures. Official RAIC Canadian Handbook of Practice chapter page read; exact section heading retained; web page observation date 2026-12-03; no publisher source bytes stored.",
+      "claim": "A business-case record can include background, benefits, options including doing nothing, costs, gap analysis, risks, and next steps. Feasibility can extend to regulatory, social, technical, operational and site matters.",
+      "id": "ARCH-RAIC-61-FEASIBILITY",
+      "issuer": "Royal Architectural Institute of Canada (RAIC)",
+      "limits": "Professional practice guidance for the described predesign or schematic-design task. It does not itself establish jurisdictional law, client approval, a cost estimate, or design certification.",
+      "locator": "6.1 > Business Cases > Business Case Elements; 6.1 > Feasibility Studies",
+      "revision": "Canadian Handbook of Practice for Architects, Third Edition; web chapters observed 2026-12-03; print publication date not independently pinned",
+      "scope": "Canadian building-project predesign feasibility review",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Canadian Handbook of Practice for Architects, Chapter 6.1 Predesign",
+      "type": "professional handbook guidance",
+      "url": "https://chop.raic.ca/chapter-6.1"
+    },
+    {
+      "acquisition": "RAIC copyright notice applies. This exchange uses original paraphrases and exact section headings only; it does not redistribute chapter text or figures. Official RAIC Canadian Handbook of Practice chapter page read; exact section heading retained; web page observation date 2026-12-03; no publisher source bytes stored.",
+      "claim": "Schematic design develops from the functional program and site context. Site documents can include surveys, zoning and existing-condition information; identify unavailable inputs and retain them as risks. Record design meetings and obtain client sign-off at the stated milestone before design development.",
+      "id": "ARCH-RAIC-62-SD-READINESS",
+      "issuer": "Royal Architectural Institute of Canada (RAIC)",
+      "limits": "Professional practice guidance for the described predesign or schematic-design task. It does not itself establish jurisdictional law, client approval, a cost estimate, or design certification.",
+      "locator": "6.2 > Introduction; 6.2 > Predesign Phase Information; 6.2 > Design Meetings and Approvals",
+      "revision": "Canadian Handbook of Practice for Architects, Third Edition; web chapters observed 2026-12-03; print publication date not independently pinned",
+      "scope": "Canadian building-project schematic-design readiness review",
+      "statement_kind": "recommendation",
+      "status": "informative",
+      "title": "Canadian Handbook of Practice for Architects, Chapter 6.2 Schematic Design",
+      "type": "professional handbook guidance",
+      "url": "https://chop.raic.ca/chapter-6.2"
+    }
+  ],
+  "rules": [],
+  "statement_discipline": [
+    [
+      "ARCH-RAIC-61-FEASIBILITY",
+      "building architecture"
+    ],
+    [
+      "ARCH-RAIC-62-SD-READINESS",
+      "building architecture"
+    ]
+  ],
+  "statement_subject": [
+    [
+      "ARCH-RAIC-61-FEASIBILITY",
+      "architectural-programming"
+    ],
+    [
+      "ARCH-RAIC-62-SD-READINESS",
+      "architectural-programming"
+    ]
+  ]
+}

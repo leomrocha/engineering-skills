@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "7f219609d16caf64d50ee538afb4e3cf3f72084bf01122e213c92bbb8ae3551a",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "4b3c78b113ca6ee9d87489e56a96c5e304dda589558a2578fd6d73a29c69d94f",
+  "parent": "esa-15",
+  "reviewed_at": "2026-12-03T20:28:12+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-16",
+  "source_seed_sha256": "961dea9de34ba909a7a0ea8eaba8286fde8b6b5ba7e09052ab1d35a174736d66"
+}

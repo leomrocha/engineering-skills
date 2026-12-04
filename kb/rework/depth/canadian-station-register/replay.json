@@ -1,0 +1,31 @@
+{
+  "snapshot": "canadian-station-register",
+  "sha256": "51e58fe83b419a23d64121925d467c5f76535535bebabef1cb90ddb41b9e542b",
+  "database_bytes": 43384832,
+  "decisions": [
+    {
+      "case": "crhp-6727-observed",
+      "outcome": "PASS",
+      "resource": "R-CRHP-6727-CHRONOLOGY",
+      "section": "sec-b5a95cd6904fee0fed768a9a"
+    },
+    {
+      "case": "crhp-6727-swapped",
+      "outcome": "FAIL",
+      "resource": "R-CRHP-6727-CHRONOLOGY",
+      "section": "sec-b5a95cd6904fee0fed768a9a"
+    },
+    {
+      "case": "crhp-6727-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-CRHP-6727-CHRONOLOGY",
+      "section": "sec-b5a95cd6904fee0fed768a9a"
+    },
+    {
+      "case": "crhp-6727-other",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-CRHP-6727-CHRONOLOGY",
+      "section": "sec-b5a95cd6904fee0fed768a9a"
+    }
+  ]
+}

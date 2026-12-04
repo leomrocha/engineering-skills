@@ -43,3 +43,5 @@ Read `rule_proof.derivation` in dependency order. Each step identifies the origi
 Two historical ESA records use named operations on explicitly scoped observations. The availability ratio divides mean available time by total available and repair time. The inputs must have the same declared time unit and the total must be positive. The connected graph calculation uses edges minus nodes plus two. It requires nonnegative integer counts consistent with a connected graph and an explicit recorded single-component observation. A project's measured reliability and its test adequacy require separate evidence.
 
 The scope-specific records retain the ESAC source edition, exact locator and PDF digest. For the PSS-05-04 straight-path example the printed arithmetic conflicts with the prose formula. Preserve that difference when reporting the calculated result.
+
+The sum operation accepts distinct numeric observations in one declared unit. Each input and the output must use that same unit. A conflicting, missing, or incompatible observation prevents a numeric result.

@@ -1,0 +1,277 @@
+{
+  "snapshot": "ecss-annex-jk-register",
+  "sha256": "019142d49e8dc9dd3043877373e767f4972ba49fef0637f1f005b4bdeac8c8d0",
+  "database_bytes": 38772736,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER",
+      "section": "sec-9546e4177e8c75ac035b26bb"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER",
+      "section": "sec-9546e4177e8c75ac035b26bb"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER",
+      "section": "sec-9546e4177e8c75ac035b26bb"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER",
+      "section": "sec-9546e4177e8c75ac035b26bb"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C6-REGISTER",
+      "section": "sec-9546e4177e8c75ac035b26bb"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER",
+      "section": "sec-c08056ee33b29833625baba0"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER",
+      "section": "sec-c08056ee33b29833625baba0"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER",
+      "section": "sec-c08056ee33b29833625baba0"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER",
+      "section": "sec-c08056ee33b29833625baba0"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C7-REGISTER",
+      "section": "sec-c08056ee33b29833625baba0"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER",
+      "section": "sec-62fe26c41193ecdcb5f5e1f3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER",
+      "section": "sec-62fe26c41193ecdcb5f5e1f3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER",
+      "section": "sec-62fe26c41193ecdcb5f5e1f3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER",
+      "section": "sec-62fe26c41193ecdcb5f5e1f3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C8-REGISTER",
+      "section": "sec-62fe26c41193ecdcb5f5e1f3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER",
+      "section": "sec-e7ea345d1eab4d1a36ecae77"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER",
+      "section": "sec-e7ea345d1eab4d1a36ecae77"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER",
+      "section": "sec-e7ea345d1eab4d1a36ecae77"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER",
+      "section": "sec-e7ea345d1eab4d1a36ecae77"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-J-C9-REGISTER",
+      "section": "sec-e7ea345d1eab4d1a36ecae77"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER",
+      "section": "sec-17974bdd941219bd36a49fe3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER",
+      "section": "sec-17974bdd941219bd36a49fe3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER",
+      "section": "sec-17974bdd941219bd36a49fe3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER",
+      "section": "sec-17974bdd941219bd36a49fe3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C1-REGISTER",
+      "section": "sec-17974bdd941219bd36a49fe3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER",
+      "section": "sec-a4c53e8e40025b6c184c3bc6"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER",
+      "section": "sec-a4c53e8e40025b6c184c3bc6"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER",
+      "section": "sec-a4c53e8e40025b6c184c3bc6"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER",
+      "section": "sec-a4c53e8e40025b6c184c3bc6"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C6-REGISTER",
+      "section": "sec-a4c53e8e40025b6c184c3bc6"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER",
+      "section": "sec-4f0cfe8a94889f78a04243ad"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER",
+      "section": "sec-4f0cfe8a94889f78a04243ad"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER",
+      "section": "sec-4f0cfe8a94889f78a04243ad"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER",
+      "section": "sec-4f0cfe8a94889f78a04243ad"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C7-REGISTER",
+      "section": "sec-4f0cfe8a94889f78a04243ad"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER",
+      "section": "sec-9633fc6665109e10d3cb0a8d"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER",
+      "section": "sec-9633fc6665109e10d3cb0a8d"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER",
+      "section": "sec-9633fc6665109e10d3cb0a8d"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER",
+      "section": "sec-9633fc6665109e10d3cb0a8d"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C8-REGISTER",
+      "section": "sec-9633fc6665109e10d3cb0a8d"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER",
+      "section": "sec-38f6aabbc587ccf994dd4ce1"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER",
+      "section": "sec-38f6aabbc587ccf994dd4ce1"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER",
+      "section": "sec-38f6aabbc587ccf994dd4ce1"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER",
+      "section": "sec-38f6aabbc587ccf994dd4ce1"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C9-REGISTER",
+      "section": "sec-38f6aabbc587ccf994dd4ce1"
+    }
+  ]
+}

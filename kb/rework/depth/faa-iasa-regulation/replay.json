@@ -1,0 +1,31 @@
+{
+  "snapshot": "faa-iasa-regulation",
+  "sha256": "f318b0a92ff57d0ae33674c5268f29499253f5659da73ba692f0d68970ae8ffb",
+  "database_bytes": 29016064,
+  "decisions": [
+    {
+      "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-PASS",
+      "outcome": "PASS",
+      "resource": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION",
+      "section": "sec-9aaa961dbcaa7a3e33c06b62"
+    },
+    {
+      "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION",
+      "section": "sec-9aaa961dbcaa7a3e33c06b62"
+    },
+    {
+      "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION",
+      "section": "sec-9aaa961dbcaa7a3e33c06b62"
+    },
+    {
+      "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION",
+      "section": "sec-9aaa961dbcaa7a3e33c06b62"
+    }
+  ]
+}

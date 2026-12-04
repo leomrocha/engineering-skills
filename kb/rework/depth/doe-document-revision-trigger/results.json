@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.3 Timeliness, first paragraph, printed p. 5-3"
+  },
+  {
+    "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.3 Timeliness, first paragraph, printed p. 5-3"
+  },
+  {
+    "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.3 Timeliness, first paragraph, printed p. 5-3"
+  },
+  {
+    "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.3 Timeliness, first paragraph, printed p. 5-3"
+  }
+]

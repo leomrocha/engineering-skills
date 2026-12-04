@@ -1,0 +1,15 @@
+{
+  "author": "ECSS document matrix reviewer",
+  "base_sha256": "298d473c3ff83074d00e5250e97e282c5845752516cb54210a4182f73d3a1f7c",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "662ddd1751960185b9fb98c8f4c25d00bd59d408dbe86e90b9e4359919fc4d4e",
+  "parent": "nasa-civil-safety",
+  "reviewed_at": "2026-12-03T22:52:23+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-n",
+  "source_seed_sha256": "b1814a7889afa4af7b93b510cbc82fd496d194183ec7a428e92f9270ad01deb0"
+}

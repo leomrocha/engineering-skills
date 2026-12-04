@@ -1,0 +1,187 @@
+{
+  "snapshot": "esa-15",
+  "sha256": "7f219609d16caf64d50ee538afb4e3cf3f72084bf01122e213c92bbb8ae3551a",
+  "database_bytes": 11206656,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-ROLES-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-ROLES",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-ROLES-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-ROLES",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-ROLES-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-ROLES",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OPEN-ACTIONS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-OPEN-ACTIONS",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OPEN-ACTIONS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-OPEN-ACTIONS",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OPEN-ACTIONS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-OPEN-ACTIONS",
+      "section": "sec-1467090fb95c0b32bcdb9cc3"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ABSENT-PREDECESSOR-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-ABSENT-PREDECESSOR",
+      "section": "sec-f499a44d9afbb8b1299922f1"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ABSENT-PREDECESSOR-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-ABSENT-PREDECESSOR",
+      "section": "sec-f499a44d9afbb8b1299922f1"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ABSENT-PREDECESSOR-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-ABSENT-PREDECESSOR",
+      "section": "sec-f499a44d9afbb8b1299922f1"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DRAFT-DIFF-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-DRAFT-DIFF",
+      "section": "sec-a19423cb4deebb9007d5e428"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DRAFT-DIFF-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-DRAFT-DIFF",
+      "section": "sec-a19423cb4deebb9007d5e428"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DRAFT-DIFF-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-DRAFT-DIFF",
+      "section": "sec-a19423cb4deebb9007d5e428"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CONFIGURATION-SET-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CONFIGURATION-SET",
+      "section": "sec-534ca53b8a0ff528000029ce"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CONFIGURATION-SET-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CONFIGURATION-SET",
+      "section": "sec-534ca53b8a0ff528000029ce"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CONFIGURATION-SET-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CONFIGURATION-SET",
+      "section": "sec-534ca53b8a0ff528000029ce"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEST-PLAN-DETAIL-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-TEST-PLAN-DETAIL",
+      "section": "sec-d204a6e76495b2c4c34efabd"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEST-PLAN-DETAIL-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-TEST-PLAN-DETAIL",
+      "section": "sec-d204a6e76495b2c4c34efabd"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEST-PLAN-DETAIL-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-TEST-PLAN-DETAIL",
+      "section": "sec-d204a6e76495b2c4c34efabd"
+    },
+    {
+      "case": "ESA-AD-ITEMS-RID-CLOSURE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-RID-CLOSURE",
+      "section": "sec-8986a676f3e85f36bf98cdb1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-RID-CLOSURE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-RID-CLOSURE",
+      "section": "sec-8986a676f3e85f36bf98cdb1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-RID-CLOSURE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-RID-CLOSURE",
+      "section": "sec-8986a676f3e85f36bf98cdb1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-COVERAGE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-METHOD-COVERAGE",
+      "section": "sec-9023656b15de61f860f7ba53"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-COVERAGE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-METHOD-COVERAGE",
+      "section": "sec-9023656b15de61f860f7ba53"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-COVERAGE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-METHOD-COVERAGE",
+      "section": "sec-9023656b15de61f860f7ba53"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONFIGURATION-SET-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CONFIGURATION-SET",
+      "section": "sec-2dae78bc6cc3c1c79239bc75"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONFIGURATION-SET-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CONFIGURATION-SET",
+      "section": "sec-2dae78bc6cc3c1c79239bc75"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONFIGURATION-SET-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CONFIGURATION-SET",
+      "section": "sec-2dae78bc6cc3c1c79239bc75"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS",
+      "section": "sec-e3c47928db5d28a6254ddf5b"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS",
+      "section": "sec-e3c47928db5d28a6254ddf5b"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS",
+      "section": "sec-e3c47928db5d28a6254ddf5b"
+    }
+  ]
+}

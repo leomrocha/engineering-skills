@@ -1,0 +1,12 @@
+{
+  "sha256": "25e14ad4626d28d2102cce657999898a1d3bd673d9527c8219510b0c142a4ab7",
+  "bytes": 43384832,
+  "canonical_jsonl_sha256": "21c928309a85988d56647fe4330b78be50fc2209bd26030c35cef92a095fb311",
+  "prior_rows_preserved": 266294,
+  "cumulative_rows": 269125,
+  "checked_resource_pins": {
+    "UNESCO World Heritage Centre": 2,
+    "Jamaica National Heritage Trust": 1
+  },
+  "distinct_edition_locators": 3
+}

@@ -1,0 +1,76 @@
+{
+  "source_sha256": "3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e",
+  "acronyms": 187,
+  "glossary": 239,
+  "unique_glossary_labels": 238,
+  "prior_title_matches": 11,
+  "registered_aliases": 656,
+  "lookup_cases": 426,
+  "exact_cli": [
+    {
+      "term": "Chief Engineer",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-202-13"
+      ]
+    },
+    {
+      "term": "Ground Support Equipment",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-203-17"
+      ]
+    },
+    {
+      "term": "Project Manager",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-205-16"
+      ]
+    },
+    {
+      "term": "Product Realization",
+      "verified_ids": [
+        "SEH-NTRS-TERM-B-223-08",
+        "SEH-NTRS-TERM-B-225-08"
+      ]
+    },
+    {
+      "term": "Waiver",
+      "verified_ids": [
+        "SEH-NTRS-TERM-B-235-04"
+      ]
+    },
+    {
+      "term": "Systems Engineering Management Plan",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-206-01",
+        "SEH-NTRS-TERM-B-231-04"
+      ]
+    },
+    {
+      "term": "Analysis of Alternatives",
+      "verified_ids": [
+        "SEH-NTRS-TERM-B-207-08"
+      ]
+    },
+    {
+      "term": "AADL",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-202-03"
+      ]
+    },
+    {
+      "term": "XML",
+      "verified_ids": [
+        "SEH-NTRS-TERM-A-206-29"
+      ]
+    },
+    {
+      "term": "Workflow Diagram",
+      "verified_ids": [
+        "SEH-NTRS-TERM-B-235-07"
+      ]
+    }
+  ],
+  "resource_get_and_unknown": 4,
+  "retained_prior_tables": 4,
+  "integrity": "ok"
+}

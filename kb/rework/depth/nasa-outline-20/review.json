@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "4d66d2a9f2e0b6cb4685cbec21c13b7027ae2bff8d237243f196a5387ab518af",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "6bd4247499bb5039eeb572013cb16651187a857f5dad7b3bb5342b4719f94bea",
+  "parent": "esa-sr-passages",
+  "reviewed_at": "2026-12-03T20:36:48+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-outline-20",
+  "source_seed_sha256": "f6c0f86d8a1b45a8d8bcd9253da87a4d0732b0fc6b192566e50b9bb5de6f78e3"
+}

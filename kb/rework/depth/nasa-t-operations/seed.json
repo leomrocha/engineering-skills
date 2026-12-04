@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-OPS-READINESS",
+      "locator": "Appendix T \u00a7T.3.3.5, printed p. 310; NTRS PDF p. 323, layout lines 19\u201323",
+      "statement_kind": "recommendation",
+      "claim": "Review whether the readiness exercise used the configuration intended for operations.",
+      "scope": "Civilian operational readiness test of a configuration-management system",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-OPS-DOWNTIME",
+      "locator": "Appendix T \u00a7T.3.3.5, printed p. 310; NTRS PDF p. 323, layout lines 25\u201328",
+      "statement_kind": "recommendation",
+      "claim": "Review whether the service outage was coordinated with the operations schedule.",
+      "scope": "Planned maintenance of a configuration-management service used by a civilian mission in operations",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-OPS-DATA-CHANGE",
+      "locator": "Appendix T \u00a7T.3.3.6, printed p. 310; NTRS PDF p. 323, layout lines 37\u201339",
+      "statement_kind": "recommendation",
+      "claim": "Review whether regular data users participated in reviewing the proposed change.",
+      "scope": "Required change to technical-data infrastructure during civilian science mission operations",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

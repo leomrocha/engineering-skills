@@ -1,0 +1,11 @@
+{
+  "sha256": "d95b4c56e8651ef7fe90fc715dc6be1cb53571a9644b570b9ea6f2a03243611b",
+  "bytes": 25722880,
+  "canonical_jsonl_sha256": "d7de571f6fad88faa4a47b929872dee6f8945ef657404e2c6799e1906c1cb8cd",
+  "prior_rows_preserved": 128891,
+  "cumulative_rows": 131544,
+  "checked_resource_pins": {
+    "EnergyPlus": 1
+  },
+  "distinct_edition_locators": 1
+}

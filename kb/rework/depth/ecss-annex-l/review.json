@@ -1,0 +1,15 @@
+{
+  "author": "ECSS table examiner",
+  "base_sha256": "5272405d5b1b87e73fbd50d82940fe45976c9d76cc332adf7a1fe948b69062d1",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "cef0c4b9a834603f44c02211679543b902baa9a2085f139136914c8c0052589e",
+  "parent": "nasa-technology-insertion",
+  "reviewed_at": "2026-12-03T22:39:59+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-l",
+  "source_seed_sha256": "acca4703dff47ed51e006cf700a9cd872cbc361c17837f7b2708ef1f38a9fbd1"
+}

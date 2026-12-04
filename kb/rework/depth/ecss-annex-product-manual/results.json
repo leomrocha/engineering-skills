@@ -1,0 +1,107 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex P, space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex P, space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex P, space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment equipment column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment equipment column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment equipment column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment equipment column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex P, space segment equipment column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-blank-as-dash",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row 5.2.3.7a, ground segment equipment column, printed and PDF p. 42; Table 7-1, p. 39"
+  }
+]

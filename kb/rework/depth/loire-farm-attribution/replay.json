@@ -1,0 +1,43 @@
+{
+  "snapshot": "loire-farm-attribution",
+  "sha256": "0654328f283b6c7b39437c545cd57fb2cdd5ca9280cf92b1804f67fc1eb14167",
+  "database_bytes": 38772736,
+  "decisions": [
+    {
+      "case": "R-ARCH-FR-IA42002152-ATTRIBUTION-full-attribution",
+      "outcome": "PASS",
+      "resource": "R-ARCH-FR-IA42002152-ATTRIBUTION",
+      "section": "sec-9c68d47e731b339c1f5c6a11"
+    },
+    {
+      "case": "R-ARCH-FR-IA42002152-ATTRIBUTION-wrong-publisher",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-FR-IA42002152-ATTRIBUTION",
+      "section": "sec-9c68d47e731b339c1f5c6a11"
+    },
+    {
+      "case": "R-ARCH-FR-IA42002152-ATTRIBUTION-missing-rights-attribution",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-FR-IA42002152-ATTRIBUTION",
+      "section": "sec-9c68d47e731b339c1f5c6a11"
+    },
+    {
+      "case": "R-ARCH-FR-IA42003356-ATTRIBUTION-full-attribution",
+      "outcome": "PASS",
+      "resource": "R-ARCH-FR-IA42003356-ATTRIBUTION",
+      "section": "sec-1432f3b0030a2104d440fa42"
+    },
+    {
+      "case": "R-ARCH-FR-IA42003356-ATTRIBUTION-wrong-publisher",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-FR-IA42003356-ATTRIBUTION",
+      "section": "sec-1432f3b0030a2104d440fa42"
+    },
+    {
+      "case": "R-ARCH-FR-IA42003356-ATTRIBUTION-missing-rights-attribution",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-FR-IA42003356-ATTRIBUTION",
+      "section": "sec-1432f3b0030a2104d440fa42"
+    }
+  ]
+}

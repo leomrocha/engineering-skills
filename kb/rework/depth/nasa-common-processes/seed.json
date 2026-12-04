@@ -1,0 +1,80 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "locator": "Appendix J, Table J-1, Common Technical Processes Implementation, MCR, printed p. 281 (PDF p. 294) in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the plan\u2019s technical-process coverage at MCR in the historical handbook example. Coverage addressed here: concept processes defined, formulation processes defined.",
+      "scope": "NASA handbook desk review of civil engineering project using the NASA handbook SEMP maturity example to review its documented technical processes at MCR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "locator": "Appendix J, Table J-1, Common Technical Processes Implementation, SDR/MDR, printed p. 281 (PDF p. 294) in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the plan\u2019s technical-process coverage at SDR/MDR in the historical handbook example. Coverage addressed here: design phase processes defined.",
+      "scope": "NASA handbook desk review of civil engineering project using the NASA handbook SEMP maturity example to review its documented technical processes at SDR/MDR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "locator": "Appendix J, Table J-1, Common Technical Processes Implementation, CDR, printed p. 281 (PDF p. 294) in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the plan\u2019s technical-process coverage at CDR in the historical handbook example. Coverage addressed here: integration processes added, operations processes added.",
+      "scope": "NASA handbook desk review of civil engineering project using the NASA handbook SEMP maturity example to review its documented technical processes at CDR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "locator": "Appendix J, Table J-1, Common Technical Processes Implementation, ORR, printed p. 281 (PDF p. 294) in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review the plan\u2019s technical-process coverage at ORR in the historical handbook example. Coverage addressed here: operations processes updated, closeout processes defined, sustaining engineering processes defined.",
+      "scope": "NASA handbook desk review of civil engineering project using the NASA handbook SEMP maturity example to review its documented technical processes at ORR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-COMMON-PROCESSES-ROW",
+      "locator": "Appendix J, Table J-1, Common Technical Processes Implementation, printed p. 281 (PDF p. 294)",
+      "statement_kind": "scope_description",
+      "claim": "Four review columns specify technical-process coverage. Six have no printed entry: SRR, PDR, SIR, MRR/FRR, DR and DRR. These empty cells provide no maturity criterion.",
+      "scope": "historical table navigation",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

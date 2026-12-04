@@ -1,0 +1,15 @@
+{
+  "author": "Handbook integration reviewer",
+  "base_sha256": "42ed4639c13b483cc00fc730a84c1191301144a5ea5bc5d2fd6241f419e41c26",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "7dab7f75c391d5bc8398110ccc2b882fe4a594c648b8e8a7bf4b2fc2ebac8fdf",
+  "parent": "nasa-detail-12",
+  "reviewed_at": "2026-12-03T20:25:26+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-intro-13",
+  "source_seed_sha256": "1a8cbe5d62adfc83e169bf5f226a97de77e7f90a87f1ac59f33abdc5b162dfe4"
+}

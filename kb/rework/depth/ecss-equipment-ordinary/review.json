@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "f318b0a92ff57d0ae33674c5268f29499253f5659da73ba692f0d68970ae8ffb",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "2d5be620f489afdfbc9b947b5c9354caf8c5b7f7969d516c2ce871420a4f0dad",
+  "parent": "faa-iasa-regulation",
+  "reviewed_at": "2026-12-03T21:27:26+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-equipment-ordinary",
+  "source_seed_sha256": "4f7e1470463c11b5551d5df73f9551002fd9dc58f7d5385ff0bab34783434f58"
+}

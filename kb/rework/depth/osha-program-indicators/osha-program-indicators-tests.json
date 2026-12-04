@@ -1,0 +1,11 @@
+{
+  "sha256": "1ce8dc5f61298ae3b218bffe9b6f3d4c80c5795c832e7311565c4e0be47787e2",
+  "bytes": 33521664,
+  "canonical_jsonl_sha256": "98043485914c98d12de5e0334760db9c2c51aed5910525e776dd98756d30837b",
+  "prior_rows_preserved": 174503,
+  "cumulative_rows": 177182,
+  "checked_resource_pins": {
+    "OSHA": 1
+  },
+  "distinct_edition_locators": 1
+}

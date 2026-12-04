@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "23c58d60ca65ed33c009c226d4b2285c546a58dbec1062747a30536446f097cc",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "55fb72ed10be53ccc7e4d468eca2b3c5d137a75a98a90225020a46e627fd1e11",
+  "parent": "fhwa-trace-review",
+  "reviewed_at": "2026-12-03T21:35:47+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "fhwa-bridge-equipment-record",
+  "source_seed_sha256": "bea40f6a2e0c7b431b91d6ff44a6c7c98ae909005a54c6c3342f23e23c016ca7"
+}

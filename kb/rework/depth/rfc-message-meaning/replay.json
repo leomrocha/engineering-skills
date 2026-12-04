@@ -1,0 +1,31 @@
+{
+  "snapshot": "rfc-message-meaning",
+  "sha256": "5a81aa8246cd290af6485dd056c8f2afb99b30adbe25047902d2da2e2d113f20",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-RFC5424-DOC-MESSAGE-MEANING-PASS",
+      "outcome": "PASS",
+      "resource": "R-RFC5424-DOC-MESSAGE-MEANING",
+      "section": "sec-c0f80d3a99154b19b08b42ee"
+    },
+    {
+      "case": "R-RFC5424-DOC-MESSAGE-MEANING-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-RFC5424-DOC-MESSAGE-MEANING",
+      "section": "sec-c0f80d3a99154b19b08b42ee"
+    },
+    {
+      "case": "R-RFC5424-DOC-MESSAGE-MEANING-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-RFC5424-DOC-MESSAGE-MEANING",
+      "section": "sec-c0f80d3a99154b19b08b42ee"
+    },
+    {
+      "case": "R-RFC5424-DOC-MESSAGE-MEANING-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-RFC5424-DOC-MESSAGE-MEANING",
+      "section": "sec-c0f80d3a99154b19b08b42ee"
+    }
+  ]
+}

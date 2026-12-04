@@ -1,0 +1,42 @@
+[
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73.3.6, Document Requirements, verification-method paragraph; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73.3.6, Document Requirements, verification-method paragraph; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73.3.6, Document Requirements, verification-method paragraph; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73.3.6, Document Requirements, verification-method paragraph; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Verifiable; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Verifiable; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Verifiable; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Verifiable; unpaginated"
+  }
+]

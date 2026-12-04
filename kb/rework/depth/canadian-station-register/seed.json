@@ -1,0 +1,20 @@
+{
+  "evidence": [
+    {
+      "id": "CRHP-6727-CHRONOLOGY",
+      "issuer": "Canadian Register of Historic Places (administered by Parks Canada)",
+      "title": "VIA Rail - Canadian National Railway Station, Churchill, Manitoba",
+      "revision": "Register entry 6727; listed 2007-02-21; English representation read 2026-12-03, revision date unknown",
+      "url": "https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=6727",
+      "locator": "Construction Date(s); Listed on the Canadian Register; Recognition > Recognition Date; Statement of Significance > Heritage Value",
+      "type": "federal heritage railway station register record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "Canadian Register entry 6727 chronology review",
+      "claim": "The Churchill terminus was constructed in 1929\u20131930. Federal recognition followed on 1 April 1992. The public register records a later listing on 21 February 2007.",
+      "limits": "One named property. The record cites a 1991 assessment and April 1992 character statement; those underlying documents were not inspected. No current fabric inspection or access decision.",
+      "acquisition": "Original English register entry inspected. Canada\u2019s Historic Places/Canadian Register of Historic Places, Important Notices: https://www.historicplaces.ca/en/pages/more-plus/notices-avis.aspx . Only independently stated facts, source metadata and citations distributed; images and source text excluded."
+    }
+  ],
+  "rules": []
+}

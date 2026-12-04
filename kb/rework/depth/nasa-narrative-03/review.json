@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "07ef87ca99df4a1c615bbe527a9f9154730d94d18ded3d20cc4fc85584ad1a75",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "6318876dcc0a176f2f2d04aa9014e0195d6f708e3c53b458dccfa15fd22bfa76",
+  "parent": "nasa-narrative-01-02",
+  "reviewed_at": "2026-12-03T20:41:50+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-narrative-03",
+  "source_seed_sha256": "ec1b7c4fe65d34d504fa8327c6405946c35d031bbf0c4fbcdcdaff51a759ef73"
+}

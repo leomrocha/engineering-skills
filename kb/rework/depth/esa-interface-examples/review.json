@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "5d730321039ee3ba1abe7a49944cb2e771e7b275b886716bfa21b52dec794f69",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "b5a9c516a9fab080a118a599fc8b528f5ce93895383a0d553aa731dcf842c798",
+  "parent": "nasa-h-integration",
+  "reviewed_at": "2026-12-03T20:57:21+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-interface-examples",
+  "source_seed_sha256": "a61cfd95eb5662269bb510de9b57d355428f23a0fbd6faef206a8b0241acf2e7"
+}

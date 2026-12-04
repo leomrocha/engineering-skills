@@ -1,0 +1,43 @@
+{
+  "snapshot": "energyplus-950ff",
+  "sha256": "d95b4c56e8651ef7fe90fc715dc6be1cb53571a9644b570b9ea6f2a03243611b",
+  "database_bytes": 25722880,
+  "decisions": [
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-replay",
+      "outcome": "PASS",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-conditioned",
+      "outcome": "FAIL",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-other-case",
+      "outcome": "FAIL",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-unit-mismatch",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-physical-observation",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "section": "sec-f15e08052f325168cee8db24"
+    }
+  ]
+}

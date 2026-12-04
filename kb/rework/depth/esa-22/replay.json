@@ -1,0 +1,43 @@
+{
+  "snapshot": "esa-22",
+  "sha256": "96905fe91313eb4bed98f3fb44ba10ba7a000517a689d94681b003cd0ba09d46",
+  "database_bytes": 18993152,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-ISSUE-DATES-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-ISSUE-DATES",
+      "section": "sec-aa962ce1ff47c21749e2868e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ISSUE-DATES-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-ISSUE-DATES",
+      "section": "sec-aa962ce1ff47c21749e2868e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ISSUE-DATES-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-ISSUE-DATES",
+      "section": "sec-aa962ce1ff47c21749e2868e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ISSUE-DATES-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-ISSUE-DATES",
+      "section": "sec-6ef535aaa35db0b5033d4f49"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ISSUE-DATES-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-ISSUE-DATES",
+      "section": "sec-6ef535aaa35db0b5033d4f49"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ISSUE-DATES-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-ISSUE-DATES",
+      "section": "sec-6ef535aaa35db0b5033d4f49"
+    }
+  ]
+}

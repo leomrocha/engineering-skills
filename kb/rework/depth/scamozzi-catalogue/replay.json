@@ -1,0 +1,43 @@
+{
+  "snapshot": "scamozzi-catalogue",
+  "sha256": "2558e7a037f1add9639709d29b651371553d7ce585f83c61f1a48d816e1ee2ba",
+  "database_bytes": 38825984,
+  "decisions": [
+    {
+      "case": "cisa-69-ferramosca-attributed",
+      "outcome": "PASS",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-FERRAMOSCA-1568-ATTRIBUTION",
+      "section": "sec-07acc9f395b010af8499d387"
+    },
+    {
+      "case": "cisa-69-ferramosca-wrong-issuer",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-FERRAMOSCA-1568-ATTRIBUTION",
+      "section": "sec-07acc9f395b010af8499d387"
+    },
+    {
+      "case": "cisa-69-ferramosca-missing-date",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-FERRAMOSCA-1568-ATTRIBUTION",
+      "section": "sec-07acc9f395b010af8499d387"
+    },
+    {
+      "case": "cisa-69-pisani-attributed",
+      "outcome": "PASS",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-PISANI-1574-ATTRIBUTION",
+      "section": "sec-412151261b7ed4929c8ac275"
+    },
+    {
+      "case": "cisa-69-pisani-place-string-changed",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-PISANI-1574-ATTRIBUTION",
+      "section": "sec-412151261b7ed4929c8ac275"
+    },
+    {
+      "case": "cisa-69-pisani-missing-limits",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-IT-CISA-SCAMOZZI-PISANI-1574-ATTRIBUTION",
+      "section": "sec-412151261b7ed4929c8ac275"
+    }
+  ]
+}

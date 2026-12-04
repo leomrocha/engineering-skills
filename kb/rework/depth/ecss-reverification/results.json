@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.4.3(a), item 2, printed p. 25"
+  },
+  {
+    "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.4.3(a), item 2, printed p. 25"
+  },
+  {
+    "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.4.3(a), item 2, printed p. 25"
+  },
+  {
+    "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.4.3(a), item 2, printed p. 25"
+  }
+]

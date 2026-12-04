@@ -1,0 +1,46 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "The guide calls for identifying the verification method while documenting requirements. It lists test, demonstration, inspection and analysis as normal choices. The method records a plan for future work.",
+      "id": "FHWA-REQUIREMENTS-METHOD-AT-AUTHORING",
+      "issuer": "FHWA",
+      "limits": "This desk check reflects documented findings and ownership. Project participants judge the actual requirement.",
+      "locator": "\u00a73.3.6, Document Requirements, verification-method paragraph; unpaginated",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS authoring review of a synthetic passenger-display requirement whose team selected inspection",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "A software check can confirm an assigned method. People assess whether the actual requirement wording permits verification. A populated method field cannot alone support a favorable finding on the wording.",
+      "id": "FHWA-REQUIREMENTS-METHOD-HUMAN",
+      "issuer": "FHWA",
+      "limits": "This desk check reflects documented findings and ownership. Project participants judge the actual requirement.",
+      "locator": "\u00a73.3.6, Validate Requirements, Table 5, Verifiable; unpaginated",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS requirement claimed verifiable after a method is recorded and its wording is independently reviewed",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "sha256": "e004e65811bd45b0ebf2e8fb271cb609421b372a760122c607d1dd78a171309f",
+      "edition_id": "ed-12c9031bd28ccd51bddc18a1",
+      "bytes": 76996,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

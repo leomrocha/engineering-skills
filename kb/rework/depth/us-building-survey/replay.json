@@ -1,0 +1,55 @@
+{
+  "snapshot": "us-building-survey",
+  "sha256": "9be4a8fafe709d17750c89ce0561f217645721d6d2b457a693f11ebf376a51e3",
+  "database_bytes": 43384832,
+  "decisions": [
+    {
+      "case": "habs-collection-scope-pass",
+      "outcome": "PASS",
+      "resource": "R-ARCH-US-HABS-COLLECTION-CONTEXT",
+      "section": "sec-882dd0858376dc5cac2adffe"
+    },
+    {
+      "case": "habs-not-national-census-fail",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-US-HABS-COLLECTION-CONTEXT",
+      "section": "sec-882dd0858376dc5cac2adffe"
+    },
+    {
+      "case": "habs-rights-missing-unknown",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-US-HABS-COLLECTION-CONTEXT",
+      "section": "sec-882dd0858376dc5cac2adffe"
+    },
+    {
+      "case": "habs-bach-record-pass",
+      "outcome": "PASS",
+      "resource": "R-ARCH-US-HABS-EMIL-BACH-1915-ATTRIBUTION",
+      "section": "sec-bddbef89bc600b36f7b46ecc"
+    },
+    {
+      "case": "habs-bach-wrong-survey-fail",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-US-HABS-EMIL-BACH-1915-ATTRIBUTION",
+      "section": "sec-bddbef89bc600b36f7b46ecc"
+    },
+    {
+      "case": "habs-bach-rights-unknown",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-US-HABS-EMIL-BACH-1915-ATTRIBUTION",
+      "section": "sec-bddbef89bc600b36f7b46ecc"
+    },
+    {
+      "case": "habs-bach-not-engineering-condition",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-US-HABS-EMIL-BACH-1915-ATTRIBUTION",
+      "section": "sec-bddbef89bc600b36f7b46ecc"
+    },
+    {
+      "case": "habs-other-country-n-a",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-US-HABS-EMIL-BACH-1915-ATTRIBUTION",
+      "section": "sec-bddbef89bc600b36f7b46ecc"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "96905fe91313eb4bed98f3fb44ba10ba7a000517a689d94681b003cd0ba09d46",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "66ce5de3d310a410a26ceb9f18bcb5f34843a0380229c8db75b01414ce9103bc",
+  "parent": "esa-22",
+  "reviewed_at": "2026-12-03T20:44:09+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-procedures-23",
+  "source_seed_sha256": "5f1d35771c7aca7f7c4f17180aedb95749c04a5331ccd70a9cedef9b6adef8f5"
+}

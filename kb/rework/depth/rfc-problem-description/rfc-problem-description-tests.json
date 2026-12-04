@@ -1,0 +1,11 @@
+{
+  "sha256": "64bf6d359f6f5ed43f0367a56147520e8cd2c13c576a3d8c6ecdb2677b978524",
+  "bytes": 33521664,
+  "canonical_jsonl_sha256": "4a6a723535004c2989fe58141bf2a964838b3cbfde2d2eb19b72b25bd0c8ec35",
+  "prior_rows_preserved": 182543,
+  "cumulative_rows": 185225,
+  "checked_resource_pins": {
+    "IETF": 1
+  },
+  "distinct_edition_locators": 1
+}

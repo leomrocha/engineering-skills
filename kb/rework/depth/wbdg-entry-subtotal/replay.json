@@ -1,0 +1,43 @@
+{
+  "snapshot": "wbdg-entry-subtotal",
+  "sha256": "7e7a1352a94eeff3c28263c183a5f91f28d1abad2c7465814c61a4028b96afa5",
+  "database_bytes": 25722880,
+  "decisions": [
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-match",
+      "outcome": "PASS",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    },
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-wrong-column",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    },
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-wrong-input",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    },
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-no-value",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    },
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    },
+    {
+      "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-another-museum",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "section": "sec-b752e79828875cbb2fb386cf"
+    }
+  ]
+}

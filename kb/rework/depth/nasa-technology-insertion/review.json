@@ -1,0 +1,15 @@
+{
+  "author": "NASA handbook corpus examiner",
+  "base_sha256": "0654328f283b6c7b39437c545cd57fb2cdd5ca9280cf92b1804f67fc1eb14167",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "1e15d35a70ef916813144e1d55c28fa7e07e872f465d1a1bc9d77cf73d9377c4",
+  "parent": "loire-farm-attribution",
+  "reviewed_at": "2026-12-03T22:39:31+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-technology-insertion",
+  "source_seed_sha256": "41525dbda8c5e4017f17e771a68ef1a50fe120a7b9f8ee17fb1a1381d87865b8"
+}

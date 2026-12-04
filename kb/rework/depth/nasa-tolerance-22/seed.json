@@ -1,0 +1,35 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "locator": "Appendix C.4 Performance group, tolerance relaxation prompt, printed p. 238 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Calculate a hypothetical 2-fold change to a nonnegative one-sided tolerance magnitude in millimetres. Use the result only to ask what the wider limit could affect.",
+      "scope": "NASA handbook desk review of calculating a 2-fold millimetre tolerance scenario for requirements review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "locator": "Appendix C.4 Performance group, tolerance relaxation prompt, printed p. 238 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Calculate a hypothetical 3-fold change to a nonnegative one-sided tolerance magnitude in millimetres. Use the result only to ask what the wider limit could affect.",
+      "scope": "NASA handbook desk review of calculating a 3-fold millimetre tolerance scenario for requirements review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

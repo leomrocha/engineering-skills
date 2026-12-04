@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf",
+      "claim": "OSHA recommends monitoring program implementation as well as past outcomes. Its examples place timely completion of corrective actions in the first group and counts of past injuries in the second.",
+      "id": "OSHA-PROGRAM-INDICATOR-MIX",
+      "issuer": "OSHA",
+      "limits": "Recommended practice only; classification does not assess workplace safety or establish regulatory compliance.",
+      "locator": "Program Evaluation and Improvement, Action item 1: Monitor performance and progress, printed pp. 27\u201328",
+      "revision": "OSHA 3885, October 2016",
+      "scope": "civil workplace program dashboard classifying timely corrective action completion and counts of past injuries under OSHA 3885",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Recommended Practices for Safety and Health Programs",
+      "type": "recommended practices",
+      "url": "https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.osha.gov/sites/default/files/publications/OSHA3885.pdf",
+      "sha256": "209904217bfdc77298e79b24f5fd89c3e9da31a79409eef123612f7c2b82cc20",
+      "edition_id": "ed-60b5689a284dff4855d94d13",
+      "bytes": 6052359,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

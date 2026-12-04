@@ -101,6 +101,11 @@ def calculate(spec,facts):
             edges,nodes=(v for _,v,_ in readings)
             if nodes>=1 and edges>=nodes-1 and edges==int(edges) and nodes==int(nodes):
                 value=int(edges)-int(nodes)+2
+        elif spec['op']=='sum':
+            try:
+                value=math.fsum(v for _,v,_ in readings)
+            except OverflowError:
+                value=None
         elif spec['op']=='product':
             value=spec['factor']*math.prod(v for _,v,_ in readings)
         if value is None or not math.isfinite(value):

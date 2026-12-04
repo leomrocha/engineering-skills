@@ -1,0 +1,31 @@
+{
+  "snapshot": "osha-program-indicators",
+  "sha256": "1ce8dc5f61298ae3b218bffe9b6f3d4c80c5795c832e7311565c4e0be47787e2",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-OSHA-PROGRAM-INDICATOR-MIX-PASS",
+      "outcome": "PASS",
+      "resource": "R-OSHA-PROGRAM-INDICATOR-MIX",
+      "section": "sec-9f98132548678f8fbfd5d863"
+    },
+    {
+      "case": "R-OSHA-PROGRAM-INDICATOR-MIX-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-OSHA-PROGRAM-INDICATOR-MIX",
+      "section": "sec-9f98132548678f8fbfd5d863"
+    },
+    {
+      "case": "R-OSHA-PROGRAM-INDICATOR-MIX-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-OSHA-PROGRAM-INDICATOR-MIX",
+      "section": "sec-9f98132548678f8fbfd5d863"
+    },
+    {
+      "case": "R-OSHA-PROGRAM-INDICATOR-MIX-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-OSHA-PROGRAM-INDICATOR-MIX",
+      "section": "sec-9f98132548678f8fbfd5d863"
+    }
+  ]
+}

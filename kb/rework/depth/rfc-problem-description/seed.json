@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc9457.txt",
+      "claim": "The title summarizes the problem type for a reader and normally stays consistent apart from localization. Detail describes a particular occurrence and can help the reader correct it.",
+      "id": "RFC9457-DOC-HUMAN-TEXT",
+      "issuer": "IETF",
+      "limits": "Checks written field descriptions only. It does not require either optional field to be transmitted.",
+      "locator": "\u00a7\u00a73.1.3\u20133.1.4, title and detail",
+      "revision": "RFC 9457, July 2023",
+      "scope": "offline review of documentation for an example library catalogue API using both RFC 9457 human-readable members",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Problem Details for HTTP APIs",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc9457.txt"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc9457.txt",
+      "sha256": "f2b3db92fb0bf3489cb3841a0da0c0d88dff40797b64d40b6123085183886c7b",
+      "edition_id": "ed-2686d67d0724fed59aefadb3",
+      "bytes": 34106,
+      "content_type": "text/plain",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

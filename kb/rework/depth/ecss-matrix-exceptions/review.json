@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "e8b1c0d4002e5183bc80b5515df7d50db48da428f6e476d2e8c425f9888312b1",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "a7a3007f6433ead48968d7c97fca07957b37bd8b0ae7b280072ec95533c0670c",
+  "parent": "ecss-matrix-equipment",
+  "reviewed_at": "2026-12-03T21:23:53+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-matrix-exceptions",
+  "source_seed_sha256": "2d49f35af8195cec7bd4d406875094a021b3c2c45ec642c0d746e9c52b2860ec"
+}

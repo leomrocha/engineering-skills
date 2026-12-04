@@ -1,0 +1,30 @@
+{
+  "evidence": [
+    {
+      "id": "WIKI-INTERFACE-TOPIC",
+      "issuer": "Wikipedia contributors",
+      "title": "Systems engineering",
+      "revision": "oldid 1389050366",
+      "url": "https://en.wikipedia.org/w/index.php?title=Systems_engineering&oldid=1389050366",
+      "type": "enrichment",
+      "status": "active",
+      "locator": "Related fields and sub-fields / Interface design (HTML anchor Interface_design)",
+      "claim": "The article places interface design among related fields and discusses connections between parts and between systems.",
+      "scope": "glossary navigation for interface design",
+      "limits": "Discovery only. Use the applicable issuer edition for engineering decisions.",
+      "statement_kind": "scope_description",
+      "acquisition": "Wikipedia contributors, Systems engineering, revision 1389050366. CC BY-SA; original summary, no full article distributed."
+    }
+  ],
+  "rules": [],
+  "source_representations": [
+    {
+      "edition_id": "ed-645dfb4fb4941fdbf000a8b4",
+      "url": "https://en.wikipedia.org/w/index.php?title=Systems_engineering&oldid=1389050366",
+      "content_type": "text/html",
+      "retrieved": "2026-12-03",
+      "bytes": 480744,
+      "sha256": "f47560e8018f9d9012b4ec53f4361e68aabcd824690298fe5ad33c33e1c43e0e"
+    }
+  ]
+}

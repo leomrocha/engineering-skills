@@ -1,0 +1,20 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-SUPPORT-INTEGRATION-ROW",
+      "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, printed pp. 280\u2013281; PDF pp. 293\u2013294",
+      "statement_kind": "scope_description",
+      "claim": "Support integration has three stated review entries. MCR addresses acquisitions, SDR/MDR covers oversight through SIR, and ORR covers sustaining oversight through program end. The other seven review cells have no printed instruction.",
+      "scope": "reading the Support Integration row in the 2016 handbook example",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,103 @@
+{
+  "snapshot": "nasa-back-checks",
+  "sha256": "ffde1a26a7e2d8c2c2a6fff2dd0f8df9ec85445b30a5ac258997db1848d15548",
+  "database_bytes": 19648512,
+  "decisions": [
+    {
+      "case": "MASS-supported",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-APPX-MASS",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "MASS-discrepancy",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-APPX-MASS",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "MASS-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-APPX-MASS",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "MASS-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-APPX-MASS",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "POWER-supported",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-APPX-POWER",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "POWER-discrepancy",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-APPX-POWER",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "POWER-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-APPX-POWER",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "POWER-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-APPX-POWER",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "TREND-supported",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-APPX-TREND",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "TREND-discrepancy",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-APPX-TREND",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "TREND-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-APPX-TREND",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "TREND-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-APPX-TREND",
+      "section": "sec-7a2c0b007a6495042d9e6b90"
+    },
+    {
+      "case": "TRL2-supported",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-APPX-TRL2",
+      "section": "sec-e24edf387527ea1fac0688f3"
+    },
+    {
+      "case": "TRL2-discrepancy",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-APPX-TRL2",
+      "section": "sec-e24edf387527ea1fac0688f3"
+    },
+    {
+      "case": "TRL2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-APPX-TRL2",
+      "section": "sec-e24edf387527ea1fac0688f3"
+    },
+    {
+      "case": "TRL2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-APPX-TRL2",
+      "section": "sec-e24edf387527ea1fac0688f3"
+    }
+  ]
+}

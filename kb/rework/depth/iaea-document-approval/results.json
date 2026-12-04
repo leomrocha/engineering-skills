@@ -1,0 +1,32 @@
+[
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-PASS",
+    "outcome": "PASS",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  },
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  },
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-FAIL",
+    "outcome": "FAIL",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  },
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  },
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-missing-initial",
+    "outcome": "UNKNOWN",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  },
+  {
+    "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-separate-organization",
+    "outcome": "PASS",
+    "locator": "Requirement 8, para. 4.18, printed p. 12"
+  }
+]

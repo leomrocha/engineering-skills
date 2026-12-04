@@ -1,0 +1,79 @@
+{
+  "snapshot": "americas-heritage-context",
+  "sha256": "25e14ad4626d28d2102cce657999898a1d3bd673d9527c8219510b0c142a4ab7",
+  "database_bytes": 43384832,
+  "decisions": [
+    {
+      "case": "ARCH-CEREN-CONTEXT-match",
+      "outcome": "PASS",
+      "resource": "R-ARCH-CEREN-CONTEXT",
+      "section": "sec-25677d1fe267d07f44e022a4"
+    },
+    {
+      "case": "ARCH-CEREN-CONTEXT-misattributed",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-CEREN-CONTEXT",
+      "section": "sec-25677d1fe267d07f44e022a4"
+    },
+    {
+      "case": "ARCH-CEREN-CONTEXT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-CEREN-CONTEXT",
+      "section": "sec-25677d1fe267d07f44e022a4"
+    },
+    {
+      "case": "ARCH-CEREN-CONTEXT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-CEREN-CONTEXT",
+      "section": "sec-25677d1fe267d07f44e022a4"
+    },
+    {
+      "case": "ARCH-MONA-CONTEXT-match",
+      "outcome": "PASS",
+      "resource": "R-ARCH-MONA-CONTEXT",
+      "section": "sec-288fb6812c9eedd3b2b3b8ec"
+    },
+    {
+      "case": "ARCH-MONA-CONTEXT-misattributed",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-MONA-CONTEXT",
+      "section": "sec-288fb6812c9eedd3b2b3b8ec"
+    },
+    {
+      "case": "ARCH-MONA-CONTEXT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-MONA-CONTEXT",
+      "section": "sec-288fb6812c9eedd3b2b3b8ec"
+    },
+    {
+      "case": "ARCH-MONA-CONTEXT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-MONA-CONTEXT",
+      "section": "sec-288fb6812c9eedd3b2b3b8ec"
+    },
+    {
+      "case": "ARCH-CHAVIN-CONTEXT-match",
+      "outcome": "PASS",
+      "resource": "R-ARCH-CHAVIN-CONTEXT",
+      "section": "sec-db6999df23139678cde630bc"
+    },
+    {
+      "case": "ARCH-CHAVIN-CONTEXT-misattributed",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-CHAVIN-CONTEXT",
+      "section": "sec-db6999df23139678cde630bc"
+    },
+    {
+      "case": "ARCH-CHAVIN-CONTEXT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-CHAVIN-CONTEXT",
+      "section": "sec-db6999df23139678cde630bc"
+    },
+    {
+      "case": "ARCH-CHAVIN-CONTEXT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-CHAVIN-CONTEXT",
+      "section": "sec-db6999df23139678cde630bc"
+    }
+  ]
+}

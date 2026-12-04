@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-OSHA-PROGRAM-INDICATOR-MIX-PASS",
+    "outcome": "PASS",
+    "locator": "Program Evaluation and Improvement, Action item 1: Monitor performance and progress, printed pp. 27\u201328"
+  },
+  {
+    "case": "R-OSHA-PROGRAM-INDICATOR-MIX-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Program Evaluation and Improvement, Action item 1: Monitor performance and progress, printed pp. 27\u201328"
+  },
+  {
+    "case": "R-OSHA-PROGRAM-INDICATOR-MIX-FAIL",
+    "outcome": "FAIL",
+    "locator": "Program Evaluation and Improvement, Action item 1: Monitor performance and progress, printed pp. 27\u201328"
+  },
+  {
+    "case": "R-OSHA-PROGRAM-INDICATOR-MIX-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Program Evaluation and Improvement, Action item 1: Monitor performance and progress, printed pp. 27\u201328"
+  }
+]

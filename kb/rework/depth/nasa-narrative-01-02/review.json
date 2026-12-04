@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "80a9bd7ab0ec4abd71dccbc538b801f6cc5675ac82f5af6be74e56900a8b50b3",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "970a4dacb02c2f240ad46b555e45723940043bd5e93d3b8c9509a42a92e2cbca",
+  "parent": "esa-ad-passages",
+  "reviewed_at": "2026-12-03T20:40:54+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-narrative-01-02",
+  "source_seed_sha256": "3af035a7f12ef6081d23802f56f0b7c1e1f20a1b52b0b2fd5f3bddf490c98d49"
+}

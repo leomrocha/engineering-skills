@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "1a345376a310730ab30cf7af231c20ac732106c7518e0029da562a4a10719ecd",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "76ffff5acca7847d832eb6693c1115db57e8eb1dd9de269987c31bea2b463b29",
+  "parent": "ecss-annex-j-conditions",
+  "reviewed_at": "2026-12-03T22:02:10+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-k-tailoring",
+  "source_seed_sha256": "ee7445ceb60ca4c1b70269361c7dddae4319e7b6ba7444e8d5e5fad0067c7aff"
+}

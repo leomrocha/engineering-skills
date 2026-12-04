@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf",
+      "claim": "When no access or inspection equipment on the list was used, FHWA instructs the submitter to omit the equipment item. An absent item by itself does not establish that the inspection used none of the listed equipment.",
+      "id": "FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "issuer": "FHWA",
+      "limits": "This desk check concerns a reporting field only. It does not assess inspection adequacy or the condition of a bridge.",
+      "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234",
+      "revision": "FHWA-HIF-22-017, March 2022",
+      "scope": "March 2022 NBI documentation review of an event proposed for omission of item B.IE.12",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Specifications for the National Bridge Inventory",
+      "type": "reporting specification",
+      "url": "https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://rosap.ntl.bts.gov/view/dot/62664/dot_62664_DS1.pdf",
+      "sha256": "2b55c855c0ed306dfd02b06a0533d48103c3aee7e1685aee5c5e35a671b96142",
+      "edition_id": "ed-7efeecc39126c89a8b98faed",
+      "bytes": 6728697,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

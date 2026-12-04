@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "78c8a0b386ebb9a919ca4542e5ac7a355db675047da3f29186fb102f3def9b42",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "1e5d0187efdc9c87947aaf53fb413ef60be0985ef60560ee26c2b80c45266662",
+  "parent": "nasa-outline-20",
+  "reviewed_at": "2026-12-03T20:37:28+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-footnotes-21",
+  "source_seed_sha256": "0bef8854d7293111527797e86d4ea50bc3a60a3d4ec3f36ac926503cb228f499"
+}

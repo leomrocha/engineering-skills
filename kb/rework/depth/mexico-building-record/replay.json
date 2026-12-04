@@ -1,0 +1,43 @@
+{
+  "snapshot": "mexico-building-record",
+  "sha256": "4cb406c798481e1d628784c3fc752f943c60eedbe2cf5c9a5d98498bffd1d35e",
+  "database_bytes": 43384832,
+  "decisions": [
+    {
+      "case": "inah-04027-exact-attribution-pass",
+      "outcome": "PASS",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    },
+    {
+      "case": "inah-04027-construction-date-confusion-fail",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    },
+    {
+      "case": "inah-04027-missing-property-unknown",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    },
+    {
+      "case": "inah-04027-fabric-assessment-fail",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    },
+    {
+      "case": "inah-04027-foreign-scope-na",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    },
+    {
+      "case": "inah-04027-reuse-rights-unknown",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-INAH-I-09-04027-ATTRIBUTION",
+      "section": "sec-ff01f5744961b159dceaf094"
+    }
+  ]
+}

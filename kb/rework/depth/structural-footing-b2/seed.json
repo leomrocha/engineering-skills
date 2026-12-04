@@ -1,0 +1,72 @@
+{
+  "evidence": [
+    {
+      "id": "JRC-B2-PRESSURE",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 5 \u00a75.5.1, printed pp. 140\u2013141 (PDF pp. 152\u2013153)",
+      "statement_kind": "reported_result",
+      "claim": "The quasi-permanent serviceability load of 4.2 MN acts on a 2 m by 2 m square footing. The report obtains 1.05 MPa.",
+      "scope": "2014 JRC worked example, column B2: B2 footing applied ground pressure",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of R. Frank, chapter 5.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-B2-ROTATION",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 5 \u00a75.5.2, following eq. 5.10, printed p. 141 (PDF p. 153)",
+      "statement_kind": "reported_result",
+      "claim": "Use the published 17 mm settlement and the example assumption that half occurs differentially over 6 m. The result rounds to 0.0014. The quoted comparison with 1/500 is informative and specific to the example.",
+      "scope": "2014 JRC worked example, column B2: B2 relative rotation from reported settlement",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of R. Frank, chapter 5.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-B2-ELASTIC",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 5 \u00a75.5.3 eq. 5.11, printed pp. 141\u2013142 (PDF pp. 153\u2013154)",
+      "statement_kind": "reported_result",
+      "claim": "Using 1.05 MPa, width 2 m, factor 0.66 and illustrative equivalent modulus 500 MPa gives 2.772 mm. The printed result line contains both 0.0023 and 2.8 mm; only the latter agrees with the rounded arithmetic. The modulus is an illustrative assumption for reloading.",
+      "scope": "2014 JRC worked example, column B2: B2 adjusted elastic settlement arithmetic",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of R. Frank, chapter 5.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    }
+  ],
+  "rules": [],
+  "links": []
+}

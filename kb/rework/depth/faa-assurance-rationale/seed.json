@@ -1,0 +1,21 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/documentLibrary/media/Advisory_Circular/AC_20-174.pdf",
+      "claim": "The circular calls for the applicant to document proposed functional and item development assurance levels and justify them when proposing this approach. The project review checks the presence of both proposals and their rationale.",
+      "id": "FAA-ASSURANCE-LEVEL-RATIONALE",
+      "issuer": "FAA",
+      "limits": "This checks one portion of a proposed plan. Section 3(b) also calls for process and objective information and FAA concurrence. The desk review supplies neither concurrence nor certification.",
+      "locator": "\u00a73(b), printed and PDF p. 2",
+      "revision": "AC 20-174, 2011-09-30",
+      "scope": "civilian project preparing the level-rationale portion of a certification plan under FAA AC 20-174 dated 2011-09-30",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Development of Civil Aircraft and Systems",
+      "type": "advisory circular",
+      "url": "https://www.faa.gov/regulations_policies/advisory_circulars/index.cfm/go/document.information/documentID/1019527"
+    }
+  ],
+  "rules": [],
+  "links": []
+}

@@ -1,0 +1,11 @@
+{
+  "sha256": "0654328f283b6c7b39437c545cd57fb2cdd5ca9280cf92b1804f67fc1eb14167",
+  "bytes": 38772736,
+  "canonical_jsonl_sha256": "ef5f8fa49a5ff1e005bb4724d68ec09be2d00dbfbc20602c391db17b0d6ffc0e",
+  "prior_rows_preserved": 221119,
+  "cumulative_rows": 223929,
+  "checked_resource_pins": {
+    "R\u00e9gion Auvergne-Rh\u00f4ne-Alpes, Inventaire g\u00e9n\u00e9ral du patrimoine culturel": 2
+  },
+  "distinct_edition_locators": 2
+}

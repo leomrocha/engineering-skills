@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "11249a077fb66cd589700eae7d12fcb9d4cad88c457a2245c142ed572d435dfd",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "d844de67d1776c9ce6daa087d4fff2b7554cd79e9d6c09668d3348c5a7e77c8b",
+  "parent": "nasa-back-passages",
+  "reviewed_at": "2026-12-03T20:54:30+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-ab-terms",
+  "source_seed_sha256": "f4a5d620bd65f68fcbf27f27f1ccd2e8d0e1ff10e2813160607dc2b36a3f3370"
+}

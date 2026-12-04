@@ -1,0 +1,13 @@
+{
+  "snapshot": "nasa-support-row",
+  "sha256": "7c3244eadc283564a8a181892568b686d60b1c2da4edfea69ca44487e997914f",
+  "database_bytes": 36081664,
+  "decisions": [
+    {
+      "case": "row-navigation-no-decision",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-SUPPORT-INTEGRATION-ROW",
+      "section": "sec-7dc94c8d6371128d833be378"
+    }
+  ]
+}

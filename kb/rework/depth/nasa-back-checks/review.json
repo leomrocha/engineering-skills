@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "10fdf3c6b3565cbe5445705c235c2321af95c11b4c678810d0a86f0c55e832b9",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "c8f99f96ddc8adf8cae72f74f311f8ddc6cd65f9c78e6cef5895007366260555",
+  "parent": "nasa-narrative-04-06",
+  "reviewed_at": "2026-12-03T20:47:59+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-back-checks",
+  "source_seed_sha256": "1d3a66961127ccfac5ad754ca18292c5b00672cc8976ebc386f78936b084b9d3"
+}

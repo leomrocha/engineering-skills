@@ -1,0 +1,3 @@
+{"expected": "UNKNOWN", "facts": {}, "id": "no-global-approval", "resource_id": "R-SEH-NTRS-C4-ORDERED", "rev": 1, "scope": "organizing an Appendix C.4 requirements validation review"}
+{"expected": "UNKNOWN", "facts": {"ambiguity": "criterion met"}, "id": "one-question-no-approval", "resource_id": "R-SEH-NTRS-C4-ORDERED", "rev": 1, "scope": "organizing an Appendix C.4 requirements validation review"}
+{"expected": "NOT_APPLICABLE", "facts": {}, "id": "other-scope", "resource_id": "R-SEH-NTRS-C4-ORDERED", "rev": 1, "scope": "unrelated"}

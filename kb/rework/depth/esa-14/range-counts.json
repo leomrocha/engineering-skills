@@ -1,0 +1,26 @@
+{
+  "PSS-05-03": {
+    "range_count": 400,
+    "categories": {
+      "section marker": 83,
+      "paragraph or page continuation": 277,
+      "illustration or table reference": 11,
+      "short label or fragment": 6,
+      "list or item continuation": 21,
+      "blank-page notice": 2
+    },
+    "hidden_section_markers": 16
+  },
+  "PSS-05-04": {
+    "range_count": 680,
+    "categories": {
+      "section marker": 105,
+      "paragraph or page continuation": 346,
+      "list or item continuation": 202,
+      "illustration or table reference": 8,
+      "short label or fragment": 16,
+      "blank-page notice": 3
+    },
+    "hidden_section_markers": 25
+  }
+}

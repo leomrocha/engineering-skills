@@ -1,0 +1,52 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1b, space segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1b, space segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1b, space segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1b, space segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-without-existing_different_heritage_specification",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1b, space segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1c, launch segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1c, launch segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1c, launch segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1c, launch segment equipment column, printed and PDF p. 41"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-without-supplier_lower_elements",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.3.1c, launch segment equipment column, printed and PDF p. 41"
+  }
+]

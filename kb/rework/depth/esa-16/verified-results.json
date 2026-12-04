@@ -1,0 +1,90 @@
+{
+  "resources": 7,
+  "cases": 21,
+  "results": [
+    [
+      "ESA-SR-ITEMS-OVERVIEW-ROUTING-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-OVERVIEW-ROUTING-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-OVERVIEW-ROUTING-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-OVERVIEW-OPTION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-OVERVIEW-OPTION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-OVERVIEW-OPTION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-DEVIATIONS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-DEVIATIONS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-DEVIATIONS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPONENT-NAMING-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPONENT-NAMING-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPONENT-NAMING-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-ESTIMATE-MATRIX-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-ESTIMATE-MATRIX-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-ESTIMATE-MATRIX-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

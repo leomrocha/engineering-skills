@@ -1,0 +1,151 @@
+{
+  "snapshot": "nasa-caption-13",
+  "sha256": "60129cf3e97421e6c1f541fa7f3b4d65e1d71c199cff17c9404ed7ab95236fae",
+  "database_bytes": 9990144,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-08-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-08",
+      "section": "sec-693f0b4e4cf4bb76d8ba5ff5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-08-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-08",
+      "section": "sec-693f0b4e4cf4bb76d8ba5ff5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-08-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-08",
+      "section": "sec-693f0b4e4cf4bb76d8ba5ff5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-08-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-08",
+      "section": "sec-693f0b4e4cf4bb76d8ba5ff5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-28-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-28",
+      "section": "sec-9dfe350c6d4b2cab333dfa2a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-28-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-28",
+      "section": "sec-9dfe350c6d4b2cab333dfa2a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-28-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-28",
+      "section": "sec-9dfe350c6d4b2cab333dfa2a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-28-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-28",
+      "section": "sec-9dfe350c6d4b2cab333dfa2a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-67-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-67",
+      "section": "sec-8beb546a8b883fd11ae8ff87"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-67-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-67",
+      "section": "sec-8beb546a8b883fd11ae8ff87"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-67-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-67",
+      "section": "sec-8beb546a8b883fd11ae8ff87"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-67-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-67",
+      "section": "sec-8beb546a8b883fd11ae8ff87"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-70-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-70",
+      "section": "sec-c34222051dfecf68fb42c69c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-70-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-70",
+      "section": "sec-c34222051dfecf68fb42c69c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-70-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-70",
+      "section": "sec-c34222051dfecf68fb42c69c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-70-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-70",
+      "section": "sec-c34222051dfecf68fb42c69c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-82-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-82",
+      "section": "sec-c553cf68f4cc3514634544b5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-82-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-82",
+      "section": "sec-c553cf68f4cc3514634544b5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-82-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-82",
+      "section": "sec-c553cf68f4cc3514634544b5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-82-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-82",
+      "section": "sec-c553cf68f4cc3514634544b5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-83-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-83",
+      "section": "sec-151a6ecfbc1338d72abd33a4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-83-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-83",
+      "section": "sec-151a6ecfbc1338d72abd33a4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-83-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-83",
+      "section": "sec-151a6ecfbc1338d72abd33a4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CAPTION-83-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CAPTION-83",
+      "section": "sec-151a6ecfbc1338d72abd33a4"
+    }
+  ]
+}

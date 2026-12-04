@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "id": "ARCH-IT-CISA-SCAMOZZI-EXHIBITION-2003",
+      "issuer": "Centro Internazionale di Studi di Architettura Andrea Palladio (CISA), Palladio Museum",
+      "title": "Architettura è scienza — Vincenzo Scamozzi (1548–1616)",
+      "revision": "Museum web page inspected 2026-12-03; original exhibition dates 2003-09-07 to 2004-01-11; web-page revision date unknown",
+      "type": "museum exhibition and educational itinerary page",
+      "status": "informative",
+      "url": "https://www.palladiomuseum.org/it/mostre/scamozzi2003/itinerari/vicenza_prov",
+      "locator": "Page title and exhibition-date block; heading Gli ‘Itinerari scamozziani’: provincia di Vicenza; listed entry Villa Pisani detta ‘la Rocca’",
+      "statement_kind": "scope_description",
+      "claim": "The museum page identifies an exhibition titled Architettura è scienza about Vincenzo Scamozzi (1548–1616), held at Palazzo Barbarano, Vicenza, from 7 September 2003 to 11 January 2004. Its Vicenza-province itinerary lists named works with dates and places, including Villa Pisani detta ‘la Rocca’, 1574, Lonigo.",
+      "scope": "Museum exhibition and educational itinerary record; not an architectural survey or technical requirement.",
+      "limits": "The page supports its own event and itinerary metadata. It does not document construction materials or measured condition. Photo captions credit Václav Šedý; image reuse rights are not established here.",
+      "acquisition": "Official Italian museum page opened and read on 2026-12-03. Original paraphrase and short proper names only; no image or bulk text copied. Copyright and reuse terms for page imagery were not verified."
+    },
+    {
+      "id": "ARCH-IT-CISA-SCAMOZZI-FERRAMOSCA-1568",
+      "issuer": "Centro Internazionale di Studi di Architettura Andrea Palladio (CISA), Palladio Museum",
+      "title": "Scopri le architetture di Vincenzo Scamozzi — Elenco opere",
+      "revision": "Museum web page inspected 2026-12-03; page publication/revision date unknown",
+      "type": "museum-curated Italian work-list page",
+      "status": "informative",
+      "url": "https://www.palladiomuseum.org/it/scamozzi/elenco",
+      "locator": "Elenco opere > Villa Ferramosca (1568), Barbano di Grisignano di Zocco (VI)",
+      "statement_kind": "scope_description",
+      "claim": "The museum’s Italian-language work list for Vincenzo Scamozzi lists Villa Ferramosca (1568) at Barbano di Grisignano di Zocco (VI). This record preserves what the museum list says; it does not supply materials, condition, or a construction survey.",
+      "scope": "Named catalogue-list entry in the Palladio Museum’s Scamozzi section.",
+      "limits": "Do not generalize the entry to other villas or architectural practice. The catalogue listing is evidence of the museum’s attribution and date/place record, not a site inspection. No photo or reuse license is included.",
+      "acquisition": "Official Italian museum page opened and read on 2026-12-03. Store original title, listed date and place with an English paraphrase. No page image or bulk text copied; reuse terms not verified."
+    },
+    {
+      "id": "ARCH-IT-CISA-SCAMOZZI-PISANI-1574",
+      "issuer": "Centro Internazionale di Studi di Architettura Andrea Palladio (CISA), Palladio Museum",
+      "title": "Scopri le architetture di Vincenzo Scamozzi — Elenco opere",
+      "revision": "Museum web page inspected 2026-12-03; page publication/revision date unknown",
+      "type": "museum-curated Italian work-list page",
+      "status": "informative",
+      "url": "https://www.palladiomuseum.org/it/scamozzi/elenco",
+      "locator": "Elenco opere > Villa Pisani, detta La Rocca (1574), Bagnolo di Lonigo (VI)",
+      "statement_kind": "scope_description",
+      "claim": "The museum’s Italian-language work list for Vincenzo Scamozzi lists Villa Pisani, detta La Rocca (1574), at Bagnolo di Lonigo (VI). The separate exhibition itinerary also names Villa Pisani detta ‘la Rocca’, 1574, Lonigo, Vicenza. The place labels are preserved as each page gives them.",
+      "scope": "Named catalogue-list entry and its cross-reference in the Palladio Museum’s Scamozzi exhibition itinerary.",
+      "limits": "Do not merge the two place strings into a survey-grade location or infer construction materials. The source is a museum work list/itinerary, not a technical or statutory property survey. No photo or reuse license is included.",
+      "acquisition": "Official Italian museum work-list page and exhibition itinerary opened and read on 2026-12-03. Original proper names and dates retained with citation; no page image or bulk text copied. Copyright/reuse terms not verified."
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,115 @@
+[
+  {
+    "snapshot": "nasa-technology-insertion",
+    "sha256": "5272405d5b1b87e73fbd50d82940fe45976c9d76cc332adf7a1fe948b69062d1",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "a1730518217120a23c804e647fa0a45275948e5e18c83d81efa2bd1d8a010705",
+    "prior_rows_preserved": 223929,
+    "cumulative_rows": 226722,
+    "checked_resource_pins": {
+      "NASA": 4
+    },
+    "distinct_edition_locators": 4,
+    "case_count": 16,
+    "outcomes": {
+      "PASS": 3,
+      "UNKNOWN": 7,
+      "FAIL": 3,
+      "NOT_APPLICABLE": 3
+    }
+  },
+  {
+    "snapshot": "ecss-annex-l",
+    "sha256": "c8a95ac360b27125505c10cd90a9328408097417e059015e9cbd93f7e4a147de",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "bcd3b49dee6313f265eee97412d48d8a2488c424f1880626c1e51e1f1854088d",
+    "prior_rows_preserved": 226722,
+    "cumulative_rows": 229653,
+    "checked_resource_pins": {
+      "ECSS": 9
+    },
+    "distinct_edition_locators": 9,
+    "case_count": 45,
+    "outcomes": {
+      "PASS": 9,
+      "UNKNOWN": 18,
+      "FAIL": 9,
+      "NOT_APPLICABLE": 9
+    }
+  },
+  {
+    "snapshot": "raic-handoff-revisions",
+    "sha256": "e07854dad7e9afd2de643e36e096a70fb7f1921f84a3b93d87edf7b9e760f4ea",
+    "bytes": 38813696,
+    "canonical_jsonl_sha256": "4826f675bbecaff26780b86c6160499559388ea95fcb08aac9492437c5bdbe10",
+    "prior_rows_preserved": 229653,
+    "cumulative_rows": 232403,
+    "checked_resource_pins": {
+      "Royal Architectural Institute of Canada (RAIC)": 1
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 6,
+    "outcomes": {
+      "PASS": 1,
+      "FAIL": 2,
+      "UNKNOWN": 1,
+      "CONFLICT": 1,
+      "NOT_APPLICABLE": 1
+    }
+  },
+  {
+    "snapshot": "scamozzi-catalogue",
+    "sha256": "2558e7a037f1add9639709d29b651371553d7ce585f83c61f1a48d816e1ee2ba",
+    "bytes": 38825984,
+    "canonical_jsonl_sha256": "130163dbc0b09278cfb49cd5523495b228de5154a450d2f79cf1b053db165052",
+    "prior_rows_preserved": 232403,
+    "cumulative_rows": 235199,
+    "checked_resource_pins": {
+      "Centro Internazionale di Studi di Architettura Andrea Palladio (CISA), Palladio Museum": 2
+    },
+    "distinct_edition_locators": 2,
+    "case_count": 6,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 2,
+      "UNKNOWN": 2
+    }
+  },
+  {
+    "snapshot": "modern-movement-components",
+    "sha256": "63bd80ceeb1f01df5dc31ff70f4cbfe0c9a08b1334ffab33f6632bd664c41590",
+    "bytes": 39702528,
+    "canonical_jsonl_sha256": "d7182cac257451e91b3b4f38c4bcdf6dd992df20622439c66e6f1a6383f9d15b",
+    "prior_rows_preserved": 235199,
+    "cumulative_rows": 237963,
+    "checked_resource_pins": {
+      "UNESCO World Heritage Centre": 2
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 6,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 2,
+      "UNKNOWN": 2
+    }
+  },
+  {
+    "snapshot": "nhle-legacy-descriptions",
+    "sha256": "91ee6b750355014b04af472d97af2e0cb32c91addfe3f8f4584f480590e5ea25",
+    "bytes": 39702528,
+    "canonical_jsonl_sha256": "78d27469a754f4492bfe2b80bcaf8383a88d2e2d1e135ad0a8719b40d9e39598",
+    "prior_rows_preserved": 237963,
+    "cumulative_rows": 240713,
+    "checked_resource_pins": {
+      "Historic England": 1
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 4,
+    "outcomes": {
+      "PASS": 1,
+      "FAIL": 1,
+      "UNKNOWN": 1,
+      "NOT_APPLICABLE": 1
+    }
+  }
+]

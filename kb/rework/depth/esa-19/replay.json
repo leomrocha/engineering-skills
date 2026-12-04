@@ -1,0 +1,133 @@
+{
+  "snapshot": "esa-19",
+  "sha256": "f54c2831564d90c329332df20a38ad7c06506b331b8ebe8df1e18e02bfa542fc",
+  "database_bytes": 12070912,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT",
+      "section": "sec-c374ab609b367a504520bb0e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT",
+      "section": "sec-c374ab609b367a504520bb0e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT",
+      "section": "sec-c374ab609b367a504520bb0e"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AUTHORIZATION-RECORD-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-AUTHORIZATION-RECORD",
+      "section": "sec-c08b0102b110f4f15da0288f"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AUTHORIZATION-RECORD-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-AUTHORIZATION-RECORD",
+      "section": "sec-c08b0102b110f4f15da0288f"
+    },
+    {
+      "case": "ESA-SR-ITEMS-AUTHORIZATION-RECORD-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-AUTHORIZATION-RECORD",
+      "section": "sec-c08b0102b110f4f15da0288f"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PORTABILITY-LIFETIME-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PORTABILITY-LIFETIME",
+      "section": "sec-6a07365790c421d1e61ac511"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PORTABILITY-LIFETIME-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PORTABILITY-LIFETIME",
+      "section": "sec-6a07365790c421d1e61ac511"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PORTABILITY-LIFETIME-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PORTABILITY-LIFETIME",
+      "section": "sec-6a07365790c421d1e61ac511"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REPAIR-EXAMPLE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-REPAIR-EXAMPLE",
+      "section": "sec-61ca9ab7e315f6b67f2c6c24"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REPAIR-EXAMPLE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-REPAIR-EXAMPLE",
+      "section": "sec-61ca9ab7e315f6b67f2c6c24"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REPAIR-EXAMPLE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-REPAIR-EXAMPLE",
+      "section": "sec-61ca9ab7e315f6b67f2c6c24"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RELIABILITY-MARGIN-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-RELIABILITY-MARGIN",
+      "section": "sec-88c5cc5d77d3c62438f05664"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RELIABILITY-MARGIN-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-RELIABILITY-MARGIN",
+      "section": "sec-88c5cc5d77d3c62438f05664"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RELIABILITY-MARGIN-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-RELIABILITY-MARGIN",
+      "section": "sec-88c5cc5d77d3c62438f05664"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FAILURE-RESPONSE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-FAILURE-RESPONSE",
+      "section": "sec-0abc622acf81f5198c96de3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FAILURE-RESPONSE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-FAILURE-RESPONSE",
+      "section": "sec-0abc622acf81f5198c96de3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FAILURE-RESPONSE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-FAILURE-RESPONSE",
+      "section": "sec-0abc622acf81f5198c96de3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-READINESS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS",
+      "section": "sec-44233c01bbb104ae9e9ce79d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-READINESS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS",
+      "section": "sec-44233c01bbb104ae9e9ce79d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-REVIEW-READINESS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS",
+      "section": "sec-44233c01bbb104ae9e9ce79d"
+    }
+  ]
+}

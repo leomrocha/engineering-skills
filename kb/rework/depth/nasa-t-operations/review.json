@@ -1,0 +1,15 @@
+{
+  "author": "Civilian operations review",
+  "base_sha256": "2ffef66c7879522e016376694f5a0a07a04369e788c0aab3640603387dc667c5",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "9da29f0729c550a0b7d35752368ff2dfb9ab376cb3c9d98722ec1d5be2afdf93",
+  "parent": "nasa-ab-terms",
+  "reviewed_at": "2026-12-03T20:55:20+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-t-operations",
+  "source_seed_sha256": "3221cf53664329600b07d0498f1298a9dadd8cfead672259b2c99698c2977edd"
+}

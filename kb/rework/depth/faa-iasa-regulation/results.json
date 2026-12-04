@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-PASS",
+    "outcome": "PASS",
+    "locator": "Program overview, eight critical elements list, items 1\u20132; webpage last updated April 16, 2026 (unpaginated)"
+  },
+  {
+    "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Program overview, eight critical elements list, items 1\u20132; webpage last updated April 16, 2026 (unpaginated)"
+  },
+  {
+    "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-FAIL",
+    "outcome": "FAIL",
+    "locator": "Program overview, eight critical elements list, items 1\u20132; webpage last updated April 16, 2026 (unpaginated)"
+  },
+  {
+    "case": "R-FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Program overview, eight critical elements list, items 1\u20132; webpage last updated April 16, 2026 (unpaginated)"
+  }
+]

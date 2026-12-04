@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.faa.gov/about/initiatives/iasa",
+      "claim": "FAA lists primary aviation legislation and specific operating regulations separately in the IASA oversight framework. A dossier entry documenting a specific operating regulation belongs under the second element.",
+      "id": "FAA-IASA-DOSSIER-PRIMARY-VS-REGULATION",
+      "issuer": "FAA",
+      "limits": "Classification only. An entry cannot establish country compliance, a rating, or individual aircraft, design or carrier approval.",
+      "locator": "Program overview, eight critical elements list, items 1\u20132; webpage last updated April 16, 2026 (unpaginated)",
+      "revision": "web edition inspected 2026-12-03",
+      "scope": "classification of a specific operating regulation in a synthetic national civil aviation authority IASA dossier",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "International Aviation Safety Assessment Program",
+      "type": "oversight program",
+      "url": "https://www.faa.gov/about/initiatives/iasa"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.faa.gov/about/initiatives/iasa",
+      "sha256": "5e2f0ea5cc0ecd2d55173f06db00863f4beef862c9d23eaebab771d913939a80",
+      "edition_id": "ed-8916b3c033598723b87f7061",
+      "bytes": 109801,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

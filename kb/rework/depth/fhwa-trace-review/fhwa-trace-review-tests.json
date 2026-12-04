@@ -1,0 +1,11 @@
+{
+  "sha256": "23c58d60ca65ed33c009c226d4b2285c546a58dbec1062747a30536446f097cc",
+  "bytes": 30961664,
+  "canonical_jsonl_sha256": "b7a5db98bee4187c41081ac898d3103e173944519e436a4e0864366a9d0cbb84",
+  "prior_rows_preserved": 163784,
+  "cumulative_rows": 166480,
+  "checked_resource_pins": {
+    "FHWA": 2
+  },
+  "distinct_edition_locators": 2
+}

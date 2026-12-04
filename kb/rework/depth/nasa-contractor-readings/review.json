@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "1b9579a9f37b24b0724ca8b990b762136ce86d72fc89c9a12bc3b0ee0c9fa370",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "36e356475abc23623be8500a54c9cecbc52a08b2881a73c541eeea017c158425",
+  "parent": "mco-checklist-action",
+  "reviewed_at": "2026-12-03T22:00:18+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-contractor-readings",
+  "source_seed_sha256": "db69b1bcb5107029e28010866c46fa36b56e8694533d0397841349ef17d4418b"
+}

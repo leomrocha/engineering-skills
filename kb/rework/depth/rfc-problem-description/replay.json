@@ -1,0 +1,31 @@
+{
+  "snapshot": "rfc-problem-description",
+  "sha256": "64bf6d359f6f5ed43f0367a56147520e8cd2c13c576a3d8c6ecdb2677b978524",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-RFC9457-DOC-HUMAN-TEXT-PASS",
+      "outcome": "PASS",
+      "resource": "R-RFC9457-DOC-HUMAN-TEXT",
+      "section": "sec-40420186ccbfcd9590642ea2"
+    },
+    {
+      "case": "R-RFC9457-DOC-HUMAN-TEXT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-RFC9457-DOC-HUMAN-TEXT",
+      "section": "sec-40420186ccbfcd9590642ea2"
+    },
+    {
+      "case": "R-RFC9457-DOC-HUMAN-TEXT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-RFC9457-DOC-HUMAN-TEXT",
+      "section": "sec-40420186ccbfcd9590642ea2"
+    },
+    {
+      "case": "R-RFC9457-DOC-HUMAN-TEXT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-RFC9457-DOC-HUMAN-TEXT",
+      "section": "sec-40420186ccbfcd9590642ea2"
+    }
+  ]
+}

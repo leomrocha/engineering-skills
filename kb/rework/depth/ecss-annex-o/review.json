@@ -1,0 +1,15 @@
+{
+  "author": "ECSS documentation reviewer",
+  "base_sha256": "b6a76046f88c35a2c7bf4da57cf35bf673f3c043641a48942dd1e61251ea426f",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "cec65956ce09f4502f98ac7f4665ea14126e789afedd64ffa5113ffdb0c761a5",
+  "parent": "nasa-methods-tools",
+  "reviewed_at": "2026-12-03T23:04:39+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-o",
+  "source_seed_sha256": "6ded18aa262b0558d5a20f6b212c4cd8c040c0b842209af47fd5435669fdce8d"
+}

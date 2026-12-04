@@ -1,0 +1,37 @@
+{
+  "snapshot": "nasa-harness-trace",
+  "sha256": "03c390eefa47cad9c7f7bbe1cd89d7d0d96587929f31f3de8d9efaf8d764dfdf",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-NASA-HARNESS-ASSEMBLY-LINK-PASS",
+      "outcome": "PASS",
+      "resource": "R-NASA-HARNESS-ASSEMBLY-LINK",
+      "section": "sec-8b860ca4c6933fc75ac2b9ca"
+    },
+    {
+      "case": "R-NASA-HARNESS-ASSEMBLY-LINK-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-HARNESS-ASSEMBLY-LINK",
+      "section": "sec-8b860ca4c6933fc75ac2b9ca"
+    },
+    {
+      "case": "R-NASA-HARNESS-ASSEMBLY-LINK-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-NASA-HARNESS-ASSEMBLY-LINK",
+      "section": "sec-8b860ca4c6933fc75ac2b9ca"
+    },
+    {
+      "case": "R-NASA-HARNESS-ASSEMBLY-LINK-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NASA-HARNESS-ASSEMBLY-LINK",
+      "section": "sec-8b860ca4c6933fc75ac2b9ca"
+    },
+    {
+      "case": "R-NASA-HARNESS-ASSEMBLY-LINK-missing-assembly-reference",
+      "outcome": "UNKNOWN",
+      "resource": "R-NASA-HARNESS-ASSEMBLY-LINK",
+      "section": "sec-8b860ca4c6933fc75ac2b9ca"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-PASS",
+    "outcome": "PASS",
+    "locator": "What is concurrent engineering? (13 October 2003), paragraph on spacecraft design models immediately after the five key elements, unpaginated"
+  },
+  {
+    "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "What is concurrent engineering? (13 October 2003), paragraph on spacecraft design models immediately after the five key elements, unpaginated"
+  },
+  {
+    "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-FAIL",
+    "outcome": "FAIL",
+    "locator": "What is concurrent engineering? (13 October 2003), paragraph on spacecraft design models immediately after the five key elements, unpaginated"
+  },
+  {
+    "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "What is concurrent engineering? (13 October 2003), paragraph on spacecraft design models immediately after the five key elements, unpaginated"
+  }
+]

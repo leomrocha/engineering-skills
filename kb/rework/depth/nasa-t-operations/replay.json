@@ -1,0 +1,79 @@
+{
+  "snapshot": "nasa-t-operations",
+  "sha256": "e66a5cba02d0cdcf305373d63e5f196820715c1b206ee9c67c76748ccd049701",
+  "database_bytes": 22740992,
+  "decisions": [
+    {
+      "case": "READINESS-PASS",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-OPS-READINESS",
+      "section": "sec-cea8b9149abf2fb9a1aff908"
+    },
+    {
+      "case": "READINESS-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-OPS-READINESS",
+      "section": "sec-cea8b9149abf2fb9a1aff908"
+    },
+    {
+      "case": "READINESS-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-OPS-READINESS",
+      "section": "sec-cea8b9149abf2fb9a1aff908"
+    },
+    {
+      "case": "READINESS-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-OPS-READINESS",
+      "section": "sec-cea8b9149abf2fb9a1aff908"
+    },
+    {
+      "case": "DOWNTIME-PASS",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-OPS-DOWNTIME",
+      "section": "sec-37c6085d1ccc647d6b7c7a6e"
+    },
+    {
+      "case": "DOWNTIME-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-OPS-DOWNTIME",
+      "section": "sec-37c6085d1ccc647d6b7c7a6e"
+    },
+    {
+      "case": "DOWNTIME-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-OPS-DOWNTIME",
+      "section": "sec-37c6085d1ccc647d6b7c7a6e"
+    },
+    {
+      "case": "DOWNTIME-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-OPS-DOWNTIME",
+      "section": "sec-37c6085d1ccc647d6b7c7a6e"
+    },
+    {
+      "case": "DATA-CHANGE-PASS",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-OPS-DATA-CHANGE",
+      "section": "sec-c76885104dc029d11a35c477"
+    },
+    {
+      "case": "DATA-CHANGE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-OPS-DATA-CHANGE",
+      "section": "sec-c76885104dc029d11a35c477"
+    },
+    {
+      "case": "DATA-CHANGE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-OPS-DATA-CHANGE",
+      "section": "sec-c76885104dc029d11a35c477"
+    },
+    {
+      "case": "DATA-CHANGE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-OPS-DATA-CHANGE",
+      "section": "sec-c76885104dc029d11a35c477"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7e7a1352a94eeff3c28263c183a5f91f28d1abad2c7465814c61a4028b96afa5",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "be533431400a032f84dd71799d4cfaa7da82327899dbc6c6db8fbac8a2d917d7",
+  "parent": "wbdg-entry-subtotal",
+  "reviewed_at": "2026-12-03T21:08:39+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "energyplus-950ff",
+  "source_seed_sha256": "5ed2310f0aa85ac453840461899273ce0de8e2a850c4292c25423d691179b186"
+}

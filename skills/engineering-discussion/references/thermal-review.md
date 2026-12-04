@@ -13,3 +13,5 @@
 6. Send the selected ID, resource revision, snapshot, exact scope and supplied facts to `python -B kb/resources.py evaluate` on stdin. Return outcome, evidence origin, source edition, locator, case conditions, units, missing facts and owner. Refer conflicting inputs to the owner. For an out-of-scope benchmark select a suitable case. A completed field check supports the named comparison; a project simulation requires separate authorization and execution.
 
 For an EnergyPlus v24.1.0 HVAC output requested at individual calculation steps, check the canonical reporting-frequency label with `R-EP-OUTPUT-TIMESTEP`. The label is `Detailed`. `Timestep` is a distinct reporting choice. Record the requested interval, model version and variable.
+
+For the EnergyPlus 8.3.0 Case 950FF replay, report the simulated minimum and the comparison-program range separately. Under high-mass, night-ventilated, free-floating conditions, the report gives −20.3 °C, which is 0.1 °C below the comparison range of −20.2 to −17.8 °C. A passing replay confirms the transcription. Keep a field measurement, its sensor conditions and its project decision separate.

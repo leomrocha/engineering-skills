@@ -1,0 +1,57 @@
+{"bibliographic_citation": "ESA Software Engineering Standards, ESA PSS-05-0 Issue 2, February 1991.", "guide": "SR", "item": 1, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-01"}
+{"bibliographic_citation": "IEEE Standard Glossary for Software Engineering Terminology, ANSI/IEEE Std 610.12-1990.", "guide": "SR", "item": 2, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-02"}
+{"bibliographic_citation": "IEEE Guide to Software Requirements Specifications, ANSI/IEEE Std 830-1984.", "guide": "SR", "item": 3, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-03"}
+{"bibliographic_citation": "SSADM Version 4, NCC Blackwell Publications, 1991", "guide": "SR", "item": 4, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-04"}
+{"bibliographic_citation": "Software Evolution Through Rapid Prototyping, Luqi, in COMPUTER, May 1989", "guide": "SR", "item": 5, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-05"}
+{"bibliographic_citation": "Structured Rapid Prototyping, J.Connell and L.Shafer, Yourdon Press, 1989.", "guide": "SR", "item": 6, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-06"}
+{"bibliographic_citation": "Structured Analysis and System Specification, T.DeMarco, Yourdon Press, 1978.", "guide": "SR", "item": 7, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-07"}
+{"bibliographic_citation": "IEEE Standard for Software Reviews and Audits, IEEE Std 1028-1988.", "guide": "SR", "item": 8, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-08"}
+{"bibliographic_citation": "Structured Systems Analysis and Design Methodology, G.Cutts, Paradigm, 1987.", "guide": "SR", "item": 9, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-09"}
+{"bibliographic_citation": "The Z Notation - a reference manual, J.M.Spivey, Prentice-Hall, 1989.", "guide": "SR", "item": 10, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-10"}
+{"bibliographic_citation": "Systematic Software Development Using VDM, C.B.Jones, Prentice- Hall, 1986.", "guide": "SR", "item": 11, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-11"}
+{"bibliographic_citation": "Structured Development for Real-Time Systems, P.T.Ward & S.J.Mellor, Yourdon Press, 1985. (Three Volumes).", "guide": "SR", "item": 12, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-12"}
+{"bibliographic_citation": "System Development, M.Jackson, Prentice-Hall, 1983.", "guide": "SR", "item": 13, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-13"}
+{"bibliographic_citation": "Communicating Sequential Processes, C.A.R.Hoare, Prentice Hall International, 1985.", "guide": "SR", "item": 14, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-14"}
+{"bibliographic_citation": "Programming with parameterised abstract objects in OBJ, Goguen J A, Meseguer J and Plaisted D, in Theory and Practice of Software Technology, North Holland, 1982.", "guide": "SR", "item": 15, "page": 61, "resource": "R-ESA-SR-ITEMS-BIB-15"}
+{"bibliographic_citation": "A Calculus for Communicating Systems, R.Milner, in Lecture Notes in Computer Science, No 192, Springer-Verlag.", "guide": "SR", "item": 16, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-16"}
+{"bibliographic_citation": "Structured Analysis for Requirements Definition, D.T.Ross and K.E.Schoman, IEEE Transactions on Software Engineering, Vol SE-3, No 1, January 1977.", "guide": "SR", "item": 17, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-17"}
+{"bibliographic_citation": "Object-Oriented Analysis, P.Coad and E.Yourdon, Second Edition, Yourdon Press, 1991.", "guide": "SR", "item": 18, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-18"}
+{"bibliographic_citation": "Petri Nets, J.L.Petersen, in ACM Computing Surveys, 9(3) Sept 1977.", "guide": "SR", "item": 19, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-19"}
+{"bibliographic_citation": "Structured Analysis (SA): A Language for Communicating Ideas, D.T.Ross, IEEE Transactions on Software Engineering, Vol SE-3, No 1, January 1977.", "guide": "SR", "item": 20, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-20"}
+{"bibliographic_citation": "Principles of Software Engineering Management, T.Gilb, Addison- Wesley.", "guide": "SR", "item": 21, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-21"}
+{"bibliographic_citation": "The STARTs Guide - a guide to methods and software tools for the construction of large real-time systems, NCC Publications, 1987.", "guide": "SR", "item": 22, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-22"}
+{"bibliographic_citation": "Software function, source lines of code, and development effort prediction: a software science validation, A.J.Albrecht and J.E.Gaffney, IEEE Transactions on Software Engineering, vol SE-9, No 6, November 1983.", "guide": "SR", "item": 23, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-23"}
+{"bibliographic_citation": "Software Reliability Assurance for ESA space systems, ESA PSS-01- 230 Issue 1 Draft 8, October 1991.", "guide": "SR", "item": 24, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-24"}
+{"bibliographic_citation": "Object-Oriented Modeling and Design, J.Rumbaugh, M.Blaha, W.Premerlani, F.Eddy and W.Lorensen, Prentice-Hall, 1991", "guide": "SR", "item": 25, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-25"}
+{"bibliographic_citation": "Object-Oriented Systems Analysis - Modeling the World in Data, S.Shlaer and S.J.Mellor, Yourdon Press, 1988", "guide": "SR", "item": 26, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-26"}
+{"bibliographic_citation": "Object Lifecycles - Modeling the World in States, S.Shlaer and S.J.Mellor, Yourdon Press, 1992.", "guide": "SR", "item": 27, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-27"}
+{"bibliographic_citation": "Object-Oriented Design with Applications, G.Booch, Benjamin Cummings, 1991.", "guide": "SR", "item": 28, "page": 62, "resource": "R-ESA-SR-ITEMS-BIB-28"}
+{"bibliographic_citation": "ESA Software Engineering Standards, ESA PSS-05-0 Issue 2 February 1991.", "guide": "AD", "item": 1, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-01"}
+{"bibliographic_citation": "IEEE Standard Glossary for Software Engineering Terminology, ANSI/IEEE Std 610.12-1990.", "guide": "AD", "item": 2, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-02"}
+{"bibliographic_citation": "Structured Analysis (SA): A Language for Communicating Ideas, D.T.Ross, IEEE Transactions on Software Engineering, Vol SE-3, No 1, January 1977.", "guide": "AD", "item": 3, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-03"}
+{"bibliographic_citation": "SSADM Version 4, NCC Blackwell Publications, 1991", "guide": "AD", "item": 4, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-04"}
+{"bibliographic_citation": "The STARTs Guide - a guide to methods and software tools for the construction of large real-time systems, NCC Publications, 1987.", "guide": "AD", "item": 5, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-05"}
+{"bibliographic_citation": "Structured Rapid Prototyping, J.Connell and L.Shafer, Yourdon Press, 1989.", "guide": "AD", "item": 6, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-06"}
+{"bibliographic_citation": "Structured Analysis and System Specification, T.DeMarco, Yourdon Press, 1978.", "guide": "AD", "item": 7, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-07"}
+{"bibliographic_citation": "IEEE Standard for Software Reviews and Audits, IEEE Std 1028-1988.", "guide": "AD", "item": 8, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-08"}
+{"bibliographic_citation": "Structured Systems Analysis and Design Methodology, G.Cutts, Paradigm, 1987.", "guide": "AD", "item": 9, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-09"}
+{"bibliographic_citation": "Systematic Software Development Using VDM, C.B.Jones, Prentice- Hall, 1986.", "guide": "AD", "item": 10, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-10"}
+{"bibliographic_citation": "Structured Development for Real-Time Systems, P.T.Ward & S.J.Mellor, Yourdon Press, 1985. (Three Volumes).", "guide": "AD", "item": 11, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-11"}
+{"bibliographic_citation": "System Development, M.Jackson, Prentice-Hall, 1983.", "guide": "AD", "item": 12, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-12"}
+{"bibliographic_citation": "Object Oriented Development, G.Booch, in IEEE Transactions on Software Engineering, VOL SE-12, February 1986.", "guide": "AD", "item": 13, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-13"}
+{"bibliographic_citation": "Hood Reference Manual, Issue 3, Draft C, Reference WME/89-173/JB HOOD Working Group, ESTEC, 1989.", "guide": "AD", "item": 14, "page": 75, "resource": "R-ESA-AD-ITEMS-BIB-14"}
+{"bibliographic_citation": "The Practical Guide to Structured Systems Design, M.Page-Jones, Yourdon Press, 1980.", "guide": "AD", "item": 15, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-15"}
+{"bibliographic_citation": "IEEE Recommended Practice for Software Design Descriptions, ANSI/IEEE Std 1016-1987.", "guide": "AD", "item": 16, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-16"}
+{"bibliographic_citation": "IEEE Standard Dictionary of Measures to Produce Reliable Software, IEEE Std 982.1-1988.", "guide": "AD", "item": 17, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-17"}
+{"bibliographic_citation": "IEEE Guide for the Use of IEEE Standard Dictionary of Measures to Produce Reliable Software, IEEE Std 982.2-1988.", "guide": "AD", "item": 18, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-18"}
+{"bibliographic_citation": "Structured Design: Fundamentals of a Discipline of Computer Program and Systems Design, E. Yourdon and L. Constantine, Yourdon Press, 1978.", "guide": "AD", "item": 19, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-19"}
+{"bibliographic_citation": "Structured Analysis and System Specification, T. DeMarco, Yourdon Press, 1978.", "guide": "AD", "item": 20, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-20"}
+{"bibliographic_citation": "Principles of Program Design, M. Jackson, Academic Press, 1975.", "guide": "AD", "item": 21, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-21"}
+{"bibliographic_citation": "Software Engineering with Ada, second edition, G.Booch, Benjamin/Cummings Publishing Company Inc, 1986.", "guide": "AD", "item": 22, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-22"}
+{"bibliographic_citation": "A complexity Measure, T.J.McCabe, IEEE Transactions on Software Engineering, Vol. SE-2, No. 4, December 1976.", "guide": "AD", "item": 23, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-23"}
+{"bibliographic_citation": "Object-Oriented Design, P. Coad and E. Yourdon, Prentice-Hall, 1991.", "guide": "AD", "item": 24, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-24"}
+{"bibliographic_citation": "The Object-Oriented Structured Design Notation for Software Design Representation, A.I. Wasserman, P.A. Pircher and R.J. Muller, Computer, March 1990.", "guide": "AD", "item": 25, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-25"}
+{"bibliographic_citation": "Object-Oriented Design with Applications, G. Booch, Benjamin- Cummings, 1991.", "guide": "AD", "item": 26, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-26"}
+{"bibliographic_citation": "Object-Oriented Modeling and Design, J.Rumbaugh, M.Blaha, W.Premerlani, F.Eddy and W.Lorensen, Prentice-Hall, 1991", "guide": "AD", "item": 27, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-27"}
+{"bibliographic_citation": "Object-Oriented Systems Analysis - Modeling the World in Data, S.Shlaer and S.J.Mellor, Yourdon Press, 1988", "guide": "AD", "item": 28, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-28"}
+{"bibliographic_citation": "Object Lifecycles - Modeling the World in States, S.Shlaer and S.J.Mellor, Yourdon Press, 1992.", "guide": "AD", "item": 29, "page": 76, "resource": "R-ESA-AD-ITEMS-BIB-29"}

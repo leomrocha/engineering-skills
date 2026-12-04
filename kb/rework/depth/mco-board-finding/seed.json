@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf",
+      "claim": "In its plan for the second phase, the Board allowed a finding to stand alone or to lead to recommendations. A documentation review should not mark a standalone finding incomplete solely because it has no linked recommendation.",
+      "id": "MCO-BOARD-STANDALONE-FINDING",
+      "issuer": "NASA",
+      "limits": "Applies only to the historical investigation plan and its administrative documentation.",
+      "locator": "Phase I, \u00a78 Phase II Plan, closing paragraph, printed p. 35",
+      "revision": "Phase I, November 10, 1999",
+      "scope": "historical Phase I review of a finding explicitly designated standalone in the MCO Board plan",
+      "statement_kind": "scope_description",
+      "status": "active",
+      "title": "Mars Climate Orbiter Mishap Investigation Board Phase I Report",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://discovery.larc.nasa.gov/pdf_files/MCO_report_2.pdf",
+      "sha256": "ed4c0c5a23e4e30df7279924ad0978cf00984fd4ebe58a1f7297ba157b0cdbc6",
+      "edition_id": "ed-3a8b18c5773ee33925bb18ec",
+      "bytes": 354612,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

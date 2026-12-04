@@ -1,0 +1,13 @@
+{
+  "snapshot": "wiki-interface-reference",
+  "sha256": "8bad4bbd75a30c8a06be8aa27e0e005c53068e1de5f4dac1565a9bd440d6625f",
+  "database_bytes": 33583104,
+  "decisions": [
+    {
+      "case": "no-engineering-inference",
+      "outcome": "UNKNOWN",
+      "resource": "R-WIKI-INTERFACE-TOPIC",
+      "section": "sec-07bb5a29e165f11c90aa0a06"
+    }
+  ]
+}

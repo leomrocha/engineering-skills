@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "0407b1c66b49f9a125d78a7537ddc538456df5fb85da43ee2d46d61767f65fdd",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "e49582a9bcf786fdc3fefc0cdf15e3aac9362c10c85692872bb02e38467dd7d9",
+  "parent": "ecss-report-control",
+  "reviewed_at": "2026-12-03T21:17:31+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-cdf-shared-change",
+  "source_seed_sha256": "480adf10740093789d35cc39eb02eb47749945f09110edd7e85f63a1c4f35b8b"
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-APPLICABLE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-APPLICABLE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-APPLICABLE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-APPLICABLE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NOT-APPLICABLE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NOT-APPLICABLE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NOT-APPLICABLE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NOT-APPLICABLE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-UNRESOLVED-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-UNRESOLVED-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-UNRESOLVED-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-UNRESOLVED-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39"
+  }
+]

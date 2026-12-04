@@ -1,0 +1,97 @@
+{
+  "snapshot": "ecss-matrix-equipment",
+  "sha256": "e8b1c0d4002e5183bc80b5515df7d50db48da428f6e476d2e8c425f9888312b1",
+  "database_bytes": 27045888,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT",
+      "section": "sec-369b94336ded8b75e9724905"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT",
+      "section": "sec-369b94336ded8b75e9724905"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT",
+      "section": "sec-369b94336ded8b75e9724905"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT",
+      "section": "sec-369b94336ded8b75e9724905"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-without-lower_elements_under_supplier",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT",
+      "section": "sec-369b94336ded8b75e9724905"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT",
+      "section": "sec-4d5ac6b5925d64523c0efdfe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT",
+      "section": "sec-4d5ac6b5925d64523c0efdfe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT",
+      "section": "sec-4d5ac6b5925d64523c0efdfe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT",
+      "section": "sec-4d5ac6b5925d64523c0efdfe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-without-upper_trace_source",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT",
+      "section": "sec-4d5ac6b5925d64523c0efdfe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT",
+      "section": "sec-d9fef49c79cfeb71c7820e1f"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT",
+      "section": "sec-d9fef49c79cfeb71c7820e1f"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT",
+      "section": "sec-d9fef49c79cfeb71c7820e1f"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT",
+      "section": "sec-d9fef49c79cfeb71c7820e1f"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-without-lower_requirements",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT",
+      "section": "sec-d9fef49c79cfeb71c7820e1f"
+    }
+  ]
+}

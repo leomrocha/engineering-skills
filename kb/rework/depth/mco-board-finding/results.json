@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-MCO-BOARD-STANDALONE-FINDING-PASS",
+    "outcome": "PASS",
+    "locator": "Phase I, \u00a78 Phase II Plan, closing paragraph, printed p. 35"
+  },
+  {
+    "case": "R-MCO-BOARD-STANDALONE-FINDING-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Phase I, \u00a78 Phase II Plan, closing paragraph, printed p. 35"
+  },
+  {
+    "case": "R-MCO-BOARD-STANDALONE-FINDING-FAIL",
+    "outcome": "FAIL",
+    "locator": "Phase I, \u00a78 Phase II Plan, closing paragraph, printed p. 35"
+  },
+  {
+    "case": "R-MCO-BOARD-STANDALONE-FINDING-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Phase I, \u00a78 Phase II Plan, closing paragraph, printed p. 35"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "sha256": "8bad4bbd75a30c8a06be8aa27e0e005c53068e1de5f4dac1565a9bd440d6625f",
+  "bytes": 33583104,
+  "canonical_jsonl_sha256": "9948c05e4c0f0de9fe2da3f1b0651d752dfd57bbc9d76a889d45bba9c44690c1",
+  "prior_rows_preserved": 190592,
+  "cumulative_rows": 193263,
+  "checked_resource_pins": {
+    "Wikipedia contributors": 1
+  },
+  "distinct_edition_locators": 1
+}

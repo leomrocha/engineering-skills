@@ -1,0 +1,15 @@
+{
+  "author": "Canadian register examiner",
+  "base_sha256": "5983bf3973cf16e4e04bc81342a27c0d1dcbcb57a1002a289b7eca1558d0db25",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "e59cfaf561351f37c439a68fa8cbdeaf5185d5267886b85e50cbb87d1686f292",
+  "parent": "curzon-drawings",
+  "reviewed_at": "2026-12-03T22:56:16+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "canadian-station-register",
+  "source_seed_sha256": "33646e5f09014fa982d096ec8c1e460f547519d2c691ce6b3c53d3af5df866af"
+}

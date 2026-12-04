@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "e59128d6afb5178f0b336ad68734e2f33c93679537dfe7edb9a8381788d198c9",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "d0f790393ffbe5ca95f3d2db9e3c2f2399c6d3042366b320bd399b175f8ae0cb",
+  "parent": "ecss-annex-k-tailoring",
+  "reviewed_at": "2026-12-03T22:02:42+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-contractor-plan",
+  "source_seed_sha256": "48f68e345eda933bd98ac716941b62eb352b0185163f7e4ba56e215b05b5f05e"
+}

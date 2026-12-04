@@ -1,0 +1,24 @@
+{
+  "ordered_items": 53,
+  "versioned_links": 53,
+  "selected": [
+    {
+      "item": "c4-q01",
+      "child": "R-SEH-NTRS-DETAIL-C4-QUESTION-01",
+      "get": true,
+      "selection_with_missing_observation": "UNKNOWN"
+    },
+    {
+      "item": "c4-q27",
+      "child": "R-SEH-NTRS-DETAIL-C4-QUESTION-27",
+      "get": true,
+      "selection_with_missing_observation": "UNKNOWN"
+    },
+    {
+      "item": "c4-q53",
+      "child": "R-SEH-NTRS-DETAIL-C4-QUESTION-53",
+      "get": true,
+      "selection_with_missing_observation": "UNKNOWN"
+    }
+  ]
+}

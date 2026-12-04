@@ -1,0 +1,223 @@
+{
+  "snapshot": "esa-14",
+  "sha256": "91144b8596ab6cef9234c18723019de5e6c2caf257c12b8d25ec0f33ae2bcce8",
+  "database_bytes": 9777152,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-INTRODUCTION-CONTENTS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-INTRODUCTION-CONTENTS",
+      "section": "sec-ea417bb1fe452ebf42f01d0d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-INTRODUCTION-CONTENTS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-INTRODUCTION-CONTENTS",
+      "section": "sec-ea417bb1fe452ebf42f01d0d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-INTRODUCTION-CONTENTS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-INTRODUCTION-CONTENTS",
+      "section": "sec-ea417bb1fe452ebf42f01d0d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-CONTEXT-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-CONTEXT",
+      "section": "sec-02888c982117983897713405"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-CONTEXT-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-CONTEXT",
+      "section": "sec-02888c982117983897713405"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-CONTEXT-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-CONTEXT",
+      "section": "sec-02888c982117983897713405"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ENVIRONMENT-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-ENVIRONMENT",
+      "section": "sec-64d529007fed78ad61a03233"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ENVIRONMENT-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-ENVIRONMENT",
+      "section": "sec-64d529007fed78ad61a03233"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ENVIRONMENT-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-ENVIRONMENT",
+      "section": "sec-64d529007fed78ad61a03233"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-WALKTHROUGH-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-MODEL-WALKTHROUGH",
+      "section": "sec-349dfd5225958480ecb6fa14"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-WALKTHROUGH-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-MODEL-WALKTHROUGH",
+      "section": "sec-349dfd5225958480ecb6fa14"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-WALKTHROUGH-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-MODEL-WALKTHROUGH",
+      "section": "sec-349dfd5225958480ecb6fa14"
+    },
+    {
+      "case": "ESA-SR-ITEMS-LOCAL-OVERRIDE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-LOCAL-OVERRIDE",
+      "section": "sec-243d7dd0a46148a94b5f3e8d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-LOCAL-OVERRIDE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-LOCAL-OVERRIDE",
+      "section": "sec-243d7dd0a46148a94b5f3e8d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-LOCAL-OVERRIDE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-LOCAL-OVERRIDE",
+      "section": "sec-243d7dd0a46148a94b5f3e8d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRIORITY-DESIRABILITY-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PRIORITY-DESIRABILITY",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRIORITY-DESIRABILITY-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PRIORITY-DESIRABILITY",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PRIORITY-DESIRABILITY-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PRIORITY-DESIRABILITY",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHOOSING-VIEWS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CHOOSING-VIEWS",
+      "section": "sec-e936051149cf8f91bd5a29e9"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHOOSING-VIEWS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CHOOSING-VIEWS",
+      "section": "sec-e936051149cf8f91bd5a29e9"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHOOSING-VIEWS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CHOOSING-VIEWS",
+      "section": "sec-e936051149cf8f91bd5a29e9"
+    },
+    {
+      "case": "ESA-AD-ITEMS-TYPE-FUNCTION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-TYPE-FUNCTION",
+      "section": "sec-ad29cb70de0ce992ca372050"
+    },
+    {
+      "case": "ESA-AD-ITEMS-TYPE-FUNCTION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-TYPE-FUNCTION",
+      "section": "sec-ad29cb70de0ce992ca372050"
+    },
+    {
+      "case": "ESA-AD-ITEMS-TYPE-FUNCTION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-TYPE-FUNCTION",
+      "section": "sec-ad29cb70de0ce992ca372050"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHILD-DEPENDENCY-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CHILD-DEPENDENCY",
+      "section": "sec-03af44b6e535a5488d9fd481"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHILD-DEPENDENCY-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CHILD-DEPENDENCY",
+      "section": "sec-03af44b6e535a5488d9fd481"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CHILD-DEPENDENCY-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CHILD-DEPENDENCY",
+      "section": "sec-03af44b6e535a5488d9fd481"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTERFACE-DUPLICATION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-INTERFACE-DUPLICATION",
+      "section": "sec-4b811cc30d85fe0a9cc9aee1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTERFACE-DUPLICATION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-INTERFACE-DUPLICATION",
+      "section": "sec-4b811cc30d85fe0a9cc9aee1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-INTERFACE-DUPLICATION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-INTERFACE-DUPLICATION",
+      "section": "sec-4b811cc30d85fe0a9cc9aee1"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PROCESS-DEPTH-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-PROCESS-DEPTH",
+      "section": "sec-aac2f75b9080fbcec968f82e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PROCESS-DEPTH-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-PROCESS-DEPTH",
+      "section": "sec-aac2f75b9080fbcec968f82e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-PROCESS-DEPTH-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-PROCESS-DEPTH",
+      "section": "sec-aac2f75b9080fbcec968f82e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DATA-DEPTH-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-DATA-DEPTH",
+      "section": "sec-8b2ad426552200f8a2c28081"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DATA-DEPTH-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-DATA-DEPTH",
+      "section": "sec-8b2ad426552200f8a2c28081"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DATA-DEPTH-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-DATA-DEPTH",
+      "section": "sec-8b2ad426552200f8a2c28081"
+    }
+  ]
+}

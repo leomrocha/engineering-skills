@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "991debd29e736ecb51e0ce3c5d3e0e1a2bf563b704550a6977b033f2c156000a",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "6254e8453b666158eee166d7d09aaf7e984e3e4a58a0f0f549f11dd0aee96a02",
+  "parent": "rfc-mail-status-note",
+  "reviewed_at": "2026-12-03T21:52:02+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "wiki-interface-reference",
+  "source_seed_sha256": "45d6625c6ec72757fdb65203af4ba297c9f3b289673c8d1427959b164bd5333f"
+}

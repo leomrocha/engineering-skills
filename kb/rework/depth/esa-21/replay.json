@@ -1,0 +1,193 @@
+{
+  "snapshot": "esa-21",
+  "sha256": "7cbaac4582f42c0191d7da842e3eef98d91d5ac89ca3a9b3ad753d13f098fa85",
+  "database_bytes": 15122432,
+  "decisions": [
+    {
+      "case": "ESA-AD-ITEMS-LAYER-REOPEN-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-LAYER-REOPEN",
+      "section": "sec-c19e40f927a7c2686b55dd76"
+    },
+    {
+      "case": "ESA-AD-ITEMS-LAYER-REOPEN-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-LAYER-REOPEN",
+      "section": "sec-c19e40f927a7c2686b55dd76"
+    },
+    {
+      "case": "ESA-AD-ITEMS-LAYER-REOPEN-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-LAYER-REOPEN",
+      "section": "sec-c19e40f927a7c2686b55dd76"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COHESION-CLASS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-COHESION-CLASS",
+      "section": "sec-263bcc3aae1cffeadc8a32b3"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COHESION-CLASS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-COHESION-CLASS",
+      "section": "sec-263bcc3aae1cffeadc8a32b3"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COHESION-CLASS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-COHESION-CLASS",
+      "section": "sec-263bcc3aae1cffeadc8a32b3"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COUPLING-CLASS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-COUPLING-CLASS",
+      "section": "sec-5a80c1ad35fee3df71e76530"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COUPLING-CLASS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-COUPLING-CLASS",
+      "section": "sec-5a80c1ad35fee3df71e76530"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COUPLING-CLASS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-COUPLING-CLASS",
+      "section": "sec-5a80c1ad35fee3df71e76530"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OMITTED-SAFETY-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-OMITTED-SAFETY",
+      "section": "sec-b5c2bf07080753e6a3532479"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OMITTED-SAFETY-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-OMITTED-SAFETY",
+      "section": "sec-b5c2bf07080753e6a3532479"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OMITTED-SAFETY-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-OMITTED-SAFETY",
+      "section": "sec-b5c2bf07080753e6a3532479"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ONE-WAY-MESSAGE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-ONE-WAY-MESSAGE",
+      "section": "sec-00b64404fd387d2d9a257b21"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ONE-WAY-MESSAGE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-ONE-WAY-MESSAGE",
+      "section": "sec-00b64404fd387d2d9a257b21"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ONE-WAY-MESSAGE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-ONE-WAY-MESSAGE",
+      "section": "sec-00b64404fd387d2d9a257b21"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPILER-PIN-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-COMPILER-PIN",
+      "section": "sec-4714166a49ddfbf8bd416578"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPILER-PIN-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-COMPILER-PIN",
+      "section": "sec-4714166a49ddfbf8bd416578"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPILER-PIN-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-COMPILER-PIN",
+      "section": "sec-4714166a49ddfbf8bd416578"
+    },
+    {
+      "case": "ESA-AD-ITEMS-SSADM-PHASE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-SSADM-PHASE",
+      "section": "sec-7129535a06341f8843d9257e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-SSADM-PHASE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-SSADM-PHASE",
+      "section": "sec-7129535a06341f8843d9257e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-SSADM-PHASE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-SSADM-PHASE",
+      "section": "sec-7129535a06341f8843d9257e"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OODLE-RELATION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-OODLE-RELATION",
+      "section": "sec-08ec29765c69f0ccff63e619"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OODLE-RELATION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-OODLE-RELATION",
+      "section": "sec-08ec29765c69f0ccff63e619"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OODLE-RELATION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-OODLE-RELATION",
+      "section": "sec-08ec29765c69f0ccff63e619"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DD-COST-NETWORK-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-DD-COST-NETWORK",
+      "section": "sec-4a20931bd485585cc9fd2931"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DD-COST-NETWORK-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-DD-COST-NETWORK",
+      "section": "sec-4a20931bd485585cc9fd2931"
+    },
+    {
+      "case": "ESA-AD-ITEMS-DD-COST-NETWORK-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-DD-COST-NETWORK",
+      "section": "sec-4a20931bd485585cc9fd2931"
+    },
+    {
+      "case": "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION",
+      "section": "sec-db0867823e2ffef4abce8665"
+    },
+    {
+      "case": "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION",
+      "section": "sec-db0867823e2ffef4abce8665"
+    },
+    {
+      "case": "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION",
+      "section": "sec-db0867823e2ffef4abce8665"
+    },
+    {
+      "case": "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-half",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-WORK-PACKAGE-DURATION",
+      "section": "sec-db0867823e2ffef4abce8665"
+    }
+  ]
+}

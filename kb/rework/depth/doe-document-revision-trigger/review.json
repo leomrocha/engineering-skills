@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "1ce8dc5f61298ae3b218bffe9b6f3d4c80c5795c832e7311565c4e0be47787e2",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "c1a7f2b5ad52311cc22e501c108b71847f360a336111117f971a863864dcbe07",
+  "parent": "osha-program-indicators",
+  "reviewed_at": "2026-12-03T21:43:24+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "doe-document-revision-trigger",
+  "source_seed_sha256": "15544424e6642a83b9abf68899f6b3a90b41f52bac88efbab379a54d0ace0137"
+}

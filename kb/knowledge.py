@@ -18,8 +18,13 @@ def load(path):
 def search(db, term):
     rows = records(db, 'evidence')
     exact = [r for r in rows if r['id'].casefold() == term.casefold()]
+    if exact:
+        return exact
     aliases = {key for key, in db.execute('SELECT statement_id FROM term_alias WHERE label=? COLLATE NOCASE',(term,))}
-    return exact or [r for r in rows if r['id'] in aliases] or [r for r in rows if term.casefold() in json.dumps(r, ensure_ascii=False).casefold()]
+    alias_hits = [r for r in rows if r['id'] in aliases]
+    needle = term.casefold()
+    text_hits = [r for r in rows if r['id'] not in aliases and needle in json.dumps(r, ensure_ascii=False).casefold()]
+    return alias_hits + text_hits
 
 
 def infer(db, case, *, pinned_only=False):

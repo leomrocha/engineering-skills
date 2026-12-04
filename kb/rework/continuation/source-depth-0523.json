@@ -1,0 +1,50 @@
+[
+  {
+    "snapshot": "structural-floor-members",
+    "sha256": "9e395b61c6e871536b962f454052df2e420ed9600bff9c73d56898967b6c0bdd",
+    "bytes": 44007424,
+    "canonical_jsonl_sha256": "07fffdd9de64e6e7c0de9dcaf0d999e1c6bd8533d8d80e4b91197d333421ef26",
+    "prior_rows_preserved": 271943,
+    "cumulative_rows": 274792,
+    "checked_resource_pins": {
+      "European Commission Joint Research Centre": 5
+    },
+    "distinct_edition_locators": 4,
+    "case_count": 30,
+    "outcomes": {
+      "PASS": 5,
+      "UNKNOWN": 10,
+      "FAIL": 5,
+      "CONFLICT": 5,
+      "NOT_APPLICABLE": 5
+    }
+  },
+  {
+    "snapshot": "software-reference-cases",
+    "sha256": "cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a",
+    "bytes": 44978176,
+    "canonical_jsonl_sha256": "3b08609de321d928567757b7ea687da7c34aa609dd3ccad3a07df53145010c9f",
+    "prior_rows_preserved": 274792,
+    "cumulative_rows": 277978,
+    "checked_resource_pins": {
+      "OpenSees / UC Berkeley PEER": 1,
+      "EDF R&D / Code_Aster": 1,
+      "CalculiX project": 1,
+      "CSC \u2013 IT Center for Science / Elmer FEM": 1,
+      "NIST Center for Theoretical and Computational Materials Science": 1,
+      "DAMASK developers / Max Planck Institute for Sustainable Materials": 1,
+      "LAMMPS developers / Sandia National Laboratories": 1,
+      "OpenCFD Ltd. / OpenFOAM": 1,
+      "National Renewable Energy Laboratory / OpenStudio": 1,
+      "EnergyPlus": 1
+    },
+    "distinct_edition_locators": 10,
+    "case_count": 74,
+    "outcomes": {
+      "PASS": 10,
+      "UNKNOWN": 27,
+      "FAIL": 27,
+      "NOT_APPLICABLE": 10
+    }
+  }
+]

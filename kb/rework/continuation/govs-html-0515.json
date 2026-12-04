@@ -1,0 +1,15 @@
+{
+ "document": "GovS 002: Project delivery", "edition": "2.1",
+ "publication_history": "The official HTML update register identifies version 2.1 on 1 September 2025.",
+ "reviewed": "2026-12-03",
+ "publisher_html": "https://projectdelivery.gov.uk/library-products/government-functional-standard-govs-002-project-delivery/",
+ "representation": "Publisher HTML read through the public web reader. Publisher bytes were not retained.",
+ "prior_access_receipt": "govs-access-0514.json",
+ "pdf_status": "Prior PDF access gap retained. No verified PDF bytes.",
+ "reviewed_locators": [
+  {"section":"7.8 Traceability management","finding":"The guidance calls for identifying status and version and retaining links in both directions between levels."},
+  {"section":"8.3 User needs and requirements","finding":"The guidance calls for identifiable requirements and links in both directions between requirements and design."}
+ ],
+ "coverage": "Two previously indexed advisory passages cross-checked. No new executable clause or entire-publication qualification.",
+ "distribution": "Original paraphrases, publisher URL and section identifiers only."
+}

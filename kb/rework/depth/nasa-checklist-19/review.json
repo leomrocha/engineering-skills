@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7ad82f8fc460123b01326ed1d61f10a1e98068f502bc6a47ffe6ccd5bb5a6b31",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "c2f680bc286122ba02c9bd8cd9ce0ee5f0c8c3b2d129e20d4aff87fbc4559c49",
+  "parent": "nasa-phases-18",
+  "reviewed_at": "2026-12-03T20:36:19+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-checklist-19",
+  "source_seed_sha256": "738f86a93f8ac015511808b9e2a2cb9c9911d44a88d7027f3032bccfb33ad27f"
+}

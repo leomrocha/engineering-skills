@@ -1,0 +1,15 @@
+{
+  "author": "US archive metadata reviewer",
+  "base_sha256": "68dd24968ae839a10204358e28168aae2514ac7742abb390abc99f877cee210a",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "b3ecf0cf4f455f7958155c7450f8129b0cc506abd05eee5cf65b6e0eff15d3c4",
+  "parent": "ecss-annex-o",
+  "reviewed_at": "2026-12-03T23:14:50+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "us-building-survey",
+  "source_seed_sha256": "f69307fae8c2f429f8218a277dc49bf951e37738b3c3e841a09d9ffab10e0308"
+}

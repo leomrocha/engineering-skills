@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "166fca60cb35df6c9b1ab3ff6e25e32ac9a742e5b6045713d3388c5c8b5a6c15",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "7d57523a72b1fb93a001359bbf2f67d00bb4424baa2906a6793803b830938fbb",
+  "parent": "nasa-j-maturity",
+  "reviewed_at": "2026-12-03T21:04:04+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-ad-grouping",
+  "source_seed_sha256": "dd5ff22e85772ff2ee660ad76088e40398653e546720878963c8a6eb01bc9436"
+}

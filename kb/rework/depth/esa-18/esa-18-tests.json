@@ -1,0 +1,11 @@
+{
+  "sha256": "432382fd85893af18c21426d89c1ed3ccb7c9ea5c988595f0f7707366ddb663e",
+  "bytes": 12070912,
+  "canonical_jsonl_sha256": "19ff98252f1a90c34ae9aff676946119575bd44f96cc742ec52fbc4e1503e607",
+  "prior_rows_preserved": 60555,
+  "cumulative_rows": 61827,
+  "checked_resource_pins": {
+    "ESA": 5
+  },
+  "distinct_edition_locators": 5
+}

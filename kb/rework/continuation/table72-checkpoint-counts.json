@@ -1,0 +1,17 @@
+{
+  "snapshot": "ecss-equipment-ordinary",
+  "source_counts": {
+    "source_document": 51,
+    "document_edition": 54,
+    "document_section": 2484,
+    "source_statement": 2569,
+    "resource_revision": 2695,
+    "rule_version": 44,
+    "checklist_item": 2694
+  },
+  "retained_prior_rows": 144953,
+  "canonical_rows": 161089,
+  "distinct_tested_table_addresses": 8,
+  "scoped_table_resources": 10,
+  "inventory_addresses": 1026
+}

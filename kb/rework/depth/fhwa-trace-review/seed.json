@@ -1,0 +1,46 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "Automatic checking can find missing links. The people reviewing requirements judge whether an identified trace actually explains the requirement.",
+      "id": "FHWA-REQUIREMENTS-TRACE-VALIDITY",
+      "issuer": "FHWA",
+      "limits": "This desk check reflects documented findings and ownership. Project participants judge the actual requirement.",
+      "locator": "\u00a73.3.6, Validate Requirements, Table 5, Necessary; unpaginated",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS review asserting that a populated parent link supports a synthetic traveler-information requirement",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    },
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "claim": "A need can have requirement links and still lack full coverage. Check whether any requirements link to it, then obtain the stakeholder judgment on whether implementing the linked set would meet the full need.",
+      "id": "FHWA-REQUIREMENTS-NEED-COVERAGE",
+      "issuer": "FHWA",
+      "limits": "This desk check reflects documented findings and ownership. Project participants judge the actual requirement.",
+      "locator": "\u00a73.3.6, Validate Requirements, Table 5, Complete; unpaginated",
+      "revision": "fourth generation, December 2022",
+      "scope": "ITS review claiming full coverage for one stakeholder need with linked requirements",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Systems Engineering for ITS",
+      "type": "guidance",
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://ops.fhwa.dot.gov/seits/sections/section3/3_3_6.html",
+      "sha256": "e004e65811bd45b0ebf2e8fb271cb609421b372a760122c607d1dd78a171309f",
+      "edition_id": "ed-12c9031bd28ccd51bddc18a1",
+      "bytes": 76996,
+      "content_type": "text/html",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

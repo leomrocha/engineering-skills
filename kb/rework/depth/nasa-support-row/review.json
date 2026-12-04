@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7dbffb62f9e064eda9fe3bfe0c07bd66daa9142507fc2952d743bf3369e06453",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "8cfb3bbd6dd5a8fd4d0aa35a22bb0fd19e01ee4de3a63dd167233f440268084a",
+  "parent": "nasa-contractor-plan",
+  "reviewed_at": "2026-12-03T22:03:13+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-support-row",
+  "source_seed_sha256": "1137015c375e3d97fa4c5b1a39436b0c70cd12da915038792a18c4f83e7d37b1"
+}

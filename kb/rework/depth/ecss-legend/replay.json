@@ -1,0 +1,127 @@
+{
+  "snapshot": "ecss-legend",
+  "sha256": "01cd1b63b045088ad08d7e365b71f8636cd33f19eaab69ce8210e1f2b9e2f850",
+  "database_bytes": 25731072,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-APPLICABLE-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-APPLICABLE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-APPLICABLE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-APPLICABLE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NOT-APPLICABLE-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-NOT-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NOT-APPLICABLE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-NOT-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NOT-APPLICABLE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-NOT-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NOT-APPLICABLE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-NOT-APPLICABLE",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-UNRESOLVED-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-UNRESOLVED-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-UNRESOLVED-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-UNRESOLVED-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-NUMBERED-EXCEPTION",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-NUMBERED-EXCEPTION",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-NUMBERED-EXCEPTION",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-EXCEPTION-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-NUMBERED-EXCEPTION",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    },
+    {
+      "case": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-NUMBERED-UNRESOLVED",
+      "section": "sec-08ff64260f97dca54b911ffc"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row 5.2.1b, space segment equipment, X1 and comment 1, printed and PDF p. 40; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row 5.2.1b, space segment equipment, X1 and comment 1, printed and PDF p. 40; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row 5.2.1b, space segment equipment, X1 and comment 1, printed and PDF p. 40; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row 5.2.1b, space segment equipment, X1 and comment 1, printed and PDF p. 40; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row 5.2.1b, space segment equipment, X1 and comment 1, printed and PDF p. 40; Table 7-1, p. 39"
+  }
+]

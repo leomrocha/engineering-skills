@@ -1,0 +1,15 @@
+{
+  "author": "Civil scientific documentation reviewer",
+  "base_sha256": "91ee6b750355014b04af472d97af2e0cb32c91addfe3f8f4584f480590e5ea25",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "abc6a644a885c9def1f988c50db7ea6aeba75b97b63ce0eb8df58b2c7fcfd939",
+  "parent": "nhle-legacy-descriptions",
+  "reviewed_at": "2026-12-03T22:51:57+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-civil-safety",
+  "source_seed_sha256": "511d79cfab68286b07935d0a7f1fab62a5c606b1638414d4a1feaa59d72853b2"
+}

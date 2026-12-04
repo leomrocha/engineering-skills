@@ -1,0 +1,175 @@
+{
+  "snapshot": "nasa-intro-13",
+  "sha256": "1dec76a62b9dda82ee321dc46f72d2a3b3117c05ee8ac0dd8ecb5b4e59023de2",
+  "database_bytes": 9564160,
+  "decisions": [
+    {
+      "case": "SEH-INTRO-AUTHORITY-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-AUTHORITY",
+      "section": "sec-9ee607d478bba2b3644d6393"
+    },
+    {
+      "case": "SEH-INTRO-AUTHORITY-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-AUTHORITY",
+      "section": "sec-9ee607d478bba2b3644d6393"
+    },
+    {
+      "case": "SEH-INTRO-AUTHORITY-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-AUTHORITY",
+      "section": "sec-9ee607d478bba2b3644d6393"
+    },
+    {
+      "case": "SEH-INTRO-AUTHORITY-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-AUTHORITY",
+      "section": "sec-9ee607d478bba2b3644d6393"
+    },
+    {
+      "case": "SEH-INTRO-FUNCTION-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-FUNCTION",
+      "section": "sec-eee1fbf6e5127df77a03b914"
+    },
+    {
+      "case": "SEH-INTRO-FUNCTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-FUNCTION",
+      "section": "sec-eee1fbf6e5127df77a03b914"
+    },
+    {
+      "case": "SEH-INTRO-FUNCTION-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-FUNCTION",
+      "section": "sec-eee1fbf6e5127df77a03b914"
+    },
+    {
+      "case": "SEH-INTRO-FUNCTION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-FUNCTION",
+      "section": "sec-eee1fbf6e5127df77a03b914"
+    },
+    {
+      "case": "SEH-INTRO-SOFTWARE-REVIEW-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-SOFTWARE-REVIEW",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-SOFTWARE-REVIEW-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-SOFTWARE-REVIEW",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-SOFTWARE-REVIEW-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-SOFTWARE-REVIEW",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-SOFTWARE-REVIEW-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-SOFTWARE-REVIEW",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-IT-ROUTE-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-IT-ROUTE",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-IT-ROUTE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-IT-ROUTE",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-IT-ROUTE-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-IT-ROUTE",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-IT-ROUTE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-IT-ROUTE",
+      "section": "sec-489cb024102a35489badb7b0"
+    },
+    {
+      "case": "SEH-INTRO-MODEL-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-MODEL",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-MODEL-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-MODEL",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-MODEL-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-MODEL",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-MODEL-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-MODEL",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-TAILOR-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-TAILOR",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-TAILOR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-TAILOR",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-TAILOR-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-TAILOR",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-TAILOR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-TAILOR",
+      "section": "sec-e0d010d348d0f249a65fb9cf"
+    },
+    {
+      "case": "SEH-INTRO-COMPANION-documented",
+      "outcome": "PASS",
+      "resource": "R-SEH-INTRO-COMPANION",
+      "section": "sec-2fae2ba6269e56f688d46b25"
+    },
+    {
+      "case": "SEH-INTRO-COMPANION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-INTRO-COMPANION",
+      "section": "sec-2fae2ba6269e56f688d46b25"
+    },
+    {
+      "case": "SEH-INTRO-COMPANION-wrong",
+      "outcome": "FAIL",
+      "resource": "R-SEH-INTRO-COMPANION",
+      "section": "sec-2fae2ba6269e56f688d46b25"
+    },
+    {
+      "case": "SEH-INTRO-COMPANION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-INTRO-COMPANION",
+      "section": "sec-2fae2ba6269e56f688d46b25"
+    }
+  ]
+}

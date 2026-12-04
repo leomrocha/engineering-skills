@@ -1,0 +1,1 @@
+NASA/SP-2016-6105 Rev 2, Appendix J, Table J-1, printed page 281. The MCR and ORR cells describe plan documentation for the system safety process and sustaining responsibilities. The other eight cells supply no criterion. Project observations come from a synthetic civilian scientific project plan. The result describes the documented planning coverage only.

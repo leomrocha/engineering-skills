@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "f54c2831564d90c329332df20a38ad7c06506b331b8ebe8df1e18e02bfa542fc",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "49aaefea003383d898f39f7ffbabdc13790cfd30c15d5554d3d5599dc8ec5f11",
+  "parent": "esa-19",
+  "reviewed_at": "2026-12-03T20:33:32+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-questions-15",
+  "source_seed_sha256": "29e27dfd6dc10578e0d0b5328a6f6edc723452f5042581bcd0cdd24138f63f22"
+}

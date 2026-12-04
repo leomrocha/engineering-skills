@@ -1,0 +1,35 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Earlier source inventory records direct reading of the official French dossier and its Historique, Description, and Matériaux fields. Current web-reader attempt on 2026-12-03 returned a JavaScript/anti-bot gate; no source bytes copied. Original paraphrase is retained with the publisher URL and catalogue ID. Publisher pages state copyright for the Région. Store original paraphrases and citation metadata only; do not redistribute images, full text or protected third-party materials.",
+      "claim": "The French regional inventory describes a farm at Mérigneux, Lézigneux, Loire. It records 16th- and 18th-century parts and 19th-century additions dated 1856 and 1869. Listed fabric includes stone masonry, shaped limestone, brick, slate or tile, and timber roof construction; one masonry identification is marked uncertain.",
+      "id": "ARCH-FR-IA42002152",
+      "issuer": "Région Auvergne-Rhône-Alpes, Inventaire général du patrimoine culturel",
+      "limits": "The dossier describes the named property and its sources. Do not generalize its period, materials or construction to a region or building type. Some fabric identification may be uncertain. Not a measurement survey or permission to visit.",
+      "locator": "Dossier IA42002152 > Historique; Description; Matériaux; attribution field",
+      "revision": "Official online dossier; original survey/inquiry date recorded per dossier; page last updated 2016; formal edition number unknown.",
+      "scope": "Descriptive record for the named rural property in the Loire, France; not a design rule or access authorization.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Inventaire général du patrimoine culturel, Ferme (IA42002152)",
+      "type": "regional heritage survey dossier",
+      "url": "https://patrimoine.auvergnerhonealpes.fr/dossier/IA42002152"
+    },
+    {
+      "acquisition": "Earlier source inventory records direct reading of the official French dossier Historique, Description, and Matériaux fields. Current web-reader attempt on 2026-12-03 returned a JavaScript/anti-bot gate; no source bytes copied. Original paraphrase is retained with publisher URL and catalogue ID; described as a regional survey, not access permission. Publisher pages state copyright for the Région. Store original paraphrases and citation metadata only; do not redistribute images, full text or protected third-party materials.",
+      "claim": "The French regional inventory describes La Grange Froide at Magneux-Haute-Rive, Loire. Its history uses mid-18th-century evidence and records later expansion around 1890 and in the early 20th century. Listed materials include pisé (rammed earth), lime/cement render, granite, brick, timber posts, flat and curved tiles, and slate.",
+      "id": "ARCH-FR-IA42003356",
+      "issuer": "Région Auvergne-Rhône-Alpes, Inventaire général du patrimoine culturel",
+      "limits": "The dossier describes the named property and its sources. Do not generalize its period, materials or construction to a region or building type. Some fabric identification may be uncertain. Not a measurement survey or permission to visit.",
+      "locator": "Dossier IA42003356 > Historique; Description; Matériaux; attribution field",
+      "revision": "Official online dossier; original survey/inquiry date recorded per dossier; page last updated 2016; formal edition number unknown.",
+      "scope": "Descriptive record for the named rural property in the Loire, France; not a design rule or access authorization.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Inventaire général du patrimoine culturel, Ferme, La Grange Froide (IA42003356)",
+      "type": "regional heritage survey dossier",
+      "url": "https://patrimoine.auvergnerhonealpes.fr/dossier/IA42003356"
+    }
+  ],
+  "rules": []
+}

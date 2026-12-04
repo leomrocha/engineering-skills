@@ -1,0 +1,15 @@
+{
+  "author": "Architecture corpus review",
+  "base_sha256": "019142d49e8dc9dd3043877373e767f4972ba49fef0637f1f005b4bdeac8c8d0",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "17be1102e6fa1e47859b4137dba432a655970931636935627bb8d5430172b5ab",
+  "parent": "ecss-annex-jk-register",
+  "reviewed_at": "2026-12-03T22:30:25+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "raic-predesign-schematic",
+  "source_seed_sha256": "1555d383a462dfcfdde388564f64aa04644c5fbb294cdd9b16d5150309f2aab6"
+}

@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Record the acquisition needs for contractor integration in a plan that uses this historical SEMP example.",
+      "scope": "NASA handbook desk review of record the acquisition needs for contractor integration in a civilian project adopting the table for this review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review planned contractor insight and oversight through SIR in a plan that uses this historical SEMP example.",
+      "scope": "NASA handbook desk review of review planned contractor insight and oversight through sir in a civilian project adopting the table for this review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF",
+      "statement_kind": "recommendation",
+      "claim": "Review continuing contractor oversight through program end in a plan that uses this historical SEMP example.",
+      "scope": "NASA handbook desk review of review continuing contractor oversight through program end in a civilian project adopting the table for this review",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": []
+}

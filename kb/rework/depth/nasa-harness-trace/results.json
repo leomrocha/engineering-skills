@@ -1,0 +1,27 @@
+[
+  {
+    "case": "R-NASA-HARNESS-ASSEMBLY-LINK-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a718.2.5, printed p. 75 of 113"
+  },
+  {
+    "case": "R-NASA-HARNESS-ASSEMBLY-LINK-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a718.2.5, printed p. 75 of 113"
+  },
+  {
+    "case": "R-NASA-HARNESS-ASSEMBLY-LINK-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a718.2.5, printed p. 75 of 113"
+  },
+  {
+    "case": "R-NASA-HARNESS-ASSEMBLY-LINK-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a718.2.5, printed p. 75 of 113"
+  },
+  {
+    "case": "R-NASA-HARNESS-ASSEMBLY-LINK-missing-assembly-reference",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a718.2.5, printed p. 75 of 113"
+  }
+]

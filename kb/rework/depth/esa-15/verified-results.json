@@ -1,0 +1,126 @@
+{
+  "resources": 10,
+  "cases": 30,
+  "results": [
+    [
+      "ESA-SR-ITEMS-REVIEW-ROLES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-REVIEW-ROLES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-REVIEW-ROLES-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-OPEN-ACTIONS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-OPEN-ACTIONS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-OPEN-ACTIONS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-ABSENT-PREDECESSOR-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-ABSENT-PREDECESSOR-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-ABSENT-PREDECESSOR-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-DRAFT-DIFF-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-DRAFT-DIFF-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-DRAFT-DIFF-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CONFIGURATION-SET-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CONFIGURATION-SET-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CONFIGURATION-SET-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-TEST-PLAN-DETAIL-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-TEST-PLAN-DETAIL-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-TEST-PLAN-DETAIL-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-RID-CLOSURE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-RID-CLOSURE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-RID-CLOSURE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-COVERAGE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-COVERAGE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-METHOD-COVERAGE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-CONFIGURATION-SET-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-CONFIGURATION-SET-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-CONFIGURATION-SET-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-INTEGRATION-ARRANGEMENTS-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

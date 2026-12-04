@@ -1,0 +1,31 @@
+{
+  "snapshot": "faa-assurance-rationale",
+  "sha256": "05d89da3ea39b1487c68a09562c00a8a02ef57586674bd43be2360dc876b0cb1",
+  "database_bytes": 27856896,
+  "decisions": [
+    {
+      "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-PASS",
+      "outcome": "PASS",
+      "resource": "R-FAA-ASSURANCE-LEVEL-RATIONALE",
+      "section": "sec-d1293bac5f39db895534a0de"
+    },
+    {
+      "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FAA-ASSURANCE-LEVEL-RATIONALE",
+      "section": "sec-d1293bac5f39db895534a0de"
+    },
+    {
+      "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FAA-ASSURANCE-LEVEL-RATIONALE",
+      "section": "sec-d1293bac5f39db895534a0de"
+    },
+    {
+      "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FAA-ASSURANCE-LEVEL-RATIONALE",
+      "section": "sec-d1293bac5f39db895534a0de"
+    }
+  ]
+}

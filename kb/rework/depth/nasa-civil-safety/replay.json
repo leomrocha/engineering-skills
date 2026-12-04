@@ -1,0 +1,73 @@
+{
+  "snapshot": "nasa-civil-safety",
+  "sha256": "298d473c3ff83074d00e5250e97e282c5845752516cb54210a4182f73d3a1f7c",
+  "database_bytes": 40448000,
+  "decisions": [
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-MCR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "section": "sec-cddb92024725467744a02a26"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-MCR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "section": "sec-cddb92024725467744a02a26"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-MCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "section": "sec-cddb92024725467744a02a26"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-MCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "section": "sec-cddb92024725467744a02a26"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-MCR-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "section": "sec-cddb92024725467744a02a26"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ORR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "section": "sec-58009730bf31f207528f3d5d"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ORR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "section": "sec-58009730bf31f207528f3d5d"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ORR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "section": "sec-58009730bf31f207528f3d5d"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ORR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "section": "sec-58009730bf31f207528f3d5d"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ORR-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "section": "sec-58009730bf31f207528f3d5d"
+    },
+    {
+      "case": "SEH-CIVIL-SYSTEM-SAFETY-ROW-blank",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-SYSTEM-SAFETY-ROW",
+      "section": "sec-0f0ce0375d1ef9c944a96ad5"
+    }
+  ]
+}

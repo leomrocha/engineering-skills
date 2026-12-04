@@ -1,0 +1,32 @@
+[
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-replay",
+    "outcome": "PASS",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  },
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-conditioned",
+    "outcome": "FAIL",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  },
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-other-case",
+    "outcome": "FAIL",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  },
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-unit-mismatch",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  },
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-missing",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  },
+  {
+    "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-physical-observation",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14"
+  }
+]

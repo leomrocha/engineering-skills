@@ -1,0 +1,67 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-NTRS-APPX-MASS",
+      "locator": "Appendix J, SEMP \u00a77.4(a), printed p. 278; NASA NTRS PDF p. 291",
+      "statement_kind": "recommendation",
+      "claim": "Check that the SEMP identifies mass margin for a hardware project.",
+      "scope": "SEMP for a project involving hardware",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-APPX-POWER",
+      "locator": "Appendix J, SEMP \u00a77.4(a), printed p. 278; NASA NTRS PDF p. 291",
+      "statement_kind": "recommendation",
+      "claim": "Check that the SEMP identifies power margin for a powered project.",
+      "scope": "SEMP for a powered project",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-APPX-TREND",
+      "locator": "Appendix J, SEMP \u00a77.4(a), printed p. 278; NASA NTRS PDF p. 291",
+      "statement_kind": "recommendation",
+      "claim": "Check that the SEMP identifies closure trends for the review actions used by the project.",
+      "scope": "SEMP for a software or hardware project",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-NTRS-APPX-TRL2",
+      "locator": "Appendix G, \u00a7G.4, Formal Process for Determining TRLs, printed p. 255; NASA NTRS PDF p. 268",
+      "statement_kind": "recommendation",
+      "claim": "In the handbook example an element at readiness level 2 bounds the system rating. A satisfactory bound check alone cannot assign the system rating; integration still requires engineering assessment.",
+      "scope": "Appendix G example with a reviewed element at TRL 2",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "aliases": []
+}

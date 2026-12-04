@@ -1,0 +1,11 @@
+{
+  "sha256": "91ee6b750355014b04af472d97af2e0cb32c91addfe3f8f4584f480590e5ea25",
+  "bytes": 39702528,
+  "canonical_jsonl_sha256": "78d27469a754f4492bfe2b80bcaf8383a88d2e2d1e135ad0a8719b40d9e39598",
+  "prior_rows_preserved": 237963,
+  "cumulative_rows": 240713,
+  "checked_resource_pins": {
+    "Historic England": 1
+  },
+  "distinct_edition_locators": 1
+}

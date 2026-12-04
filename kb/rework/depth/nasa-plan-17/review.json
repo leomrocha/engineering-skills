@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "ba1c4f1646e45807a0859242b5ce0e5291aa8c85396c9931aed859fa00bce212",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "83b55c4a4d81c57c66e67811b8843af1a35054dc870aaa370b9f7a94b71a2234",
+  "parent": "esa-20",
+  "reviewed_at": "2026-12-03T20:35:10+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-plan-17",
+  "source_seed_sha256": "492026e532e75a741605fd29bd5cf8cae4f8fc0e803afb015c3d4d5a9881043a"
+}

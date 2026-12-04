@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf",
+      "claim": "For a revision to management-system documentation, the approval level must match the level used for the original. The comparison is between documented authority levels and does not require the same individual.",
+      "id": "IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "issuer": "IAEA",
+      "limits": "This comparison covers approval level only. Review, revision control and recording require their own evidence.",
+      "locator": "Requirement 8, para. 4.18, printed p. 12",
+      "revision": "GSR Part 2, 2016",
+      "scope": "review of the approval-level portion of an IAEA GSR Part 2 civilian management-system document revision",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Leadership and Management for Safety",
+      "type": "safety requirements",
+      "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www-pub.iaea.org/MTCD/Publications/PDF/Pub1750web.pdf",
+      "sha256": "d03088e269a44903ba0a82e53aecaf975b08258a783f6c512793f0519b53f2a6",
+      "edition_id": "ed-7942545b6d0e38f29919dd4a",
+      "bytes": 560223,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

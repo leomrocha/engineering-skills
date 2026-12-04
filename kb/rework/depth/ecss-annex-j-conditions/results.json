@@ -1,0 +1,177 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C1-MARK-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C1-MARK-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C1-MARK-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C1-MARK-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C1-MARK-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space system column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C2-MARK-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C2-MARK-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C2-MARK-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C2-MARK-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C2-MARK-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-ORDINARY-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-ORDINARY-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-ORDINARY-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-ORDINARY-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-ORDINARY-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-EXCLUSION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-EXCLUSION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-EXCLUSION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-EXCLUSION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C3-EXCLUSION-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), space segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C4-MARK-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C4-MARK-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C4-MARK-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C4-MARK-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C4-MARK-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment element and subsystem column, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-ORDINARY-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-ORDINARY-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-ORDINARY-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-ORDINARY-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-ORDINARY-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-EXCLUSION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-EXCLUSION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-EXCLUSION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-EXCLUSION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-J-C5-EXCLUSION-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, row Annex J (Specification tree DRD), launch segment equipment column, comment 1, printed and PDF p. 51; Table 7-1, p. 39"
+  }
+]

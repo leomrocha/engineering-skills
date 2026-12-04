@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-RFC3463-DOC-DISABLED-MAILBOX-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73.3 Mailbox Status, X.2.1, printed p. 7"
+  },
+  {
+    "case": "R-RFC3463-DOC-DISABLED-MAILBOX-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73.3 Mailbox Status, X.2.1, printed p. 7"
+  },
+  {
+    "case": "R-RFC3463-DOC-DISABLED-MAILBOX-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73.3 Mailbox Status, X.2.1, printed p. 7"
+  },
+  {
+    "case": "R-RFC3463-DOC-DISABLED-MAILBOX-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73.3 Mailbox Status, X.2.1, printed p. 7"
+  }
+]

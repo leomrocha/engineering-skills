@@ -1,0 +1,98 @@
+[
+  {
+    "snapshot": "nasa-civil-safety",
+    "sha256": "298d473c3ff83074d00e5250e97e282c5845752516cb54210a4182f73d3a1f7c",
+    "bytes": 40448000,
+    "canonical_jsonl_sha256": "7663773bed60a9ed2834669c6d4281ce544e55e17532124e58e4fb411a000653",
+    "prior_rows_preserved": 240713,
+    "cumulative_rows": 243505,
+    "checked_resource_pins": {
+      "NASA": 3
+    },
+    "distinct_edition_locators": 3,
+    "case_count": 11,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 2,
+      "UNKNOWN": 3,
+      "NOT_APPLICABLE": 2,
+      "CONFLICT": 2
+    }
+  },
+  {
+    "snapshot": "ecss-annex-n",
+    "sha256": "0e05c1161f83ddfab60df0043d3c605f10dcb39cecd88de219059aefad074400",
+    "bytes": 40456192,
+    "canonical_jsonl_sha256": "7641a0780e9ed0ce4320bf83c6e5dc8e36081814b7bdb95602563d5b5e93a123",
+    "prior_rows_preserved": 243505,
+    "cumulative_rows": 246433,
+    "checked_resource_pins": {
+      "ECSS": 9
+    },
+    "distinct_edition_locators": 9,
+    "case_count": 49,
+    "outcomes": {
+      "PASS": 10,
+      "FAIL": 11,
+      "UNKNOWN": 10,
+      "NOT_APPLICABLE": 9,
+      "CONFLICT": 9
+    }
+  },
+  {
+    "snapshot": "volklingen-heritage",
+    "sha256": "3b5237035b2880f93b91857d4ca37a0b337cc330eb3bd5a2703c21607329e059",
+    "bytes": 41283584,
+    "canonical_jsonl_sha256": "7ec057767250be1014846377c3d15c04969866eb4922c067a4f9e100e4399aa1",
+    "prior_rows_preserved": 246433,
+    "cumulative_rows": 249228,
+    "checked_resource_pins": {
+      "UNESCO World Heritage Centre": 1
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 5,
+    "outcomes": {
+      "PASS": 1,
+      "FAIL": 2,
+      "UNKNOWN": 1,
+      "NOT_APPLICABLE": 1
+    }
+  },
+  {
+    "snapshot": "curzon-drawings",
+    "sha256": "5983bf3973cf16e4e04bc81342a27c0d1dcbcb57a1002a289b7eca1558d0db25",
+    "bytes": 42758144,
+    "canonical_jsonl_sha256": "5c12cae5c4bd9fa632ae05f08104a35d58ddb695a8b83f578f4763312cdbb23d",
+    "prior_rows_preserved": 249228,
+    "cumulative_rows": 252118,
+    "checked_resource_pins": {
+      "Science Museum Group Collection": 3
+    },
+    "distinct_edition_locators": 3,
+    "case_count": 11,
+    "outcomes": {
+      "PASS": 3,
+      "FAIL": 5,
+      "UNKNOWN": 3
+    }
+  },
+  {
+    "snapshot": "canadian-station-register",
+    "sha256": "51e58fe83b419a23d64121925d467c5f76535535bebabef1cb90ddb41b9e542b",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "0e5fe8d75d24b127a3831e8f3c57aae2482a2430cedf9bfdc78fb5ca775f950d",
+    "prior_rows_preserved": 252118,
+    "cumulative_rows": 254888,
+    "checked_resource_pins": {
+      "Canadian Register of Historic Places (administered by Parks Canada)": 1
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 4,
+    "outcomes": {
+      "PASS": 1,
+      "FAIL": 1,
+      "UNKNOWN": 1,
+      "NOT_APPLICABLE": 1
+    }
+  }
+]

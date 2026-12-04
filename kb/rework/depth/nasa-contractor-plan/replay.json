@@ -1,0 +1,97 @@
+{
+  "snapshot": "nasa-contractor-plan",
+  "sha256": "7dbffb62f9e064eda9fe3bfe0c07bd66daa9142507fc2952d743bf3369e06453",
+  "database_bytes": 36081664,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-no-excerpt",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-no-excerpt",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-no-excerpt",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    }
+  ]
+}

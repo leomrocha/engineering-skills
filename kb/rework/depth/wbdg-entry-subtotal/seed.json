@@ -1,0 +1,39 @@
+{
+  "evidence": [
+    {
+      "acquisition": "National Institute of Building Sciences footer, all rights reserved. Original summaries and selected factual values only. Publisher pages, images and schedules excluded.",
+      "claim": "The five entry-group rows subtotal to 1,200 net assignable square feet in the required-area column. Existing areas describe a different condition.",
+      "id": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "issuer": "National Institute of Building Sciences (WBDG)",
+      "limits": "Guidance and illustrative project examples. Project owners set their own criteria and limits.",
+      "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal",
+      "receipt": {
+        "bytes": 87517,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03",
+        "sha256": "d61cdb679cdd134026d34ccf22898edbdc31e7f078a161d6498c30426917551c",
+        "url": "https://legacy.wbdg.org/files/pdfs/archprogramming_exhibit_a.pdf"
+      },
+      "revision": "Publisher copy retrieved 2026-12-03; publication and revision dates unknown",
+      "scope": "replaying the published museum entry-group subtotal in Exhibit A",
+      "statement_kind": "reported_result",
+      "status": "informative",
+      "title": "Architectural Programming, Exhibit A: Space Requirements",
+      "type": "architectural programming guide",
+      "url": "https://legacy.wbdg.org/files/pdfs/archprogramming_exhibit_a.pdf"
+    }
+  ],
+  "rules": [],
+  "statement_subject": [
+    [
+      "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "architectural-programming"
+    ]
+  ],
+  "statement_discipline": [
+    [
+      "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL",
+      "building architecture"
+    ]
+  ]
+}

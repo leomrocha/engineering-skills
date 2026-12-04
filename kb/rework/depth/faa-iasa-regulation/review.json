@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7725fe79a87ab60d56261ef38df943a8def1c1a9e99ed5779f98e0484025b548",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "ac7f915a1cf6359c46ae34e3a8b781f38a788b7536913e4bddd9e10dc3477861",
+  "parent": "ecss-annex-product-manual",
+  "reviewed_at": "2026-12-03T21:26:57+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "faa-iasa-regulation",
+  "source_seed_sha256": "a5dc69b4895343dd5eb4a027c180b8391715ef5c89e6cf91109ba0faf60fa9dc"
+}

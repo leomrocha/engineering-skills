@@ -1,0 +1,102 @@
+{
+  "resources": 8,
+  "cases": 24,
+  "results": [
+    [
+      "ESA-SR-ITEMS-WARD-BOUNDARY-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-WARD-BOUNDARY-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-WARD-BOUNDARY-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-SADT-FLOWS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-SADT-FLOWS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-SADT-FLOWS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-OMT-FUNCTIONAL-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-OMT-FUNCTIONAL-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-OMT-FUNCTIONAL-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-SHLAER-VIEWS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-SHLAER-VIEWS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-SHLAER-VIEWS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PROOF-REVIEW-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PROOF-REVIEW-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PROOF-REVIEW-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-THROWAWAY-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-THROWAWAY-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-THROWAWAY-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-TEAM-BASELINE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-TEAM-BASELINE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-TEAM-BASELINE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-COST-ESTIMATE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-COST-ESTIMATE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-COST-ESTIMATE-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

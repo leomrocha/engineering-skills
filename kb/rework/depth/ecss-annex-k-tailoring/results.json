@@ -1,0 +1,127 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-missing-observation",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39"
+  }
+]

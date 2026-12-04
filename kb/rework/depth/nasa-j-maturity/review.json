@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "4a9786da392b8259bd07bc3bf119246e684fccbd93cc2b4e5431a91b4b44ee92",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "949c8278beef1d7634b4868db45161c69a077658c525590fbcf9b28bb5a37fa2",
+  "parent": "esa-interface-examples",
+  "reviewed_at": "2026-12-03T20:59:45+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-j-maturity",
+  "source_seed_sha256": "ebe158d86bd8514f6f69960a9e34ec7c7ff5be8aad0557225ff93602f322d7b5"
+}

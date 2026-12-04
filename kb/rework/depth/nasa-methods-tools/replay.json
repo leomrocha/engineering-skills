@@ -1,0 +1,73 @@
+{
+  "snapshot": "nasa-methods-tools",
+  "sha256": "b6a76046f88c35a2c7bf4da57cf35bf673f3c043641a48942dd1e61251ea426f",
+  "database_bytes": 43384832,
+  "decisions": [
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-MCR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-MCR",
+      "section": "sec-952cc17e43f96359bb71124d"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-MCR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-MCR",
+      "section": "sec-952cc17e43f96359bb71124d"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-MCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-MCR",
+      "section": "sec-952cc17e43f96359bb71124d"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-MCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-MCR",
+      "section": "sec-952cc17e43f96359bb71124d"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-MCR-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-MCR",
+      "section": "sec-952cc17e43f96359bb71124d"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ORR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ORR",
+      "section": "sec-849ba0379be7653575cc17e0"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ORR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ORR",
+      "section": "sec-849ba0379be7653575cc17e0"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ORR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ORR",
+      "section": "sec-849ba0379be7653575cc17e0"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ORR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ORR",
+      "section": "sec-849ba0379be7653575cc17e0"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ORR-conflict",
+      "outcome": "CONFLICT",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ORR",
+      "section": "sec-849ba0379be7653575cc17e0"
+    },
+    {
+      "case": "SEH-CIVIL-METHODS-TOOLS-ROW-blank",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-CIVIL-METHODS-TOOLS-ROW",
+      "section": "sec-d55ae656b2b9d22d23f242fa"
+    }
+  ]
+}

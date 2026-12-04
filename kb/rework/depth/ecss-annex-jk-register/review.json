@@ -1,0 +1,15 @@
+{
+  "author": "ECSS corpus review",
+  "base_sha256": "3f88e1ba4be6d4733f7232c4dbb2ae6d0d137cec9b75d1d10e72f9aa020ee3fb",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "8dcbad89f2d20ed4d795250b3cf08117a11df89120b3ec9ac1c1d3aeaa86305b",
+  "parent": "nasa-common-processes",
+  "reviewed_at": "2026-12-03T22:24:39+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-jk-register",
+  "source_seed_sha256": "306b01bedb340a374a8ccc39705f86d20613a74cfbe42237b0a3bfe8d9006dcf"
+}

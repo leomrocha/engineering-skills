@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "0e9af4545dd4f525a4468a278012fd773be3b9114945dd9a548ecb0fd27e7ccb",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "1f7d37d935d99f43d5c5088a77b65092286329b684873df6b90f778c7b77169e",
+  "parent": "ecss-matrix-exceptions",
+  "reviewed_at": "2026-12-03T21:24:40+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "faa-assurance-rationale",
+  "source_seed_sha256": "e30eaa20cbb0a279e116fb5776c21093e9768cc936e028f3fd6d351c2e243687"
+}

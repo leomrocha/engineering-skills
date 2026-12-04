@@ -1,0 +1,77 @@
+[
+  {
+    "snapshot": "nasa-common-processes",
+    "sha256": "3f88e1ba4be6d4733f7232c4dbb2ae6d0d137cec9b75d1d10e72f9aa020ee3fb",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "dc515fb2d39e0cf056d385b3c39f953e94563ec64cb2ab644f3eda5cee91ff58",
+    "prior_rows_preserved": 212605,
+    "cumulative_rows": 215416,
+    "checked_resource_pins": {
+      "NASA": 5
+    },
+    "distinct_edition_locators": 5,
+    "case_count": 21,
+    "outcomes": {
+      "PASS": 4,
+      "UNKNOWN": 9,
+      "FAIL": 4,
+      "NOT_APPLICABLE": 4
+    }
+  },
+  {
+    "snapshot": "ecss-annex-jk-register",
+    "sha256": "019142d49e8dc9dd3043877373e767f4972ba49fef0637f1f005b4bdeac8c8d0",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "6d49fe6859144061f3e00382d961c7830b7f678405f9ea58bf272702897dc518",
+    "prior_rows_preserved": 215416,
+    "cumulative_rows": 218318,
+    "checked_resource_pins": {
+      "ECSS": 9
+    },
+    "distinct_edition_locators": 9,
+    "case_count": 45,
+    "outcomes": {
+      "PASS": 9,
+      "UNKNOWN": 18,
+      "FAIL": 9,
+      "NOT_APPLICABLE": 9
+    }
+  },
+  {
+    "snapshot": "raic-predesign-schematic",
+    "sha256": "58030eb3b23071a59e07f3843046917884c7d5ba1c3d6c20515f7817837beca0",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "7eb627020fd26391e4a24b9cc5ffae7607748902e9a07616b00af848ca06ea38",
+    "prior_rows_preserved": 218318,
+    "cumulative_rows": 221119,
+    "checked_resource_pins": {
+      "Royal Architectural Institute of Canada (RAIC)": 2
+    },
+    "distinct_edition_locators": 2,
+    "case_count": 7,
+    "outcomes": {
+      "PASS": 2,
+      "UNKNOWN": 2,
+      "NOT_APPLICABLE": 1,
+      "FAIL": 2
+    }
+  },
+  {
+    "snapshot": "loire-farm-attribution",
+    "sha256": "0654328f283b6c7b39437c545cd57fb2cdd5ca9280cf92b1804f67fc1eb14167",
+    "bytes": 38772736,
+    "canonical_jsonl_sha256": "ef5f8fa49a5ff1e005bb4724d68ec09be2d00dbfbc20602c391db17b0d6ffc0e",
+    "prior_rows_preserved": 221119,
+    "cumulative_rows": 223929,
+    "checked_resource_pins": {
+      "R\u00e9gion Auvergne-Rh\u00f4ne-Alpes, Inventaire g\u00e9n\u00e9ral du patrimoine culturel": 2
+    },
+    "distinct_edition_locators": 2,
+    "case_count": 6,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 2,
+      "UNKNOWN": 2
+    }
+  }
+]

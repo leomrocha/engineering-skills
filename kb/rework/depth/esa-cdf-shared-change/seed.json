@@ -1,0 +1,21 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-CDF-PRACTICE-SHARED-CHANGE",
+      "locator": "What is concurrent engineering? (13 October 2003), paragraph on spacecraft design models immediately after the five key elements, unpaginated",
+      "statement_kind": "recommendation",
+      "claim": "The ESA facility description explains how linked design parameters expose effects on other disciplines and support collective assessment. For a changed parameter, the review distinguishes identifying an effect from assessing it together.",
+      "scope": "a civilian CDF-style study reviewing a changed design parameter with an identified effect on another discipline",
+      "limits": "The local comparison applies only to a project using the described practice. The source establishes no mandatory workflow or approval.",
+      "issuer": "ESA",
+      "title": "What is concurrent engineering?",
+      "revision": "web edition inspected 2026-12-03",
+      "url": "https://www.esa.int/articles/what-is-concurrent-engineering",
+      "type": "practice description",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 3d244b4a2c41ee578031650fc8144ed15dea8749d7572f5a48a4d7f02c93c310."
+    }
+  ],
+  "rules": [],
+  "links": []
+}

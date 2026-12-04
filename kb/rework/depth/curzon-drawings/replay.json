@@ -1,0 +1,73 @@
+{
+  "snapshot": "curzon-drawings",
+  "sha256": "5983bf3973cf16e4e04bc81342a27c0d1dcbcb57a1002a289b7eca1558d0db25",
+  "database_bytes": 42758144,
+  "decisions": [
+    {
+      "case": "curzon-archive-parent-complete",
+      "outcome": "PASS",
+      "resource": "R-ARCH-SMG-CZNST-ARCHIVE-CONTEXT",
+      "section": "sec-31ca7bacf89369d9e73fb267"
+    },
+    {
+      "case": "curzon-parent-date-range-not-each-item",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-SMG-CZNST-ARCHIVE-CONTEXT",
+      "section": "sec-31ca7bacf89369d9e73fb267"
+    },
+    {
+      "case": "curzon-archive-access-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-SMG-CZNST-ARCHIVE-CONTEXT",
+      "section": "sec-31ca7bacf89369d9e73fb267"
+    },
+    {
+      "case": "curzon-1-complete",
+      "outcome": "PASS",
+      "resource": "R-ARCH-SMG-CZNST-1-ATTRIBUTION",
+      "section": "sec-45699416d12cd9b41db863da"
+    },
+    {
+      "case": "curzon-1-wrong-item-id",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-SMG-CZNST-1-ATTRIBUTION",
+      "section": "sec-45699416d12cd9b41db863da"
+    },
+    {
+      "case": "curzon-1-unsupported-as-built",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-SMG-CZNST-1-ATTRIBUTION",
+      "section": "sec-45699416d12cd9b41db863da"
+    },
+    {
+      "case": "curzon-1-rights-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-SMG-CZNST-1-ATTRIBUTION",
+      "section": "sec-45699416d12cd9b41db863da"
+    },
+    {
+      "case": "curzon-6-complete",
+      "outcome": "PASS",
+      "resource": "R-ARCH-SMG-CZNST-6-ATTRIBUTION",
+      "section": "sec-a46fd1d4b3a91569a3f06059"
+    },
+    {
+      "case": "curzon-6-wrong-item-id",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-SMG-CZNST-6-ATTRIBUTION",
+      "section": "sec-a46fd1d4b3a91569a3f06059"
+    },
+    {
+      "case": "curzon-6-unsupported-as-built",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-SMG-CZNST-6-ATTRIBUTION",
+      "section": "sec-a46fd1d4b3a91569a3f06059"
+    },
+    {
+      "case": "curzon-6-rights-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-SMG-CZNST-6-ATTRIBUTION",
+      "section": "sec-a46fd1d4b3a91569a3f06059"
+    }
+  ]
+}

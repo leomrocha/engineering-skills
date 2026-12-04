@@ -1,0 +1,11 @@
+{
+  "sha256": "2558e7a037f1add9639709d29b651371553d7ce585f83c61f1a48d816e1ee2ba",
+  "bytes": 38825984,
+  "canonical_jsonl_sha256": "130163dbc0b09278cfb49cd5523495b228de5154a450d2f79cf1b053db165052",
+  "prior_rows_preserved": 232403,
+  "cumulative_rows": 235199,
+  "checked_resource_pins": {
+    "Centro Internazionale di Studi di Architettura Andrea Palladio (CISA), Palladio Museum": 2
+  },
+  "distinct_edition_locators": 2
+}

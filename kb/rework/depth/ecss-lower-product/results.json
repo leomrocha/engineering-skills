@@ -1,0 +1,27 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-LOWER-PRODUCT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-1, applicability status, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-LOWER-PRODUCT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-1, applicability status, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-LOWER-PRODUCT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-LOWER-PRODUCT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-1, applicability status, printed p. 39"
+  },
+  {
+    "case": "R-ECSS-MATRIX-LOWER-PRODUCT-supplier-instead-of-customer",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-1, applicability status, printed p. 39"
+  }
+]

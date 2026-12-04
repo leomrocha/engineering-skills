@@ -1,0 +1,48 @@
+{
+  "frozen_increments": [
+    {
+      "increment": "esa-17",
+      "layout_ranges": 44,
+      "resource_count": 10,
+      "cases_replayed_twice": 32,
+      "judgment_and_heading_records": 49,
+      "manifest_sha256": "a86e2bfee64b67db6d74c0700e375623febd2bcc7f8470bdc116cab0a6c293e5"
+    },
+    {
+      "increment": "esa-18",
+      "layout_ranges": 45,
+      "resource_count": 5,
+      "cases_replayed_twice": 15,
+      "judgment_and_heading_records": 40,
+      "manifest_sha256": "0de5f1d600c122f8c56651cf16df2128d527de566e1d4dc077273f79ce0a27d2"
+    },
+    {
+      "increment": "esa-19",
+      "layout_ranges": 54,
+      "resource_count": 7,
+      "cases_replayed_twice": 21,
+      "judgment_and_heading_records": 43,
+      "manifest_sha256": "fd127d4ab143b37afa3f72b7f5991993c8a55ddb1b19791097c3d25f8d840b91"
+    },
+    {
+      "increment": "esa-20",
+      "layout_ranges": 257,
+      "resource_count": 8,
+      "cases_replayed_twice": 24,
+      "judgment_and_heading_records": 133,
+      "manifest_sha256": "c7f118e4a95455bba55555708a686e9c6b49c19f086ad8111ebbacc9a456159d"
+    },
+    {
+      "increment": "esa-21",
+      "layout_ranges": 680,
+      "resource_count": 10,
+      "cases_replayed_twice": 31,
+      "judgment_and_heading_records": 231,
+      "manifest_sha256": "715d35623c8cba7fcd56496ff40575b588891295d86841b698320ba785b10f5e"
+    }
+  ],
+  "total_layout_ranges": 1080,
+  "remaining_queue": 0,
+  "scope": "PSS-05-03 and PSS-05-04, Issue 1 Revision 1 March 1995, chapters 2\u20136, source-order review. Grouped content links support the stated uses; they do not establish equivalence of every source sentence to an executable test.",
+  "appendix_item_coverage": "ESA-12 separate Appendix C/D/E inventory; glossary/bibliography/index remain references."
+}

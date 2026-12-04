@@ -1,0 +1,77 @@
+[
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-MCR-no-excerpt",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, MCR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-SDR-MDR-no-excerpt",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "R-SEH-NTRS-DETAIL-CONTRACTOR-PLAN-ORR-no-excerpt",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Contractor Integration, ORR, printed p. 280 in NTRS 20170001761 PDF"
+  }
+]

@@ -71,3 +71,17 @@ The routing patch replay in Verified Improvement requires an original package fr
 Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for reusable parts, assemblies and drawings. Use the [3D CAD Modeling guides](https://leomrocha.github.io/3d-cad-modeling/) to inspect drawings, build geometry or translate model files.
 
 [Engineering skills website](https://leomrocha.github.io/engineering-skills/)
+
+## Engineering Skills 0.5.23
+
+Extract the ZIP into a local directory. Run the commands below from that directory with Python 3 and SQLite FTS5 support. The package includes the common knowledge database and its readable JSON Lines export.
+
+1. Select the architect procedure for offline retrieval with `python3 -B scripts/package.py route architect --mode local-retrieval`.
+
+2. Consult `kb/RESOURCES.md` for local resource lookup and evaluation commands. Preserve each selected revision, source edition and locator in the decision record.
+
+3. Review `kb/rework/continuation/complete-source-register-0523.md` for publication coverage and `kb/rework/continuation/table-counts-0523.json` for table counts.
+
+4. Keep project observations and owner approvals in project-local storage. A passing source-attribution check establishes agreement with the cited record within its stated scope.
+
+5. Follow [manual validation](MANUAL-VALIDATION.md) to review the structural arithmetic and the saved software benchmarks. Run optional solver cases only when the owner selects them. Record the owner's decision in the review form.

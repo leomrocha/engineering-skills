@@ -1,0 +1,31 @@
+{
+  "snapshot": "nhle-legacy-descriptions",
+  "sha256": "91ee6b750355014b04af472d97af2e0cb32c91addfe3f8f4584f480590e5ea25",
+  "database_bytes": 39702528,
+  "decisions": [
+    {
+      "case": "nhle-legacy-open",
+      "outcome": "PASS",
+      "resource": "R-HE-NHLE-LEGACY-DETAILS",
+      "section": "sec-94af58435d066f2b8fee566e"
+    },
+    {
+      "case": "nhle-legacy-absence",
+      "outcome": "FAIL",
+      "resource": "R-HE-NHLE-LEGACY-DETAILS",
+      "section": "sec-94af58435d066f2b8fee566e"
+    },
+    {
+      "case": "nhle-legacy-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-HE-NHLE-LEGACY-DETAILS",
+      "section": "sec-94af58435d066f2b8fee566e"
+    },
+    {
+      "case": "nhle-legacy-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-HE-NHLE-LEGACY-DETAILS",
+      "section": "sec-94af58435d066f2b8fee566e"
+    }
+  ]
+}

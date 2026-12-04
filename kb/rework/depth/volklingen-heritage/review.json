@@ -1,0 +1,15 @@
+{
+  "author": "Industrial heritage corpus examiner",
+  "base_sha256": "0e05c1161f83ddfab60df0043d3c605f10dcb39cecd88de219059aefad074400",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "0d993d1bbcba28f5ae3db0a36a27c59264516e4e6e9c7df0d1f0164c68af68c1",
+  "parent": "ecss-annex-n",
+  "reviewed_at": "2026-12-03T22:53:45+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "volklingen-heritage",
+  "source_seed_sha256": "d5168d302d48c9fd13229cfd323535e2bd11039aaf19a95b99918a7c6f643fa6"
+}

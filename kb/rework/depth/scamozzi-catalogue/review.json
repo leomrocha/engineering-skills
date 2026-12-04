@@ -1,0 +1,15 @@
+{
+  "author": "Italian museum catalogue examiner",
+  "base_sha256": "e07854dad7e9afd2de643e36e096a70fb7f1921f84a3b93d87edf7b9e760f4ea",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "51a11187188e49de73e35bb3c2134100d615a2b8ece2d669aae29367e7765114",
+  "parent": "raic-handoff-revisions",
+  "reviewed_at": "2026-12-03T22:43:54+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "scamozzi-catalogue",
+  "source_seed_sha256": "a66fd0a4345318719b284aa19ab5237f8b096766e92fbc26c7923f36f44754df"
+}

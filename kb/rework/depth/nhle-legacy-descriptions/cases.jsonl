@@ -1,0 +1,4 @@
+{"id": "nhle-legacy-open", "resource_id": "R-HE-NHLE-LEGACY-DETAILS", "rev": 1, "scope": "England NHLE legacy building record; documentary review of a feature omitted from the description", "facts": {"details_reviewed": true, "claim_from_omission": "undetermined"}, "expected": "PASS"}
+{"id": "nhle-legacy-absence", "resource_id": "R-HE-NHLE-LEGACY-DETAILS", "rev": 1, "scope": "England NHLE legacy building record; documentary review of a feature omitted from the description", "facts": {"details_reviewed": true, "claim_from_omission": "absent"}, "expected": "FAIL"}
+{"id": "nhle-legacy-missing", "resource_id": "R-HE-NHLE-LEGACY-DETAILS", "rev": 1, "scope": "England NHLE legacy building record; documentary review of a feature omitted from the description", "facts": {"details_reviewed": true}, "expected": "UNKNOWN"}
+{"id": "nhle-legacy-outside", "resource_id": "R-HE-NHLE-LEGACY-DETAILS", "rev": 1, "scope": "Scottish survey", "facts": {}, "expected": "NOT_APPLICABLE"}
