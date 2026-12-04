@@ -1,6 +1,6 @@
 # Independent systems review
 
-1. Select `independent-technical-reviewer`. Establish the claim, system configuration, adopted source edition and decision owner in discussion. For authorized local retrieval, use the same profile with `--mode local-retrieval`. Use `kb/resources.py discover`, `get` and `evaluate` with the pinned snapshot `systems-reviews-02`. The reviewer reports discrepancies to the owner.
+1. Select `independent-technical-reviewer`. Establish the claim, system configuration, adopted source edition and decision owner in discussion. For authorized local retrieval, use the same profile with `--mode local-retrieval`. Use `python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py discover`, `get` and `evaluate` with the pinned snapshot `systems-reviews-02`. The reviewer reports discrepancies to the owner.
 
 2. For the adopted ECSS-E-ST-40C Rev.1 software memory budget, supply free bytes, positive total bytes, the dimensionless reported margin and the declared byte rounding allowance to `R-ECSS-SW-MEMORY-MARGIN`. The margin is free size divided by total size. Identify the unit, quantity and convention before comparing another budget. For processing-unit load, use the customer/supplier method agreement record.
 
@@ -44,7 +44,7 @@ For a NASA process diagram, use the pinned figure record. Follow its versioned `
 
 ## Review the 53 Appendix C.4 questions
 
-Run `python -B skills/knowledge-search/c4_review.py` from the installation. Send JSON on stdin with the chosen snapshot and observations keyed by checklist item ID. For example:
+Run `python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/knowledge-search/c4_review.py` from the installation. Send JSON on stdin with the chosen snapshot and observations keyed by checklist item ID. For example:
 
 ```json
 {"snapshot":"nasa-tolerance-22","items":{"c4-q01":{"facts":{"ambiguity":"criterion met"},"evidence":"Reviewer examined fixture requirement R-9, revision B."},"c4-q02":{"reason":"This scoped review covers ambiguity only."}}}

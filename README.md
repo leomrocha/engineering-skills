@@ -85,3 +85,7 @@ Extract the ZIP into a local directory. Run the commands below from that directo
 4. Keep project observations and owner approvals in project-local storage. A passing source-attribution check establishes agreement with the cited record within its stated scope.
 
 5. Follow [manual validation](MANUAL-VALIDATION.md) to review the structural arithmetic and the saved software benchmarks. Run optional solver cases only when the owner selects them. Record the owner's decision in the review form.
+
+## Codex CLI setup candidate
+
+The repository includes a [project setup adapter and its verification procedure](installers/codex-cli/README.md) for Engineering Skills 0.5.23.
