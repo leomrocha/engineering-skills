@@ -1,0 +1,14 @@
+{
+  "nasa": {
+    "inventory_only_pending_scope_review": 145,
+    "tested_reading": 8,
+    "tested_project_review": 14,
+    "reviewed_source_reading": 7,
+    "reviewed_descriptive": 36
+  },
+  "ecss": {
+    "total": 1026,
+    "with_review_pin": 53,
+    "without_review_pin": 973
+  }
+}

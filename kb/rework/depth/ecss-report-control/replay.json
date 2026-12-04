@@ -1,0 +1,103 @@
+{
+  "snapshot": "ecss-report-control",
+  "sha256": "0407b1c66b49f9a125d78a7537ddc538456df5fb85da43ee2d46d61767f65fdd",
+  "database_bytes": 26206208,
+  "decisions": [
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE",
+      "section": "sec-b933509b084c996cd658ee00"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE",
+      "section": "sec-b933509b084c996cd658ee00"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE",
+      "section": "sec-b933509b084c996cd658ee00"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE",
+      "section": "sec-b933509b084c996cd658ee00"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST",
+      "section": "sec-a130086af0a96ccb1c512b08"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST",
+      "section": "sec-a130086af0a96ccb1c512b08"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST",
+      "section": "sec-a130086af0a96ccb1c512b08"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST",
+      "section": "sec-a130086af0a96ccb1c512b08"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION",
+      "section": "sec-a1a9c0ad9fd25879f9b9027b"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION",
+      "section": "sec-a1a9c0ad9fd25879f9b9027b"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION",
+      "section": "sec-a1a9c0ad9fd25879f9b9027b"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION",
+      "section": "sec-a1a9c0ad9fd25879f9b9027b"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS",
+      "section": "sec-d70d029ba16e90f56e8d498e"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS",
+      "section": "sec-d70d029ba16e90f56e8d498e"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS",
+      "section": "sec-d70d029ba16e90f56e8d498e"
+    },
+    {
+      "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS",
+      "section": "sec-d70d029ba16e90f56e8d498e"
+    }
+  ]
+}

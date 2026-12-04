@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "083e25927dacfbc84e4c09adde1ddc9c3fdc5f1285b0d56c42f445d8a87b67ce",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "af1f107215fa66a1fd054c4f358ec431df8c3ff4165fb50246a7030d420481b7",
+  "parent": "nasa-matrices-16",
+  "reviewed_at": "2026-12-03T20:34:49+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-20",
+  "source_seed_sha256": "1a2ab43af799d00df667ffd980520d8b50cd789617bb4e8eaa01148894e1ece2"
+}

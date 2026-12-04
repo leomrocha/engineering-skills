@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "d95b4c56e8651ef7fe90fc715dc6be1cb53571a9644b570b9ea6f2a03243611b",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "f4dbefcaab51ce6893fc99c1278d0fa36c661f5bdd945335de362126c16bea4f",
+  "parent": "energyplus-950ff",
+  "reviewed_at": "2026-12-03T21:11:38+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-lower-product",
+  "source_seed_sha256": "4fbb61c05c943a337bffb55378d561757464afc0132dea5562815b85a519a0c2"
+}

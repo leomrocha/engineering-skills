@@ -1,0 +1,185 @@
+{
+  "sqlite_sha256": "1de591308c3365edcffb7aebbb2b5c3ecc59ca0a120db20005efbf1919147e3b",
+  "tables": {
+    "acquisition_receipt": {
+      "kind": "table",
+      "rows": 38
+    },
+    "calculation_input": {
+      "kind": "table",
+      "rows": 41
+    },
+    "checklist_item": {
+      "kind": "table",
+      "rows": 2991
+    },
+    "document_edition": {
+      "kind": "table",
+      "rows": 74
+    },
+    "document_section": {
+      "kind": "table",
+      "rows": 2596
+    },
+    "edition_successor": {
+      "kind": "table",
+      "rows": 3
+    },
+    "edition_timing": {
+      "kind": "table",
+      "rows": 37
+    },
+    "protocol_branch": {
+      "kind": "table",
+      "rows": 5566
+    },
+    "protocol_step": {
+      "kind": "table",
+      "rows": 2949
+    },
+    "publication_dates": {
+      "kind": "table",
+      "rows": 74
+    },
+    "reasoning_comparison": {
+      "kind": "table",
+      "rows": 3107
+    },
+    "resource_calculation": {
+      "kind": "table",
+      "rows": 21
+    },
+    "resource_checklist": {
+      "kind": "table",
+      "rows": 1145
+    },
+    "resource_dates": {
+      "kind": "table",
+      "rows": 2812
+    },
+    "resource_detail": {
+      "kind": "table",
+      "rows": 8119
+    },
+    "resource_fts": {
+      "kind": "virtual",
+      "rows": 2812
+    },
+    "resource_fts_config": {
+      "kind": "shadow",
+      "rows": 1
+    },
+    "resource_fts_content": {
+      "kind": "shadow",
+      "rows": 2812
+    },
+    "resource_fts_data": {
+      "kind": "shadow",
+      "rows": 605
+    },
+    "resource_fts_docsize": {
+      "kind": "shadow",
+      "rows": 2812
+    },
+    "resource_fts_idx": {
+      "kind": "shadow",
+      "rows": 537
+    },
+    "resource_link": {
+      "kind": "table",
+      "rows": 1466
+    },
+    "resource_revision": {
+      "kind": "table",
+      "rows": 2812
+    },
+    "resource_rule": {
+      "kind": "table",
+      "rows": 44
+    },
+    "resource_snapshot": {
+      "kind": "table",
+      "rows": 155
+    },
+    "rule_premise": {
+      "kind": "table",
+      "rows": 83
+    },
+    "rule_version": {
+      "kind": "table",
+      "rows": 44
+    },
+    "snapshot_export_seal": {
+      "kind": "table",
+      "rows": 155
+    },
+    "snapshot_member": {
+      "kind": "table",
+      "rows": 229698
+    },
+    "source_document": {
+      "kind": "table",
+      "rows": 71
+    },
+    "source_representation": {
+      "kind": "table",
+      "rows": 29
+    },
+    "source_statement": {
+      "kind": "table",
+      "rows": 2688
+    },
+    "statement_discipline": {
+      "kind": "table",
+      "rows": 524
+    },
+    "statement_fts": {
+      "kind": "virtual",
+      "rows": 2688
+    },
+    "statement_fts_config": {
+      "kind": "shadow",
+      "rows": 1
+    },
+    "statement_fts_content": {
+      "kind": "shadow",
+      "rows": 2688
+    },
+    "statement_fts_data": {
+      "kind": "shadow",
+      "rows": 360
+    },
+    "statement_fts_docsize": {
+      "kind": "shadow",
+      "rows": 2688
+    },
+    "statement_fts_idx": {
+      "kind": "shadow",
+      "rows": 301
+    },
+    "statement_relationship": {
+      "kind": "table",
+      "rows": 44
+    },
+    "statement_subject": {
+      "kind": "table",
+      "rows": 909
+    },
+    "step_comparison": {
+      "kind": "table",
+      "rows": 2965
+    },
+    "subject": {
+      "kind": "table",
+      "rows": 24
+    },
+    "subject_alias": {
+      "kind": "table",
+      "rows": 1
+    },
+    "term_alias": {
+      "kind": "table",
+      "rows": 658
+    }
+  }
+}

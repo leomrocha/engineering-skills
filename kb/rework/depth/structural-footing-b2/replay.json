@@ -1,0 +1,115 @@
+{
+  "snapshot": "structural-footing-b2",
+  "sha256": "1de591308c3365edcffb7aebbb2b5c3ecc59ca0a120db20005efbf1919147e3b",
+  "database_bytes": 44003328,
+  "decisions": [
+    {
+      "case": "JRC-B2-PRESSURE-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-PRESSURE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-PRESSURE-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-PRESSURE-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-PRESSURE-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-PRESSURE-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-B2-PRESSURE",
+      "section": "sec-2427d8ca69eaaf864d5a295a"
+    },
+    {
+      "case": "JRC-B2-ROTATION-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ROTATION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ROTATION-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ROTATION-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ROTATION-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ROTATION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-B2-ROTATION",
+      "section": "sec-9f80946dacc582e2b6fac6e1"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    },
+    {
+      "case": "JRC-B2-ELASTIC-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-B2-ELASTIC",
+      "section": "sec-6b949f223ba645424f6c68e0"
+    }
+  ]
+}

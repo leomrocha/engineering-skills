@@ -1,0 +1,31 @@
+{
+  "snapshot": "nspe-historical-opinions",
+  "sha256": "753501604d8d22dbea5bde7f868c378f5ca482ec1a642ad2498f8434b42affd0",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-NSPE-HISTORICAL-QUESTION-TWO-PASS",
+      "outcome": "PASS",
+      "resource": "R-NSPE-HISTORICAL-QUESTION-TWO",
+      "section": "sec-4441338ccb7914af3577803a"
+    },
+    {
+      "case": "R-NSPE-HISTORICAL-QUESTION-TWO-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-NSPE-HISTORICAL-QUESTION-TWO",
+      "section": "sec-4441338ccb7914af3577803a"
+    },
+    {
+      "case": "R-NSPE-HISTORICAL-QUESTION-TWO-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-NSPE-HISTORICAL-QUESTION-TWO",
+      "section": "sec-4441338ccb7914af3577803a"
+    },
+    {
+      "case": "R-NSPE-HISTORICAL-QUESTION-TWO-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-NSPE-HISTORICAL-QUESTION-TWO",
+      "section": "sec-4441338ccb7914af3577803a"
+    }
+  ]
+}

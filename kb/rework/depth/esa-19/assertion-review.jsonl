@@ -1,0 +1,43 @@
+{"classification": "heading", "judgment": "Marks section 2.4.6.", "ranges": [[19, 13, 13]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Test methods and required facilities may constrain product design; include simulation, test-environment requirements or diagnostics where applicable.", "ranges": [[19, 15, 17], [19, 19, 22]], "resource": "R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT"}
+{"classification": "reviewed resource relation", "judgment": "If the operational environment is unavailable before delivery, the simulator reproduces its relevant behavior for controlled inputs.", "ranges": [[19, 24, 29]], "resource": "R-ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT"}
+{"classification": "heading", "judgment": "Marks section 2.4.7.", "ranges": [[19, 31, 31]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Acceptance testing is a verification constraint specific to transfer.", "ranges": [[19, 33, 35]], "resource": "R-ESA-SR-DETAIL-ACCEPTANCE-PHASE"}
+{"classification": "heading", "judgment": "Marks section 2.4.8.", "ranges": [[19, 37, 37]], "resource": null}
+{"classification": "context", "judgment": "Document project-specific additions to the parent documentation standard; an interface-document style is an example.", "ranges": [[19, 39, 42]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Base documentation on its intended users and maintainers; the URD can identify their characteristics.", "ranges": [[19, 44, 46]], "resource": "R-ESA-SR-DETAIL-READER-PROFILE"}
+{"classification": "heading", "judgment": "Marks section 2.4.9.", "ranges": [[19, 48, 48]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Define the intended access level and frequency. State unauthorized-user types if prevention is required and, where relevant, physical safeguards. This paragraph crosses pages.", "ranges": [[19, 50, 51], [20, 7, 11]], "resource": "R-ESA-SR-ITEMS-AUTHORIZATION-RECORD"}
+{"classification": "example", "judgment": "Loss, destruction and unauthorized use illustrate concerns; no attack procedure is specified.", "ranges": [[20, 13, 17]], "resource": null}
+{"classification": "heading", "judgment": "Marks section 2.4.10.", "ranges": [[20, 19, 19]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Name alternative hardware and operating systems.", "ranges": [[20, 21, 23]], "resource": "R-ESA-SR-ITEMS-PORTABILITY-LIFETIME"}
+{"classification": "example", "judgment": "Percentage change and an assembly-language restriction illustrate portability criteria, with no general project threshold.", "ranges": [[20, 25, 30]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Consider performance cost, development effort and platform lifetimes. Distinct target and development systems can motivate portability.", "ranges": [[20, 32, 38], [20, 40, 42], [20, 44, 45]], "resource": "R-ESA-SR-ITEMS-PORTABILITY-LIFETIME"}
+{"classification": "heading", "judgment": "Marks section 2.4.11.", "ranges": [[21, 7, 7]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Specify reliability, maintainability and safety independently; use measurable quality attributes where appropriate. Personnel qualifications and procedures are examples.", "ranges": [[21, 9, 16]], "resource": "R-ESA-SR-DETAIL-QUALITY-SEPARATION"}
+{"classification": "context", "judgment": "Organizational production standards may add to user quality provisions.", "ranges": [[21, 18, 21]], "resource": null}
+{"classification": "heading", "judgment": "Marks section 2.4.12.", "ranges": [[21, 23, 23]], "resource": null}
+{"classification": "context", "judgment": "Reliability concerns the required function under stated conditions over a defined period.", "ranges": [[21, 25, 29]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "A mean interval needs an averaging window; a separate minimum interval can also be specified.", "ranges": [[21, 31, 35]], "resource": "R-ESA-SR-ITEMS-MTBF"}
+{"classification": "reviewed resource relation", "judgment": "The availability expression uses average available time and repair time in compatible units.", "ranges": [[21, 37, 37], [21, 39, 41]], "resource": "R-ESA-SR-ITEMS-AVAILABILITY"}
+{"classification": "reviewed resource relation", "judgment": "Account for margin when deriving reliability and document severity categories; the guide supplies no general numerical margin.", "ranges": [[21, 43, 48]], "resource": "R-ESA-SR-ITEMS-RELIABILITY-MARGIN"}
+{"classification": "reviewed resource relation", "judgment": "This illustrative three-row classification uses operating continuity and remaining capability.", "ranges": [[22, 7, 7], [22, 9, 9], [22, 11, 11], [22, 13, 13], [22, 15, 15]], "resource": "R-ESA-SR-ITEMS-CLASS"}
+{"classification": "reviewed resource relation", "judgment": "Distinguish the example four-week mean over six months from a strictly greater-than-five-day minimum.", "ranges": [[22, 17, 21]], "resource": "R-ESA-SR-ITEMS-MTBF"}
+{"classification": "heading", "judgment": "Marks section 2.4.13.", "ranges": [[22, 23, 23]], "resource": null}
+{"classification": "context", "judgment": "Maintainability includes correction and adaptation; time to recovery measures the narrower repair interpretation.", "ranges": [[22, 25, 31], [22, 33, 38]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Specify an acceptable mean over a significant period; a maximum for any repair is a separate optional criterion.", "ranges": [[22, 40, 43]], "resource": "R-ESA-SR-ITEMS-REPAIR-EXAMPLE"}
+{"classification": "context", "judgment": "Adaptability may motivate parameters that can be changed and generic objects.", "ranges": [[22, 45, 48]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "The examples use a one-day mean over a year and a separate one-week maximum.", "ranges": [[23, 7, 11]], "resource": "R-ESA-SR-ITEMS-REPAIR-EXAMPLE"}
+{"classification": "heading", "judgment": "Marks section 2.4.14.", "ranges": [[23, 13, 13]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Distinguish allowable failure frequency from behavior after failure; graceful degradation and continued availability are examples of desired responses.", "ranges": [[23, 15, 19], [23, 21, 28]], "resource": "R-ESA-SR-ITEMS-FAILURE-RESPONSE"}
+{"classification": "heading", "judgment": "Marks section 2.5.", "ranges": [[23, 31, 31]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Prepare the system test plan during SR and address scope, approach, resources and SRD verification requirements.", "ranges": [[23, 33, 37]], "resource": "R-ESA-SR-TEST-PLAN-HANDOFF-HIST"}
+{"classification": "heading", "judgment": "Marks section 2.6.", "ranges": [[23, 40, 40]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Iterate the SRD and system test plan with internal reviews before formal review.", "ranges": [[23, 42, 43]], "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS"}
+{"classification": "reviewed resource relation", "judgment": "Formally review SR outputs; PSS-05-10 is the external review-procedure reference.", "ranges": [[23, 45, 48]], "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS"}
+{"classification": "reviewed resource relation", "judgment": "Technical participants normally review the SRD and test plan; management and assurance normally review the four forward management plans.", "ranges": [[24, 7, 13]], "resource": "R-ESA-SR-ITEMS-REVIEW-ROLES"}
+{"classification": "reviewed resource relation", "judgment": "Review whether the SRD supports design and whether the plan supports system testing during DD.", "ranges": [[24, 15, 19]], "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS"}
+{"classification": "reviewed resource relation", "judgment": "Distribute documents; any participant may raise a discrepancy. Discuss and disposition every discrepancy.", "ranges": [[24, 21, 27]], "resource": "R-ESA-SR-ITEMS-REVIEW-READINESS"}
+{"classification": "reviewed resource relation", "judgment": "Record accepted discrepancies and decide on another review. Minor actions or those with agreed solutions can remain open at transition.", "ranges": [[24, 29, 33]], "resource": "R-ESA-SR-ITEMS-OPEN-ACTIONS"}
+{"classification": "heading", "judgment": "Marks section 2.7.", "ranges": [[24, 36, 36]], "resource": null}
+{"classification": "reviewed resource relation", "judgment": "Prepare the four AD management plans during requirements definition.", "ranges": [[24, 38, 46]], "resource": "R-ESA-SR-NEXT-PHASE-SET-HIST"}

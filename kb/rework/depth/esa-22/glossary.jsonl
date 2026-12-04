@@ -1,0 +1,81 @@
+{"expansion": "Architectural Design", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-AD", "term": "AD"}
+{"expansion": "American National Standards Institute", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-ANSI", "term": "ANSI"}
+{"expansion": "Board for Software Standardisation and Control", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-BSSC", "term": "BSSC"}
+{"expansion": "Computer Aided Software Engineering", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-CASE", "term": "CASE"}
+{"expansion": "Calculus of Communicating Systems", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-CCS", "term": "CCS"}
+{"expansion": "Communicating Sequential Processes", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-CSP", "term": "CSP"}
+{"expansion": "Database Management System", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-DBMS", "term": "DBMS"}
+{"expansion": "European Space Agency", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-ESA", "term": "ESA"}
+{"expansion": "Institute of Electrical and Electronics Engineers", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-IEEE", "term": "IEEE"}
+{"expansion": "International Standards Organisation", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-ISO", "term": "ISO"}
+{"expansion": "Interface Control Document", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-ICD", "term": "ICD"}
+{"expansion": "Language Of Temporal Ordering Specification", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-LOTOS", "term": "LOTOS"}
+{"expansion": "Object-Oriented Analysis", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-OOA", "term": "OOA"}
+{"expansion": "Open Systems Interconnection", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-OSI", "term": "OSI"}
+{"expansion": "Product Assurance", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-PA", "term": "PA"}
+{"expansion": "Procedures, Specifications and Standards", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-PSS", "term": "PSS"}
+{"expansion": "Quality Assurance", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-QA", "term": "QA"}
+{"expansion": "Review Item Discrepancy", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-RID", "term": "RID"}
+{"expansion": "Structured Analysis and Design Technique", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SADT", "term": "SADT"}
+{"expansion": "Software Configuration Management", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SCM", "term": "SCM"}
+{"expansion": "Software Configuration Management Plan", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SCMP", "term": "SCMP"}
+{"expansion": "Software Project Management", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SPM", "term": "SPM"}
+{"expansion": "Software Project Management Plan", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SPMP", "term": "SPMP"}
+{"expansion": "Software Quality Assurance", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SQA", "term": "SQA"}
+{"expansion": "Software Quality Assurance Plan", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SQAP", "term": "SQAP"}
+{"expansion": "Software Requirements", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SR", "term": "SR"}
+{"expansion": "Software Requirements Document", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SRD", "term": "SRD"}
+{"expansion": "Software Requirements Review", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SR-R", "term": "SR/R"}
+{"expansion": "Structured Systems Analysis and Design Methodology", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SSADM", "term": "SSADM"}
+{"expansion": "System Test", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-ST", "term": "ST"}
+{"expansion": "Software User Manual", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SUM", "term": "SUM"}
+{"expansion": "Software Verification and Validation Plan", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-SVVP", "term": "SVVP"}
+{"expansion": "To Be Confirmed", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-TBC", "term": "TBC"}
+{"expansion": "To Be Defined", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-TBD", "term": "TBD"}
+{"expansion": "User Requirements", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-UR", "term": "UR"}
+{"expansion": "User Requirements Document", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-URD", "term": "URD"}
+{"expansion": "Vienna Development Method", "guide": "SR", "page": 59, "resource": "R-ESA-SR-ITEMS-GLOSS-VDM", "term": "VDM"}
+{"expansion": "Architectural Design", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-AD", "term": "AD"}
+{"expansion": "Architectural Design Document", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-ADD", "term": "ADD"}
+{"expansion": "Architectural Design Review", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-AD-R", "term": "AD/R"}
+{"expansion": "American National Standards Institute", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-ANSI", "term": "ANSI"}
+{"expansion": "Board for Software Standardisation and Control", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-BSSC", "term": "BSSC"}
+{"expansion": "Computer Aided Software Engineering", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-CASE", "term": "CASE"}
+{"expansion": "Detailed Design and production", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-DD", "term": "DD"}
+{"expansion": "Data Flow Diagram", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-DFD", "term": "DFD"}
+{"expansion": "European Space Agency", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-ESA", "term": "ESA"}
+{"expansion": "Graphical User Interface", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-GUI", "term": "GUI"}
+{"expansion": "Hierarchical Object Oriented Design", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-HOOD", "term": "HOOD"}
+{"expansion": "Institute of Electrical and Electronics Engineers", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-IEEE", "term": "IEEE"}
+{"expansion": "International Standards Organisation", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-ISO", "term": "ISO"}
+{"expansion": "Interface Control Document", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-ICD", "term": "ICD"}
+{"expansion": "Jackson System Development", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-JSD", "term": "JSD"}
+{"expansion": "Mean Time Between Failures", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-MTBF", "term": "MTBF"}
+{"expansion": "Mean Time To Repair", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-MTTR", "term": "MTTR"}
+{"expansion": "Object-Oriented Analysis", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-OOA", "term": "OOA"}
+{"expansion": "Object-Oriented Design", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-OOD", "term": "OOD"}
+{"expansion": "Open Systems Interconnection", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-OSI", "term": "OSI"}
+{"expansion": "Product Assurance", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-PA", "term": "PA"}
+{"expansion": "Procedures, Specifications and Standards", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-PSS", "term": "PSS"}
+{"expansion": "Quality Assurance", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-QA", "term": "QA"}
+{"expansion": "Review Item Discrepancy", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-RID", "term": "RID"}
+{"expansion": "Structured Analysis and Design Technique", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SADT", "term": "SADT"}
+{"expansion": "Software Configuration Management", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SCM", "term": "SCM"}
+{"expansion": "Software Configuration Management Plan", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SCMP", "term": "SCMP"}
+{"expansion": "Software Project Management", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SPM", "term": "SPM"}
+{"expansion": "Software Project Management Plan", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SPMP", "term": "SPMP"}
+{"expansion": "Software Quality Assurance", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SQA", "term": "SQA"}
+{"expansion": "Software Quality Assurance Plan", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SQAP", "term": "SQAP"}
+{"expansion": "Software Requirements", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SR", "term": "SR"}
+{"expansion": "Software Requirements Document", "guide": "AD", "page": 73, "resource": "R-ESA-AD-ITEMS-GLOSS-SRD", "term": "SRD"}
+{"expansion": "ESA PSS-05-04 Issue 1 Revision 1 (March 1995))", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-A-2", "term": "A-2"}
+{"expansion": "Software Requirements Review", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-SR-R", "term": "SR/R"}
+{"expansion": "Structured Systems Analysis and Design Methodology", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-SSADM", "term": "SSADM"}
+{"expansion": "System Test", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-ST", "term": "ST"}
+{"expansion": "Software User Manual", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-SUM", "term": "SUM"}
+{"expansion": "Software Verification and Validation Plan", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-SVVP", "term": "SVVP"}
+{"expansion": "To Be Confirmed", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-TBC", "term": "TBC"}
+{"expansion": "To Be Defined", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-TBD", "term": "TBD"}
+{"expansion": "User Requirements", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-UR", "term": "UR"}
+{"expansion": "User Requirements Document", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-URD", "term": "URD"}
+{"expansion": "User Requirements Review", "guide": "AD", "page": 74, "resource": "R-ESA-AD-ITEMS-GLOSS-UR-R", "term": "UR/R"}

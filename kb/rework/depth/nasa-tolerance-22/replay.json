@@ -1,0 +1,91 @@
+{
+  "snapshot": "nasa-tolerance-22",
+  "sha256": "b483be52571114d6c88f8b6744254387cf535dd1583cb14ea90468cd3bc32a40",
+  "database_bytes": 14688256,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-2-wrong-arithmetic",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-2-wrong-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-2-unresolved-original",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-2",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-3-wrong-arithmetic",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-3-wrong-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    },
+    {
+      "case": "TOLERANCE-SCENARIO-3-unresolved-original",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TOLERANCE-SCENARIO-3",
+      "section": "sec-0b6b95502753ec9fb96be1a2"
+    }
+  ]
+}

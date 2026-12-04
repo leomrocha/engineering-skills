@@ -1,0 +1,15 @@
+{
+  "author": "Simulation documentation reviewer",
+  "base_sha256": "9e395b61c6e871536b962f454052df2e420ed9600bff9c73d56898967b6c0bdd",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "8dd0ea97b3a86183616d589be3f7fc92bbf51792129abdd4a3f9389e9cde2607",
+  "parent": "structural-floor-members",
+  "reviewed_at": "2026-12-03T23:35:59+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "software-reference-cases",
+  "source_seed_sha256": "d5ede25a8e8efd39fafe4206975470304c38554c4490f6d17268fe62e93fdca0"
+}

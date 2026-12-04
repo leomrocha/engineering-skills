@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc3463.txt",
+      "claim": "A disabled mailbox can exist while it is not accepting messages. The source distinguishes temporary disablement from a mailbox that will never be enabled again.",
+      "id": "RFC3463-DOC-DISABLED-MAILBOX",
+      "issuer": "IETF",
+      "limits": "Applies to a stated temporary disablement. A disabled mailbox alone does not establish how long the condition lasts.",
+      "locator": "\u00a73.3 Mailbox Status, X.2.1, printed p. 7",
+      "revision": "RFC 3463, January 2003",
+      "scope": "offline RFC 3463 documentation review of X.2.1 for an existing library mailbox explicitly described as temporarily disabled",
+      "statement_kind": "scope_description",
+      "status": "active",
+      "title": "Enhanced Mail System Status Codes",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc3463.txt"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc3463.txt",
+      "sha256": "ccfbf657f4d3ac7c89cca03bd1abed355efe3f4b170162e32a6ff344cebfe851",
+      "edition_id": "ed-1a27d1cea1c89e9cbeaa24e0",
+      "bytes": 31832,
+      "content_type": "text/plain",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

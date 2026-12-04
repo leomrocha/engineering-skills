@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf",
+      "claim": "The Board recommended recording an action for each negative response and tracking it through closure against a timetable. A negative response alone gives no project-wide readiness verdict.",
+      "id": "MCO2-BOARD-NEGATIVE-RESPONSE",
+      "issuer": "NASA",
+      "limits": "This check concerns the recommendation in the Board\u2019s historical checklist. It makes no present-day readiness decision.",
+      "locator": "Phase II, \u00a76, Mission Success First checklist introduction, paragraph on negative responses, printed p. 43",
+      "revision": "Phase II, March 13, 2000",
+      "scope": "historical review of an open negative response using the MCO Board management checklist",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Report on Project Management in NASA by the Mars Climate Orbiter Mishap Investigation Board",
+      "type": "investigation report",
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://discovery.larc.nasa.gov/pdf_files/mars_climate_orbiter_phaseII.pdf",
+      "sha256": "a533a8acd3637446d238dd55c8509ec30a9ecf29e552527820192087569d154d",
+      "edition_id": "ed-b366a8751a05068885a2265b",
+      "bytes": 474761,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

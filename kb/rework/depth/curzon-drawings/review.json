@@ -1,0 +1,15 @@
+{
+  "author": "Railway catalogue corpus examiner",
+  "base_sha256": "3b5237035b2880f93b91857d4ca37a0b337cc330eb3bd5a2703c21607329e059",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "e0a1c980a356c204f6fd546501eb9123a40bbb2c146e213026079bb0dd3e8f28",
+  "parent": "volklingen-heritage",
+  "reviewed_at": "2026-12-03T22:55:59+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "curzon-drawings",
+  "source_seed_sha256": "ab117bd4eb1a9ce8d71b16b7d4e3878379c5ec72d235d3b608d5fc9e4e29c790"
+}

@@ -1,0 +1,12 @@
+{
+  "sha256": "9be4a8fafe709d17750c89ce0561f217645721d6d2b457a693f11ebf376a51e3",
+  "bytes": 43384832,
+  "canonical_jsonl_sha256": "eef3683c6e8cd67171d46ea62908ffeaeb943acabd03c95fc602f2e8af0215a4",
+  "prior_rows_preserved": 260654,
+  "cumulative_rows": 263487,
+  "checked_resource_pins": {
+    "U.S. National Park Service, Heritage Documentation Programs": 1,
+    "Library of Congress, Prints and Photographs Division; HABS creator record": 1
+  },
+  "distinct_edition_locators": 2
+}

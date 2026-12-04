@@ -1,0 +1,37 @@
+{
+  "snapshot": "fhwa-bridge-equipment-record",
+  "sha256": "200f93bcb621248a91ff96305f975fab085a79480343621c800a6d5ca44cc794",
+  "database_bytes": 31875072,
+  "decisions": [
+    {
+      "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "section": "sec-0c3af6c415d0ab4f9b0557ee"
+    },
+    {
+      "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "section": "sec-0c3af6c415d0ab4f9b0557ee"
+    },
+    {
+      "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "section": "sec-0c3af6c415d0ab4f9b0557ee"
+    },
+    {
+      "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "section": "sec-0c3af6c415d0ab4f9b0557ee"
+    },
+    {
+      "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-unexplained-omission",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT",
+      "section": "sec-0c3af6c415d0ab4f9b0557ee"
+    }
+  ]
+}

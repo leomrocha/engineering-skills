@@ -1,0 +1,81 @@
+{
+  "evidence": [
+    {
+      "id": "ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39",
+      "statement_kind": "scope_description",
+      "claim": "The Annex K document entry applies at the indicated product level in this matrix. The table does not establish that the project has completed or approved the document.",
+      "scope": "civilian documentation register for the 2017 Annex K space segment element and subsystem cell / ordinary applicability",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), space segment equipment, printed and PDF p. 51; Table 7-1, p. 39",
+      "statement_kind": "scope_description",
+      "claim": "In this cell the applicability decision is left for tailoring to the next lower level. The supporting considerations include product heritage, engineering complexity and industrialization context. The matrix alone does not settle the decision.",
+      "scope": "civilian documentation register for the 2017 Annex K space segment equipment cell / equipment",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39",
+      "statement_kind": "scope_description",
+      "claim": "The Annex K document entry applies at the indicated product level in this matrix. The table does not establish that the project has completed or approved the document.",
+      "scope": "civilian documentation register for the 2017 Annex K launch segment element and subsystem cell / element",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment element and subsystem, printed and PDF p. 51; Table 7-1, p. 39",
+      "statement_kind": "scope_description",
+      "claim": "In this cell the applicability decision is left for tailoring to the next lower level. The supporting considerations include product heritage, engineering complexity and industrialization context. The matrix alone does not settle the decision.",
+      "scope": "civilian documentation register for the 2017 Annex K launch segment element and subsystem cell / subsystem",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "locator": "\u00a77, Table 7-2, Annex K (design justification file DRD), launch segment equipment, printed and PDF p. 51; Table 7-1, p. 39",
+      "statement_kind": "scope_description",
+      "claim": "In this cell the applicability decision is left for tailoring to the next lower level. The supporting considerations include product heritage, engineering complexity and industrialization context. The matrix alone does not settle the decision.",
+      "scope": "civilian documentation register for the 2017 Annex K launch segment equipment cell / equipment",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    }
+  ],
+  "rules": [],
+  "links": []
+}

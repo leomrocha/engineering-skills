@@ -1,0 +1,116 @@
+{
+  "evidence": [
+    {
+      "id": "JRC-FLOOR-SELF-WEIGHT",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 1 \u00a71.5.1.2, paragraph before Table 1.5.3, printed p. 21 (PDF p. 33)",
+      "statement_kind": "reported_result",
+      "claim": "For the example embedded-clay slab with concrete topping, multiplying the unit weight, depth and rounded equivalent-height fraction gives 3.105 kN/m\u00b2. The report shows 3.10 in the paragraph and 3.08 in the table in its separate table row.",
+      "scope": "2014 JRC worked building floor example: Equivalent slab self-weight in preliminary design",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of the identified chapter and worked case.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-FLOOR-LEVER-ARM",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 3 \u00a73.2.3.2, Mid-span, printed p. 89 (PDF p. 101)",
+      "statement_kind": "reported_result",
+      "claim": "The midspan calculation uses lever-arm ratio 0.97 and effective depth 197 mm for the slab with embedded elements. The worked value of 191 mm is rounded.",
+      "scope": "2014 JRC worked building floor example: Inner lever arm at floor midspan",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of the identified chapter and worked case.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-FLOOR-STEEL-AREA",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 3 \u00a73.2.3.2, Mid-span, printed p. 89 (PDF p. 101)",
+      "statement_kind": "reported_result",
+      "claim": "For the one-metre slab strip the report uses the rounded lever arm of 191 mm, a design moment of 39.2 kN m/m and steel design strength 435 N/mm\u00b2. The arithmetic agrees with the printed area demand of 472 mm\u00b2/m after rounding. This is demand only.",
+      "scope": "2014 JRC worked building floor example: Midspan tensile reinforcement demand per metre",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of the identified chapter and worked case.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-FLOOR-REACTION",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 3 \u00a73.2.3.2, Internal support, printed p. 90 (PDF p. 102)",
+      "statement_kind": "reported_result",
+      "claim": "For this slab the report multiplies uniform design load 9.93 kN/m\u00b2 by 7.125 m and the stated reaction coefficient 1.25, and reports 88.5 kN/m. The displayed factors multiply to 88.4390625 kN/m; the rounding discrepancy is retained.",
+      "scope": "2014 JRC worked building floor example: Internal support reaction per metre",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of the identified chapter and worked case.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    },
+    {
+      "id": "JRC-FLOOR-FIXED-END",
+      "issuer": "European Commission Joint Research Centre",
+      "title": "Eurocode 2: Background & Applications \u2014 Design of Concrete Buildings \u2014 Worked examples",
+      "revision": "EUR 26566 EN, JRC89037 (2014), DOI 10.2788/35386",
+      "type": "worked example report",
+      "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+      "status": "active",
+      "locator": "Chapter 3 \u00a73.2.3.2, Bending reinforcement of slab with embedded elements, printed p. 90 (PDF p. 102)",
+      "statement_kind": "reported_result",
+      "claim": "For the 50 mm top slab the report adopts fixed ends and a 0.38 m net span between ribs. A uniform load of 8.5 kN/m\u00b2 gives a support moment magnitude of 0.10 kN m/m after rounding.",
+      "scope": "2014 JRC worked building floor example: Fixed-end moment magnitude in the top slab between ribs",
+      "limits": "Training example in the European Eurocode context. National adoption, national annex, site data and approval are unresolved for any actual structure.",
+      "acquisition": "JRC89037 primary PDF. Original summary of the identified chapter and worked case.",
+      "receipt": {
+        "sha256": "06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a",
+        "url": "https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf",
+        "bytes": 8959450,
+        "content_type": "application/pdf",
+        "retrieved": "2026-12-03"
+      }
+    }
+  ],
+  "rules": [],
+  "links": []
+}

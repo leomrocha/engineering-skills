@@ -1,0 +1,43 @@
+{
+  "snapshot": "raic-handoff-revisions",
+  "sha256": "e07854dad7e9afd2de643e36e096a70fb7f1921f84a3b93d87edf7b9e760f4ea",
+  "database_bytes": 38813696,
+  "decisions": [
+    {
+      "case": "raic-68-current-revision-approved",
+      "outcome": "PASS",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-68-old-approval-new-program",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-68-stale-handoff",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-68-approval-revision-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-68-conflicting-approval",
+      "outcome": "CONFLICT",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-68-non-building-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-RAIC-62-HANDOFF-REVISION",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.4, final paragraph, printed p. 29, ESAC PDF p. 37"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.4, final paragraph, printed p. 29, ESAC PDF p. 37"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.4, final paragraph, printed p. 29, ESAC PDF p. 37"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.4, final paragraph, printed p. 29, ESAC PDF p. 37"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.5, final paragraph, printed p. 30, ESAC PDF p. 38"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.5, final paragraph, printed p. 30, ESAC PDF p. 38"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.5, final paragraph, printed p. 30, ESAC PDF p. 38"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.5, final paragraph, printed p. 30, ESAC PDF p. 38"
+  }
+]

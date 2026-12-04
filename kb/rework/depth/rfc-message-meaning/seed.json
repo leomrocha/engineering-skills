@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.rfc-editor.org/rfc/rfc5424.txt",
+      "claim": "A sender should use a message ID to distinguish event types; events sharing an ID should have the same meaning. The standard does not assign a universal meaning to each ID string.",
+      "id": "RFC5424-DOC-MESSAGE-MEANING",
+      "issuer": "IETF",
+      "limits": "Reviews glossary entries only. No messages are emitted and no log service is contacted.",
+      "locator": "\u00a76.2.7 MSGID, printed pp. 14\u201315",
+      "revision": "RFC 5424, March 2009",
+      "scope": "offline glossary review for a catalogue application using the same RFC 5424 MSGID on two stock-update events",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "The Syslog Protocol",
+      "type": "Standards Track RFC",
+      "url": "https://www.rfc-editor.org/rfc/rfc5424.txt"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.rfc-editor.org/rfc/rfc5424.txt",
+      "sha256": "24d91f90a05d2536730ada929c296f45ae9cd72226e22b6775ad8c04cae37a53",
+      "edition_id": "ed-51f002363cdc99115c923e5c",
+      "bytes": 85162,
+      "content_type": "text/plain",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

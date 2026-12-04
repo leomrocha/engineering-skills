@@ -1,0 +1,1 @@
+The structure agent independently checked all seven seed claims, the typed review questions and the 28 fixture cases against NTRS 20170001761, printed pp. 1–2, §§1.1–1.2 on 2026-12-03. It accepted the citations, scope and quantities. The two handbook referrals identify sources named by that edition. The project must evaluate current applicability separately.

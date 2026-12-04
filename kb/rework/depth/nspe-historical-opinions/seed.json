@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.nspe.org/sites/default/files/Ber94-12app.pdf",
+      "claim": "The Board considered it ethical for the supervisor to offer an opinion on the colleague\u2019s qualifications in this case. The minority considered testimony that the colleague was qualified unethical on the stated facts. A case note should preserve both positions and their attribution.",
+      "id": "NSPE-HISTORICAL-QUESTION-TWO",
+      "issuer": "NSPE",
+      "limits": "Historical educational case summary only. The test checks attribution and does not resolve a present ethical, employment, licensing or legal decision. Publisher case text excluded.",
+      "locator": "Conclusions, question 2, printed p. 4; Minority Conclusion on Question 2, printed p. 5; approved May 9, 1995",
+      "revision": "case 94-12",
+      "scope": "historical documentation of the two positions on question 2 of NSPE Case 94-12",
+      "statement_kind": "scope_description",
+      "status": "active",
+      "title": "Board of Ethical Review Case 94-12 appendix",
+      "type": "professional ethics guidance",
+      "url": "https://www.nspe.org/sites/default/files/Ber94-12app.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.nspe.org/sites/default/files/Ber94-12app.pdf",
+      "sha256": "62ba324f43e98a787416791cb52cf0b5055c5d7ad19e6488a34181b3ca151272",
+      "edition_id": "ed-afd45d313b6f21ceae9e245e",
+      "bytes": 224567,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

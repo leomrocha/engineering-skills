@@ -1,0 +1,133 @@
+{
+  "snapshot": "esa-16",
+  "sha256": "c25bc28cf8a540e17a2e264d80a36cd14193f3f7480a6978166b8e5d7443fd15",
+  "database_bytes": 11206656,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-OVERVIEW-ROUTING-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-OVERVIEW-ROUTING",
+      "section": "sec-89c8e06b1f8f8e5870fce389"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OVERVIEW-ROUTING-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-OVERVIEW-ROUTING",
+      "section": "sec-89c8e06b1f8f8e5870fce389"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OVERVIEW-ROUTING-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-OVERVIEW-ROUTING",
+      "section": "sec-89c8e06b1f8f8e5870fce389"
+    },
+    {
+      "case": "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-UNSTABLE-REQUIREMENT",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-UNSTABLE-REQUIREMENT",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-UNSTABLE-REQUIREMENT-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-UNSTABLE-REQUIREMENT",
+      "section": "sec-5e3778232c24933372f3fc9d"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OVERVIEW-OPTION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-OVERVIEW-OPTION",
+      "section": "sec-cbd0b60d599a8bb140c365c8"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OVERVIEW-OPTION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-OVERVIEW-OPTION",
+      "section": "sec-cbd0b60d599a8bb140c365c8"
+    },
+    {
+      "case": "ESA-AD-ITEMS-OVERVIEW-OPTION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-OVERVIEW-OPTION",
+      "section": "sec-cbd0b60d599a8bb140c365c8"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND",
+      "section": "sec-c23c619d13ca6677c7f6054f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND",
+      "section": "sec-c23c619d13ca6677c7f6054f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-CONTEXT-VS-BACKGROUND",
+      "section": "sec-c23c619d13ca6677c7f6054f"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-DEVIATIONS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-METHOD-DEVIATIONS",
+      "section": "sec-0ed7b4628febaa42cd0c57ff"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-DEVIATIONS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-METHOD-DEVIATIONS",
+      "section": "sec-0ed7b4628febaa42cd0c57ff"
+    },
+    {
+      "case": "ESA-AD-ITEMS-METHOD-DEVIATIONS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-METHOD-DEVIATIONS",
+      "section": "sec-0ed7b4628febaa42cd0c57ff"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPONENT-NAMING-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-COMPONENT-NAMING",
+      "section": "sec-1106031f82e3de10727c55fb"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPONENT-NAMING-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-COMPONENT-NAMING",
+      "section": "sec-1106031f82e3de10727c55fb"
+    },
+    {
+      "case": "ESA-AD-ITEMS-COMPONENT-NAMING-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-COMPONENT-NAMING",
+      "section": "sec-1106031f82e3de10727c55fb"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ESTIMATE-MATRIX-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-ITEMS-ESTIMATE-MATRIX",
+      "section": "sec-cbf2bc6957f0834269ca13eb"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ESTIMATE-MATRIX-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-ITEMS-ESTIMATE-MATRIX",
+      "section": "sec-cbf2bc6957f0834269ca13eb"
+    },
+    {
+      "case": "ESA-AD-ITEMS-ESTIMATE-MATRIX-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-ITEMS-ESTIMATE-MATRIX",
+      "section": "sec-cbf2bc6957f0834269ca13eb"
+    }
+  ]
+}

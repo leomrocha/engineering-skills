@@ -1,0 +1,11 @@
+{
+  "sha256": "3b5237035b2880f93b91857d4ca37a0b337cc330eb3bd5a2703c21607329e059",
+  "bytes": 41283584,
+  "canonical_jsonl_sha256": "7ec057767250be1014846377c3d15c04969866eb4922c067a4f9e100e4399aa1",
+  "prior_rows_preserved": 246433,
+  "cumulative_rows": 249228,
+  "checked_resource_pins": {
+    "UNESCO World Heritage Centre": 1
+  },
+  "distinct_edition_locators": 1
+}

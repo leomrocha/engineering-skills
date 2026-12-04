@@ -1,0 +1,247 @@
+{
+  "snapshot": "nasa-contractor-readings",
+  "sha256": "cdf21d57bf9eb0d848705c89f826b27a824dc1b8179aefe295ba8b7cc1d2fa7e",
+  "database_bytes": 34258944,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-1",
+      "section": "sec-fad671cfad2e45329a93a75f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2",
+      "section": "sec-6716dc3b4d4aa1992f51aebb"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2",
+      "section": "sec-6716dc3b4d4aa1992f51aebb"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2",
+      "section": "sec-6716dc3b4d4aa1992f51aebb"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-2",
+      "section": "sec-6716dc3b4d4aa1992f51aebb"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-3",
+      "section": "sec-78c0284c1f5ac6fe4b31000a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4",
+      "section": "sec-6f5450f8672df3d07c8a402f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4",
+      "section": "sec-6f5450f8672df3d07c8a402f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4",
+      "section": "sec-6f5450f8672df3d07c8a402f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-4",
+      "section": "sec-6f5450f8672df3d07c8a402f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5",
+      "section": "sec-99d3bc4a16d776d62e3eb3d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5",
+      "section": "sec-99d3bc4a16d776d62e3eb3d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5",
+      "section": "sec-99d3bc4a16d776d62e3eb3d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-5",
+      "section": "sec-99d3bc4a16d776d62e3eb3d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6",
+      "section": "sec-c6c0effde82cf5cf4a591be9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6",
+      "section": "sec-c6c0effde82cf5cf4a591be9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6",
+      "section": "sec-c6c0effde82cf5cf4a591be9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-6",
+      "section": "sec-c6c0effde82cf5cf4a591be9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-7",
+      "section": "sec-d82510186cf8ad36313f1bf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8",
+      "section": "sec-625b1abda486d8d7e06d39ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8",
+      "section": "sec-625b1abda486d8d7e06d39ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8",
+      "section": "sec-625b1abda486d8d7e06d39ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-8",
+      "section": "sec-625b1abda486d8d7e06d39ef"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9",
+      "section": "sec-cc9e7acbfb68a5cf3e1e4540"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9",
+      "section": "sec-cc9e7acbfb68a5cf3e1e4540"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9",
+      "section": "sec-cc9e7acbfb68a5cf3e1e4540"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-9",
+      "section": "sec-cc9e7acbfb68a5cf3e1e4540"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10",
+      "section": "sec-f6481f77fab1f3e8d2e61909"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10",
+      "section": "sec-f6481f77fab1f3e8d2e61909"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10",
+      "section": "sec-f6481f77fab1f3e8d2e61909"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-SEMP-CONTRACTOR-CELL-10",
+      "section": "sec-f6481f77fab1f3e8d2e61909"
+    }
+  ]
+}

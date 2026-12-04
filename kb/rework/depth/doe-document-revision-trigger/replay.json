@@ -1,0 +1,31 @@
+{
+  "snapshot": "doe-document-revision-trigger",
+  "sha256": "b02e73626fc83f3ae6fa44f1070c2c4327307f85680efe2e220ad020634cf540",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-PASS",
+      "outcome": "PASS",
+      "resource": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE",
+      "section": "sec-4c4719279b8b48a1be013445"
+    },
+    {
+      "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE",
+      "section": "sec-4c4719279b8b48a1be013445"
+    },
+    {
+      "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE",
+      "section": "sec-4c4719279b8b48a1be013445"
+    },
+    {
+      "case": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-DOE-DOCUMENT-BACKLOG-PROCEDURE",
+      "section": "sec-4c4719279b8b48a1be013445"
+    }
+  ]
+}

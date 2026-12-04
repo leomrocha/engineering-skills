@@ -1,0 +1,51 @@
+{
+  "evidence": [
+    {
+      "id": "SEH-CIVIL-SYSTEM-SAFETY-MCR",
+      "locator": "Appendix J, Table J-1, Additional SE Functions and Activities, System Safety, MCR, printed p. 281 (PDF p. 294)",
+      "statement_kind": "recommendation",
+      "claim": "At MCR the example plan describes the system safety process through critical design review.",
+      "scope": "civilian scientific project SEMP documentation review at MCR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-CIVIL-SYSTEM-SAFETY-ORR",
+      "locator": "Appendix J, Table J-1, Additional SE Functions and Activities, System Safety, ORR, printed p. 281 (PDF p. 294)",
+      "statement_kind": "recommendation",
+      "claim": "At ORR the example plan assigns sustaining roles and responsibilities through program close.",
+      "scope": "civilian scientific project SEMP documentation review at ORR",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    },
+    {
+      "id": "SEH-CIVIL-SYSTEM-SAFETY-ROW",
+      "locator": "Appendix J, Table J-1, System Safety, printed p. 281 (PDF p. 294)",
+      "statement_kind": "scope_description",
+      "claim": "MCR and ORR carry planning entries. The eight other review columns have no printed criterion for this row.",
+      "scope": "civilian project navigation of the historical SEMP example",
+      "limits": "Handbook guidance for the stated activity. Applied fields and branch names are local interpretations. Project authority and tailoring apply.",
+      "issuer": "NASA",
+      "title": "Systems Engineering Handbook",
+      "revision": "NASA/SP-2016-6105 Rev 2",
+      "url": "https://www.nasa.gov/reference/5-3-product-verification/",
+      "type": "handbook",
+      "status": "active",
+      "acquisition": "NASA NTRS 20170001761 PDF, https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf, SHA-256 3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e. Original paraphrase of named section."
+    }
+  ],
+  "rules": [],
+  "links": []
+}

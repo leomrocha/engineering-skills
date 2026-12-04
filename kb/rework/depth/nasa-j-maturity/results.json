@@ -1,0 +1,182 @@
+[
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-1-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Applicable Documents, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-1-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Applicable Documents, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-1-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Applicable Documents, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-1-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Applicable Documents, SDR/MDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-2-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Applicable Documents, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-2-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Applicable Documents, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-2-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Applicable Documents, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-2-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Applicable Documents, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-3-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, System Structure / Product Integration, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-3-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, System Structure / Product Integration, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-3-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, System Structure / Product Integration, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-3-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, System Structure / Product Integration, PDR, printed p. 280 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-4-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, SDR/MDR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-4-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, SDR/MDR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-4-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, SDR/MDR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-4-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, SDR/MDR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-5-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, ORR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-5-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, ORR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-5-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, ORR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-5-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technical Effort Integration / Support Integration, ORR, printed p. 280 and p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-6-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technology Insertion, SDR/MDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-6-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technology Insertion, SDR/MDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-6-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technology Insertion, SDR/MDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-6-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technology Insertion, SDR/MDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-7-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Technology Insertion, PDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-7-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Technology Insertion, PDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-7-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Technology Insertion, PDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-7-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Technology Insertion, PDR, printed p. 281 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-8-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Compliance Matrix, PDR, printed p. 281 and p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-8-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Compliance Matrix, PDR, printed p. 281 and p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-8-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Compliance Matrix, PDR, printed p. 281 and p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-8-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Compliance Matrix, PDR, printed p. 281 and p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-9-match",
+    "outcome": "PASS",
+    "locator": "Appendix J, Table J-1, Templates, PDR, printed p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-9-missing",
+    "outcome": "UNKNOWN",
+    "locator": "Appendix J, Table J-1, Templates, PDR, printed p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-9-mismatch",
+    "outcome": "FAIL",
+    "locator": "Appendix J, Table J-1, Templates, PDR, printed p. 282 in NTRS 20170001761 PDF"
+  },
+  {
+    "case": "SEH-NTRS-DETAIL-SEMP-CELL-9-outside",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Appendix J, Table J-1, Templates, PDR, printed p. 282 in NTRS 20170001761 PDF"
+  }
+]

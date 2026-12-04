@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "cdf21d57bf9eb0d848705c89f826b27a824dc1b8179aefe295ba8b7cc1d2fa7e",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "b17d8afe260b99d2c76e9716368786e18cb2854334384fcda36fea6228063208",
+  "parent": "nasa-contractor-readings",
+  "reviewed_at": "2026-12-03T22:01:40+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-j-conditions",
+  "source_seed_sha256": "8a18a7b26ba38b52a4b5f3f85f7f4b3664c8fafc08fe99bff8573aaf225cced8"
+}

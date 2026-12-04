@@ -1,0 +1,451 @@
+{
+  "snapshot": "software-reference-cases",
+  "sha256": "cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a",
+  "database_bytes": 44978176,
+  "decisions": [
+    {
+      "case": "SIM-OPENSEES-EX11-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-changed-elastic_modulus",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-missing-elastic_modulus",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-changed-node4_u_x",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-OPENSEES-EX11-missing-node4_u_x",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSEES-EX11",
+      "section": "sec-aac33deec0a43dbb73fa138e"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-changed-plate_radius",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-missing-plate_radius",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-changed-pressure",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-missing-pressure",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-changed-reported_center_deflection",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CODEASTER-V15-V601302-missing-reported_center_deflection",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CODEASTER-V15-V601302",
+      "section": "sec-dcd3fbd6f8570d301e36dc04"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-changed-beam_length",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-missing-beam_length",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-changed-total_end_load",
+      "outcome": "FAIL",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-CALCULIX-224-CANTILEVER-missing-total_end_load",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-CALCULIX-224-CANTILEVER",
+      "section": "sec-7084bfc0be18922e8e117b53"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-changed-reported_reference_norm",
+      "outcome": "FAIL",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-ELMER-ROTATINGBCNAVIER2D-missing-reported_reference_norm",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-ELMER-ROTATINGBCNAVIER2D",
+      "section": "sec-3ca0ade144153d7ddb81e436"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-changed-required_python_version",
+      "outcome": "FAIL",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-NIST-OOF2-240-missing-required_python_version",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-NIST-OOF2-240",
+      "section": "sec-b3edab646f89cb7fcdffb527"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-changed-reported_P00",
+      "outcome": "FAIL",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-DAMASK-STRESS-STRAIN-310-missing-reported_P00",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-DAMASK-STRESS-STRAIN-310",
+      "section": "sec-7c0535ebe3f088201efd3ad3"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-changed-example_timestep",
+      "outcome": "FAIL",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-LAMMPS-PERI-HOWTO-missing-example_timestep",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-LAMMPS-PERI-HOWTO",
+      "section": "sec-83537b62a1565c8f78752eef"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-changed-applied_traction",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-missing-applied_traction",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-changed-Youngs_modulus",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENFOAM-OPENCFD-PLATEHOLE-missing-Youngs_modulus",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENFOAM-OPENCFD-PLATEHOLE",
+      "section": "sec-1ef43776b93670829748fe12"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-changed-minimum_example_argument",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-missing-minimum_example_argument",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-changed-maximum_example_argument",
+      "outcome": "FAIL",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "SIM-OPENSTUDIO-MEASURE-GUIDE-missing-maximum_example_argument",
+      "outcome": "UNKNOWN",
+      "resource": "R-SIM-OPENSTUDIO-MEASURE-GUIDE",
+      "section": "sec-0b4c4ef4926da54121f0d395"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-documented-intake",
+      "outcome": "PASS",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-missing-locator",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-false-run-claim",
+      "outcome": "FAIL",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-outside-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-changed-minimum_zone_temperature",
+      "outcome": "FAIL",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-missing-minimum_zone_temperature",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-changed-conditioning",
+      "outcome": "FAIL",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    },
+    {
+      "case": "EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE-missing-conditioning",
+      "outcome": "UNKNOWN",
+      "resource": "R-EP950FF-MINIMUM-ZONE-TEMPERATURE-INTAKE",
+      "section": "sec-f15e08052f325168cee8db24"
+    }
+  ]
+}

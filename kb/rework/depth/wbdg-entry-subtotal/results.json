@@ -1,0 +1,44 @@
+[
+  {
+    "calculated_ft2": 1200.0,
+    "action": "The five required areas total 1,200 ft\u00b2 and match the independently printed entry-group subtotal.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-match",
+    "outcome": "PASS",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  },
+  {
+    "calculated_ft2": null,
+    "action": "Recheck the selected area column and the subtotal for the five rows.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-wrong-column",
+    "outcome": "FAIL",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  },
+  {
+    "calculated_ft2": 940.0,
+    "action": "Recheck the selected area column and the subtotal for the five rows.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-wrong-input",
+    "outcome": "FAIL",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  },
+  {
+    "calculated_ft2": null,
+    "action": "Obtain the missing project record before settling this decision.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-no-value",
+    "outcome": "UNKNOWN",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  },
+  {
+    "calculated_ft2": null,
+    "action": "Obtain the missing project record before settling this decision.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-unit",
+    "outcome": "UNKNOWN",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  },
+  {
+    "calculated_ft2": null,
+    "action": "Choose a programming check for the current stage or scope.",
+    "case": "ARCH-WBDG-ENTRY-GROUP-SUBTOTAL-another-museum",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Exhibit A, p. 1, Happy Valley Children\u2019s Museum, rows 1.1\u20131.5 and group 1.0 subtotal"
+  }
+]

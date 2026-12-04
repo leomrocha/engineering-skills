@@ -26,3 +26,56 @@ Publisher resources include [NASA's handbook](https://www.nasa.gov/reference/sys
 Both ESA guides were subsequently verified in the ESAC Herschel archive. The `esa-official-06` increment preserves the earlier reproduction and adds both official PDF representations, all 165 verified headings, and versioned locator corrections. The full NASA NTRS representation has 356 PDF pages. Its phase-review locators use NTRS pagination. [NASA NTRS publication](https://ntrs.nasa.gov/citations/20170001761)
 
 The NIBS Whole Building Design Guide *Architectural Programming* and its Exhibit A are represented by original paraphrases, precise field locators and a small worked area calculation. The published space example is a case, with no authority to set room sizing for another project. [WBDG guide](https://legacy.wbdg.org/design-disciplines/architectural-programming)
+
+ECSS identifies ECSS-E-10A of 19 April 1996 as the first issue of its system engineering standard. The same change log records that the proposed ECSS-E-HB-10 handbook never reached publication and that ECSS dropped the plan. The status of a separate ESA-issued general handbook remains open. [ECSS change log, PDF p. 3](https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1%2815February2017%29.pdf#page=3)
+
+### Royal Architectural Institute of Canada
+
+The Canadian Handbook of Practice for Architects, third edition, supplies Canada-oriented general practice guidance. This package distributes independently written review questions, source locators and citations. For the publisher's conditions covering educational reproduction and specified Canadian practice uses, see the [RAIC copyright notice](https://chop.raic.ca/copyright). Provincial and territorial rules and client decisions require their own evidence.
+
+### Région Auvergne-Rhône-Alpes
+
+The two French regional farm surveys are property-specific historical descriptions. The corpus draws on the earlier documented reading and retains the dossier identifiers and field locators. A December 2026 recheck returned a JavaScript access gate. The publisher holds rights in its descriptions and images. Distributed entries contain independently worded summaries and attribution checks. [Ferme, Mérigneux](https://patrimoine.auvergnerhonealpes.fr/dossier/IA42002152) · [Ferme, La Grange Froide](https://patrimoine.auvergnerhonealpes.fr/dossier/IA42003356)
+
+### Historic England
+
+*Understanding List Entries*, updated 21 January 2025, explains how to interpret the Historic England inventory in England. The review checks the evidence for a claim made from an omitted feature. It distributes an original explanation and source locator. Photos, maps and publisher prose are excluded. [Publisher guidance](https://historicengland.org.uk/listing/the-list/understanding-list-entries/)
+
+### Centro Internazionale di Studi di Architettura Andrea Palladio
+
+The Palladio Museum publishes the Italian exhibition itinerary and catalogue for Vincenzo Scamozzi. Encoded catalogue identifiers, names, places and dates support attributed descriptions of individual works. The museum and photographers retain their rights. Photographs and exhibition texts are excluded. [Exhibition itinerary](https://www.palladiomuseum.org/it/mostre/scamozzi2003/itinerari/vicenza_prov) · [Catalogue of works](https://www.palladiomuseum.org/it/scamozzi/elenco)
+
+### UNESCO World Heritage Centre
+
+Property 1321, *The Architectural Work of Le Corbusier, an Outstanding Contribution to the Modern Movement*, links individual components with architectural trends in its Statement of Outstanding Universal Value. This edition distributes original component-level paraphrases and citations. Publisher provenance, inscriptions and any separately credited images retain their own conditions. [Property 1321, Brief synthesis](https://whc.unesco.org/en/list/1321/)
+
+### Complete edition register
+
+The [0.5.20 edition register](kb/rework/continuation/complete-source-register-0520.md) lists every indexed publication and edition, publisher links, the number of cited sections and statements, and the number of resource revisions with both executable checks and fixture coverage. [SQLite table counts](kb/rework/continuation/table-counts-0520.json) include derived search tables separately by name and type.
+
+### European heritage and the Canadian Register
+
+The Völklingen and Curzon entries preserve the distinction between published descriptions, catalogue records, and the original physical fabric or drawing. Relevant use and access restrictions appear with the source statements. No heritage images or original drawings are included. The Canadian Register of Historic Places, administered by Parks Canada, supplies the public metadata for Churchill station. The release uses original wording and date fields; it does not reproduce the underlying 1991 assessment or 1992 character statement. [Churchill station](https://www.historicplaces.ca/en/rep-reg/place-lieu.aspx?id=6727) · [Canadian Register conditions](https://www.historicplaces.ca/en/pages/more-plus/notices-avis.aspx)
+
+- [UNESCO, Völklingen Ironworks](https://whc.unesco.org/en/list/687/). The English property description and the area metadata have different scopes. Image rights and nomination-file attribution are separate.
+- [Science Museum Group, Curzon Street architectural drawings](https://collection.sciencemuseumgroup.org.uk/documents/aa110128188/architectural-drawings-of-curzon-street-station-birmingham). Cite the catalogue hierarchy, maker attribution and date at the level actually read. Rights in the catalogue and rights to reproduce its images are separate.
+
+## 0.5.21 source additions
+
+The [complete edition register](kb/rework/continuation/complete-source-register-0521.md) identifies each publisher, edition and locator. The [table report](kb/rework/continuation/table-counts-0521.json) records exact SQLite counts.
+
+1. The US survey workflow uses the program description and item-specific catalog metadata. Consult the rights advisory before using collection images or separately credited materials. [National Park Service](https://www.nps.gov/subjects/heritagedocumentation/collection.htm) · [Library of Congress, Emil Bach House](https://www.loc.gov/pictures/item/il0088/)
+
+2. The Mexican workflow uses an original description of displayed row I-09-04027 and its data dictionary. The publisher page does not specify reuse terms. The package includes the record key and citation. [INAH catalog](https://www.datos.inah.gob.mx/datos-abiertos/monumentos-catalogados)
+
+3. The regional examples use original paraphrases of published property descriptions for El Salvador, Jamaica and Peru. Rights remain with the respective owners, including separately credited images. The Jamaican page reserves rights. [Joya de Cerén](https://whc.unesco.org/en/list/675/) · [Mona Great House](https://www.jnht.gov.jm/site_mona_great_house.php) · [Chavín](https://whc.unesco.org/en/list/330/)
+
+4. The two table reviews reuse the existing NASA Rev. 2 and ECSS Rev. 1 editions. The packages distribute cell identifiers, scoped interpretations and synthetic checks. [NASA Table J-1](https://ntrs.nasa.gov/citations/20170001761) · [ECSS Table 7-2](https://ecss.nl/standard/ecss-e-st-10c-rev-1-system-engineering-general-requirements-15-february-2017/)
+
+## 0.5.22 structural calculations
+
+The European Commission Joint Research Centre's 2014 worked example for footing B2 is indexed at chapter 5, §§5.5.1–5.5.3, printed pp. 140–142. The EU publication permits reproduction with acknowledgment. This package uses original summaries and the quantities needed for worked verification. National adoption and site applicability require separate sources. [Publisher record](https://publications.jrc.ec.europa.eu/repository/handle/JRC89037) · [Full edition](https://eurocodes.jrc.ec.europa.eu/sites/default/files/2022-06/1110_WS_EC2.pdf)
+
+## 0.5.23 structural and simulation references
+
+The JRC floor calculations use the 2014 report, chapters 1 and 3, printed pages 21 and 89–90. Each simulation resource identifies its publisher, version or dated web representation, input and output scope, and access or reuse limits. Consult the [full edition register](kb/rework/continuation/complete-source-register-0523.md) and the software worklist. The benchmark scripts and observations in benchmarks/ are separate synthetic exercises. Solver executables and third-party packages are supplied by their respective publishers. The separate bibliography manifest records the basis for including or omitting original source files.

@@ -1,0 +1,20 @@
+{
+  "evidence": [
+    {
+      "id": "HE-NHLE-LEGACY-DETAILS",
+      "claim": "A brief legacy entry may put available information in Details. Its feature description and historical account can be incomplete. Silence about an interior feature leaves its presence unresolved.",
+      "issuer": "Historic England",
+      "title": "Understanding List Entries",
+      "revision": "Updated 21 January 2025",
+      "url": "https://historicengland.org.uk/listing/the-list/understanding-list-entries/",
+      "locator": "More about the History and Details sections; What can I find in the different sections of a List entry? \u2013 History, Details and Sources",
+      "type": "publisher guidance on its inventory",
+      "status": "informative",
+      "statement_kind": "recommendation",
+      "scope": "England NHLE legacy building record; documentary review of a feature omitted from the description",
+      "limits": "Coverage of the evidence in a record. Permissions, designation extent and physical survey findings require separate review.",
+      "acquisition": "Publisher page read on 2026-12-03. Original summary and locators only. Images and publisher text excluded."
+    }
+  ],
+  "rules": []
+}

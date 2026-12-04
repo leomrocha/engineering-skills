@@ -1,0 +1,35 @@
+{
+  "evidence": [
+    {
+      "id": "UNESCO-1321-FRUGES",
+      "claim": "The synthesis identifies Cit\u00e9 Frug\u00e8s among the early built examples of Purism.",
+      "issuer": "UNESCO World Heritage Centre",
+      "title": "The Architectural Work of Le Corbusier, an Outstanding Contribution to the Modern Movement",
+      "revision": "Property 1321, inscribed 2016; English web representation inspected 2026-12-03",
+      "url": "https://whc.unesco.org/en/list/1321/",
+      "locator": "Outstanding Universal Value > Brief synthesis, paragraph beginning \u201cA few sites inspired major trends\u201d; criterion (ii)",
+      "type": "World Heritage property record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "catalogue association for Cit\u00e9 Frug\u00e8s in UNESCO property 1321",
+      "limits": "Attribution within a serial property. The passage provides a historical association for this component; other styles and components need separate evidence.",
+      "acquisition": "English publisher entry inspected. New paraphrase, component identification and section locator; no image or publisher extract distributed."
+    },
+    {
+      "id": "UNESCO-1321-MARSEILLE",
+      "claim": "The synthesis links the Marseille housing prototype to the development and spread of Brutalism.",
+      "issuer": "UNESCO World Heritage Centre",
+      "title": "The Architectural Work of Le Corbusier, an Outstanding Contribution to the Modern Movement",
+      "revision": "Property 1321, inscribed 2016; English web representation inspected 2026-12-03",
+      "url": "https://whc.unesco.org/en/list/1321/",
+      "locator": "Outstanding Universal Value > Brief synthesis, paragraph beginning \u201cA few sites inspired major trends\u201d; criterion (ii)",
+      "type": "World Heritage property record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "catalogue association for Unit\u00e9 d\u2019habitation, Marseille in UNESCO property 1321",
+      "limits": "Attribution within a serial property. The passage provides a historical association for this component; other styles and components need separate evidence.",
+      "acquisition": "English publisher entry inspected. New paraphrase, component identification and section locator; no image or publisher extract distributed."
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,15 @@
+{
+  "author": "Regional survey corpus review",
+  "base_sha256": "58030eb3b23071a59e07f3843046917884c7d5ba1c3d6c20515f7817837beca0",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "2f37c46d8ef943d3297e2dc4d75d33598320e8b9426c0318f2c34ed5c1343744",
+  "parent": "raic-predesign-schematic",
+  "reviewed_at": "2026-12-03T22:32:09+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "loire-farm-attribution",
+  "source_seed_sha256": "059ec27bf788c835a78d3f3b5823e4733508581424cbb7f94ed544b3f70e03c6"
+}

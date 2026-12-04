@@ -38,3 +38,30 @@ For a correction, preserve the old source and rule pins for replay. Record the c
 2. For an ITS review, send `{"id":"R-PIN-trace-v1","rev":1,"snapshot":"legacy-rule-bridge","scope":"its","facts":{"method_assigned":true,"parent_link":true}}` to `python -B kb/resources.py evaluate`. Supply the observed fields. The checker derives `method_documented` and then `two_checks_complete`. If the method record is missing, report UNKNOWN and request the observation. Return the primitive inputs, ordered derivation, rule versions and each step’s edition and locator. Keep the snapshot and input pins for historical replay.
 
 3. Select a NIST decision by its chapter and scope. For the chapter 2 individual check-standard chart example, check the historical mean and at least 100 historical values. For the chapter 6 time-ordered process stability assessment, check more than 100 independent observations, coverage of relevant variation, and stable location and spread. Carry the chosen locator into the result.
+
+## Read an ECSS applicability matrix cell
+
+For ECSS-E-ST-10C Rev.1 (15 February 2017), §7, Table 7-1, printed p. 39, preserve the product column, requirement row and literal mark. For an adopted matrix, select the resource below in snapshot `ecss-legend`, resource revision 1. For numbered marks, preserve the number and retrieve its comment from the same row. For example, `X1` selects the `X#` family and `//2` selects the `//#` family.
+
+| Mark | Resource ID | Reading |
+|---|---|---|
+| X | R-ECSS-MATRIX-APPLICABLE | Applicable at this product type. |
+| - | R-ECSS-MATRIX-NOT-APPLICABLE | Inapplicable at this product type. |
+| // | R-ECSS-MATRIX-UNRESOLVED | Applicability awaits tailoring. |
+| >> | R-ECSS-MATRIX-LOWER-PRODUCT | Applies to the lower product type. Its customer owns any necessary tailoring. |
+| X# | R-ECSS-MATRIX-NUMBERED-EXCEPTION | Applicable except under the criteria in the matching comment. |
+| //# | R-ECSS-MATRIX-NUMBERED-UNRESOLVED | Applicability awaits tailoring. Consult the matching comment for guidance. |
+
+Use `kb/resources.py get` for the pinned scope before `evaluate`. A PASS means the reported interpretation matches the legend. For `//` or `//#`, keep the project decision open for the tailoring owner even after PASS. Report a wrong interpretation as FAIL and a missing observation as UNKNOWN. Comments clarify limits of applicability. They cannot modify the requirement. Keep the actual owner's decision and the original cell reference together in the project record.
+
+### Look up an ECSS Table 7-2 address
+
+1. Record the adopted edition, requirement ID and exact product column. For ECSS-E-ST-10C Rev.1 (15 February 2017), run `python -B kb/table72.py 5.2.2a "space segment equipment"`. The returned page and IDs identify this printed cell. An unrecognized address needs correction.
+
+2. An `inventory_only` address supplies a locator. Consult the cited page for interpretation. A `blank_unknown` address has a verified blank mark. Return unknown applicability and retain the page. A dash carries its own meaning in the legend.
+
+3. For a `tested_passage`, retrieve the selected IDs at the required resource revision and snapshot. At snapshot `ecss-matrix-exceptions`, revision 1, row 5.2.2a returns two resources. Subitem 1 checks the upper-layer trace source. Subitem 2 checks the lower-level requirements. Evaluate each subitem in its own scope using observed conditions. UNKNOWN from missing project facts identifies what to request.
+
+4. Record the source, tested subitem, observations and result in the project handoff. The authorized project owner decides tailoring. A completed cell check records an interpretation only.
+
+For Table 7-2 row 5.2.1b, space segment equipment, use the address record's `resource_pins` to replay the relevant branch. First request the supplier's lower-level engineering assignments. If at least one lower-level element is assigned, use `R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY`. If the assignment record confirms none, use `R-ECSS-MATRIX-5-2-1B-EQUIPMENT` for the comment exception. If assignment evidence is missing, report UNKNOWN and request it. Keep the resource revision and snapshot with the decision owner’s handoff.

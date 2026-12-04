@@ -1,0 +1,103 @@
+{
+  "snapshot": "nasa-technology-insertion",
+  "sha256": "5272405d5b1b87e73fbd50d82940fe45976c9d76cc332adf7a1fe948b69062d1",
+  "database_bytes": 38772736,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR",
+      "section": "sec-e701ab6a848faa823d14924c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR",
+      "section": "sec-e701ab6a848faa823d14924c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR",
+      "section": "sec-e701ab6a848faa823d14924c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR",
+      "section": "sec-e701ab6a848faa823d14924c"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-MCR",
+      "section": "sec-e701ab6a848faa823d14924c"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR",
+      "section": "sec-766ad6d22d94b6b25480b9c0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR",
+      "section": "sec-766ad6d22d94b6b25480b9c0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR",
+      "section": "sec-766ad6d22d94b6b25480b9c0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR",
+      "section": "sec-766ad6d22d94b6b25480b9c0"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR",
+      "section": "sec-766ad6d22d94b6b25480b9c0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR",
+      "section": "sec-6be8d91094a5f7fb8f3c5780"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR",
+      "section": "sec-6be8d91094a5f7fb8f3c5780"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR",
+      "section": "sec-6be8d91094a5f7fb8f3c5780"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR",
+      "section": "sec-6be8d91094a5f7fb8f3c5780"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-ORR",
+      "section": "sec-6be8d91094a5f7fb8f3c5780"
+    },
+    {
+      "case": "R-SEH-TECHNOLOGY-INSERTION-ROW-not-an-approval",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-TECHNOLOGY-INSERTION-ROW",
+      "section": "sec-06ad031f3af0d4b300c33a6c"
+    }
+  ]
+}

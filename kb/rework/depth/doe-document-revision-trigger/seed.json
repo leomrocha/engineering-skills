@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf",
+      "claim": "DOE recommends that the document control procedure identify how many outstanding changes may accumulate before revision. The limit may differ with the document and its changes. A reviewer should use the applicable local procedure.",
+      "id": "DOE-DOCUMENT-BACKLOG-PROCEDURE",
+      "issuer": "U.S. Department of Energy",
+      "limits": "Administrative document-control guidance only. The source provides no universal backlog threshold for this check.",
+      "locator": "\u00a75.3 Timeliness, first paragraph, printed p. 5-3",
+      "revision": "DOE-STD-1073-2016",
+      "scope": "civil document-control review of the revision trigger for an administrative document with outstanding approved changes",
+      "statement_kind": "recommendation",
+      "status": "active",
+      "title": "Configuration Management",
+      "type": "technical standard",
+      "url": "https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://www.energy.gov/sites/default/files/2026-04/DOE-STD-1073-2016.pdf",
+      "sha256": "9acdc747ad4a15503a591a8785b41e9990a486cc84ffe5ceca8ec9643d0f8b1e",
+      "edition_id": "ed-123778eb1bf6a559ffd75ac9",
+      "bytes": 723687,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

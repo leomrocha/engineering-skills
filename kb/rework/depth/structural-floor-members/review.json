@@ -1,0 +1,15 @@
+{
+  "author": "Civil structural worked-example reviewer",
+  "base_sha256": "1de591308c3365edcffb7aebbb2b5c3ecc59ca0a120db20005efbf1919147e3b",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "a0f826d3b411edf487d0011fa34f14086e693eab2d27f6b0f70eb95ca1c0f1e2",
+  "parent": "structural-footing-b2",
+  "reviewed_at": "2026-12-03T23:26:58+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "structural-floor-members",
+  "source_seed_sha256": "56f7149583075330900ac2d1c6594448f66859606ede89f9cc2552e859ae8b06"
+}

@@ -1,0 +1,77 @@
+[
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, 5.2.1b, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.1b, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, 5.2.1b, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, 5.2.1b, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-without-lower_elements_under_supplier",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.1b, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 1, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 1, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 1, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 1, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A1-EQUIPMENT-without-upper_trace_source",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 1, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 2, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 2, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 2, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 2, space segment equipment column, printed and PDF p. 40"
+  },
+  {
+    "case": "R-ECSS-MATRIX-5-2-2A2-EQUIPMENT-without-lower_requirements",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a77, Table 7-2, 5.2.2a, subitem 2, space segment equipment column, printed and PDF p. 40"
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73(b), printed and PDF p. 2"
+  },
+  {
+    "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73(b), printed and PDF p. 2"
+  },
+  {
+    "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73(b), printed and PDF p. 2"
+  },
+  {
+    "case": "R-FAA-ASSURANCE-LEVEL-RATIONALE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73(b), printed and PDF p. 2"
+  }
+]

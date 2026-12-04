@@ -1,0 +1,31 @@
+{
+  "snapshot": "esa-cdf-shared-change",
+  "sha256": "a0faf6e8676fd8b11a100f35cd1670fa043df165c6282f9f6563b729991b8bd8",
+  "database_bytes": 27041792,
+  "decisions": [
+    {
+      "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-CDF-PRACTICE-SHARED-CHANGE",
+      "section": "sec-afd31e6831fb912493fc9f0e"
+    },
+    {
+      "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-CDF-PRACTICE-SHARED-CHANGE",
+      "section": "sec-afd31e6831fb912493fc9f0e"
+    },
+    {
+      "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-CDF-PRACTICE-SHARED-CHANGE",
+      "section": "sec-afd31e6831fb912493fc9f0e"
+    },
+    {
+      "case": "R-ESA-CDF-PRACTICE-SHARED-CHANGE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-CDF-PRACTICE-SHARED-CHANGE",
+      "section": "sec-afd31e6831fb912493fc9f0e"
+    }
+  ]
+}

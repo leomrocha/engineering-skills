@@ -1,0 +1,11 @@
+{
+  "sha256": "51e58fe83b419a23d64121925d467c5f76535535bebabef1cb90ddb41b9e542b",
+  "bytes": 43384832,
+  "canonical_jsonl_sha256": "0e5fe8d75d24b127a3831e8f3c57aae2482a2430cedf9bfdc78fb5ca775f950d",
+  "prior_rows_preserved": 252118,
+  "cumulative_rows": 254888,
+  "checked_resource_pins": {
+    "Canadian Register of Historic Places (administered by Parks Canada)": 1
+  },
+  "distinct_edition_locators": 1
+}

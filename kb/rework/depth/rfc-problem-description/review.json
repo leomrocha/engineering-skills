@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "753501604d8d22dbea5bde7f868c378f5ca482ec1a642ad2498f8434b42affd0",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "d983288df70bc0a50b22dd51d88cdcb05caffabc79c6e8fa797b2e9edefea82e",
+  "parent": "nspe-historical-opinions",
+  "reviewed_at": "2026-12-03T21:50:09+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "rfc-problem-description",
+  "source_seed_sha256": "6340f4d095f5fd805cbb662856f825afb9c3bf27afd3cab4953ffdbfcd2abd94"
+}

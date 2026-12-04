@@ -59,3 +59,15 @@ For the manuals, professional guidance and investigated cases behind these metho
 For selection, use the decision, project stage, requirements, dependencies, available evidence and consequences of error. Find candidates by their documented use conditions. Keep rare resources with a valid use case available. Load only what the decision calls for. Start with a detailed check if it can invalidate today's decision, including when its usual stage comes later. Examples illustrate a context; they do not rank methods globally.
 
 For a handoff, carry the owner’s decisions, assumptions, source editions, completed checks and deferred questions. Pin each decision to every input it depends on, including indirect dependencies. Run the read-only review-case operation described in contracts/package.md for a recorded selection or revision. Send changed dependencies to the decision owner and reuse unaffected work.
+
+## Structural engineer review of a worked calculation
+
+For the JRC footing B2 worked example, select the structural engineer role and request local retrieval. With the owner's authorization to reproduce the published arithmetic, pin snapshot `structural-footing-b2`, revision 1, and select `R-JRC-B2-PRESSURE`, `R-JRC-B2-ROTATION` or `R-JRC-B2-ELASTIC`. Return the equation, source locator, input quantities, units and numerical result. Identify 17 mm as the published settlement input to the rotation check. For the elastic check, preserve the discrepancy between the printed intermediate decimal and the final rounded 2.8 mm. See the [worked-example scope](../../kb/rework/depth/structural-footing-b2/scope.md).
+
+An absent input or unsupported unit leaves the calculation unresolved. For a project design decision, obtain the site investigation, loading basis, current jurisdiction and adopted national annex from the project owner before selecting a project method.
+
+## Structural member and simulator handoff
+
+Select the structural engineer with local retrieval for the JRC floor-member chapter. Pin the `structural-floor-members` snapshot, JRC edition and resource revision. Report the published input conditions and the calculation's units at each step. For the support line reaction, preserve both the calculated 88.4390625 kN/m and the printed 88.5 kN/m and identify the rounding difference. The owner must supply the applicable national annex, load combinations and material basis before project design use.
+
+For an authorized software review, retrieve the exact software version and the bounded benchmark inputs and outputs. Separate a saved local test receipt from a new solver execution. The OpenSees bar uses newtons and millimetres. The LAMMPS two-particle case uses reduced Lennard-Jones units. A matching analytical value supports that case alone. Follow the manual validation guide for any new execution and record the review owner's result.

@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-NSPE-HISTORICAL-QUESTION-TWO-PASS",
+    "outcome": "PASS",
+    "locator": "Conclusions, question 2, printed p. 4; Minority Conclusion on Question 2, printed p. 5; approved May 9, 1995"
+  },
+  {
+    "case": "R-NSPE-HISTORICAL-QUESTION-TWO-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Conclusions, question 2, printed p. 4; Minority Conclusion on Question 2, printed p. 5; approved May 9, 1995"
+  },
+  {
+    "case": "R-NSPE-HISTORICAL-QUESTION-TWO-FAIL",
+    "outcome": "FAIL",
+    "locator": "Conclusions, question 2, printed p. 4; Minority Conclusion on Question 2, printed p. 5; approved May 9, 1995"
+  },
+  {
+    "case": "R-NSPE-HISTORICAL-QUESTION-TWO-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Conclusions, question 2, printed p. 4; Minority Conclusion on Question 2, printed p. 5; approved May 9, 1995"
+  }
+]

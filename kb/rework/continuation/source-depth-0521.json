@@ -1,0 +1,101 @@
+[
+  {
+    "snapshot": "nasa-methods-tools",
+    "sha256": "b6a76046f88c35a2c7bf4da57cf35bf673f3c043641a48942dd1e61251ea426f",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "23a1ee2deb3c25a1bf92b7638ab9e06ce707adcb52876e571d966647356ac161",
+    "prior_rows_preserved": 254888,
+    "cumulative_rows": 257697,
+    "checked_resource_pins": {
+      "NASA": 3
+    },
+    "distinct_edition_locators": 3,
+    "case_count": 11,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 2,
+      "UNKNOWN": 3,
+      "NOT_APPLICABLE": 2,
+      "CONFLICT": 2
+    }
+  },
+  {
+    "snapshot": "ecss-annex-o",
+    "sha256": "68dd24968ae839a10204358e28168aae2514ac7742abb390abc99f877cee210a",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "fff34d5244c95556a3e4a3d3ca9033e62fdbbfb37caf723702812997024adcfb",
+    "prior_rows_preserved": 257697,
+    "cumulative_rows": 260654,
+    "checked_resource_pins": {
+      "ECSS": 9
+    },
+    "distinct_edition_locators": 9,
+    "case_count": 50,
+    "outcomes": {
+      "PASS": 9,
+      "FAIL": 14,
+      "UNKNOWN": 9,
+      "NOT_APPLICABLE": 9,
+      "CONFLICT": 9
+    }
+  },
+  {
+    "snapshot": "us-building-survey",
+    "sha256": "9be4a8fafe709d17750c89ce0561f217645721d6d2b457a693f11ebf376a51e3",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "eef3683c6e8cd67171d46ea62908ffeaeb943acabd03c95fc602f2e8af0215a4",
+    "prior_rows_preserved": 260654,
+    "cumulative_rows": 263487,
+    "checked_resource_pins": {
+      "U.S. National Park Service, Heritage Documentation Programs": 1,
+      "Library of Congress, Prints and Photographs Division; HABS creator record": 1
+    },
+    "distinct_edition_locators": 2,
+    "case_count": 8,
+    "outcomes": {
+      "PASS": 2,
+      "FAIL": 3,
+      "UNKNOWN": 2,
+      "NOT_APPLICABLE": 1
+    }
+  },
+  {
+    "snapshot": "mexico-building-record",
+    "sha256": "4cb406c798481e1d628784c3fc752f943c60eedbe2cf5c9a5d98498bffd1d35e",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "c6f876b89e3e94c7e04bb03d20d7a842e371769e82dd030f45c31454ef67dcb3",
+    "prior_rows_preserved": 263487,
+    "cumulative_rows": 266294,
+    "checked_resource_pins": {
+      "Instituto Nacional de Antropolog\u00eda e Historia (INAH), Coordinaci\u00f3n Nacional de Monumentos Hist\u00f3ricos": 1
+    },
+    "distinct_edition_locators": 1,
+    "case_count": 6,
+    "outcomes": {
+      "PASS": 1,
+      "FAIL": 2,
+      "UNKNOWN": 2,
+      "NOT_APPLICABLE": 1
+    }
+  },
+  {
+    "snapshot": "americas-heritage-context",
+    "sha256": "25e14ad4626d28d2102cce657999898a1d3bd673d9527c8219510b0c142a4ab7",
+    "bytes": 43384832,
+    "canonical_jsonl_sha256": "21c928309a85988d56647fe4330b78be50fc2209bd26030c35cef92a095fb311",
+    "prior_rows_preserved": 266294,
+    "cumulative_rows": 269125,
+    "checked_resource_pins": {
+      "UNESCO World Heritage Centre": 2,
+      "Jamaica National Heritage Trust": 1
+    },
+    "distinct_edition_locators": 3,
+    "case_count": 12,
+    "outcomes": {
+      "PASS": 3,
+      "FAIL": 3,
+      "UNKNOWN": 3,
+      "NOT_APPLICABLE": 3
+    }
+  }
+]

@@ -1,0 +1,20 @@
+{
+  "evidence": [
+    {
+      "id": "EP950FF-MINIMUM-ZONE-TEMPERATURE",
+      "issuer": "EnergyPlus",
+      "title": "Testing with Building Thermal Envelope and Fabric Load Tests from ANSI/ASHRAE Standard 140-2011",
+      "type": "comparative test report",
+      "revision": "EnergyPlus 8.3.0-b45b06b780, May 2015",
+      "url": "https://energyplus.net/assets/nrel_custom/eplus_files/current_testing_reports/ASHRAE140-Envelope-8.3.0-b45b06b780.pdf",
+      "locator": "\u00a71.3.17, printed p. 11; \u00a72 Results and Discussion, free-floating exceptions table, Case 950FF, printed p. 14",
+      "claim": "With night ventilation and no mechanical space heating or cooling, this high-mass test returned a minimum zone temperature of \u221220.3 \u00b0C. The reported comparison-program spread was \u221220.2 to \u221217.8 \u00b0C.",
+      "scope": "EnergyPlus 8.3.0 Case 950FF high-mass, night-ventilated, free-floating minimum zone temperature replay",
+      "limits": "The recorded spread describes a historical inter-program comparison. It is neither a measured building result nor a project design limit.",
+      "status": "active",
+      "acquisition": "Compared with receipt-matching publication bytes; original paraphrase.",
+      "statement_kind": "reported_result"
+    }
+  ],
+  "rules": []
+}

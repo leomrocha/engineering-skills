@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "01cd1b63b045088ad08d7e365b71f8636cd33f19eaab69ce8210e1f2b9e2f850",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "0afe4aaaf5e72ea85fedc593392c9f32c3da678cd0082282228d2f284f1f8070",
+  "parent": "ecss-legend",
+  "reviewed_at": "2026-12-03T21:15:46+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-reverification",
+  "source_seed_sha256": "e2ec6b6dd3a1e785e70d6c823308c2dedfd7c694316eb8fbc8358547c321c478"
+}

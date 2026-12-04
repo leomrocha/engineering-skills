@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "64bf6d359f6f5ed43f0367a56147520e8cd2c13c576a3d8c6ecdb2677b978524",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "59b99b65112b8e5e925aecdaf17ae14502f6eebc4346da5392317842d484986e",
+  "parent": "rfc-problem-description",
+  "reviewed_at": "2026-12-03T21:50:34+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "rfc-message-meaning",
+  "source_seed_sha256": "fbbcd5fb68d73475b52f1897cd70d2892554642c30e7305f4036b3f2064fc8bb"
+}

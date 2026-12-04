@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "5bae893b2a8bac7c6f6d67da2719c9dda281ff918c79f0b4669e80c52afed92c",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "63a005e20cad8e54a4ac07ca7a1e9de1121870ef90d77b34a3e5c1648ae4b073",
+  "parent": "nasa-map-14",
+  "reviewed_at": "2026-12-03T20:30:40+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-17",
+  "source_seed_sha256": "06e46e552b1564af07629a1f43f9733fbe5c9cd679c25bba55d8d41cdb7600a1"
+}

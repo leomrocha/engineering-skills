@@ -1,0 +1,82 @@
+[
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.4.4.1(b), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.4.4.1(b), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.4.4.1(b), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-REPORT-UPDATE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.4.4.1(b), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.4.4.1(c), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.4.4.1(c), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.4.4.1(c), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-BOARD-REQUEST-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.4.4.1(c), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.4.4.1(e), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.4.4.1(e), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.4.4.1(e), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-FINAL-SUBMISSION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.4.4.1(e), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a75.4.4.2(a), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a75.4.4.2(a), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a75.4.4.2(a), printed p. 26"
+  },
+  {
+    "case": "R-ECSS-VERIFICATION-CONTROL-EVIDENCE-ACCESS-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a75.4.4.2(a), printed p. 26"
+  }
+]

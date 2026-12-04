@@ -1,0 +1,67 @@
+[
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  },
+  {
+    "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-incorrect-unit",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.3, interface requirement examples, printed p. 12, ESAC PDF p. 18"
+  }
+]

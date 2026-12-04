@@ -1,0 +1,11 @@
+{
+  "sha256": "05d89da3ea39b1487c68a09562c00a8a02ef57586674bd43be2360dc876b0cb1",
+  "bytes": 27856896,
+  "canonical_jsonl_sha256": "0a800ea32529caef8da62e01f7dc16e2a7458cf5f2facafb8e9fbfbe56b65bbc",
+  "prior_rows_preserved": 150343,
+  "cumulative_rows": 153011,
+  "checked_resource_pins": {
+    "FAA": 1
+  },
+  "distinct_edition_locators": 1
+}

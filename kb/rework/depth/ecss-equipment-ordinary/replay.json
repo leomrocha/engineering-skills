@@ -1,0 +1,37 @@
+{
+  "snapshot": "ecss-equipment-ordinary",
+  "sha256": "7bf8620b8fe92c8216b51a6edc2cdc4acdfd8f2524f638372ce3f8e5c3f5d6cc",
+  "database_bytes": 29999104,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY",
+      "section": "sec-b3909ebc19d14dd769c7ec0a"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY",
+      "section": "sec-b3909ebc19d14dd769c7ec0a"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY",
+      "section": "sec-b3909ebc19d14dd769c7ec0a"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY",
+      "section": "sec-b3909ebc19d14dd769c7ec0a"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY",
+      "section": "sec-b3909ebc19d14dd769c7ec0a"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "author": "corpus",
+  "base_sha256": "60129cf3e97421e6c1f541fa7f3b4d65e1d71c199cff17c9404ed7ab95236fae",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "35718e2bedf05131396220e9ef08d9c374bb183b117a7c177109674075b55c7b",
+  "parent": "nasa-caption-13",
+  "reviewed_at": "2026-12-03T20:27:45+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "esa-15",
+  "source_seed_sha256": "0a59f78c8368f2b72efffb2d12f07f9543d186fbfd70de14758d69bffa2e0961"
+}

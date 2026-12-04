@@ -1,0 +1,36 @@
+{
+  "source_and_exact_discovery": {
+    "checklist": 2,
+    "definition": 81,
+    "reference": 57
+  },
+  "keyword_cli_checks": 2,
+  "resources": 140,
+  "cases": 6,
+  "results": [
+    [
+      "ESA-SR-ITEMS-ISSUE-DATES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-ISSUE-DATES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-ISSUE-DATES-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-ISSUE-DATES-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-ISSUE-DATES-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-ISSUE-DATES-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

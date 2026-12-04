@@ -1,0 +1,35 @@
+{
+  "evidence": [
+    {
+      "id": "ARCH-US-NPS-HABS-COLLECTION",
+      "issuer": "U.S. National Park Service, Heritage Documentation Programs",
+      "title": "HABS/HAER/HALS Collection",
+      "revision": "Collection webpage last updated 2026-12-01; active collection observed 2026-12-03",
+      "type": "Federal heritage documentation program description",
+      "status": "informative",
+      "url": "https://www.nps.gov/subjects/heritagedocumentation/collection.htm",
+      "locator": "HABS/HAER/HALS Collection; Search the Collection; In-Person Research; Last updated",
+      "statement_kind": "scope_description",
+      "claim": "The National Park Service describes the Library of Congress collection as including measured and interpretive drawings, large-format photographs, written history and descriptive data, and field notes. The NPS page says it included more than 46,000 sites as of 2026, is active, and that HABS/HAER/HALS materials created by the programs are public domain.",
+      "scope": "Federal HABS/HAER/HALS program and collection description for historic American places; not a complete inventory of all U.S. buildings.",
+      "limits": "Some field notes require in-person access. The NPS general statement does not clear third-party material that may appear in an item. Confirm rights and access on each item page.",
+      "acquisition": "Official NPS page read on 2026-12-03. Original paraphrase; no image or field notes copied."
+    },
+    {
+      "id": "ARCH-US-LOC-HABS-IL1088",
+      "issuer": "Library of Congress, Prints and Photographs Division; HABS creator record",
+      "title": "Emil Bach House, 7415 North Sheridan Road, Chicago, Cook County, IL",
+      "revision": "LOC catalog record accessed by official search result 2026-12-03; record revision date unknown",
+      "type": "HABS building documentation catalog record",
+      "status": "informative",
+      "url": "https://www.loc.gov/pictures/item/il0088/",
+      "locator": "LOC catalog record il0088 > About this Item; Notes; Medium; Rights Advisory",
+      "statement_kind": "scope_description",
+      "claim": "The Library of Congress HABS record identifies the Emil Bach House at 7415 North Sheridan Road, Chicago, as survey HABS IL-1088. It lists Frank Lloyd Wright among the related names, gives 1915 as initial construction, and describes the record as six measured drawings, 14 photographs, and eight data pages. The subject headings include brick buildings; that heading is not a material specification.",
+      "scope": "One named HABS record for a civilian residence in Chicago, Illinois, United States.",
+      "limits": "Catalog description and historical measured drawings are not a current condition survey, material testing, proof of as-built correspondence, structural capacity assessment, or safety determination. LOC says no known restrictions for U.S.-government-made images but images copied from other sources may be restricted.",
+      "acquisition": "Official LOC item search result was read on 2026-12-03. Direct page open and direct HTTP access were blocked (web reader internal error; urllib returned HTTP 403). Store only the indexed catalogue metadata and stable URL; no images or data pages copied."
+    }
+  ],
+  "rules": []
+}

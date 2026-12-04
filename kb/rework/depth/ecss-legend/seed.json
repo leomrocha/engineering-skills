@@ -1,0 +1,81 @@
+{
+  "evidence": [
+    {
+      "id": "ECSS-MATRIX-APPLICABLE",
+      "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "Read an applicable matrix cell. The cell means applicable at this product type.",
+      "scope": "reading a X cell in the adopted 2017 matrix for a civilian space-science project",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-NOT-APPLICABLE",
+      "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "Read a non-applicable matrix cell. The cell means not applicable at this product type.",
+      "scope": "reading a - cell in the adopted 2017 matrix for a civilian space-science project",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-UNRESOLVED",
+      "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "Route an unresolved matrix cell to tailoring. The cell means determine during tailoring.",
+      "scope": "reading a // cell in the adopted 2017 matrix for a civilian space-science project",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-NUMBERED-EXCEPTION",
+      "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "Read the exception attached to an applicable cell. The cell means applicable except in the specified case. The numbered comment qualifies applicability and does not amend the requirement.",
+      "scope": "reading a X# cell in the adopted 2017 matrix for a civilian space-science project",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    },
+    {
+      "id": "ECSS-MATRIX-NUMBERED-UNRESOLVED",
+      "locator": "\u00a77, Table 7-1, applicability status and Comments, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "Read the comment on an unresolved matrix cell. The cell means determine during tailoring. The numbered comment qualifies applicability and does not amend the requirement.",
+      "scope": "reading a //# cell in the adopted 2017 matrix for a civilian space-science project",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    }
+  ],
+  "rules": [],
+  "links": []
+}

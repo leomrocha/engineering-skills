@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "8c773af4228bbc92fd545177d1b7bdc9884952e90c37e6cf55f72513ae7445ff",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "ff0a23223819b755d3f3ab8c69e15c09684f09ecbc1ff1468399abc2887a5365",
+  "parent": "esa-ad-language",
+  "reviewed_at": "2026-12-03T21:06:52+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "wbdg-entry-subtotal",
+  "source_seed_sha256": "0f56b4d307e80dcc916f3f93034a14ade31c40c86cb7b1a4a2170aaddd3f6040"
+}

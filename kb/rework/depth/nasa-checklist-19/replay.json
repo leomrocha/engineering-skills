@@ -1,0 +1,25 @@
+{
+  "snapshot": "nasa-checklist-19",
+  "sha256": "c3b5ebc9428f13f8e2b9068f6542f6c60ee8d36f2c0e362bcb6d75aa920034b7",
+  "database_bytes": 12709888,
+  "decisions": [
+    {
+      "case": "no-global-approval",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-C4-ORDERED",
+      "section": "sec-7a5d440e6ddfcc5676e50115"
+    },
+    {
+      "case": "one-question-no-approval",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-C4-ORDERED",
+      "section": "sec-7a5d440e6ddfcc5676e50115"
+    },
+    {
+      "case": "other-scope",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-C4-ORDERED",
+      "section": "sec-7a5d440e6ddfcc5676e50115"
+    }
+  ]
+}

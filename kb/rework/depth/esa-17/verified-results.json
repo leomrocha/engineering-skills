@@ -1,0 +1,134 @@
+{
+  "resources": 10,
+  "cases": 32,
+  "results": [
+    [
+      "ESA-SR-ITEMS-BASELINE-VIEWS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-BASELINE-VIEWS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-BASELINE-VIEWS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PROJECT-ARCHIVE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PROJECT-ARCHIVE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PROJECT-ARCHIVE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PARTICIPATION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PARTICIPATION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PARTICIPATION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-MODEL-STRUCTURE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-MODEL-STRUCTURE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-MODEL-STRUCTURE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-EXCEPTION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-EXCEPTION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-CASE-EXCEPTION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-DECOMPOSITION-BIAS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-DECOMPOSITION-BIAS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-DECOMPOSITION-BIAS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-FUNCTION-GUIDE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-FUNCTION-GUIDE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-FUNCTION-GUIDE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-FUNCTION-GUIDE-child-count-6",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-FUNCTION-GUIDE-child-count-8",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-RESTRUCTURE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-RESTRUCTURE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-RESTRUCTURE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-ROUTINE-FIRST-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-ROUTINE-FIRST-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-ROUTINE-FIRST-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-COTS-STOP-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-COTS-STOP-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-COTS-STOP-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

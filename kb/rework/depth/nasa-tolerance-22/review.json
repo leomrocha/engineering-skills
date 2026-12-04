@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "55045b6324abebfcfcaa898b69c0d99062374ee46e2c8d9900ba766cbe3f39f2",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "caef7605a44fb6f0c1b06ec8e9a0ac72e8cf95187d854ac3b43293abe509a06b",
+  "parent": "nasa-footnotes-21",
+  "reviewed_at": "2026-12-03T20:37:46+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-tolerance-22",
+  "source_seed_sha256": "d7100f89969ddc57dcabd1775d2845551ace9c69d18bc01e17ab5bdef9072546"
+}

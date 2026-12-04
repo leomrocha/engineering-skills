@@ -1,0 +1,187 @@
+{
+  "snapshot": "structural-floor-members",
+  "sha256": "9e395b61c6e871536b962f454052df2e420ed9600bff9c73d56898967b6c0bdd",
+  "database_bytes": 44007424,
+  "decisions": [
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-SELF-WEIGHT-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-FLOOR-SELF-WEIGHT",
+      "section": "sec-fe2a21f57eab6dafb1c94188"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-LEVER-ARM-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-FLOOR-LEVER-ARM",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-STEEL-AREA-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-FLOOR-STEEL-AREA",
+      "section": "sec-53efc1dc5d39f443fb0e1589"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-REACTION-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-FLOOR-REACTION",
+      "section": "sec-60fae777421fe5cdfaf3914d"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-example",
+      "outcome": "PASS",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-changed-condition",
+      "outcome": "FAIL",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-ambiguous",
+      "outcome": "CONFLICT",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    },
+    {
+      "case": "JRC-FLOOR-FIXED-END-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-JRC-FLOOR-FIXED-END",
+      "section": "sec-d8f21261571ef22a1ee65416"
+    }
+  ]
+}

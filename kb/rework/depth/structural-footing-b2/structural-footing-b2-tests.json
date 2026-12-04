@@ -1,0 +1,11 @@
+{
+  "sha256": "1de591308c3365edcffb7aebbb2b5c3ecc59ca0a120db20005efbf1919147e3b",
+  "bytes": 44003328,
+  "canonical_jsonl_sha256": "a8e0b787c0e76ccfa4fa7cbc4d1ef67319b3e269f30baed40269e2587504b4b3",
+  "prior_rows_preserved": 269125,
+  "cumulative_rows": 271943,
+  "checked_resource_pins": {
+    "European Commission Joint Research Centre": 3
+  },
+  "distinct_edition_locators": 3
+}

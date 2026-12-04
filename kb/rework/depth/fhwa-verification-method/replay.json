@@ -1,0 +1,55 @@
+{
+  "snapshot": "fhwa-verification-method",
+  "sha256": "132b0fd9a4dec322bb41aede25e96be6871f9112e67d200eb965091d0e71c0b7",
+  "database_bytes": 29999104,
+  "decisions": [
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-PASS",
+      "outcome": "PASS",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING",
+      "section": "sec-199c420882a879b706ef84b6"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING",
+      "section": "sec-199c420882a879b706ef84b6"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING",
+      "section": "sec-199c420882a879b706ef84b6"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING",
+      "section": "sec-199c420882a879b706ef84b6"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-PASS",
+      "outcome": "PASS",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-HUMAN",
+      "section": "sec-0a6db458afc4516d7c907292"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-HUMAN",
+      "section": "sec-0a6db458afc4516d7c907292"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-HUMAN",
+      "section": "sec-0a6db458afc4516d7c907292"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-METHOD-HUMAN-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FHWA-REQUIREMENTS-METHOD-HUMAN",
+      "section": "sec-0a6db458afc4516d7c907292"
+    }
+  ]
+}

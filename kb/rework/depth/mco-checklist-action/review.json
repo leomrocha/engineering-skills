@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7def4ec0ba0480ecca26e888df652521fd1bba2b90a65c023900daa3409a1fea",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "177e8283f73bf9673fd1e10120c30bb936c11a2777a4e3e0e32d7a11d4e06555",
+  "parent": "mco-board-finding",
+  "reviewed_at": "2026-12-03T21:53:25+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "mco-checklist-action",
+  "source_seed_sha256": "3ae503f0d637d25374ec775c241d6a60037a90fc03b44cfbed3f5191db59fb78"
+}

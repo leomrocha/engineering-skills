@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "3048cd0eaa53472e814917e8c5b675f45140dc6f74a6fb32b04abae831425eba",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "70da836bf97773e7b496d063fefbf9150b216ac0aefe886c2c2a5601afb6856d",
+  "parent": "nasa-procedures-23",
+  "reviewed_at": "2026-12-03T20:44:24+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-narrative-04-06",
+  "source_seed_sha256": "00912e836defdc4f2e3c59e8567f749dd197652d7aaf30ba0f6e90ca8197b6a1"
+}

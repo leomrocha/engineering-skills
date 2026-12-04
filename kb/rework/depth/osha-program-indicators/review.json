@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "03c390eefa47cad9c7f7bbe1cd89d7d0d96587929f31f3de8d9efaf8d764dfdf",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "0c1193fbf42f96034b482a836f0c6ab7a4f710bbca3e625ada10eec92a02ad20",
+  "parent": "nasa-harness-trace",
+  "reviewed_at": "2026-12-03T21:43:02+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "osha-program-indicators",
+  "source_seed_sha256": "f8573604905f7ce7e5ff19cf4889835279833fd11bc817e9d316363bd4f6a251"
+}

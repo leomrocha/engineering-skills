@@ -1,0 +1,15 @@
+{
+  "author": "NASA corpus review",
+  "base_sha256": "7c3244eadc283564a8a181892568b686d60b1c2da4edfea69ca44487e997914f",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "28e70fa5509a7f7a5440f31cf071ecb1d1772bf086d15dc0737e2867a13affe7",
+  "parent": "nasa-support-row",
+  "reviewed_at": "2026-12-03T22:24:11+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-common-processes",
+  "source_seed_sha256": "fd9064094d326b02c7e5882102a7a2d4069b53aa9c0b1eaae3bbdb2bd7a3336f"
+}

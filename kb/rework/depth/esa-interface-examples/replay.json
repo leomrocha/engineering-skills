@@ -1,0 +1,85 @@
+{
+  "snapshot": "esa-interface-examples",
+  "sha256": "4a9786da392b8259bd07bc3bf119246e684fccbd93cc2b4e5431a91b4b44ee92",
+  "database_bytes": 24420352,
+  "decisions": [
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-DATA",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-DATA",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-DATA",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-DATA-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-DATA",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PROTOCOL",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    },
+    {
+      "case": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD-incorrect-unit",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-INTERFACE-EXAMPLE-PERIOD",
+      "section": "sec-372f83631b3f9b94649d92dd"
+    }
+  ]
+}

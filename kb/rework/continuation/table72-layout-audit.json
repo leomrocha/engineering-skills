@@ -1,0 +1,107 @@
+{
+  "edition": "ECSS-E-ST-10C Rev.1, 15 February 2017",
+  "publisher_sha256": "4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a",
+  "method": "Poppler layout counted visible marks in the product columns; independent MuPDF first-column inventory matched on every page.",
+  "pages": [
+    {
+      "page": 40,
+      "requirement_rows": 11,
+      "annex_rows": 0,
+      "cell_positions": 99,
+      "visible_marks": 99,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 41,
+      "requirement_rows": 9,
+      "annex_rows": 0,
+      "cell_positions": 81,
+      "visible_marks": 81,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 42,
+      "requirement_rows": 8,
+      "annex_rows": 0,
+      "cell_positions": 72,
+      "visible_marks": 70,
+      "unmarked_positions": 2
+    },
+    {
+      "page": 43,
+      "requirement_rows": 8,
+      "annex_rows": 0,
+      "cell_positions": 72,
+      "visible_marks": 72,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 44,
+      "requirement_rows": 9,
+      "annex_rows": 0,
+      "cell_positions": 81,
+      "visible_marks": 81,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 45,
+      "requirement_rows": 9,
+      "annex_rows": 0,
+      "cell_positions": 81,
+      "visible_marks": 81,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 46,
+      "requirement_rows": 11,
+      "annex_rows": 0,
+      "cell_positions": 99,
+      "visible_marks": 99,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 47,
+      "requirement_rows": 12,
+      "annex_rows": 0,
+      "cell_positions": 108,
+      "visible_marks": 108,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 48,
+      "requirement_rows": 7,
+      "annex_rows": 0,
+      "cell_positions": 63,
+      "visible_marks": 63,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 49,
+      "requirement_rows": 13,
+      "annex_rows": 0,
+      "cell_positions": 117,
+      "visible_marks": 117,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 50,
+      "requirement_rows": 3,
+      "annex_rows": 8,
+      "cell_positions": 99,
+      "visible_marks": 99,
+      "unmarked_positions": 0
+    },
+    {
+      "page": 51,
+      "requirement_rows": 0,
+      "annex_rows": 6,
+      "cell_positions": 54,
+      "visible_marks": 54,
+      "unmarked_positions": 0
+    }
+  ],
+  "distinct_rows": 114,
+  "product_columns": 9,
+  "cell_positions": 1026,
+  "visible_marks": 1024
+}

@@ -1,0 +1,31 @@
+{
+  "snapshot": "rfc-mail-status-note",
+  "sha256": "991debd29e736ecb51e0ce3c5d3e0e1a2bf563b704550a6977b033f2c156000a",
+  "database_bytes": 33521664,
+  "decisions": [
+    {
+      "case": "R-RFC3463-DOC-DISABLED-MAILBOX-PASS",
+      "outcome": "PASS",
+      "resource": "R-RFC3463-DOC-DISABLED-MAILBOX",
+      "section": "sec-1ff212afe4d9dd823dbd9f3d"
+    },
+    {
+      "case": "R-RFC3463-DOC-DISABLED-MAILBOX-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-RFC3463-DOC-DISABLED-MAILBOX",
+      "section": "sec-1ff212afe4d9dd823dbd9f3d"
+    },
+    {
+      "case": "R-RFC3463-DOC-DISABLED-MAILBOX-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-RFC3463-DOC-DISABLED-MAILBOX",
+      "section": "sec-1ff212afe4d9dd823dbd9f3d"
+    },
+    {
+      "case": "R-RFC3463-DOC-DISABLED-MAILBOX-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-RFC3463-DOC-DISABLED-MAILBOX",
+      "section": "sec-1ff212afe4d9dd823dbd9f3d"
+    }
+  ]
+}

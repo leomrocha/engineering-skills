@@ -1,0 +1,43 @@
+{
+  "snapshot": "modern-movement-components",
+  "sha256": "63bd80ceeb1f01df5dc31ff70f4cbfe0c9a08b1334ffab33f6632bd664c41590",
+  "database_bytes": 39702528,
+  "decisions": [
+    {
+      "case": "UNESCO-1321-FRUGES-pair",
+      "outcome": "PASS",
+      "resource": "R-UNESCO-1321-FRUGES",
+      "section": "sec-83f250133936b3d73b100ae2"
+    },
+    {
+      "case": "UNESCO-1321-FRUGES-swapped",
+      "outcome": "FAIL",
+      "resource": "R-UNESCO-1321-FRUGES",
+      "section": "sec-83f250133936b3d73b100ae2"
+    },
+    {
+      "case": "UNESCO-1321-FRUGES-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-UNESCO-1321-FRUGES",
+      "section": "sec-83f250133936b3d73b100ae2"
+    },
+    {
+      "case": "UNESCO-1321-MARSEILLE-pair",
+      "outcome": "PASS",
+      "resource": "R-UNESCO-1321-MARSEILLE",
+      "section": "sec-83f250133936b3d73b100ae2"
+    },
+    {
+      "case": "UNESCO-1321-MARSEILLE-swapped",
+      "outcome": "FAIL",
+      "resource": "R-UNESCO-1321-MARSEILLE",
+      "section": "sec-83f250133936b3d73b100ae2"
+    },
+    {
+      "case": "UNESCO-1321-MARSEILLE-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-UNESCO-1321-MARSEILLE",
+      "section": "sec-83f250133936b3d73b100ae2"
+    }
+  ]
+}

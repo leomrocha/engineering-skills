@@ -1,0 +1,16 @@
+{"expected": "PASS", "facts": {"mass_margin_planned": true}, "id": "MASS-supported", "resource_id": "R-SEH-NTRS-APPX-MASS", "scope": "SEMP for a project involving hardware"}
+{"expected": "FAIL", "facts": {"mass_margin_planned": false}, "id": "MASS-discrepancy", "resource_id": "R-SEH-NTRS-APPX-MASS", "scope": "SEMP for a project involving hardware"}
+{"expected": "UNKNOWN", "facts": {}, "id": "MASS-missing", "resource_id": "R-SEH-NTRS-APPX-MASS", "scope": "SEMP for a project involving hardware"}
+{"expected": "NOT_APPLICABLE", "facts": {"mass_margin_planned": true}, "id": "MASS-outside", "resource_id": "R-SEH-NTRS-APPX-MASS", "scope": "other context"}
+{"expected": "PASS", "facts": {"power_margin_planned": true}, "id": "POWER-supported", "resource_id": "R-SEH-NTRS-APPX-POWER", "scope": "SEMP for a powered project"}
+{"expected": "FAIL", "facts": {"power_margin_planned": false}, "id": "POWER-discrepancy", "resource_id": "R-SEH-NTRS-APPX-POWER", "scope": "SEMP for a powered project"}
+{"expected": "UNKNOWN", "facts": {}, "id": "POWER-missing", "resource_id": "R-SEH-NTRS-APPX-POWER", "scope": "SEMP for a powered project"}
+{"expected": "NOT_APPLICABLE", "facts": {"power_margin_planned": true}, "id": "POWER-outside", "resource_id": "R-SEH-NTRS-APPX-POWER", "scope": "other context"}
+{"expected": "PASS", "facts": {"review_action_closure_trend_planned": true}, "id": "TREND-supported", "resource_id": "R-SEH-NTRS-APPX-TREND", "scope": "SEMP for a software or hardware project"}
+{"expected": "FAIL", "facts": {"review_action_closure_trend_planned": false}, "id": "TREND-discrepancy", "resource_id": "R-SEH-NTRS-APPX-TREND", "scope": "SEMP for a software or hardware project"}
+{"expected": "UNKNOWN", "facts": {}, "id": "TREND-missing", "resource_id": "R-SEH-NTRS-APPX-TREND", "scope": "SEMP for a software or hardware project"}
+{"expected": "NOT_APPLICABLE", "facts": {"review_action_closure_trend_planned": true}, "id": "TREND-outside", "resource_id": "R-SEH-NTRS-APPX-TREND", "scope": "other context"}
+{"expected": "PASS", "facts": {"proposed_system_level": 2, "reviewed_element_level": 2}, "id": "TRL2-supported", "resource_id": "R-SEH-NTRS-APPX-TRL2", "scope": "Appendix G example with a reviewed element at TRL 2"}
+{"expected": "FAIL", "facts": {"proposed_system_level": 4, "reviewed_element_level": 2}, "id": "TRL2-discrepancy", "resource_id": "R-SEH-NTRS-APPX-TRL2", "scope": "Appendix G example with a reviewed element at TRL 2"}
+{"expected": "UNKNOWN", "facts": {}, "id": "TRL2-missing", "resource_id": "R-SEH-NTRS-APPX-TRL2", "scope": "Appendix G example with a reviewed element at TRL 2"}
+{"expected": "NOT_APPLICABLE", "facts": {"proposed_system_level": 2, "reviewed_element_level": 2}, "id": "TRL2-outside", "resource_id": "R-SEH-NTRS-APPX-TRL2", "scope": "other context"}

@@ -1,0 +1,15 @@
+{
+  "author": "Architecture corpus examiner",
+  "base_sha256": "c8a95ac360b27125505c10cd90a9328408097417e059015e9cbd93f7e4a147de",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "4efeb4817887b4021621b9649052d41d20197a4c267df524e85e53a5ec94951f",
+  "parent": "ecss-annex-l",
+  "reviewed_at": "2026-12-03T22:41:14+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "raic-handoff-revisions",
+  "source_seed_sha256": "0fb41d1cbbcfda428637c1c356fad23b51962c0709de92c9745348b6cc43362b"
+}

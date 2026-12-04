@@ -1,0 +1,90 @@
+{
+  "resources": 7,
+  "cases": 21,
+  "results": [
+    [
+      "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-VERIFICATION-ENVIRONMENT-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-AUTHORIZATION-RECORD-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-AUTHORIZATION-RECORD-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-AUTHORIZATION-RECORD-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PORTABILITY-LIFETIME-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PORTABILITY-LIFETIME-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PORTABILITY-LIFETIME-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-REPAIR-EXAMPLE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-REPAIR-EXAMPLE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-REPAIR-EXAMPLE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-RELIABILITY-MARGIN-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-RELIABILITY-MARGIN-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-RELIABILITY-MARGIN-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-FAILURE-RESPONSE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-FAILURE-RESPONSE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-FAILURE-RESPONSE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-REVIEW-READINESS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-REVIEW-READINESS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-REVIEW-READINESS-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

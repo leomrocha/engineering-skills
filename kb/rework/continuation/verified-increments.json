@@ -1,5 +1,5 @@
 {
-  "snapshot": "nasa-detail-12",
+  "snapshot": "software-reference-cases",
   "counts": [
     {
       "snapshot": "esa-07",
@@ -211,11 +211,1011 @@
       "test_cases": 40,
       "original_source_lookups": 10,
       "database_sha256": "42ed4639c13b483cc00fc730a84c1191301144a5ea5bc5d2fd6241f419e41c26"
+    },
+    {
+      "snapshot": "nasa-intro-13",
+      "resources": 7,
+      "types": {
+        "protocol": 7
+      },
+      "distinct_locator_pins": 5,
+      "test_cases": 28,
+      "original_source_lookups": 7,
+      "database_sha256": "1dec76a62b9dda82ee321dc46f72d2a3b3117c05ee8ac0dd8ecb5b4e59023de2"
+    },
+    {
+      "snapshot": "esa-14",
+      "resources": 12,
+      "types": {
+        "checklist": 12
+      },
+      "distinct_locator_pins": 12,
+      "test_cases": 36,
+      "original_source_lookups": 12,
+      "database_sha256": "91144b8596ab6cef9234c18723019de5e6c2caf257c12b8d25ec0f33ae2bcce8"
+    },
+    {
+      "snapshot": "nasa-caption-13",
+      "resources": 71,
+      "types": {
+        "reference": 65,
+        "protocol": 6
+      },
+      "distinct_locator_pins": 71,
+      "test_cases": 24,
+      "original_source_lookups": 71,
+      "database_sha256": "60129cf3e97421e6c1f541fa7f3b4d65e1d71c199cff17c9404ed7ab95236fae"
+    },
+    {
+      "snapshot": "esa-15",
+      "resources": 10,
+      "types": {
+        "checklist": 10
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 30,
+      "original_source_lookups": 10,
+      "database_sha256": "7f219609d16caf64d50ee538afb4e3cf3f72084bf01122e213c92bbb8ae3551a"
+    },
+    {
+      "snapshot": "esa-16",
+      "resources": 7,
+      "types": {
+        "checklist": 7
+      },
+      "distinct_locator_pins": 7,
+      "test_cases": 21,
+      "original_source_lookups": 7,
+      "database_sha256": "c25bc28cf8a540e17a2e264d80a36cd14193f3f7480a6978166b8e5d7443fd15"
+    },
+    {
+      "snapshot": "nasa-map-14",
+      "resources": 51,
+      "types": {
+        "concept": 34,
+        "reference": 17
+      },
+      "distinct_locator_pins": 51,
+      "test_cases": 0,
+      "original_source_lookups": 51,
+      "database_sha256": "5bae893b2a8bac7c6f6d67da2719c9dda281ff918c79f0b4669e80c52afed92c"
+    },
+    {
+      "snapshot": "esa-17",
+      "resources": 10,
+      "types": {
+        "checklist": 10
+      },
+      "distinct_locator_pins": 6,
+      "test_cases": 32,
+      "original_source_lookups": 10,
+      "database_sha256": "37b703deb6d6b0e9ad69fe782084c81a3f6a555702ac49c4defac8bd89c1c7e3"
+    },
+    {
+      "snapshot": "esa-18",
+      "resources": 5,
+      "types": {
+        "checklist": 5
+      },
+      "distinct_locator_pins": 5,
+      "test_cases": 15,
+      "original_source_lookups": 5,
+      "database_sha256": "432382fd85893af18c21426d89c1ed3ccb7c9ea5c988595f0f7707366ddb663e"
+    },
+    {
+      "snapshot": "esa-19",
+      "resources": 7,
+      "types": {
+        "checklist": 7
+      },
+      "distinct_locator_pins": 7,
+      "test_cases": 21,
+      "original_source_lookups": 7,
+      "database_sha256": "f54c2831564d90c329332df20a38ad7c06506b331b8ebe8df1e18e02bfa542fc"
+    },
+    {
+      "snapshot": "nasa-questions-15",
+      "resources": 53,
+      "types": {
+        "protocol": 53
+      },
+      "distinct_locator_pins": 53,
+      "test_cases": 212,
+      "original_source_lookups": 53,
+      "database_sha256": "b75bb3d2a29d636399c42ea1b4d9dedd46c9aefafa5e2797ff8cc060dfc5febd"
+    },
+    {
+      "snapshot": "nasa-matrices-16",
+      "resources": 17,
+      "types": {
+        "protocol": 17
+      },
+      "distinct_locator_pins": 12,
+      "test_cases": 68,
+      "original_source_lookups": 17,
+      "database_sha256": "083e25927dacfbc84e4c09adde1ddc9c3fdc5f1285b0d56c42f445d8a87b67ce"
+    },
+    {
+      "snapshot": "esa-20",
+      "resources": 8,
+      "types": {
+        "checklist": 8
+      },
+      "distinct_locator_pins": 8,
+      "test_cases": 24,
+      "original_source_lookups": 8,
+      "database_sha256": "ba1c4f1646e45807a0859242b5ce0e5291aa8c85396c9931aed859fa00bce212"
+    },
+    {
+      "snapshot": "nasa-plan-17",
+      "resources": 17,
+      "types": {
+        "protocol": 17
+      },
+      "distinct_locator_pins": 17,
+      "test_cases": 68,
+      "original_source_lookups": 17,
+      "database_sha256": "2b57502e1da3225692cdec61414fd14c292985653e87dc1f3b4ac49690100a0b"
+    },
+    {
+      "snapshot": "nasa-phases-18",
+      "resources": 12,
+      "types": {
+        "protocol": 12
+      },
+      "distinct_locator_pins": 11,
+      "test_cases": 48,
+      "original_source_lookups": 12,
+      "database_sha256": "7ad82f8fc460123b01326ed1d61f10a1e98068f502bc6a47ffe6ccd5bb5a6b31"
+    },
+    {
+      "snapshot": "nasa-checklist-19",
+      "resources": 1,
+      "types": {
+        "checklist": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 3,
+      "original_source_lookups": 1,
+      "database_sha256": "c3b5ebc9428f13f8e2b9068f6542f6c60ee8d36f2c0e362bcb6d75aa920034b7"
+    },
+    {
+      "snapshot": "esa-sr-passages",
+      "resources": 180,
+      "types": {
+        "reference": 180
+      },
+      "distinct_locator_pins": 180,
+      "test_cases": 0,
+      "original_source_lookups": 180,
+      "database_sha256": "4d66d2a9f2e0b6cb4685cbec21c13b7027ae2bff8d237243f196a5387ab518af"
+    },
+    {
+      "snapshot": "nasa-outline-20",
+      "resources": 24,
+      "types": {
+        "protocol": 24
+      },
+      "distinct_locator_pins": 24,
+      "test_cases": 96,
+      "original_source_lookups": 24,
+      "database_sha256": "78c8a0b386ebb9a919ca4542e5ac7a355db675047da3f29186fb102f3def9b42"
+    },
+    {
+      "snapshot": "nasa-footnotes-21",
+      "resources": 16,
+      "types": {
+        "protocol": 16
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 64,
+      "original_source_lookups": 16,
+      "database_sha256": "55045b6324abebfcfcaa898b69c0d99062374ee46e2c8d9900ba766cbe3f39f2"
+    },
+    {
+      "snapshot": "nasa-tolerance-22",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 14,
+      "original_source_lookups": 2,
+      "database_sha256": "b483be52571114d6c88f8b6744254387cf535dd1583cb14ea90468cd3bc32a40"
+    },
+    {
+      "snapshot": "esa-21",
+      "resources": 10,
+      "types": {
+        "checklist": 9,
+        "reasoning_check": 1
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 31,
+      "original_source_lookups": 10,
+      "database_sha256": "7cbaac4582f42c0191d7da842e3eef98d91d5ac89ca3a9b3ad753d13f098fa85"
+    },
+    {
+      "snapshot": "esa-ad-passages",
+      "resources": 123,
+      "types": {
+        "reference": 123
+      },
+      "distinct_locator_pins": 123,
+      "test_cases": 0,
+      "original_source_lookups": 123,
+      "database_sha256": "80a9bd7ab0ec4abd71dccbc538b801f6cc5675ac82f5af6be74e56900a8b50b3"
+    },
+    {
+      "snapshot": "nasa-narrative-01-02",
+      "resources": 38,
+      "types": {
+        "reference": 35,
+        "definition": 3
+      },
+      "distinct_locator_pins": 38,
+      "test_cases": 0,
+      "original_source_lookups": 38,
+      "database_sha256": "07ef87ca99df4a1c615bbe527a9f9154730d94d18ded3d20cc4fc85584ad1a75"
+    },
+    {
+      "snapshot": "nasa-narrative-03",
+      "resources": 31,
+      "types": {
+        "reference": 31
+      },
+      "distinct_locator_pins": 31,
+      "test_cases": 0,
+      "original_source_lookups": 31,
+      "database_sha256": "5fa229c0d1e41119fe9d7fefc0dcfda0e64825c94f7ad3e84589c2e311549f46"
+    },
+    {
+      "snapshot": "esa-22",
+      "resources": 140,
+      "types": {
+        "checklist": 2,
+        "definition": 81,
+        "reference": 57
+      },
+      "distinct_locator_pins": 140,
+      "test_cases": 6,
+      "original_source_lookups": 140,
+      "database_sha256": "96905fe91313eb4bed98f3fb44ba10ba7a000517a689d94681b003cd0ba09d46"
+    },
+    {
+      "snapshot": "nasa-procedures-23",
+      "resources": 10,
+      "types": {
+        "protocol": 10
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 40,
+      "original_source_lookups": 10,
+      "database_sha256": "3048cd0eaa53472e814917e8c5b675f45140dc6f74a6fb32b04abae831425eba"
+    },
+    {
+      "snapshot": "nasa-narrative-04-06",
+      "resources": 267,
+      "types": {
+        "reference": 267
+      },
+      "distinct_locator_pins": 267,
+      "test_cases": 0,
+      "original_source_lookups": 267,
+      "database_sha256": "10fdf3c6b3565cbe5445705c235c2321af95c11b4c678810d0a86f0c55e832b9"
+    },
+    {
+      "snapshot": "nasa-back-checks",
+      "resources": 4,
+      "types": {
+        "protocol": 4
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 16,
+      "original_source_lookups": 4,
+      "database_sha256": "ffde1a26a7e2d8c2c2a6fff2dd0f8df9ec85445b30a5ac258997db1848d15548"
+    },
+    {
+      "snapshot": "nasa-back-passages",
+      "resources": 79,
+      "types": {
+        "reference": 79
+      },
+      "distinct_locator_pins": 79,
+      "test_cases": 0,
+      "original_source_lookups": 79,
+      "database_sha256": "11249a077fb66cd589700eae7d12fcb9d4cad88c457a2245c142ed572d435dfd"
+    },
+    {
+      "snapshot": "nasa-ab-terms",
+      "resources": 426,
+      "types": {
+        "definition": 426
+      },
+      "distinct_locator_pins": 426,
+      "test_cases": 0,
+      "original_source_lookups": 426,
+      "database_sha256": "2ffef66c7879522e016376694f5a0a07a04369e788c0aab3640603387dc667c5"
+    },
+    {
+      "snapshot": "nasa-t-operations",
+      "resources": 3,
+      "types": {
+        "protocol": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 12,
+      "original_source_lookups": 3,
+      "database_sha256": "e66a5cba02d0cdcf305373d63e5f196820715c1b206ee9c67c76748ccd049701"
+    },
+    {
+      "snapshot": "nasa-h-integration",
+      "resources": 8,
+      "types": {
+        "protocol": 8
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 33,
+      "original_source_lookups": 8,
+      "database_sha256": "5d730321039ee3ba1abe7a49944cb2e771e7b275b886716bfa21b52dec794f69"
+    },
+    {
+      "snapshot": "esa-interface-examples",
+      "resources": 3,
+      "types": {
+        "protocol": 3
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 13,
+      "original_source_lookups": 3,
+      "database_sha256": "4a9786da392b8259bd07bc3bf119246e684fccbd93cc2b4e5431a91b4b44ee92"
+    },
+    {
+      "snapshot": "nasa-j-maturity",
+      "resources": 9,
+      "types": {
+        "protocol": 9
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 36,
+      "original_source_lookups": 9,
+      "database_sha256": "166fca60cb35df6c9b1ab3ff6e25e32ac9a742e5b6045713d3388c5c8b5a6c15"
+    },
+    {
+      "snapshot": "esa-ad-grouping",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 8,
+      "original_source_lookups": 2,
+      "database_sha256": "93e3d59d8228e39104c7c7cc5c812889239659795a523f0991140e8a808ba989"
+    },
+    {
+      "snapshot": "esa-ad-language",
+      "resources": 3,
+      "types": {
+        "protocol": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 12,
+      "original_source_lookups": 3,
+      "database_sha256": "8c773af4228bbc92fd545177d1b7bdc9884952e90c37e6cf55f72513ae7445ff"
+    },
+    {
+      "snapshot": "wbdg-entry-subtotal",
+      "resources": 1,
+      "types": {
+        "worked_example": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 1,
+      "database_sha256": "7e7a1352a94eeff3c28263c183a5f91f28d1abad2c7465814c61a4028b96afa5"
+    },
+    {
+      "snapshot": "energyplus-950ff",
+      "resources": 1,
+      "types": {
+        "worked_example": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 1,
+      "database_sha256": "d95b4c56e8651ef7fe90fc715dc6be1cb53571a9644b570b9ea6f2a03243611b"
+    },
+    {
+      "snapshot": "ecss-lower-product",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 5,
+      "original_source_lookups": 1,
+      "database_sha256": "b3fee869a1dc2ae0f6a238a1389dd0934615c1c48b772778cda34d8a36ca77b9"
+    },
+    {
+      "snapshot": "ecss-legend",
+      "resources": 5,
+      "types": {
+        "protocol": 5
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 20,
+      "original_source_lookups": 5,
+      "database_sha256": "01cd1b63b045088ad08d7e365b71f8636cd33f19eaab69ce8210e1f2b9e2f850"
+    },
+    {
+      "snapshot": "ecss-reverification",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "52ceaf3e03cc09ff4091e6dafbf23ce319116f80ae4603d28ecdb9d846b6cc33"
+    },
+    {
+      "snapshot": "ecss-report-control",
+      "resources": 4,
+      "types": {
+        "protocol": 4
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 16,
+      "original_source_lookups": 4,
+      "database_sha256": "0407b1c66b49f9a125d78a7537ddc538456df5fb85da43ee2d46d61767f65fdd"
+    },
+    {
+      "snapshot": "esa-cdf-shared-change",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "a0faf6e8676fd8b11a100f35cd1670fa043df165c6282f9f6563b729991b8bd8"
+    },
+    {
+      "snapshot": "ecss-matrix-equipment",
+      "resources": 3,
+      "types": {
+        "protocol": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 15,
+      "original_source_lookups": 3,
+      "database_sha256": "e8b1c0d4002e5183bc80b5515df7d50db48da428f6e476d2e8c425f9888312b1"
+    },
+    {
+      "snapshot": "ecss-matrix-exceptions",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 10,
+      "original_source_lookups": 2,
+      "database_sha256": "0e9af4545dd4f525a4468a278012fd773be3b9114945dd9a548ecb0fd27e7ccb"
+    },
+    {
+      "snapshot": "faa-assurance-rationale",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "05d89da3ea39b1487c68a09562c00a8a02ef57586674bd43be2360dc876b0cb1"
+    },
+    {
+      "snapshot": "ecss-annex-product-manual",
+      "resources": 4,
+      "types": {
+        "protocol": 4
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 21,
+      "original_source_lookups": 4,
+      "database_sha256": "7725fe79a87ab60d56261ef38df943a8def1c1a9e99ed5779f98e0484025b548"
+    },
+    {
+      "snapshot": "faa-iasa-regulation",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "f318b0a92ff57d0ae33674c5268f29499253f5659da73ba692f0d68970ae8ffb"
+    },
+    {
+      "snapshot": "ecss-equipment-ordinary",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 5,
+      "original_source_lookups": 1,
+      "database_sha256": "7bf8620b8fe92c8216b51a6edc2cdc4acdfd8f2524f638372ce3f8e5c3f5d6cc"
+    },
+    {
+      "snapshot": "fhwa-verification-method",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 8,
+      "original_source_lookups": 2,
+      "database_sha256": "132b0fd9a4dec322bb41aede25e96be6871f9112e67d200eb965091d0e71c0b7"
+    },
+    {
+      "snapshot": "fhwa-trace-review",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 8,
+      "original_source_lookups": 2,
+      "database_sha256": "23c58d60ca65ed33c009c226d4b2285c546a58dbec1062747a30536446f097cc"
+    },
+    {
+      "snapshot": "fhwa-bridge-equipment-record",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 5,
+      "original_source_lookups": 1,
+      "database_sha256": "200f93bcb621248a91ff96305f975fab085a79480343621c800a6d5ca44cc794"
+    },
+    {
+      "snapshot": "iaea-document-approval",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 1,
+      "database_sha256": "e8faadc77c465b5939af604af276738ed34b59417d51ab35dff73f4cbcd1485d"
+    },
+    {
+      "snapshot": "nasa-harness-trace",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 5,
+      "original_source_lookups": 1,
+      "database_sha256": "03c390eefa47cad9c7f7bbe1cd89d7d0d96587929f31f3de8d9efaf8d764dfdf"
+    },
+    {
+      "snapshot": "osha-program-indicators",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "1ce8dc5f61298ae3b218bffe9b6f3d4c80c5795c832e7311565c4e0be47787e2"
+    },
+    {
+      "snapshot": "doe-document-revision-trigger",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "b02e73626fc83f3ae6fa44f1070c2c4327307f85680efe2e220ad020634cf540"
+    },
+    {
+      "snapshot": "nspe-historical-opinions",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "753501604d8d22dbea5bde7f868c378f5ca482ec1a642ad2498f8434b42affd0"
+    },
+    {
+      "snapshot": "rfc-problem-description",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "64bf6d359f6f5ed43f0367a56147520e8cd2c13c576a3d8c6ecdb2677b978524"
+    },
+    {
+      "snapshot": "rfc-message-meaning",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "5a81aa8246cd290af6485dd056c8f2afb99b30adbe25047902d2da2e2d113f20"
+    },
+    {
+      "snapshot": "rfc-mail-status-note",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "991debd29e736ecb51e0ce3c5d3e0e1a2bf563b704550a6977b033f2c156000a"
+    },
+    {
+      "snapshot": "wiki-interface-reference",
+      "resources": 1,
+      "types": {
+        "reference": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 1,
+      "original_source_lookups": 1,
+      "database_sha256": "8bad4bbd75a30c8a06be8aa27e0e005c53068e1de5f4dac1565a9bd440d6625f"
+    },
+    {
+      "snapshot": "mco-board-finding",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "7def4ec0ba0480ecca26e888df652521fd1bba2b90a65c023900daa3409a1fea"
+    },
+    {
+      "snapshot": "mco-checklist-action",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "1b9579a9f37b24b0724ca8b990b762136ce86d72fc89c9a12bc3b0ee0c9fa370"
+    },
+    {
+      "snapshot": "nasa-contractor-readings",
+      "resources": 10,
+      "types": {
+        "protocol": 10
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 40,
+      "original_source_lookups": 10,
+      "database_sha256": "cdf21d57bf9eb0d848705c89f826b27a824dc1b8179aefe295ba8b7cc1d2fa7e"
+    },
+    {
+      "snapshot": "ecss-annex-j-conditions",
+      "resources": 7,
+      "types": {
+        "protocol": 7
+      },
+      "distinct_locator_pins": 5,
+      "test_cases": 35,
+      "original_source_lookups": 7,
+      "database_sha256": "1a345376a310730ab30cf7af231c20ac732106c7518e0029da562a4a10719ecd"
+    },
+    {
+      "snapshot": "ecss-annex-k-tailoring",
+      "resources": 5,
+      "types": {
+        "protocol": 5
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 25,
+      "original_source_lookups": 5,
+      "database_sha256": "e59128d6afb5178f0b336ad68734e2f33c93679537dfe7edb9a8381788d198c9"
+    },
+    {
+      "snapshot": "nasa-contractor-plan",
+      "resources": 3,
+      "types": {
+        "protocol": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 15,
+      "original_source_lookups": 3,
+      "database_sha256": "7dbffb62f9e064eda9fe3bfe0c07bd66daa9142507fc2952d743bf3369e06453"
+    },
+    {
+      "snapshot": "nasa-support-row",
+      "resources": 1,
+      "types": {
+        "reference": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 1,
+      "original_source_lookups": 1,
+      "database_sha256": "7c3244eadc283564a8a181892568b686d60b1c2da4edfea69ca44487e997914f"
+    },
+    {
+      "snapshot": "nasa-common-processes",
+      "resources": 5,
+      "types": {
+        "protocol": 4,
+        "reference": 1
+      },
+      "distinct_locator_pins": 5,
+      "test_cases": 21,
+      "original_source_lookups": 5,
+      "database_sha256": "3f88e1ba4be6d4733f7232c4dbb2ae6d0d137cec9b75d1d10e72f9aa020ee3fb"
+    },
+    {
+      "snapshot": "ecss-annex-jk-register",
+      "resources": 9,
+      "types": {
+        "protocol": 9
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 45,
+      "original_source_lookups": 9,
+      "database_sha256": "019142d49e8dc9dd3043877373e767f4972ba49fef0637f1f005b4bdeac8c8d0"
+    },
+    {
+      "snapshot": "raic-predesign-schematic",
+      "resources": 2,
+      "types": {
+        "protocol": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 7,
+      "original_source_lookups": 2,
+      "database_sha256": "58030eb3b23071a59e07f3843046917884c7d5ba1c3d6c20515f7817837beca0"
+    },
+    {
+      "snapshot": "loire-farm-attribution",
+      "resources": 2,
+      "types": {
+        "reasoning_check": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 6,
+      "original_source_lookups": 2,
+      "database_sha256": "0654328f283b6c7b39437c545cd57fb2cdd5ca9280cf92b1804f67fc1eb14167"
+    },
+    {
+      "snapshot": "nasa-technology-insertion",
+      "resources": 4,
+      "types": {
+        "protocol": 3,
+        "reference": 1
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 16,
+      "original_source_lookups": 4,
+      "database_sha256": "5272405d5b1b87e73fbd50d82940fe45976c9d76cc332adf7a1fe948b69062d1"
+    },
+    {
+      "snapshot": "ecss-annex-l",
+      "resources": 9,
+      "types": {
+        "protocol": 9
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 45,
+      "original_source_lookups": 9,
+      "database_sha256": "c8a95ac360b27125505c10cd90a9328408097417e059015e9cbd93f7e4a147de"
+    },
+    {
+      "snapshot": "raic-handoff-revisions",
+      "resources": 1,
+      "types": {
+        "protocol": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 1,
+      "database_sha256": "e07854dad7e9afd2de643e36e096a70fb7f1921f84a3b93d87edf7b9e760f4ea"
+    },
+    {
+      "snapshot": "scamozzi-catalogue",
+      "resources": 2,
+      "types": {
+        "reasoning_check": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 6,
+      "original_source_lookups": 2,
+      "database_sha256": "2558e7a037f1add9639709d29b651371553d7ce585f83c61f1a48d816e1ee2ba"
+    },
+    {
+      "snapshot": "modern-movement-components",
+      "resources": 2,
+      "types": {
+        "reasoning_check": 2
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 2,
+      "database_sha256": "63bd80ceeb1f01df5dc31ff70f4cbfe0c9a08b1334ffab33f6632bd664c41590"
+    },
+    {
+      "snapshot": "nhle-legacy-descriptions",
+      "resources": 1,
+      "types": {
+        "reasoning_check": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "91ee6b750355014b04af472d97af2e0cb32c91addfe3f8f4584f480590e5ea25"
+    },
+    {
+      "snapshot": "nasa-civil-safety",
+      "resources": 3,
+      "types": {
+        "protocol": 2,
+        "reference": 1
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 11,
+      "original_source_lookups": 3,
+      "database_sha256": "298d473c3ff83074d00e5250e97e282c5845752516cb54210a4182f73d3a1f7c"
+    },
+    {
+      "snapshot": "ecss-annex-n",
+      "resources": 9,
+      "types": {
+        "protocol": 9
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 49,
+      "original_source_lookups": 9,
+      "database_sha256": "0e05c1161f83ddfab60df0043d3c605f10dcb39cecd88de219059aefad074400"
+    },
+    {
+      "snapshot": "volklingen-heritage",
+      "resources": 1,
+      "types": {
+        "reasoning_check": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 5,
+      "original_source_lookups": 1,
+      "database_sha256": "3b5237035b2880f93b91857d4ca37a0b337cc330eb3bd5a2703c21607329e059"
+    },
+    {
+      "snapshot": "curzon-drawings",
+      "resources": 3,
+      "types": {
+        "reasoning_check": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 11,
+      "original_source_lookups": 3,
+      "database_sha256": "5983bf3973cf16e4e04bc81342a27c0d1dcbcb57a1002a289b7eca1558d0db25"
+    },
+    {
+      "snapshot": "canadian-station-register",
+      "resources": 1,
+      "types": {
+        "reasoning_check": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 4,
+      "original_source_lookups": 1,
+      "database_sha256": "51e58fe83b419a23d64121925d467c5f76535535bebabef1cb90ddb41b9e542b"
+    },
+    {
+      "snapshot": "nasa-methods-tools",
+      "resources": 3,
+      "types": {
+        "protocol": 2,
+        "reference": 1
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 11,
+      "original_source_lookups": 3,
+      "database_sha256": "b6a76046f88c35a2c7bf4da57cf35bf673f3c043641a48942dd1e61251ea426f"
+    },
+    {
+      "snapshot": "ecss-annex-o",
+      "resources": 9,
+      "types": {
+        "protocol": 9
+      },
+      "distinct_locator_pins": 9,
+      "test_cases": 50,
+      "original_source_lookups": 9,
+      "database_sha256": "68dd24968ae839a10204358e28168aae2514ac7742abb390abc99f877cee210a"
+    },
+    {
+      "snapshot": "us-building-survey",
+      "resources": 2,
+      "types": {
+        "reasoning_check": 2
+      },
+      "distinct_locator_pins": 2,
+      "test_cases": 8,
+      "original_source_lookups": 2,
+      "database_sha256": "9be4a8fafe709d17750c89ce0561f217645721d6d2b457a693f11ebf376a51e3"
+    },
+    {
+      "snapshot": "mexico-building-record",
+      "resources": 1,
+      "types": {
+        "reasoning_check": 1
+      },
+      "distinct_locator_pins": 1,
+      "test_cases": 6,
+      "original_source_lookups": 1,
+      "database_sha256": "4cb406c798481e1d628784c3fc752f943c60eedbe2cf5c9a5d98498bffd1d35e"
+    },
+    {
+      "snapshot": "americas-heritage-context",
+      "resources": 3,
+      "types": {
+        "reasoning_check": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 12,
+      "original_source_lookups": 3,
+      "database_sha256": "25e14ad4626d28d2102cce657999898a1d3bd673d9527c8219510b0c142a4ab7"
+    },
+    {
+      "snapshot": "structural-footing-b2",
+      "resources": 3,
+      "types": {
+        "worked_example": 3
+      },
+      "distinct_locator_pins": 3,
+      "test_cases": 18,
+      "original_source_lookups": 3,
+      "database_sha256": "1de591308c3365edcffb7aebbb2b5c3ecc59ca0a120db20005efbf1919147e3b"
+    },
+    {
+      "snapshot": "structural-floor-members",
+      "resources": 5,
+      "types": {
+        "worked_example": 5
+      },
+      "distinct_locator_pins": 4,
+      "test_cases": 30,
+      "original_source_lookups": 5,
+      "database_sha256": "9e395b61c6e871536b962f454052df2e420ed9600bff9c73d56898967b6c0bdd"
+    },
+    {
+      "snapshot": "software-reference-cases",
+      "resources": 10,
+      "types": {
+        "reasoning_check": 10
+      },
+      "distinct_locator_pins": 10,
+      "test_cases": 74,
+      "original_source_lookups": 10,
+      "database_sha256": "cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a"
     }
   ],
-  "resource_count": 332,
-  "new_case_count": 1215,
-  "original_source_checks": 332,
+  "resource_count": 2156,
+  "new_case_count": 2978,
+  "original_source_checks": 2156,
   "access_blocked_publisher_pdfs": 0,
   "inspected_publisher_pdfs": 3,
   "esa_copyright_notices": 2,

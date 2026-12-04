@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-RFC5424-DOC-MESSAGE-MEANING-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a76.2.7 MSGID, printed pp. 14\u201315"
+  },
+  {
+    "case": "R-RFC5424-DOC-MESSAGE-MEANING-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a76.2.7 MSGID, printed pp. 14\u201315"
+  },
+  {
+    "case": "R-RFC5424-DOC-MESSAGE-MEANING-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a76.2.7 MSGID, printed pp. 14\u201315"
+  },
+  {
+    "case": "R-RFC5424-DOC-MESSAGE-MEANING-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a76.2.7 MSGID, printed pp. 14\u201315"
+  }
+]

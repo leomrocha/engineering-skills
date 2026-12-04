@@ -1,0 +1,4 @@
+{"id": "crhp-6727-observed", "resource_id": "R-CRHP-6727-CHRONOLOGY", "rev": 1, "facts": {"construction_period": "1929–1930", "formal_recognition": "1992-04-01", "register_listing": "2007-02-21"}, "scope": "Canadian Register entry 6727 chronology review", "expected": "PASS"}
+{"id": "crhp-6727-swapped", "resource_id": "R-CRHP-6727-CHRONOLOGY", "rev": 1, "facts": {"construction_period": "1929–1930", "formal_recognition": "2007-02-21", "register_listing": "1992-04-01"}, "scope": "Canadian Register entry 6727 chronology review", "expected": "FAIL"}
+{"id": "crhp-6727-missing", "resource_id": "R-CRHP-6727-CHRONOLOGY", "rev": 1, "facts": {"construction_period": "1929–1930", "formal_recognition": "1992-04-01"}, "scope": "Canadian Register entry 6727 chronology review", "expected": "UNKNOWN"}
+{"id": "crhp-6727-other", "resource_id": "R-CRHP-6727-CHRONOLOGY", "rev": 1, "facts": {}, "scope": "different station", "expected": "NOT_APPLICABLE"}

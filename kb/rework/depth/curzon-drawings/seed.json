@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Official Science Museum Group Collection page read 2026-12-03; original paraphrase. Archive access is under the National Railway Museum access policy and Search Engine; copies are subject to NRM terms and copyright law. Catalogue pages mark Crown Copyright and offer image licensing through Science and Society Picture Library. No drawing images copied; archive access is not a reuse license.",
+      "claim": "The Science Museum Group catalogue describes an archive of 102 items with a group-level made range 1837–1855. It says drawings relate to the original construction contract and later site changes; identifies the railway companies as makers; notes that some drawings are signed by architect Philip Hardwick and engineer Robert Stephenson and around half were created by contractors Grissell & Peto. The collection record also warns that catalogue sequence gaps exist.",
+      "id": "ARCH-SMG-CZNST-ARCHIVE",
+      "issuer": "Science Museum Group Collection",
+      "limits": "The parent collection date span does not assign a date to each item. A drawing records a documentary representation and does not establish the as-built condition, dimensions, capacity, or current safety of the station.",
+      "locator": "Collection record > Made; maker; description; Details > Extent, Identifier, Access; System of Arrangement; rights",
+      "revision": "Online archive catalogue inspected 2026-12-03; catalogue revision date unknown; parent collection date range 1837–1855",
+      "scope": "Science Museum Group archive catalogue record for the Curzon Street Station drawings.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Architectural Drawings of Curzon Street Station, Birmingham",
+      "type": "museum archive catalogue record",
+      "url": "https://collection.sciencemuseumgroup.org.uk/documents/aa110128188/architectural-drawings-of-curzon-street-station-birmingham"
+    },
+    {
+      "acquisition": "Official Science Museum Group Collection item page read 2026-12-03. Original paraphrase; no drawing image copied. Archive access is under the National Railway Museum access policy and Search Engine; copies are subject to NRM terms and copyright law. Catalogue pages mark Crown Copyright and offer image licensing through Science and Society Picture Library. No drawing images copied; archive access is not a reuse license.",
+      "claim": "The item-level catalogue record identifies CZNST/1 as a one-item drawing of the basement walls of the principal building, made January 1837, signed by Philip Hardwick, Grissell and Peto, and associated with the London & Birmingham Railway and London & North Western Railway companies.",
+      "id": "ARCH-SMG-CZNST-1",
+      "issuer": "Science Museum Group Collection",
+      "limits": "This paraphrases catalogue metadata only. It is not an analysis of the drawing, an as-built record, or a verification of existing foundations.",
+      "locator": "Item record > title; Made; maker; Details > Extent and Identifier; rights",
+      "revision": "Online archive catalogue inspected 2026-12-03; catalogue revision date unknown; parent collection date range 1837–1855",
+      "scope": "Single item CZNST/1 in the Curzon Street Station archive.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Drawing of Curzon Street Station — basement walls (CZNST/1)",
+      "type": "museum archive catalogue record",
+      "url": "https://collection.sciencemuseumgroup.org.uk/documents/aa110132587"
+    },
+    {
+      "acquisition": "Official Science Museum Group Collection item page read 2026-12-03. Original paraphrase; no drawing image copied. Archive access is under the National Railway Museum access policy and Search Engine; copies are subject to NRM terms and copyright law. Catalogue pages mark Crown Copyright and offer image licensing through Science and Society Picture Library. No drawing images copied; archive access is not a reuse license.",
+      "claim": "The item-level catalogue record identifies CZNST/6 as a one-item section drawing of roof trusses and ceiling timbers, made January 1837, signed by Philip Hardwick, Grissell and Peto, and associated with the London & Birmingham Railway and London & North Western Railway companies.",
+      "id": "ARCH-SMG-CZNST-6",
+      "issuer": "Science Museum Group Collection",
+      "limits": "This paraphrases catalogue metadata only. It is not an analysis of the drawing, an as-built record, a timber schedule, or a verification of an existing roof.",
+      "locator": "Item record > title; Made; maker; Details > Extent and Identifier; rights",
+      "revision": "Online archive catalogue inspected 2026-12-03; catalogue revision date unknown; parent collection date range 1837–1855",
+      "scope": "Single item CZNST/6 in the Curzon Street Station archive.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Drawing of Curzon Street Station — roof and ceiling trusses (CZNST/6)",
+      "type": "museum archive catalogue record",
+      "url": "https://collection.sciencemuseumgroup.org.uk/documents/aa110132592"
+    }
+  ],
+  "rules": []
+}

@@ -191,7 +191,13 @@ def add_resource(db,r,review):
         require(set(calc)=={'op','output','unit','factor','inputs'} and valid(calc['factor'],'number')
                 and isinstance(calc['inputs'],list) and calc['inputs'],'invalid typed calculation')
         op=calc['op']
-        require(op in ('product','reciprocal','availability_ratio','cyclomatic_single_graph'),'unknown calculation')
+        require(op in ('product','sum','reciprocal','availability_ratio','cyclomatic_single_graph'),'unknown calculation')
+        if op=='sum':
+            fields=[item['field'] for item in calc['inputs']]
+            require(len(fields)==len(set(fields)) and calc['output'] not in fields,
+                    'sum requires distinct input fields')
+            require(calc['factor']==1 and all(item.get('unit')==calc['unit'] for item in calc['inputs']),
+                    'sum requires identical input and output units without scaling')
         if op=='reciprocal':
             require(len(calc['inputs'])==1,'reciprocal requires one input')
         if op in ('availability_ratio','cyclomatic_single_graph'):

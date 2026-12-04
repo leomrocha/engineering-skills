@@ -1,0 +1,20 @@
+{
+  "evidence": [
+    {
+      "id": "ARCH-MX-INAH-CATALOG-2023-2025",
+      "issuer": "Instituto Nacional de Antropología e Historia (INAH), Coordinación Nacional de Monumentos Históricos",
+      "title": "Monumentos históricos catalogados 2023–2025",
+      "revision": "Dataset page first published 2025-11-28; annual updates; observed 2026-12-03",
+      "type": "INAH open-data catalogue and displayed CSV dataset",
+      "status": "informative",
+      "url": "https://www.datos.inah.gob.mx/datos-abiertos/monumentos-catalogados",
+      "locator": "Datos abiertos > Monumentos históricos catalogados; Diccionario de datos; Datos, row clave I-09-04027",
+      "statement_kind": "scope_description",
+      "claim": "The INAH open-data page describes the dataset as listed immovable historic monuments in SPACNMHI, first published 28 November 2025 and updated annually. Its displayed 2023–2025 dataset row I-09-04027 identifies a production complex (hacienda/factory etc.) in Coyoacán, Ciudad de México, with current names Antigua Hacienda de Copilco and Ex Hacienda Don Roberto Páramo Ibarra; original name is “sin dato”; property regime is private; cataloguing year 2025, second quarter.",
+      "scope": "INAH catalogue dataset row I-09-04027 in Coyoacán, Ciudad de México; historic immovable monument inventory record only.",
+      "limits": "The webpage lists a catalogue entry, not a complete history or field survey. This row does not provide date of construction, materials, condition, dimensions, cultural attribution, current access, or legal engineering criteria. “sin dato” is retained as the dataset value for original name. Dataset reuse license is not stated on the read page; no CSV or images copied. The item-level catalog page could not be read in this run, so no item page is used as evidence.",
+      "acquisition": "Official INAH Datos Abiertos page opened and row plus data dictionary read on 2026-12-03. Original paraphrase and exact key; no bulk data or source bytes copied."
+    }
+  ],
+  "rules": []
+}

@@ -1,0 +1,43 @@
+{
+  "snapshot": "iaea-document-approval",
+  "sha256": "e8faadc77c465b5939af604af276738ed34b59417d51ab35dff73f4cbcd1485d",
+  "database_bytes": 32821248,
+  "decisions": [
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-PASS",
+      "outcome": "PASS",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    },
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    },
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    },
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    },
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-missing-initial",
+      "outcome": "UNKNOWN",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    },
+    {
+      "case": "R-IAEA-MANAGEMENT-REVISION-APPROVAL-separate-organization",
+      "outcome": "PASS",
+      "resource": "R-IAEA-MANAGEMENT-REVISION-APPROVAL",
+      "section": "sec-53543034bec8dd7603f12112"
+    }
+  ]
+}

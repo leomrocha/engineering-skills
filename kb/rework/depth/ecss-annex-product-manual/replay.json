@@ -1,0 +1,133 @@
+{
+  "snapshot": "ecss-annex-product-manual",
+  "sha256": "7725fe79a87ab60d56261ef38df943a8def1c1a9e99ed5779f98e0484025b548",
+  "database_bytes": 29016064,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SYSTEM",
+      "section": "sec-488bae57baae7a966fedaefe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SYSTEM",
+      "section": "sec-488bae57baae7a966fedaefe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SYSTEM",
+      "section": "sec-488bae57baae7a966fedaefe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SYSTEM",
+      "section": "sec-488bae57baae7a966fedaefe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SYSTEM-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SYSTEM",
+      "section": "sec-488bae57baae7a966fedaefe"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT",
+      "section": "sec-0c49889cff81eb1273e75bc3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT",
+      "section": "sec-0c49889cff81eb1273e75bc3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT",
+      "section": "sec-0c49889cff81eb1273e75bc3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT",
+      "section": "sec-0c49889cff81eb1273e75bc3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-SPACE-ELEMENT",
+      "section": "sec-0c49889cff81eb1273e75bc3"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT",
+      "section": "sec-96d45019f5375693cae65937"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT",
+      "section": "sec-96d45019f5375693cae65937"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT",
+      "section": "sec-96d45019f5375693cae65937"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT",
+      "section": "sec-96d45019f5375693cae65937"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-P-EQUIPMENT",
+      "section": "sec-96d45019f5375693cae65937"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-7A-GROUND-blank-as-dash",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-3-7A-GROUND",
+      "section": "sec-714e372b8942644754656f63"
+    }
+  ]
+}

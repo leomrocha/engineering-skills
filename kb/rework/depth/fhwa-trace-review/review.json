@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "132b0fd9a4dec322bb41aede25e96be6871f9112e67d200eb965091d0e71c0b7",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "64c3cfcc00aa282130cc705546338b00585ee541ea79dd58210fbba732fed9aa",
+  "parent": "fhwa-verification-method",
+  "reviewed_at": "2026-12-03T21:35:00+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "fhwa-trace-review",
+  "source_seed_sha256": "10c080814fbe964094432c94c5e81cbfa721a9a4f95ed8f7950d154b11e14dc1"
+}

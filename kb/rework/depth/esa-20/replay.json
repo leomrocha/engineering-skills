@@ -1,0 +1,151 @@
+{
+  "snapshot": "esa-20",
+  "sha256": "ba1c4f1646e45807a0859242b5ce0e5291aa8c85396c9931aed859fa00bce212",
+  "database_bytes": 12288000,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-WARD-BOUNDARY-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-WARD-BOUNDARY",
+      "section": "sec-ccb37e5af9983964b05effbf"
+    },
+    {
+      "case": "ESA-SR-ITEMS-WARD-BOUNDARY-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-WARD-BOUNDARY",
+      "section": "sec-ccb37e5af9983964b05effbf"
+    },
+    {
+      "case": "ESA-SR-ITEMS-WARD-BOUNDARY-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-WARD-BOUNDARY",
+      "section": "sec-ccb37e5af9983964b05effbf"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SADT-FLOWS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-SADT-FLOWS",
+      "section": "sec-53d705a61e6c681285aa741a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SADT-FLOWS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-SADT-FLOWS",
+      "section": "sec-53d705a61e6c681285aa741a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SADT-FLOWS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-SADT-FLOWS",
+      "section": "sec-53d705a61e6c681285aa741a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OMT-FUNCTIONAL-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-OMT-FUNCTIONAL",
+      "section": "sec-a4908090a6e808132e6ffa50"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OMT-FUNCTIONAL-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-OMT-FUNCTIONAL",
+      "section": "sec-a4908090a6e808132e6ffa50"
+    },
+    {
+      "case": "ESA-SR-ITEMS-OMT-FUNCTIONAL-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-OMT-FUNCTIONAL",
+      "section": "sec-a4908090a6e808132e6ffa50"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SHLAER-VIEWS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-SHLAER-VIEWS",
+      "section": "sec-5c9289dac467df3fb7a76946"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SHLAER-VIEWS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-SHLAER-VIEWS",
+      "section": "sec-5c9289dac467df3fb7a76946"
+    },
+    {
+      "case": "ESA-SR-ITEMS-SHLAER-VIEWS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-SHLAER-VIEWS",
+      "section": "sec-5c9289dac467df3fb7a76946"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROOF-REVIEW-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PROOF-REVIEW",
+      "section": "sec-c472c42d5289a0f00f18ffcc"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROOF-REVIEW-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PROOF-REVIEW",
+      "section": "sec-c472c42d5289a0f00f18ffcc"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROOF-REVIEW-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PROOF-REVIEW",
+      "section": "sec-c472c42d5289a0f00f18ffcc"
+    },
+    {
+      "case": "ESA-SR-ITEMS-THROWAWAY-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-THROWAWAY",
+      "section": "sec-d1ff0c9d16312a965277a7d2"
+    },
+    {
+      "case": "ESA-SR-ITEMS-THROWAWAY-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-THROWAWAY",
+      "section": "sec-d1ff0c9d16312a965277a7d2"
+    },
+    {
+      "case": "ESA-SR-ITEMS-THROWAWAY-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-THROWAWAY",
+      "section": "sec-d1ff0c9d16312a965277a7d2"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEAM-BASELINE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-TEAM-BASELINE",
+      "section": "sec-97abf65d9fe58ef9f5ccf835"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEAM-BASELINE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-TEAM-BASELINE",
+      "section": "sec-97abf65d9fe58ef9f5ccf835"
+    },
+    {
+      "case": "ESA-SR-ITEMS-TEAM-BASELINE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-TEAM-BASELINE",
+      "section": "sec-97abf65d9fe58ef9f5ccf835"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COST-ESTIMATE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-COST-ESTIMATE",
+      "section": "sec-cb0234304e30164fe36641dd"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COST-ESTIMATE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-COST-ESTIMATE",
+      "section": "sec-cb0234304e30164fe36641dd"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COST-ESTIMATE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-COST-ESTIMATE",
+      "section": "sec-cb0234304e30164fe36641dd"
+    }
+  ]
+}

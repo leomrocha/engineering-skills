@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "e66a5cba02d0cdcf305373d63e5f196820715c1b206ee9c67c76748ccd049701",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "7c61c286c16b3ebc952698ca60e95c7f32b27bcdb5be20ab4542c4d0ca7f6bc7",
+  "parent": "nasa-t-operations",
+  "reviewed_at": "2026-12-03T20:56:26+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-h-integration",
+  "source_seed_sha256": "68245dc1f1442e0097bb5854fc9a2f88d8ba86b930164a69ff127447661cd1b8"
+}

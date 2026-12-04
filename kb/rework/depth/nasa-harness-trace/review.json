@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "e8faadc77c465b5939af604af276738ed34b59417d51ab35dff73f4cbcd1485d",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "2fb1e05650ffd30027d869324c5d4e55da2ae7a76e6c91baef9dcddc8056492c",
+  "parent": "iaea-document-approval",
+  "reviewed_at": "2026-12-03T21:42:43+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-harness-trace",
+  "source_seed_sha256": "7a7050b5b785e7f16c49396a0fa037471094e839f4cc1f34b0a50f4bbaefbfc3"
+}

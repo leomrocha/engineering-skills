@@ -1,0 +1,42 @@
+[
+  {
+    "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Necessary; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Necessary; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Necessary; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Necessary; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Complete; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Complete; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Complete; unpaginated"
+  },
+  {
+    "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a73.3.6, Validate Requirements, Table 5, Complete; unpaginated"
+  }
+]

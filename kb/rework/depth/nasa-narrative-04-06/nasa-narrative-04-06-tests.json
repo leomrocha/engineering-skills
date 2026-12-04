@@ -1,0 +1,11 @@
+{
+  "sha256": "10fdf3c6b3565cbe5445705c235c2321af95c11b4c678810d0a86f0c55e832b9",
+  "bytes": 19091456,
+  "canonical_jsonl_sha256": "62a62d542f17a2e31fdd70f02450fef25e8a931248ba5358d86ae98cede3c423",
+  "prior_rows_preserved": 94780,
+  "cumulative_rows": 99212,
+  "checked_resource_pins": {
+    "NASA": 267
+  },
+  "distinct_edition_locators": 267
+}

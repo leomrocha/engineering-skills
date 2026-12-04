@@ -1,0 +1,55 @@
+{
+  "snapshot": "fhwa-trace-review",
+  "sha256": "23c58d60ca65ed33c009c226d4b2285c546a58dbec1062747a30536446f097cc",
+  "database_bytes": 30961664,
+  "decisions": [
+    {
+      "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-PASS",
+      "outcome": "PASS",
+      "resource": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY",
+      "section": "sec-c595bce1991d3bf7d7edf2cc"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY",
+      "section": "sec-c595bce1991d3bf7d7edf2cc"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY",
+      "section": "sec-c595bce1991d3bf7d7edf2cc"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FHWA-REQUIREMENTS-TRACE-VALIDITY",
+      "section": "sec-c595bce1991d3bf7d7edf2cc"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-PASS",
+      "outcome": "PASS",
+      "resource": "R-FHWA-REQUIREMENTS-NEED-COVERAGE",
+      "section": "sec-790ee1401bd86b2d9f8f73c9"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-FHWA-REQUIREMENTS-NEED-COVERAGE",
+      "section": "sec-790ee1401bd86b2d9f8f73c9"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-FHWA-REQUIREMENTS-NEED-COVERAGE",
+      "section": "sec-790ee1401bd86b2d9f8f73c9"
+    },
+    {
+      "case": "R-FHWA-REQUIREMENTS-NEED-COVERAGE-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-FHWA-REQUIREMENTS-NEED-COVERAGE",
+      "section": "sec-790ee1401bd86b2d9f8f73c9"
+    }
+  ]
+}

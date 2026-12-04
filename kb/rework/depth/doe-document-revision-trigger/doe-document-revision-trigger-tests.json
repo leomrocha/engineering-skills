@@ -1,0 +1,11 @@
+{
+  "sha256": "b02e73626fc83f3ae6fa44f1070c2c4327307f85680efe2e220ad020634cf540",
+  "bytes": 33521664,
+  "canonical_jsonl_sha256": "ef91ee1fad31e47b4c5097004892885a329d00615e3d637a35f46d7f36ffb40c",
+  "prior_rows_preserved": 177182,
+  "cumulative_rows": 179862,
+  "checked_resource_pins": {
+    "U.S. Department of Energy": 1
+  },
+  "distinct_edition_locators": 1
+}

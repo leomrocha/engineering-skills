@@ -1,0 +1,31 @@
+{
+  "snapshot": "ecss-reverification",
+  "sha256": "52ceaf3e03cc09ff4091e6dafbf23ce319116f80ae4603d28ecdb9d846b6cc33",
+  "database_bytes": 26206208,
+  "decisions": [
+    {
+      "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY",
+      "section": "sec-97eb41cab78e151ce8b7d2ac"
+    },
+    {
+      "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY",
+      "section": "sec-97eb41cab78e151ce8b7d2ac"
+    },
+    {
+      "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY",
+      "section": "sec-97eb41cab78e151ce8b7d2ac"
+    },
+    {
+      "case": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-REVERIFICATION-UNPLANNED-DISASSEMBLY",
+      "section": "sec-97eb41cab78e151ce8b7d2ac"
+    }
+  ]
+}

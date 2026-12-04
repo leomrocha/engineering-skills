@@ -1,0 +1,31 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Inspected publisher section; redistributed content consists of an original summary and synthetic cases. Source representation: https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf",
+      "claim": "An acceptance-test record must trace to the assembly tested. Where both records use the same identifier scheme, compare the resolved assembly identifiers. Two populated but different identifiers cannot establish this link.",
+      "id": "NASA-HARNESS-ASSEMBLY-LINK",
+      "issuer": "NASA",
+      "limits": "This desk comparison checks one trace only. It does not assess testing, workmanship, or assembly suitability.",
+      "locator": "\u00a718.2.5, printed p. 75 of 113",
+      "revision": "NASA-STD-8739.4A Change 4",
+      "scope": "generic civilian harness record review using a shared assembly identifier scheme",
+      "statement_kind": "requirement",
+      "status": "active",
+      "title": "Workmanship Standard for Crimping, Interconnecting Cables, Harnesses, and Wiring",
+      "type": "technical standard",
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf"
+    }
+  ],
+  "rules": [],
+  "links": [],
+  "source_representations": [
+    {
+      "url": "https://standards.nasa.gov/sites/default/files/standards/NASA/A/4/nasa-std-87394a_w_change_4_0.pdf",
+      "sha256": "83d2038895dfb4e1ac18fd314ae444ff5fea56e7cc2723649ee3aa8388ecc27d",
+      "edition_id": "ed-7f40bd8afc594a59528966c9",
+      "bytes": 3394627,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03"
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "snapshot": "esa-ad-language",
+  "sha256": "8c773af4228bbc92fd545177d1b7bdc9884952e90c37e6cf55f72513ae7445ff",
+  "database_bytes": 25079808,
+  "decisions": [
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION",
+      "section": "sec-f79e88de9b768cc7f22b51da"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION",
+      "section": "sec-f79e88de9b768cc7f22b51da"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION",
+      "section": "sec-f79e88de9b768cc7f22b51da"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION",
+      "section": "sec-f79e88de9b768cc7f22b51da"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES",
+      "section": "sec-789cf90267db7eb7bf154a2b"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES",
+      "section": "sec-789cf90267db7eb7bf154a2b"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES",
+      "section": "sec-789cf90267db7eb7bf154a2b"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES",
+      "section": "sec-789cf90267db7eb7bf154a2b"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN",
+      "section": "sec-ab776b205af0faf855ce64d8"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN",
+      "section": "sec-ab776b205af0faf855ce64d8"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN",
+      "section": "sec-ab776b205af0faf855ce64d8"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN",
+      "section": "sec-ab776b205af0faf855ce64d8"
+    }
+  ]
+}

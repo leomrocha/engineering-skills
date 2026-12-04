@@ -1,0 +1,15 @@
+{
+  "author": "World Heritage source integration",
+  "base_sha256": "2558e7a037f1add9639709d29b651371553d7ce585f83c61f1a48d816e1ee2ba",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "d8b3d57cd74fce63749459c46c7ef0655c5c0759445e866732de0a52c37ce373",
+  "parent": "scamozzi-catalogue",
+  "reviewed_at": "2026-12-03T22:44:08+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "modern-movement-components",
+  "source_seed_sha256": "cfb3ed3644bde2c2226defa7e976168d098fea540fff6be11b51d049b795c0e6"
+}

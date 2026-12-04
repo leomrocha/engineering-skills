@@ -1,0 +1,133 @@
+{
+  "snapshot": "nasa-common-processes",
+  "sha256": "3f88e1ba4be6d4733f7232c4dbb2ae6d0d137cec9b75d1d10e72f9aa020ee3fb",
+  "database_bytes": 38772736,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "section": "sec-3a97c30618a4ed04ba6468ca"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "section": "sec-3a97c30618a4ed04ba6468ca"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "section": "sec-3a97c30618a4ed04ba6468ca"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "section": "sec-3a97c30618a4ed04ba6468ca"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-MCR",
+      "section": "sec-3a97c30618a4ed04ba6468ca"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "section": "sec-25893e906055c35741945c43"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "section": "sec-25893e906055c35741945c43"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "section": "sec-25893e906055c35741945c43"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "section": "sec-25893e906055c35741945c43"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-SDR-MDR",
+      "section": "sec-25893e906055c35741945c43"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "section": "sec-8c9b3e0a20dc300ac519af85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "section": "sec-8c9b3e0a20dc300ac519af85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "section": "sec-8c9b3e0a20dc300ac519af85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "section": "sec-8c9b3e0a20dc300ac519af85"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-CDR",
+      "section": "sec-8c9b3e0a20dc300ac519af85"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "section": "sec-a79edef8feecc1f39f176b33"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "section": "sec-a79edef8feecc1f39f176b33"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "section": "sec-a79edef8feecc1f39f176b33"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "section": "sec-a79edef8feecc1f39f176b33"
+    },
+    {
+      "case": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR-missing-passage",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR",
+      "section": "sec-a79edef8feecc1f39f176b33"
+    },
+    {
+      "case": "R-SEH-COMMON-PROCESSES-ROW-not-an-approval",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-COMMON-PROCESSES-ROW",
+      "section": "sec-07f5d9d49e3b7767b4e98f04"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "snapshot": "mco-board-finding",
+  "sha256": "7def4ec0ba0480ecca26e888df652521fd1bba2b90a65c023900daa3409a1fea",
+  "database_bytes": 33583104,
+  "decisions": [
+    {
+      "case": "R-MCO-BOARD-STANDALONE-FINDING-PASS",
+      "outcome": "PASS",
+      "resource": "R-MCO-BOARD-STANDALONE-FINDING",
+      "section": "sec-a363e21b9d737fcc6ed81a93"
+    },
+    {
+      "case": "R-MCO-BOARD-STANDALONE-FINDING-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-MCO-BOARD-STANDALONE-FINDING",
+      "section": "sec-a363e21b9d737fcc6ed81a93"
+    },
+    {
+      "case": "R-MCO-BOARD-STANDALONE-FINDING-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-MCO-BOARD-STANDALONE-FINDING",
+      "section": "sec-a363e21b9d737fcc6ed81a93"
+    },
+    {
+      "case": "R-MCO-BOARD-STANDALONE-FINDING-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-MCO-BOARD-STANDALONE-FINDING",
+      "section": "sec-a363e21b9d737fcc6ed81a93"
+    }
+  ]
+}

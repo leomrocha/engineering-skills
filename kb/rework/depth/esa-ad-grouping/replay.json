@@ -1,0 +1,55 @@
+{
+  "snapshot": "esa-ad-grouping",
+  "sha256": "93e3d59d8228e39104c7c7cc5c812889239659795a523f0991140e8a808ba989",
+  "database_bytes": 25079808,
+  "decisions": [
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE-PACKAGING",
+      "section": "sec-2afef1407bb41556a59aab41"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE-PACKAGING",
+      "section": "sec-2afef1407bb41556a59aab41"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-TRADE-PACKAGING",
+      "section": "sec-2afef1407bb41556a59aab41"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-PACKAGING-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE-PACKAGING",
+      "section": "sec-2afef1407bb41556a59aab41"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-PASS",
+      "outcome": "PASS",
+      "resource": "R-ESA-AD-DESIGN-TRADE-EXTENSION",
+      "section": "sec-5301bd4f4293dffccb65c72f"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-AD-DESIGN-TRADE-EXTENSION",
+      "section": "sec-5301bd4f4293dffccb65c72f"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ESA-AD-DESIGN-TRADE-EXTENSION",
+      "section": "sec-5301bd4f4293dffccb65c72f"
+    },
+    {
+      "case": "R-ESA-AD-DESIGN-TRADE-EXTENSION-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ESA-AD-DESIGN-TRADE-EXTENSION",
+      "section": "sec-5301bd4f4293dffccb65c72f"
+    }
+  ]
+}

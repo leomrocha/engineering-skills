@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "2b57502e1da3225692cdec61414fd14c292985653e87dc1f3b4ac49690100a0b",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "02984a5348728bc378ab76ede44edcdbe80959c47f5ad2ddee264e1fe81db494",
+  "parent": "nasa-plan-17",
+  "reviewed_at": "2026-12-03T20:35:30+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-phases-18",
+  "source_seed_sha256": "aa534d836dfc1927354e9f7b0804cea3dfbc911fce5196d9cdfb9da510d99cd7"
+}

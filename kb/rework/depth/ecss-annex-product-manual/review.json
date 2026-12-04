@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "05d89da3ea39b1487c68a09562c00a8a02ef57586674bd43be2360dc876b0cb1",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "c30f9bffc3b03fa5e4f198a308d555807a3f8a13e3486eae0be3c18aeb241305",
+  "parent": "faa-assurance-rationale",
+  "reviewed_at": "2026-12-03T21:25:15+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "ecss-annex-product-manual",
+  "source_seed_sha256": "98b08c0649893bac3ad508a8d63fb9d2b4aaf46fb30c24e489e01506136ef779"
+}

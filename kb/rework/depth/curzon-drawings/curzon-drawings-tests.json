@@ -1,0 +1,11 @@
+{
+  "sha256": "5983bf3973cf16e4e04bc81342a27c0d1dcbcb57a1002a289b7eca1558d0db25",
+  "bytes": 42758144,
+  "canonical_jsonl_sha256": "5c12cae5c4bd9fa632ae05f08104a35d58ddb695a8b83f578f4763312cdbb23d",
+  "prior_rows_preserved": 249228,
+  "cumulative_rows": 252118,
+  "checked_resource_pins": {
+    "Science Museum Group Collection": 3
+  },
+  "distinct_edition_locators": 3
+}

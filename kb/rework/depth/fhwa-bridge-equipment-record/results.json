@@ -1,0 +1,27 @@
+[
+  {
+    "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234"
+  },
+  {
+    "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234"
+  },
+  {
+    "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234"
+  },
+  {
+    "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234"
+  },
+  {
+    "case": "R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT-unexplained-omission",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a76.2, B.IE.12 Inspection Equipment, Specification, printed p. 234"
+  }
+]

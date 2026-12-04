@@ -1,0 +1,157 @@
+{
+  "snapshot": "ecss-annex-k-tailoring",
+  "sha256": "e59128d6afb5178f0b336ad68734e2f33c93679537dfe7edb9a8381788d198c9",
+  "database_bytes": 35168256,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "section": "sec-7a3669301402cbd2ec113012"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "section": "sec-7a3669301402cbd2ec113012"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "section": "sec-7a3669301402cbd2ec113012"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "section": "sec-7a3669301402cbd2ec113012"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C2-APPLIES",
+      "section": "sec-7a3669301402cbd2ec113012"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "section": "sec-c686901b9d3c57310715f346"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "section": "sec-c686901b9d3c57310715f346"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "section": "sec-c686901b9d3c57310715f346"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "section": "sec-c686901b9d3c57310715f346"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C3-TAILOR",
+      "section": "sec-c686901b9d3c57310715f346"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-ELEMENT",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C4-SUBSYSTEM",
+      "section": "sec-605824c093cd001f0f122228"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "section": "sec-908885fc6dc4002b66c47864"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "section": "sec-908885fc6dc4002b66c47864"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "section": "sec-908885fc6dc4002b66c47864"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "section": "sec-908885fc6dc4002b66c47864"
+    },
+    {
+      "case": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR-missing-observation",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-ANNEX-K-C5-TAILOR",
+      "section": "sec-908885fc6dc4002b66c47864"
+    }
+  ]
+}

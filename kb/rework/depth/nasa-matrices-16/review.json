@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "b75bb3d2a29d636399c42ea1b4d9dedd46c9aefafa5e2797ff8cc060dfc5febd",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "8c45344455e86ea1dc4173af7536cca218fb2d4c59df92b14dad08cce3f7b800",
+  "parent": "nasa-questions-15",
+  "reviewed_at": "2026-12-03T20:34:24+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nasa-matrices-16",
+  "source_seed_sha256": "d459b7f5dafd2463b4fbeb5736dca2ed09e25a9346b264db80780c6e209b97b9"
+}

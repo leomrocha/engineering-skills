@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "7bf8620b8fe92c8216b51a6edc2cdc4acdfd8f2524f638372ce3f8e5c3f5d6cc",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "904bb996ba7301539e7917a406d9461af3df4ac4526b3415dbb4713007c12223",
+  "parent": "ecss-equipment-ordinary",
+  "reviewed_at": "2026-12-03T21:34:38+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "fhwa-verification-method",
+  "source_seed_sha256": "21eb74ed57a80052bb3e8050cf0f7922b15a1ecf82b2168e9896fbbc1b058b75"
+}

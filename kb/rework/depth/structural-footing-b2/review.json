@@ -1,0 +1,15 @@
+{
+  "author": "Structural worked-example reviewer",
+  "base_sha256": "25e14ad4626d28d2102cce657999898a1d3bd673d9527c8219510b0c142a4ab7",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "8891833804b0f881afc7c0489af844561cba17e8264525d592b6a463d706851f",
+  "parent": "americas-heritage-context",
+  "reviewed_at": "2026-12-03T23:22:11+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "structural-footing-b2",
+  "source_seed_sha256": "3a7e0835606e3efe9d18a6105847b51686c51d121da0e49fdb30c9f82bb8bfb6"
+}

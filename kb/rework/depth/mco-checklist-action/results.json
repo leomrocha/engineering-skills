@@ -1,0 +1,22 @@
+[
+  {
+    "case": "R-MCO2-BOARD-NEGATIVE-RESPONSE-PASS",
+    "outcome": "PASS",
+    "locator": "Phase II, \u00a76, Mission Success First checklist introduction, paragraph on negative responses, printed p. 43"
+  },
+  {
+    "case": "R-MCO2-BOARD-NEGATIVE-RESPONSE-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "Phase II, \u00a76, Mission Success First checklist introduction, paragraph on negative responses, printed p. 43"
+  },
+  {
+    "case": "R-MCO2-BOARD-NEGATIVE-RESPONSE-FAIL",
+    "outcome": "FAIL",
+    "locator": "Phase II, \u00a76, Mission Success First checklist introduction, paragraph on negative responses, printed p. 43"
+  },
+  {
+    "case": "R-MCO2-BOARD-NEGATIVE-RESPONSE-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "Phase II, \u00a76, Mission Success First checklist introduction, paragraph on negative responses, printed p. 43"
+  }
+]

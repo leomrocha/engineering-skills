@@ -1,0 +1,67 @@
+{
+  "snapshot": "ecss-matrix-exceptions",
+  "sha256": "0e9af4545dd4f525a4468a278012fd773be3b9114945dd9a548ecb0fd27e7ccb",
+  "database_bytes": 27856896,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-3-1B-EXISTING",
+      "section": "sec-a0180cc29357b2ec0f956bb8"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-1B-EXISTING",
+      "section": "sec-a0180cc29357b2ec0f956bb8"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-3-1B-EXISTING",
+      "section": "sec-a0180cc29357b2ec0f956bb8"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-3-1B-EXISTING",
+      "section": "sec-a0180cc29357b2ec0f956bb8"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1B-EXISTING-without-existing_different_heritage_specification",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-1B-EXISTING",
+      "section": "sec-a0180cc29357b2ec0f956bb8"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH",
+      "section": "sec-70e5f32f1fd72b074513bd50"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH",
+      "section": "sec-70e5f32f1fd72b074513bd50"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH",
+      "section": "sec-70e5f32f1fd72b074513bd50"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH",
+      "section": "sec-70e5f32f1fd72b074513bd50"
+    },
+    {
+      "case": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH-without-supplier_lower_elements",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-5-2-3-1C-LAUNCH",
+      "section": "sec-70e5f32f1fd72b074513bd50"
+    }
+  ]
+}

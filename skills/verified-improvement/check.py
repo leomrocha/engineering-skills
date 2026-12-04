@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,31 +16,103 @@ def digest(data):
 
 
 def snapshot(root):
-    return {p.relative_to(root).as_posix(): digest(p.read_bytes())
-            for p in root.rglob('*') if p.is_file()}
+    contents = {}
+    for path in root.rglob('*'):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            continue
+        if not stat.S_ISREG(mode):
+            raise ValueError('unexpected nonregular package entry')
+        contents[path.relative_to(root).as_posix()] = (stat.S_IMODE(mode), digest(path.read_bytes()))
+    return contents
 
 
-def run_cases(root, receipt, stage, corrected):
+def route_capability(root):
+    help_text = invoke(root, ['--help'])
+    choices = re.search(r'^  \{([\w,-]+)\}\s*$', help_text.stdout, re.MULTILINE)
+    if help_text.returncode or not choices or 'resolve' not in choices[1].split(','):
+        raise ValueError('cannot establish CLI subcommands from --help')
+    return 'supported' if 'route' in choices[1].split(',') else 'absent'
+
+
+def run_cases(root, receipt, stage, capability):
     for role in ('mechanical-engineer', 'architect'):
         for mode in ('wait', 'discussion'):
             args = ['route', role]
             if mode == 'discussion':
                 args.extend(['--mode', mode])
             result = invoke(root, args)
-            if corrected:
-                row = json.loads(result.stdout)
-                passed = (result.returncode == 0 and row['role'] == role and row['mode'] == mode
-                          and row.get('procedure', {}).get('id') ==
-                          ('engineering-discussion' if mode == 'discussion' else None))
+            if capability == 'supported':
+                try:
+                    row = json.loads(result.stdout)
+                except ValueError:
+                    row = None
+                passed = (result.returncode == 0 and isinstance(row, dict)
+                          and row.get('role') == role and row.get('mode') == mode)
+                if passed and mode == 'wait':
+                    passed = 'procedure' not in row
+                elif passed:
+                    procedure = row.get('procedure')
+                    passed = isinstance(procedure, dict) and procedure.get('id') == 'engineering-discussion'
             else:
-                passed = result.returncode == 2 and "invalid choice: 'route'" in result.stderr
-            receipt['checks'].append(dict(stage=stage, role=role, mode=mode, passed=passed))
+                passed = (result.returncode == 2 and
+                          re.search(r"argument action: invalid choice: 'route' \(choose from ", result.stderr) is not None)
+            receipt['checks'].append(dict(stage=stage, role=role, mode=mode,
+                                          route_capability=capability, passed=passed))
             if not passed:
-                raise ValueError(f'{stage}: unexpected result for {args}')
+                raise ValueError(f'{stage}: {capability} route failed for {role} in {mode}')
     result = invoke(root, ['resolve', 'mechanical-engineer'])
-    if result.returncode or json.loads(result.stdout)['id'] != 'mechanical-engineer':
+    try:
+        resolver = json.loads(result.stdout)
+    except ValueError:
+        resolver = None
+    passed = result.returncode == 0 and isinstance(resolver, dict) and resolver.get('id') == 'mechanical-engineer'
+    receipt['checks'].append(dict(stage=stage, regression='resolve mechanical-engineer', passed=passed))
+    if not passed:
         raise ValueError(f'{stage}: existing resolver regression')
-    receipt['checks'].append(dict(stage=stage, regression='resolve mechanical-engineer', passed=True))
+
+
+def exact_header_patch(root, data, paths, reverse):
+    """Allow a single reviewed header insertion with leading context and no trailing context."""
+    lines = data.splitlines(keepends=True)
+    if len(paths) != 1 or len(lines) < 5:
+        return None
+    path, = paths
+    if lines[:2] != [f'--- a/{path}\n'.encode(), f'+++ b/{path}\n'.encode()]:
+        return None
+    hunk = re.fullmatch(rb'@@ -1,(\d+) \+1,(\d+) @@\n', lines[2])
+    if not hunk:
+        return None
+    context = int(hunk[1])
+    added = int(hunk[2]) - context
+    body = lines[3:]
+    if (context < 1 or added < 1 or len(body) != context + added
+            or not all(line.startswith(b' ') for line in body[:context])
+            or not all(line.startswith(b'+') for line in body[context:])):
+        return None
+    prefix = b''.join(line[1:] for line in body[:context])
+    insertion = b''.join(line[1:] for line in body[context:])
+    old, new = prefix, prefix + insertion
+    if reverse:
+        old, new = new, old
+    source = (root / path).read_bytes()
+    if not source.startswith(old):
+        raise ValueError('reviewed header context differs at its declared position')
+    return path, new + source[len(old):]
+
+
+def apply_patch(root, data, paths, reverse):
+    args = ['git', 'apply', '--whitespace=error']
+    if reverse:
+        args.append('--reverse')
+    expected = exact_header_patch(root, data, paths, reverse)
+    if expected:
+        # This exact format ends at the insertion. Git normally requires trailing
+        # context. Limit its relaxed parser to the prevalidated prefix and verify output.
+        args.append('--unidiff-zero')
+    subprocess.run(args + ['-'], cwd=root, input=data, check=True, capture_output=True)
+    if expected and (root / expected[0]).read_bytes() != expected[1]:
+        raise ValueError('result differs from reviewed header change')
 
 
 def invoke(root, args):
@@ -68,23 +142,31 @@ def qualify(package, patch, review, receipt):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(name))
         before = snapshot(root)
+        if not isinstance(review['paths'], list) or not all(isinstance(p, str) for p in review['paths']):
+            raise ValueError('expected a list of reviewed paths')
         paths = set(review['paths'])
         if not paths or not paths <= before.keys():
             raise ValueError('expected reviewed distribution paths')
-        run_cases(root, receipt, 'original', False)
+        baseline = route_capability(root)
+        receipt['baseline_route'] = baseline
+        run_cases(root, receipt, 'original', baseline)
+        if snapshot(root) != before:
+            raise ValueError('original checks changed installation files')
         for reverse in (False, True):
-            args = ['git', 'apply', '--whitespace=error']
-            if reverse:
-                args.append('--reverse')
-            subprocess.run(args + ['-'], cwd=root, input=data, check=True, capture_output=True)
+            apply_patch(root, data, paths, reverse)
             after = snapshot(root)
             changed = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
             if changed != (set() if reverse else paths):
                 raise ValueError('unexpected changed paths or incomplete rollback')
-            run_cases(root, receipt, 'rollback' if reverse else 'replay', not reverse)
+            stage = 'rollback' if reverse else 'replay'
+            receipt.setdefault('changed_paths', {})[stage] = sorted(changed)
+            expected = baseline if reverse else 'supported'
+            if route_capability(root) != expected:
+                raise ValueError(f'{stage}: expected {expected} route')
+            run_cases(root, receipt, stage, expected)
             if snapshot(root) != after:
                 raise ValueError('case changed installation files')
-        receipt.update(state='VERIFIED_LOCAL', review=review)
+        receipt.update(state='VERIFIED_LOCAL', review=review, rollback_exact=True)
 
 
 def main():

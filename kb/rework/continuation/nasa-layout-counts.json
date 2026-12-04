@@ -1,0 +1,10 @@
+{
+  "publisher_pdf_pages": 356,
+  "pages_with_layout_ranges": 355,
+  "layout_range_count": 1888,
+  "first_printed_arabic_page_at_pdf_page": 14,
+  "last_printed_arabic_page": 343,
+  "layout_text_sha256": "4c8308cc5328754ee011e708838704243f5a710b17b5c795acdc2b3e03970350",
+  "ranges_sha256": "f46b203904af75f932091097f9c679e69c42baef7129dd6494388e25f884813f",
+  "scope": "Each range groups nonblank lines without repeating source text. Figures, tables, page splits and captions change segmentation. Only reviewed passage ledgers establish semantic coverage."
+}

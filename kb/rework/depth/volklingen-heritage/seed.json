@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "acquisition": "Official UNESCO World Heritage Centre page read 2026-12-03; original paraphrase. The English overview description explicitly says CC BY-SA IGO 3.0. Nomination file content is State Party responsibility; image/third-party rights need separate checks.",
+      "claim": "UNESCO describes Völklingen Ironworks as an integrated pig-iron production site near the French border, illustrating the process and industrial history of the 19th and early 20th centuries. The page states that installations cover every stage from raw-material handling to blast-furnace production and ancillary gas and blowing equipment.",
+      "id": "ARCH-UNESCO-VOELKLINGEN-SCOPE",
+      "issuer": "UNESCO World Heritage Centre",
+      "limits": "Not a structural condition survey, asset register, material schedule, inspection report, design basis, or current engineering assessment.",
+      "locator": "Völklingen Ironworks > description and Outstanding Universal Value > Brief Synthesis",
+      "revision": "World Heritage inscription 1994; webpage inspected 2026-12-03; live page revision date unknown",
+      "scope": "The named World Heritage property and UNESCO description; historical/site characterization only.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Völklingen Ironworks — World Heritage property record",
+      "type": "World Heritage property record",
+      "url": "https://whc.unesco.org/en/list/687/"
+    },
+    {
+      "acquisition": "Official UNESCO World Heritage Centre page read 2026-12-03; page-level values preserved with separate context. The English overview description explicitly says CC BY-SA IGO 3.0. Nomination file content is State Party responsibility; image/third-party rights need separate checks.",
+      "claim": "The English description says the ironworks cover “some 6 ha”; separate property metadata lists “7.46 ha.” The source labels differ, so retain each figure and its page context rather than treating them as one surveyed footprint.",
+      "id": "ARCH-UNESCO-VOELKLINGEN-SIZE",
+      "issuer": "UNESCO World Heritage Centre",
+      "limits": "Neither value is an engineering survey or a verified facility measurement. Do not calculate dimensions, design loads, site capacity, or exact footprint from these values.",
+      "locator": "Description > first paragraph; property metadata > Property",
+      "revision": "World Heritage inscription 1994; webpage inspected 2026-12-03; live page revision date unknown",
+      "scope": "Documentary transcription of two separately labeled values on the UNESCO Völklingen record.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Völklingen Ironworks — World Heritage property record",
+      "type": "World Heritage property record",
+      "url": "https://whc.unesco.org/en/list/687/"
+    },
+    {
+      "acquisition": "Official UNESCO World Heritage Centre page read 2026-12-03; paraphrase only. The English overview description explicitly says CC BY-SA IGO 3.0. Nomination file content is State Party responsibility; image/third-party rights need separate checks.",
+      "claim": "The UNESCO page reports that the local ironworks conservation unit carries out regular inspections and evaluations of the plant and is responsible for the security and protection of the monument. This reports the page’s account of management; it is not a current inspection result.",
+      "id": "ARCH-UNESCO-VOELKLINGEN-CONSERVATION",
+      "issuer": "UNESCO World Heritage Centre",
+      "limits": "This is not inspection frequency, an inspection protocol, a condition rating, proof of structural safety, or a requirement for other heritage sites.",
+      "locator": "Protection and management requirements > conservation unit and inspections",
+      "revision": "World Heritage inscription 1994; webpage inspected 2026-12-03; live page revision date unknown",
+      "scope": "Management information reported in the UNESCO record for Völklingen Ironworks.",
+      "statement_kind": "scope_description",
+      "status": "informative",
+      "title": "Völklingen Ironworks — World Heritage property record",
+      "type": "World Heritage property record",
+      "url": "https://whc.unesco.org/en/list/687/"
+    }
+  ],
+  "rules": []
+}

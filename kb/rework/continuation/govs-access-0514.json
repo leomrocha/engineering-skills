@@ -1,0 +1,13 @@
+{
+  "queue_priority": 41,
+  "document": "Government Functional Standard GovS 002: Project Delivery",
+  "edition": "2.1",
+  "checked_utc_date": "2026-12-03",
+  "public_notice": "https://www.gov.uk/government/publications/project-delivery-functional-standard",
+  "public_notice_review": "GOV.UK records publication of version 2.1 on 17 September 2025 and identifies it as the successor to version 2.",
+  "attempted_publisher_routes": [
+    {"url": "https://projectdelivery.gov.uk/library-product/government-functional-standard-govs-002-project-delivery/", "result": "HTTP 403 Forbidden"},
+    {"url": "https://projectdelivery.gov.uk/download/66847/?tmstv=1756584452", "result": "HTTP 403 Forbidden"}
+  ],
+  "coverage": "Publication notice reviewed. Archived section 7.8 and 8.3 records retained. No new clause checks."
+}

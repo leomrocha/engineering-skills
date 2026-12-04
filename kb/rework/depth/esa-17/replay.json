@@ -1,0 +1,199 @@
+{
+  "snapshot": "esa-17",
+  "sha256": "37b703deb6d6b0e9ad69fe782084c81a3f6a555702ac49c4defac8bd89c1c7e3",
+  "database_bytes": 11206656,
+  "decisions": [
+    {
+      "case": "ESA-SR-ITEMS-BASELINE-VIEWS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-BASELINE-VIEWS",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-BASELINE-VIEWS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-BASELINE-VIEWS",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-BASELINE-VIEWS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-BASELINE-VIEWS",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-ARCHIVE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-ARCHIVE",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-ARCHIVE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-ARCHIVE",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PROJECT-ARCHIVE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PROJECT-ARCHIVE",
+      "section": "sec-778434c043e9724d2d95a27a"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PARTICIPATION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-PARTICIPATION",
+      "section": "sec-2ac4002e64e5e2cd98665c3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PARTICIPATION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-PARTICIPATION",
+      "section": "sec-2ac4002e64e5e2cd98665c3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-PARTICIPATION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-PARTICIPATION",
+      "section": "sec-2ac4002e64e5e2cd98665c3d"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-STRUCTURE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-MODEL-STRUCTURE",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-STRUCTURE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-MODEL-STRUCTURE",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-MODEL-STRUCTURE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-MODEL-STRUCTURE",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-EXCEPTION-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-CASE-EXCEPTION",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-EXCEPTION-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-CASE-EXCEPTION",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-CASE-EXCEPTION-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-CASE-EXCEPTION",
+      "section": "sec-ad5ed6570f8dc56a0f453209"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DECOMPOSITION-BIAS-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-DECOMPOSITION-BIAS",
+      "section": "sec-2ece68b5426964ce407691f5"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DECOMPOSITION-BIAS-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-DECOMPOSITION-BIAS",
+      "section": "sec-2ece68b5426964ce407691f5"
+    },
+    {
+      "case": "ESA-SR-ITEMS-DECOMPOSITION-BIAS-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-DECOMPOSITION-BIAS",
+      "section": "sec-2ece68b5426964ce407691f5"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FUNCTION-GUIDE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-FUNCTION-GUIDE",
+      "section": "sec-5524c392cddc01501d247b07"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FUNCTION-GUIDE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-FUNCTION-GUIDE",
+      "section": "sec-5524c392cddc01501d247b07"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FUNCTION-GUIDE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-FUNCTION-GUIDE",
+      "section": "sec-5524c392cddc01501d247b07"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FUNCTION-GUIDE-child-count-6",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-FUNCTION-GUIDE",
+      "section": "sec-5524c392cddc01501d247b07"
+    },
+    {
+      "case": "ESA-SR-ITEMS-FUNCTION-GUIDE-child-count-8",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-FUNCTION-GUIDE",
+      "section": "sec-5524c392cddc01501d247b07"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RESTRUCTURE-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-RESTRUCTURE",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RESTRUCTURE-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-RESTRUCTURE",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-RESTRUCTURE-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-RESTRUCTURE",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ROUTINE-FIRST-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-ROUTINE-FIRST",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ROUTINE-FIRST-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-ROUTINE-FIRST",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-ROUTINE-FIRST-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-ROUTINE-FIRST",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COTS-STOP-reviewed",
+      "outcome": "PASS",
+      "resource": "R-ESA-SR-ITEMS-COTS-STOP",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COTS-STOP-incomplete",
+      "outcome": "UNKNOWN",
+      "resource": "R-ESA-SR-ITEMS-COTS-STOP",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    },
+    {
+      "case": "ESA-SR-ITEMS-COTS-STOP-wrong mapping",
+      "outcome": "FAIL",
+      "resource": "R-ESA-SR-ITEMS-COTS-STOP",
+      "section": "sec-d41bcc808a1fc41f5b98987b"
+    }
+  ]
+}

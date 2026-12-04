@@ -1,0 +1,1279 @@
+{
+  "snapshot": "nasa-questions-15",
+  "sha256": "b75bb3d2a29d636399c42ea1b4d9dedd46c9aefafa5e2797ff8cc060dfc5febd",
+  "database_bytes": 12070912,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-01-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-01",
+      "section": "sec-9f6398234612d0bc18090d21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-01-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-01",
+      "section": "sec-9f6398234612d0bc18090d21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-01-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-01",
+      "section": "sec-9f6398234612d0bc18090d21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-01-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-01",
+      "section": "sec-9f6398234612d0bc18090d21"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-02-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-02",
+      "section": "sec-1324d7d5287e4697b9cfa855"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-02-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-02",
+      "section": "sec-1324d7d5287e4697b9cfa855"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-02-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-02",
+      "section": "sec-1324d7d5287e4697b9cfa855"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-02-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-02",
+      "section": "sec-1324d7d5287e4697b9cfa855"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-03-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-03",
+      "section": "sec-35b878daac073d1daf2bd9a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-03-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-03",
+      "section": "sec-35b878daac073d1daf2bd9a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-03-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-03",
+      "section": "sec-35b878daac073d1daf2bd9a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-03-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-03",
+      "section": "sec-35b878daac073d1daf2bd9a2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-04-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-04",
+      "section": "sec-e906bc91eecf0a1fe677f92d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-04-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-04",
+      "section": "sec-e906bc91eecf0a1fe677f92d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-04-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-04",
+      "section": "sec-e906bc91eecf0a1fe677f92d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-04-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-04",
+      "section": "sec-e906bc91eecf0a1fe677f92d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-05-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-05",
+      "section": "sec-9b150a7a3c126978fa83f5d0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-05-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-05",
+      "section": "sec-9b150a7a3c126978fa83f5d0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-05-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-05",
+      "section": "sec-9b150a7a3c126978fa83f5d0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-05-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-05",
+      "section": "sec-9b150a7a3c126978fa83f5d0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-06-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-06",
+      "section": "sec-485e1247b63831e6fe1fd1c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-06-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-06",
+      "section": "sec-485e1247b63831e6fe1fd1c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-06-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-06",
+      "section": "sec-485e1247b63831e6fe1fd1c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-06-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-06",
+      "section": "sec-485e1247b63831e6fe1fd1c5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-07-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-07",
+      "section": "sec-bb079e9645dc3af7ec63a592"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-07-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-07",
+      "section": "sec-bb079e9645dc3af7ec63a592"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-07-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-07",
+      "section": "sec-bb079e9645dc3af7ec63a592"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-07-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-07",
+      "section": "sec-bb079e9645dc3af7ec63a592"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-08-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-08",
+      "section": "sec-ae7eff625214c53f976f5709"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-08-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-08",
+      "section": "sec-ae7eff625214c53f976f5709"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-08-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-08",
+      "section": "sec-ae7eff625214c53f976f5709"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-08-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-08",
+      "section": "sec-ae7eff625214c53f976f5709"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-09-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-09",
+      "section": "sec-1d5f6e4e37c4c92ca72dbcf5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-09-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-09",
+      "section": "sec-1d5f6e4e37c4c92ca72dbcf5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-09-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-09",
+      "section": "sec-1d5f6e4e37c4c92ca72dbcf5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-09-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-09",
+      "section": "sec-1d5f6e4e37c4c92ca72dbcf5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-10-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-10",
+      "section": "sec-cd95f3bb5b8b3909723ca580"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-10-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-10",
+      "section": "sec-cd95f3bb5b8b3909723ca580"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-10-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-10",
+      "section": "sec-cd95f3bb5b8b3909723ca580"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-10-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-10",
+      "section": "sec-cd95f3bb5b8b3909723ca580"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-11-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-11",
+      "section": "sec-a35e21de8b8951b937f9353b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-11-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-11",
+      "section": "sec-a35e21de8b8951b937f9353b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-11-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-11",
+      "section": "sec-a35e21de8b8951b937f9353b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-11-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-11",
+      "section": "sec-a35e21de8b8951b937f9353b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-12-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-12",
+      "section": "sec-e1f4b6b67f6f5945636326d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-12-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-12",
+      "section": "sec-e1f4b6b67f6f5945636326d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-12-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-12",
+      "section": "sec-e1f4b6b67f6f5945636326d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-12-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-12",
+      "section": "sec-e1f4b6b67f6f5945636326d5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-13-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-13",
+      "section": "sec-260748370ae8cbca6ca7f9a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-13-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-13",
+      "section": "sec-260748370ae8cbca6ca7f9a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-13-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-13",
+      "section": "sec-260748370ae8cbca6ca7f9a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-13-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-13",
+      "section": "sec-260748370ae8cbca6ca7f9a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-14-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-14",
+      "section": "sec-811bbee33e5a2b46c6c6ba9b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-14-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-14",
+      "section": "sec-811bbee33e5a2b46c6c6ba9b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-14-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-14",
+      "section": "sec-811bbee33e5a2b46c6c6ba9b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-14-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-14",
+      "section": "sec-811bbee33e5a2b46c6c6ba9b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-15-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-15",
+      "section": "sec-d55606d61565ace0411ac6a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-15-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-15",
+      "section": "sec-d55606d61565ace0411ac6a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-15-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-15",
+      "section": "sec-d55606d61565ace0411ac6a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-15-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-15",
+      "section": "sec-d55606d61565ace0411ac6a8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-16-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-16",
+      "section": "sec-4bdd6c3e4b12a4b5e9c2f36e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-16-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-16",
+      "section": "sec-4bdd6c3e4b12a4b5e9c2f36e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-16-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-16",
+      "section": "sec-4bdd6c3e4b12a4b5e9c2f36e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-16-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-16",
+      "section": "sec-4bdd6c3e4b12a4b5e9c2f36e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-17-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-17",
+      "section": "sec-ed64b24e0b20df042fe3ffa9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-17-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-17",
+      "section": "sec-ed64b24e0b20df042fe3ffa9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-17-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-17",
+      "section": "sec-ed64b24e0b20df042fe3ffa9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-17-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-17",
+      "section": "sec-ed64b24e0b20df042fe3ffa9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-18-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-18",
+      "section": "sec-736e88e080e5ba08e4a6a3f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-18-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-18",
+      "section": "sec-736e88e080e5ba08e4a6a3f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-18-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-18",
+      "section": "sec-736e88e080e5ba08e4a6a3f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-18-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-18",
+      "section": "sec-736e88e080e5ba08e4a6a3f5"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-19-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-19",
+      "section": "sec-c4c9aa27d5f6d634f309b1ec"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-19-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-19",
+      "section": "sec-c4c9aa27d5f6d634f309b1ec"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-19-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-19",
+      "section": "sec-c4c9aa27d5f6d634f309b1ec"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-19-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-19",
+      "section": "sec-c4c9aa27d5f6d634f309b1ec"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-20-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-20",
+      "section": "sec-00ae558e2fde6898a3ef893e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-20-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-20",
+      "section": "sec-00ae558e2fde6898a3ef893e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-20-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-20",
+      "section": "sec-00ae558e2fde6898a3ef893e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-20-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-20",
+      "section": "sec-00ae558e2fde6898a3ef893e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-21-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-21",
+      "section": "sec-75d0dd5e38f3a5de5e1c21e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-21-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-21",
+      "section": "sec-75d0dd5e38f3a5de5e1c21e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-21-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-21",
+      "section": "sec-75d0dd5e38f3a5de5e1c21e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-21-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-21",
+      "section": "sec-75d0dd5e38f3a5de5e1c21e2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-22-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-22",
+      "section": "sec-d129692574904d7e2cbdde6b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-22-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-22",
+      "section": "sec-d129692574904d7e2cbdde6b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-22-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-22",
+      "section": "sec-d129692574904d7e2cbdde6b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-22-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-22",
+      "section": "sec-d129692574904d7e2cbdde6b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-23-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-23",
+      "section": "sec-9038ffc16d257db89b42b610"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-23-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-23",
+      "section": "sec-9038ffc16d257db89b42b610"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-23-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-23",
+      "section": "sec-9038ffc16d257db89b42b610"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-23-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-23",
+      "section": "sec-9038ffc16d257db89b42b610"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-24-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-24",
+      "section": "sec-32cd057e60e6e0f04be5df39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-24-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-24",
+      "section": "sec-32cd057e60e6e0f04be5df39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-24-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-24",
+      "section": "sec-32cd057e60e6e0f04be5df39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-24-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-24",
+      "section": "sec-32cd057e60e6e0f04be5df39"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-25-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-25",
+      "section": "sec-9289fc4cf1e30846d8ce257b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-25-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-25",
+      "section": "sec-9289fc4cf1e30846d8ce257b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-25-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-25",
+      "section": "sec-9289fc4cf1e30846d8ce257b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-25-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-25",
+      "section": "sec-9289fc4cf1e30846d8ce257b"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-26-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-26",
+      "section": "sec-4db2d0d762be4ff295253f30"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-26-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-26",
+      "section": "sec-4db2d0d762be4ff295253f30"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-26-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-26",
+      "section": "sec-4db2d0d762be4ff295253f30"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-26-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-26",
+      "section": "sec-4db2d0d762be4ff295253f30"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-27-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-27",
+      "section": "sec-a39692ff332b2cd3684d3fe9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-27-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-27",
+      "section": "sec-a39692ff332b2cd3684d3fe9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-27-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-27",
+      "section": "sec-a39692ff332b2cd3684d3fe9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-27-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-27",
+      "section": "sec-a39692ff332b2cd3684d3fe9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-28-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-28",
+      "section": "sec-2ba0b400a4bc7fb7554a1c0f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-28-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-28",
+      "section": "sec-2ba0b400a4bc7fb7554a1c0f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-28-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-28",
+      "section": "sec-2ba0b400a4bc7fb7554a1c0f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-28-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-28",
+      "section": "sec-2ba0b400a4bc7fb7554a1c0f"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-29-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-29",
+      "section": "sec-b568ea4dd4d033f681063b7d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-29-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-29",
+      "section": "sec-b568ea4dd4d033f681063b7d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-29-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-29",
+      "section": "sec-b568ea4dd4d033f681063b7d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-29-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-29",
+      "section": "sec-b568ea4dd4d033f681063b7d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-30-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-30",
+      "section": "sec-4b113b9e0c39fc7746e49052"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-30-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-30",
+      "section": "sec-4b113b9e0c39fc7746e49052"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-30-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-30",
+      "section": "sec-4b113b9e0c39fc7746e49052"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-30-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-30",
+      "section": "sec-4b113b9e0c39fc7746e49052"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-31-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-31",
+      "section": "sec-af00666437f96d09b5b6fad7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-31-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-31",
+      "section": "sec-af00666437f96d09b5b6fad7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-31-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-31",
+      "section": "sec-af00666437f96d09b5b6fad7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-31-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-31",
+      "section": "sec-af00666437f96d09b5b6fad7"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-32-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-32",
+      "section": "sec-4de8949f445f11d7bfe736b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-32-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-32",
+      "section": "sec-4de8949f445f11d7bfe736b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-32-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-32",
+      "section": "sec-4de8949f445f11d7bfe736b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-32-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-32",
+      "section": "sec-4de8949f445f11d7bfe736b4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-33-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-33",
+      "section": "sec-7a39371ea476b01397e31306"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-33-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-33",
+      "section": "sec-7a39371ea476b01397e31306"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-33-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-33",
+      "section": "sec-7a39371ea476b01397e31306"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-33-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-33",
+      "section": "sec-7a39371ea476b01397e31306"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-34-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-34",
+      "section": "sec-d2854ffca0eb0adbc4d06110"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-34-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-34",
+      "section": "sec-d2854ffca0eb0adbc4d06110"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-34-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-34",
+      "section": "sec-d2854ffca0eb0adbc4d06110"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-34-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-34",
+      "section": "sec-d2854ffca0eb0adbc4d06110"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-35-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-35",
+      "section": "sec-7edd50b8455b68b099481ad6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-35-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-35",
+      "section": "sec-7edd50b8455b68b099481ad6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-35-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-35",
+      "section": "sec-7edd50b8455b68b099481ad6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-35-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-35",
+      "section": "sec-7edd50b8455b68b099481ad6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-36-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-36",
+      "section": "sec-b0460c47979a917b55529988"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-36-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-36",
+      "section": "sec-b0460c47979a917b55529988"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-36-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-36",
+      "section": "sec-b0460c47979a917b55529988"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-36-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-36",
+      "section": "sec-b0460c47979a917b55529988"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-37-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-37",
+      "section": "sec-951ef243efe3d3208994ddfa"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-37-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-37",
+      "section": "sec-951ef243efe3d3208994ddfa"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-37-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-37",
+      "section": "sec-951ef243efe3d3208994ddfa"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-37-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-37",
+      "section": "sec-951ef243efe3d3208994ddfa"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-38-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-38",
+      "section": "sec-8f097937ae2068821d3db8ff"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-38-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-38",
+      "section": "sec-8f097937ae2068821d3db8ff"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-38-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-38",
+      "section": "sec-8f097937ae2068821d3db8ff"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-38-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-38",
+      "section": "sec-8f097937ae2068821d3db8ff"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-39-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-39",
+      "section": "sec-3feca676b022761a3cca439d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-39-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-39",
+      "section": "sec-3feca676b022761a3cca439d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-39-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-39",
+      "section": "sec-3feca676b022761a3cca439d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-39-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-39",
+      "section": "sec-3feca676b022761a3cca439d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-40-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-40",
+      "section": "sec-2069d1d2f70a4a6a40fdea6a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-40-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-40",
+      "section": "sec-2069d1d2f70a4a6a40fdea6a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-40-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-40",
+      "section": "sec-2069d1d2f70a4a6a40fdea6a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-40-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-40",
+      "section": "sec-2069d1d2f70a4a6a40fdea6a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-41-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-41",
+      "section": "sec-80d03d6c1b719cb57196b492"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-41-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-41",
+      "section": "sec-80d03d6c1b719cb57196b492"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-41-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-41",
+      "section": "sec-80d03d6c1b719cb57196b492"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-41-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-41",
+      "section": "sec-80d03d6c1b719cb57196b492"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-42-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-42",
+      "section": "sec-0eb844f57e07ad7a0b032c3a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-42-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-42",
+      "section": "sec-0eb844f57e07ad7a0b032c3a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-42-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-42",
+      "section": "sec-0eb844f57e07ad7a0b032c3a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-42-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-42",
+      "section": "sec-0eb844f57e07ad7a0b032c3a"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-43-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-43",
+      "section": "sec-c94734eb481fe9764fbe15d4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-43-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-43",
+      "section": "sec-c94734eb481fe9764fbe15d4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-43-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-43",
+      "section": "sec-c94734eb481fe9764fbe15d4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-43-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-43",
+      "section": "sec-c94734eb481fe9764fbe15d4"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-44-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-44",
+      "section": "sec-310531e6f0bf4012eff293b2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-44-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-44",
+      "section": "sec-310531e6f0bf4012eff293b2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-44-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-44",
+      "section": "sec-310531e6f0bf4012eff293b2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-44-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-44",
+      "section": "sec-310531e6f0bf4012eff293b2"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-45-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-45",
+      "section": "sec-cbfc67025bc4483ef3da5210"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-45-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-45",
+      "section": "sec-cbfc67025bc4483ef3da5210"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-45-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-45",
+      "section": "sec-cbfc67025bc4483ef3da5210"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-45-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-45",
+      "section": "sec-cbfc67025bc4483ef3da5210"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-46-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-46",
+      "section": "sec-e39d50eca266f8f631664ffd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-46-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-46",
+      "section": "sec-e39d50eca266f8f631664ffd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-46-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-46",
+      "section": "sec-e39d50eca266f8f631664ffd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-46-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-46",
+      "section": "sec-e39d50eca266f8f631664ffd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-47-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-47",
+      "section": "sec-f1c081ac3c738ee6407e5217"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-47-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-47",
+      "section": "sec-f1c081ac3c738ee6407e5217"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-47-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-47",
+      "section": "sec-f1c081ac3c738ee6407e5217"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-47-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-47",
+      "section": "sec-f1c081ac3c738ee6407e5217"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-48-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-48",
+      "section": "sec-8006fc01b9dcc63125afc1f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-48-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-48",
+      "section": "sec-8006fc01b9dcc63125afc1f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-48-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-48",
+      "section": "sec-8006fc01b9dcc63125afc1f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-48-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-48",
+      "section": "sec-8006fc01b9dcc63125afc1f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-49-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-49",
+      "section": "sec-0a0dbbfa12eca294da1550e8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-49-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-49",
+      "section": "sec-0a0dbbfa12eca294da1550e8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-49-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-49",
+      "section": "sec-0a0dbbfa12eca294da1550e8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-49-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-49",
+      "section": "sec-0a0dbbfa12eca294da1550e8"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-50-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-50",
+      "section": "sec-b7eb74accf2f61ced3a4ace6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-50-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-50",
+      "section": "sec-b7eb74accf2f61ced3a4ace6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-50-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-50",
+      "section": "sec-b7eb74accf2f61ced3a4ace6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-50-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-50",
+      "section": "sec-b7eb74accf2f61ced3a4ace6"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-51-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-51",
+      "section": "sec-5c058470561ed050eb146859"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-51-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-51",
+      "section": "sec-5c058470561ed050eb146859"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-51-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-51",
+      "section": "sec-5c058470561ed050eb146859"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-51-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-51",
+      "section": "sec-5c058470561ed050eb146859"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-52-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-52",
+      "section": "sec-7eddc70d03b62fd596b2a32e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-52-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-52",
+      "section": "sec-7eddc70d03b62fd596b2a32e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-52-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-52",
+      "section": "sec-7eddc70d03b62fd596b2a32e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-52-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-52",
+      "section": "sec-7eddc70d03b62fd596b2a32e"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-53-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-53",
+      "section": "sec-2198c44090ca99a9452c3ecd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-53-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-53",
+      "section": "sec-2198c44090ca99a9452c3ecd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-53-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-53",
+      "section": "sec-2198c44090ca99a9452c3ecd"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-C4-QUESTION-53-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-C4-QUESTION-53",
+      "section": "sec-2198c44090ca99a9452c3ecd"
+    }
+  ]
+}

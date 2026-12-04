@@ -1,0 +1,60 @@
+{
+  "evidence": [
+    {
+      "id": "ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, final paragraph",
+      "scope": "historical catalogue-maintenance review proposing a compiler extension because of a maintenance requirement",
+      "limits": "Historical advice for the stated conditions. The outcome concerns the desk review only.",
+      "claim": "The guide allows a maintenance requirement to outweigh portability in some designs. A project proposing this exception should identify the maintenance need and evaluate the portability cost.",
+      "status": "active",
+      "acquisition": "ESA ESAC archive PDF examined on 2026-12-03.",
+      "statement_kind": "scope_description"
+    },
+    {
+      "id": "ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, paragraph beginning \u201cWhile it may\u201d",
+      "scope": "historical civilian catalogue review comparing one language with a proposed multi-language design for mixed platforms",
+      "limits": "Historical advice for the stated conditions. The outcome concerns the desk review only.",
+      "claim": "The guide gives a mixed computing platform as an example where multiple languages may be needed. It identifies easier maintenance as a reason to prefer one language when that choice is feasible.",
+      "status": "active",
+      "acquisition": "ESA ESAC archive PDF examined on 2026-12-03.",
+      "statement_kind": "scope_description"
+    },
+    {
+      "id": "ESA-AD-DESIGN-TRADE-TOOLCHAIN",
+      "issuer": "ESA",
+      "title": "Guide to the software architectural design phase",
+      "revision": "PSS-05-04 Issue 1 Revision 1 (March 1995)",
+      "url": "https://www.scribd.com/document/279895515/ESA-Software-Engineering-Standards",
+      "type": "historical manual",
+      "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, opening paragraph",
+      "scope": "historical catalogue architecture review comparing language and toolchain support",
+      "limits": "Historical advice for the stated conditions. The outcome concerns the desk review only.",
+      "claim": "The guide includes language standardization, compiler and debugger quality, and static and dynamic analysis support among the considerations in language choice. This review records what was considered and leaves the final choice to the team.",
+      "status": "active",
+      "acquisition": "ESA ESAC archive PDF examined on 2026-12-03.",
+      "statement_kind": "scope_description"
+    }
+  ],
+  "rules": [],
+  "source_representations": [
+    {
+      "edition_id": "ed-1d3d3b74fac35870a9aa0d60",
+      "url": "https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-04_1_1%20-%20Guide%20to%20the%20software%20architectural%20design%20phase.pdf",
+      "sha256": "eba6481faac578f25f6e7ce7695e0e6004c41cfde85f61755341be42acd19a93",
+      "bytes": 196537,
+      "content_type": "application/pdf",
+      "retrieved": "2026-12-03T19:29:50.587405+00:00"
+    }
+  ]
+}

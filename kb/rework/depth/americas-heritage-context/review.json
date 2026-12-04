@@ -1,0 +1,15 @@
+{
+  "author": "Heritage source reviewer",
+  "base_sha256": "4cb406c798481e1d628784c3fc752f943c60eedbe2cf5c9a5d98498bffd1d35e",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "1d5b81d1b4e5692254520cc5185848300dcef34bc621984d18ded169681849d1",
+  "parent": "mexico-building-record",
+  "reviewed_at": "2026-12-03T23:15:49+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "americas-heritage-context",
+  "source_seed_sha256": "78f6e6f49e88632f22f92a1decc47e5847680bd31ec5994fa703c973d33339d9"
+}

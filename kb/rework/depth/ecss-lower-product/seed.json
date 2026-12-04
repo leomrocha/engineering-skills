@@ -1,0 +1,21 @@
+{
+  "evidence": [
+    {
+      "id": "ECSS-MATRIX-LOWER-PRODUCT",
+      "locator": "\u00a77, Table 7-1, applicability status, printed p. 39",
+      "statement_kind": "scope_description",
+      "claim": "When the matrix marks a requirement with a double right angle, the requirement applies at a lower product type. Its customer takes responsibility for any necessary tailoring.",
+      "scope": "desk review of a civilian space-science project using the 2017 ECSS matrix and a cell marked >>",
+      "limits": "The interpretation applies to this matrix marking in the named edition. Actual project adoption, tailoring and approval are separate.",
+      "issuer": "ECSS",
+      "title": "System engineering general requirements",
+      "revision": "ECSS-E-ST-10C Rev.1, 2017-02-15",
+      "url": "https://ecss.nl/wp-content/uploads/2017/02/ECSS-E-ST-10C-Rev.1(15February2017).pdf",
+      "type": "standard",
+      "status": "active",
+      "acquisition": "Issuer material inspected; edition/retrieval SHA-256 4356c749a03d77013a70fc3dce622dd2e0fc29702316f527a2b37fd29f4ded8a."
+    }
+  ],
+  "rules": [],
+  "links": []
+}

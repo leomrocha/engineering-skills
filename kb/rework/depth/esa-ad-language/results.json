@@ -1,0 +1,62 @@
+[
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, final paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, final paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, final paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MAINTENANCE-EXTENSION-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, final paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, paragraph beginning \u201cWhile it may\u201d"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, paragraph beginning \u201cWhile it may\u201d"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, paragraph beginning \u201cWhile it may\u201d"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-MIXED-LANGUAGES-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, paragraph beginning \u201cWhile it may\u201d"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-PASS",
+    "outcome": "PASS",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, opening paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-UNKNOWN",
+    "outcome": "UNKNOWN",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, opening paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-FAIL",
+    "outcome": "FAIL",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, opening paragraph"
+  },
+  {
+    "case": "R-ESA-AD-DESIGN-TRADE-TOOLCHAIN-NOT_APPLICABLE",
+    "outcome": "NOT_APPLICABLE",
+    "locator": "\u00a72.4.5, printed p. 30, ESAC PDF p. 38, opening paragraph"
+  }
+]

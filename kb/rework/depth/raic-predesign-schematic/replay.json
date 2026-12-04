@@ -1,0 +1,49 @@
+{
+  "snapshot": "raic-predesign-schematic",
+  "sha256": "58030eb3b23071a59e07f3843046917884c7d5ba1c3d6c20515f7817837beca0",
+  "database_bytes": 38772736,
+  "decisions": [
+    {
+      "case": "raic-64-feasibility-complete",
+      "outcome": "PASS",
+      "resource": "R-ARCH-RAIC-61-FEASIBILITY",
+      "section": "sec-3e17cab1e5b49257e3c829a2"
+    },
+    {
+      "case": "raic-64-feasibility-missing-alternative",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-RAIC-61-FEASIBILITY",
+      "section": "sec-3e17cab1e5b49257e3c829a2"
+    },
+    {
+      "case": "raic-64-feasibility-other-jurisdiction",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ARCH-RAIC-61-FEASIBILITY",
+      "section": "sec-3e17cab1e5b49257e3c829a2"
+    },
+    {
+      "case": "raic-64-sd-ready",
+      "outcome": "PASS",
+      "resource": "R-ARCH-RAIC-62-SD-READINESS",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-64-sd-missing-survey",
+      "outcome": "UNKNOWN",
+      "resource": "R-ARCH-RAIC-62-SD-READINESS",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-64-sd-no-signoff",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-RAIC-62-SD-READINESS",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    },
+    {
+      "case": "raic-64-sd-changed-program-unresolved",
+      "outcome": "FAIL",
+      "resource": "R-ARCH-RAIC-62-SD-READINESS",
+      "section": "sec-6f2c0d01447bc762f6ae8a07"
+    }
+  ]
+}

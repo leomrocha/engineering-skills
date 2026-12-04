@@ -1,0 +1,130 @@
+{
+  "resources": 10,
+  "cases": 31,
+  "results": [
+    [
+      "ESA-AD-ITEMS-LAYER-REOPEN-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-LAYER-REOPEN-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-LAYER-REOPEN-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-COHESION-CLASS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-COHESION-CLASS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-COHESION-CLASS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-COUPLING-CLASS-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-COUPLING-CLASS-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-COUPLING-CLASS-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-OMITTED-SAFETY-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-OMITTED-SAFETY-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-OMITTED-SAFETY-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-ONE-WAY-MESSAGE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-ONE-WAY-MESSAGE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-ONE-WAY-MESSAGE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPILER-PIN-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPILER-PIN-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-COMPILER-PIN-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-SSADM-PHASE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-SSADM-PHASE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-SSADM-PHASE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-OODLE-RELATION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-OODLE-RELATION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-OODLE-RELATION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-DD-COST-NETWORK-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-DD-COST-NETWORK-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-DD-COST-NETWORK-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-AD-ITEMS-WORK-PACKAGE-DURATION-half",
+      "PASS"
+    ]
+  ]
+}

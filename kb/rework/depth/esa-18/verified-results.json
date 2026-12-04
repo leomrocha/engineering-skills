@@ -1,0 +1,66 @@
+{
+  "resources": 5,
+  "cases": 15,
+  "results": [
+    [
+      "ESA-SR-ITEMS-NODE-MAPPING-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-NODE-MAPPING-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-NODE-MAPPING-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-PERFORMANCE-FORM-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-PERFORMANCE-FORM-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-PERFORMANCE-FORM-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-INTERFACE-EXPRESSION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-INTERFACE-EXPRESSION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-INTERFACE-EXPRESSION-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-OPERATIONAL-SCOPE-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-OPERATIONAL-SCOPE-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-OPERATIONAL-SCOPE-wrong mapping",
+      "FAIL"
+    ],
+    [
+      "ESA-SR-ITEMS-RESOURCE-ALLOCATION-reviewed",
+      "PASS"
+    ],
+    [
+      "ESA-SR-ITEMS-RESOURCE-ALLOCATION-incomplete",
+      "UNKNOWN"
+    ],
+    [
+      "ESA-SR-ITEMS-RESOURCE-ALLOCATION-wrong mapping",
+      "FAIL"
+    ]
+  ]
+}

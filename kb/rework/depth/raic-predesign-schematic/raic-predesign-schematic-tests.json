@@ -1,0 +1,11 @@
+{
+  "sha256": "58030eb3b23071a59e07f3843046917884c7d5ba1c3d6c20515f7817837beca0",
+  "bytes": 38772736,
+  "canonical_jsonl_sha256": "7eb627020fd26391e4a24b9cc5ffae7607748902e9a07616b00af848ca06ea38",
+  "prior_rows_preserved": 218318,
+  "cumulative_rows": 221119,
+  "checked_resource_pins": {
+    "Royal Architectural Institute of Canada (RAIC)": 2
+  },
+  "distinct_edition_locators": 2
+}

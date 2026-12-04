@@ -1,0 +1,15 @@
+{
+  "author": "structure",
+  "base_sha256": "b02e73626fc83f3ae6fa44f1070c2c4327307f85680efe2e220ad020634cf540",
+  "content_checked": true,
+  "dependencies_checked": true,
+  "input_sha256": "fb86d54cbc7ffc277356378a057548ff53fbf829d80e0c276e72d3cd63806d54",
+  "parent": "doe-document-revision-trigger",
+  "reviewed_at": "2026-12-03T21:43:58+00:00",
+  "reviewer": "Codex package integration",
+  "rights_basis": "Original scoped paraphrases, public citations and synthetic exercises only.",
+  "rights_checked": true,
+  "scope": "COMMON",
+  "snapshot": "nspe-historical-opinions",
+  "source_seed_sha256": "15a133844e6827a75e38c89fd088b702fb13bb2d083de723b2d76fb2bf9a2d02"
+}

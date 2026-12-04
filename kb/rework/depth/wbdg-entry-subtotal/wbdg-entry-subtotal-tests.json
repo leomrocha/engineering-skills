@@ -1,0 +1,11 @@
+{
+  "sha256": "7e7a1352a94eeff3c28263c183a5f91f28d1abad2c7465814c61a4028b96afa5",
+  "bytes": 25722880,
+  "canonical_jsonl_sha256": "94e00cd96620e3cbe77138518928919749ba9a5fc5eb8b93db433ec677b96562",
+  "prior_rows_preserved": 126238,
+  "cumulative_rows": 128891,
+  "checked_resource_pins": {
+    "National Institute of Building Sciences (WBDG)": 1
+  },
+  "distinct_edition_locators": 1
+}

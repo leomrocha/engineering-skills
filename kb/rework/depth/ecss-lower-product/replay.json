@@ -1,0 +1,37 @@
+{
+  "snapshot": "ecss-lower-product",
+  "sha256": "b3fee869a1dc2ae0f6a238a1389dd0934615c1c48b772778cda34d8a36ca77b9",
+  "database_bytes": 25722880,
+  "decisions": [
+    {
+      "case": "R-ECSS-MATRIX-LOWER-PRODUCT-PASS",
+      "outcome": "PASS",
+      "resource": "R-ECSS-MATRIX-LOWER-PRODUCT",
+      "section": "sec-163e183232ef219661f09fd5"
+    },
+    {
+      "case": "R-ECSS-MATRIX-LOWER-PRODUCT-UNKNOWN",
+      "outcome": "UNKNOWN",
+      "resource": "R-ECSS-MATRIX-LOWER-PRODUCT",
+      "section": "sec-163e183232ef219661f09fd5"
+    },
+    {
+      "case": "R-ECSS-MATRIX-LOWER-PRODUCT-FAIL",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-LOWER-PRODUCT",
+      "section": "sec-163e183232ef219661f09fd5"
+    },
+    {
+      "case": "R-ECSS-MATRIX-LOWER-PRODUCT-NOT_APPLICABLE",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-ECSS-MATRIX-LOWER-PRODUCT",
+      "section": "sec-163e183232ef219661f09fd5"
+    },
+    {
+      "case": "R-ECSS-MATRIX-LOWER-PRODUCT-supplier-instead-of-customer",
+      "outcome": "FAIL",
+      "resource": "R-ECSS-MATRIX-LOWER-PRODUCT",
+      "section": "sec-163e183232ef219661f09fd5"
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "evidence": [
+    {
+      "id": "ARCH-CEREN-CONTEXT",
+      "issuer": "UNESCO World Heritage Centre",
+      "title": "Joya de Cer\u00e9n Archaeological Site",
+      "revision": "Property 675, inscription 1993; web representation inspected 2026-12-03",
+      "url": "https://whc.unesco.org/en/list/675/",
+      "locator": "Outstanding Universal Value > criteria (iii) and (iv); Integrity",
+      "type": "heritage property record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "Source attribution for Joya de Cer\u00e9n Archaeological Site in El Salvador",
+      "claim": "Ash preserved evidence of a seventh-century farming settlement, including earthen buildings. The account concerns archaeology and the interpretation of daily life.",
+      "limits": "Applies to the named property and cited source. No contemporary survey, engineering assessment, access authorization or country-wide conclusion.",
+      "acquisition": "Publisher English-language page read. Independently worded source summary and field comparisons. No photographs, publisher text or nomination dossier distributed. UNESCO credits and terms apply to its description; third-party materials carry separate rights."
+    },
+    {
+      "id": "ARCH-MONA-CONTEXT",
+      "issuer": "Jamaica National Heritage Trust",
+      "title": "Mona Great House",
+      "revision": "Undated site entry; publication revision unknown; web representation inspected 2026-12-03",
+      "url": "https://www.jnht.gov.jm/site_mona_great_house.php",
+      "locator": "Mona Great House > Parish and property description, paragraphs 1\u20133",
+      "type": "heritage property record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "Source attribution for Mona Great House in Jamaica",
+      "claim": "The Trust describes a two-storey Jamaican Georgian house in St Andrew, with brickwork at the lower level. Its 1681 date refers to the establishment of the associated estate. The house construction year is unspecified in this entry.",
+      "limits": "Applies to the named property and cited source. No contemporary survey, engineering assessment, access authorization or country-wide conclusion.",
+      "acquisition": "Publisher English-language page read. Independently worded source summary and field comparisons. No photographs, publisher text or nomination dossier distributed. JNHT reserves rights in the site."
+    },
+    {
+      "id": "ARCH-CHAVIN-CONTEXT",
+      "issuer": "UNESCO World Heritage Centre",
+      "title": "Chavin (Archaeological Site)",
+      "revision": "Property 330, inscription 1985; web representation inspected 2026-12-03",
+      "url": "https://whc.unesco.org/en/list/330/",
+      "locator": "Outstanding Universal Value > Brief synthesis and criterion (iii); Integrity",
+      "type": "heritage property record",
+      "status": "informative",
+      "statement_kind": "scope_description",
+      "scope": "Source attribution for Chavin (Archaeological Site) in Peru",
+      "claim": "The source links stone buildings, terraces, plazas and internal galleries to a pre-Columbian ceremonial site in the Peruvian Andes. Its description of vents and drains supplies no present-day performance measurements.",
+      "limits": "Applies to the named property and cited source. No contemporary survey, engineering assessment, access authorization or country-wide conclusion.",
+      "acquisition": "Publisher English-language page read. Independently worded source summary and field comparisons. No photographs, publisher text or nomination dossier distributed. UNESCO credits and terms apply to its description; third-party materials carry separate rights."
+    }
+  ],
+  "rules": []
+}

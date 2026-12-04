@@ -1,0 +1,247 @@
+{
+  "snapshot": "nasa-procedures-23",
+  "sha256": "3048cd0eaa53472e814917e8c5b675f45140dc6f74a6fb32b04abae831425eba",
+  "database_bytes": 18993152,
+  "decisions": [
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-1-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-1",
+      "section": "sec-0be11ac190e4175b869b7b65"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-1-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-1",
+      "section": "sec-0be11ac190e4175b869b7b65"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-1-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-1",
+      "section": "sec-0be11ac190e4175b869b7b65"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-1-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-1",
+      "section": "sec-0be11ac190e4175b869b7b65"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-2-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-2",
+      "section": "sec-f2b6f9271f8c8761ec51a86d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-2-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-2",
+      "section": "sec-f2b6f9271f8c8761ec51a86d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-2-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-2",
+      "section": "sec-f2b6f9271f8c8761ec51a86d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-2-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-2",
+      "section": "sec-f2b6f9271f8c8761ec51a86d"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-3-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-3",
+      "section": "sec-ff68860ff12ad149bce086f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-3-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-3",
+      "section": "sec-ff68860ff12ad149bce086f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-3-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-3",
+      "section": "sec-ff68860ff12ad149bce086f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-3-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-3",
+      "section": "sec-ff68860ff12ad149bce086f9"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-4-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-4",
+      "section": "sec-9c41daa4969f97f70effeb88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-4-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-4",
+      "section": "sec-9c41daa4969f97f70effeb88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-4-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-4",
+      "section": "sec-9c41daa4969f97f70effeb88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-4-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-4",
+      "section": "sec-9c41daa4969f97f70effeb88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-5-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-5",
+      "section": "sec-ff00ab48e0b7c8b98b252d88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-5-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-5",
+      "section": "sec-ff00ab48e0b7c8b98b252d88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-5-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-5",
+      "section": "sec-ff00ab48e0b7c8b98b252d88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-5-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-5",
+      "section": "sec-ff00ab48e0b7c8b98b252d88"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-6-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-6",
+      "section": "sec-1f6c361c3fc7f0c7d5615fe0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-6-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-6",
+      "section": "sec-1f6c361c3fc7f0c7d5615fe0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-6-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-6",
+      "section": "sec-1f6c361c3fc7f0c7d5615fe0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-6-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-6",
+      "section": "sec-1f6c361c3fc7f0c7d5615fe0"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-7-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-7",
+      "section": "sec-3a30a2bdbe8050847941fec3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-7-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-7",
+      "section": "sec-3a30a2bdbe8050847941fec3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-7-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-7",
+      "section": "sec-3a30a2bdbe8050847941fec3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-7-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-7",
+      "section": "sec-3a30a2bdbe8050847941fec3"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-8-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-8",
+      "section": "sec-83ef3b1c470464da76805385"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-8-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-8",
+      "section": "sec-83ef3b1c470464da76805385"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-8-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-8",
+      "section": "sec-83ef3b1c470464da76805385"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-8-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-8",
+      "section": "sec-83ef3b1c470464da76805385"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-9-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-9",
+      "section": "sec-fb33d5992cf0ad92156c6044"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-9-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-9",
+      "section": "sec-fb33d5992cf0ad92156c6044"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-9-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-9",
+      "section": "sec-fb33d5992cf0ad92156c6044"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-9-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-9",
+      "section": "sec-fb33d5992cf0ad92156c6044"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-10-match",
+      "outcome": "PASS",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-10",
+      "section": "sec-7d16167ccbe4d1a3640bbaf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-10-missing",
+      "outcome": "UNKNOWN",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-10",
+      "section": "sec-7d16167ccbe4d1a3640bbaf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-10-mismatch",
+      "outcome": "FAIL",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-10",
+      "section": "sec-7d16167ccbe4d1a3640bbaf1"
+    },
+    {
+      "case": "SEH-NTRS-DETAIL-NARRATIVE-DECISION-10-outside",
+      "outcome": "NOT_APPLICABLE",
+      "resource": "R-SEH-NTRS-DETAIL-NARRATIVE-DECISION-10",
+      "section": "sec-7d16167ccbe4d1a3640bbaf1"
+    }
+  ]
+}
