@@ -50,14 +50,25 @@ def _audit(req):
     if not rules:
         gaps.append({"path": "document", "reason": "empty_rule_inventory"})
     track = req.get("track", "synthetic")
-    if track != "synthetic":
-        # The source-independent B5 runtime carries no publisher corpus or authority record.
-        gaps.append(
-            {
-                "path": "document",
-                "reason": "authorized_full_edition_qualification_required",
-            }
-        )
+    term_records = {}
+    if track == "issue9":
+        source_rules = {r["id"]: r for r in rules if r["namespace"] == "issue9"}
+        terms = req.get("term_evidence", {})
+        term_records = check.edition_records(req, set(source_rules) | set(terms))
+        if term_records is None:
+            gaps.append({"path": "document", "reason": "source_lookup_unavailable"})
+            term_records = {}
+        # B4 reconciled 53 distinct writing rules for this edition.
+        if len(source_rules) != 53 or any(
+            term_records.get(key, {}).get("kind") != "rule"
+            or term_records[key]["locator"] != rule["locator"]
+            for key, rule in source_rules.items()
+        ):
+            gaps.append(
+                {"path": "document", "reason": "edition_rule_inventory_conflict"}
+            )
+    elif track != "synthetic":
+        gaps.append({"path": "document", "reason": "unknown_track"})
     region_ids = [r["id"] for r in inv["regions"]]
     if req.get("rendered_region_count") is not None and req[
         "rendered_region_count"
@@ -84,6 +95,9 @@ def _audit(req):
             lexical[key] = word
         for rule in sorted(ids):
             required[reg["id"] + "/rule/" + rule] = ("rule", RULE_STATES)
+        if track == "issue9":
+            for project_rule in ("adjectives", "list_punctuation"):
+                required[f"{reg['id']}/project/{project_rule}"] = ("rule", RULE_STATES)
     for i, c in enumerate(local["checks"]):
         if c["finding"] == "review_required":
             required[f"local/{i}/{c['rule']}"] = ("local", RULE_STATES)
@@ -116,6 +130,7 @@ def _audit(req):
         if (
             rec.get("basis") != basis
             or rec.get("reviewer") not in req.get("authorized_reviewers", [])
+            or (track == "issue9" and rec.get("reviewer") != pins.get("recipient"))
             or not rec.get("reviewer")
             or not rec.get("reason")
             or rec.get("state") not in states
@@ -158,6 +173,41 @@ def _audit(req):
                         or any(w.split("/")[0] != key.split("/")[0] for w in group)
                     ):
                         errors.append({"key": key, "reason": "invalid_multiword_group"})
+                        continue
+                if track == "issue9":
+                    unit = term_records.get(rec["entry"], {})
+                    parent = unit
+                    while parent.get("parent"):
+                        parent = term_records.get(parent["parent"], {})
+                    words = rec["members"] if state == "multiword_member" else [key]
+                    surface = " ".join(lexical[w]["text"] for w in words).casefold()
+                    label = unit.get("data", {}).get("label", "").casefold()
+                    sense = (
+                        unit
+                        if unit.get("kind") == "sense"
+                        else term_records.get(entry.get("sense"), {})
+                    )
+                    sense_parent = sense.get("parent")
+                    same_sense = sense_parent == parent.get("id") and (
+                        unit.get("kind") != "form"
+                        or unit.get("parent") in (sense.get("id"), parent.get("id"))
+                    )
+                    approved = (
+                        parent.get("data", {}).get("approval") == "approved"
+                        and unit.get("kind") in ("sense", "form")
+                        and same_sense
+                    )
+                    technical = (
+                        unit.get("kind") == "technical_term"
+                        and bool(req.get("domain"))
+                        and unit["data"].get("domain") == req["domain"]
+                    )
+                    if (
+                        entry["locator"] != unit.get("locator")
+                        or label != surface
+                        or not (technical if state == "technical_use" else approved)
+                    ):
+                        errors.append({"key": key, "reason": "source_term_conflict"})
                         continue
         judgments[key] = rec
     for key, rec in list(judgments.items()):
@@ -396,6 +446,10 @@ def grouped(req):
     cross_valid = (
         proof.get("basis") == cross_basis
         and proof.get("reviewer") in req.get("authorized_reviewers", [])
+        and (
+            req.get("track") != "issue9"
+            or proof.get("reviewer") == req.get("pins", {}).get("recipient")
+        )
         and bool(proof.get("reviewer"))
         and bool(proof.get("reason"))
         and bool(refs)

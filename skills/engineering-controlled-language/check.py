@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
+import subprocess
 import json
 from copy import deepcopy
 import re
@@ -289,6 +292,77 @@ def verdict(
     )
 
 
+def edition_records(request, units):
+    """Retrieve cited records through the installed, rights-checked source reader."""
+    try:
+        binding = Path(os.environ["ENGINEERING_SKILLS_BINDING"]).resolve(strict=True)
+        if (
+            binding.name != "binding.json"
+            or binding.parent.name != ".engineering-skills"
+        ):
+            return None
+        pins = request["pins"]
+        scope = request["source_scope"]
+        selector = binding.parent / "private" / "issue9-selection.json"
+        selected = json.loads(selector.read_bytes())
+        if (
+            selected["qualification"] != "source_reconciled"
+            or selected["track"] != "issue9"
+            or selected["snapshot"] != pins["snapshot"]
+            or selected["inventory_digest"] != pins["edition_inventory"]
+        ):
+            return None
+        items = [
+            dict(
+                id=unit,
+                unit=unit,
+                context="source verification",
+                role="review",
+                domain=request.get("domain", ""),
+            )
+            for unit in sorted(units)
+        ]
+        records = {}
+        for start in range(0, max(1, len(items)), 256):
+            query = dict(
+                project=scope["project"],
+                edition=scope["edition"],
+                purpose=scope["purpose"],
+                recipient=pins["recipient"],
+                snapshot=pins["snapshot"],
+                locale="en",
+                request_id=request["request_id"],
+                items=items[start : start + 256],
+            )
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    str(binding.parent / "run.py"),
+                    "kb/controlled_language.py",
+                    "lookup",
+                ],
+                input=json.dumps(query),
+                text=True,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+            if proc.returncode:
+                return None
+            answer = json.loads(proc.stdout)
+            if answer["track"] != "issue9" or any(
+                answer[k] != pins[k] for k in ("snapshot", "policy", "glossary")
+            ):
+                return None
+            for item in answer["items"]:
+                for record in item["records"]:
+                    records[record["id"]] = record
+        return records
+    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        return None
+
+
 def assess(request, inv):
     checks = []
     for reg in inv["regions"]:
@@ -399,6 +473,10 @@ def assess(request, inv):
                 "requires source counting method, sentence boundaries and sentence function",
             )
         )
+    real_counts = request.get("track") == "issue9" and groups
+    source = (
+        edition_records(request, {g["rule"] for g in groups}) if real_counts else {}
+    )
     for g in groups:
         # Reviewer assigns the counting units using the cited edition's conventions.
         # The local check verifies the partition and compares its size with the cited limit.
@@ -433,6 +511,14 @@ def assess(request, inv):
             and type(g["limit"]) is int
             and g["limit"] > 0
         )
+        if real_counts and valid:
+            row = (source or {}).get(g["rule"], {})
+            expected = {"rule-5.1": ("procedure", 20), "rule-6.3": ("description", 25)}
+            valid = (
+                row.get("kind") == "rule"
+                and row.get("locator") == rule["locator"]
+                and expected.get(g["rule"]) == (g["role"], g["limit"])
+            )
         if not valid:
             checks.append(
                 verdict(
