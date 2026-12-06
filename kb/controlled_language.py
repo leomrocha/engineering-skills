@@ -91,6 +91,27 @@ TYPES = {
 }
 
 
+def reconcile_issue9_dictionary(units, inventory):
+    require(
+        inventory.get("publisher_word_counts") == {"approved": 875, "unapproved": 1274},
+        "publisher_totals_mismatch",
+    )
+    entries = {
+        unit["id"]: {"approval": unit["data"]["approval"], "locator": unit["locator"], "senses": []}
+        for unit in units if unit["kind"] == "word"
+    }
+    for unit in units:
+        if unit["kind"] == "sense":
+            entries[unit["parent"]]["senses"].append(unit["id"])
+    for entry in entries.values():
+        entry["senses"].sort()
+    require(
+        bool(entries) and all(e["senses"] for e in entries.values())
+        and entries == inventory.get("printed_dictionary_entries"),
+        "printed_inventory_mismatch",
+    )
+
+
 def validate(seed, inventory):
     units = seed["units"]
     by_id = {u["id"]: u for u in units}
@@ -180,11 +201,10 @@ def validate(seed, inventory):
         require(
             counts["rule"] == 53
             and counts["recommendation"] == 8
-            and counts["approved"] == 875
-            and counts["unapproved"] == 1274
             and counts["page"] == 434,
             "publisher_totals_mismatch",
         )
+        reconcile_issue9_dictionary(units, inventory)
     else:
         require(seed["track"] == "synthetic", "unsupported_track")
     return by_id
@@ -247,8 +267,15 @@ def connect(path):
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
 
 
-def snapshot(root, pin):
-    path = trusted(root / (sha(pin) + ".sqlite3"))
+def snapshot(root, pin, name=None):
+    sha(pin)
+    if name is None:
+        name = pin + ".sqlite3"
+    require(
+        isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9_-]+\.sqlite3", name),
+        "unsafe_private_path",
+    )
+    path = trusted(root / name)
     require(digest(path.read_bytes()) == pin, "snapshot_corrupt")
     return path
 
@@ -358,9 +385,11 @@ def build(root, req):
 def select(root, req, operation):
     cfg, grant = authorize(root, req, operation)
     pin = req["snapshot"]
-    with contextlib.closing(connect(snapshot(root, pin))) as db:
+    name = cfg.get("snapshot_files", {}).get(pin)
+    with contextlib.closing(connect(snapshot(root, pin, name))) as db:
         meta = metadata(db)
     check_scope(meta, req, cfg, grant)
+    require(meta.get("qualification") != "pending", "reconciliation_required")
     pointer = root / "issue9-selection.json"
     previous = read(trusted(pointer)) if pointer.exists() else {}
     require(req["previous"] == previous.get("snapshot"), "selection_changed")
@@ -391,6 +420,7 @@ def select(root, req, operation):
         "snapshot": pin,
         "history": history,
         "rights_record": "issue9-access.json",
+        **({"file": name} if name is not None else {}),
     }
     cfg, grant = authorize(root, req, operation)
     check_scope(meta, req, cfg, grant)
@@ -398,9 +428,13 @@ def select(root, req, operation):
     return result
 
 
-def lookup(root, req, cache=None):
+def lookup(root, req, cache=None, *, candidate=False):
     cfg, grant = authorize(root, req, "lookup")
-    selected = read(trusted(root / "issue9-selection.json"))
+    pointer = "issue9-selection.json"
+    if candidate:
+        require(cfg["recipient"] == cfg["curator"], "curator_required")
+        pointer = "issue9-candidate.json"
+    selected = read(trusted(root / pointer))
     pin = sha(req["snapshot"])
     require(selected["snapshot"] == pin, "selection_changed")
     require(req["locale"] == "en" and len(req["items"]) <= 256, "invalid_query")
@@ -425,9 +459,14 @@ def lookup(root, req, cache=None):
         len({i["id"] for i in req["items"]}) == len(req["items"]),
         "duplicate_query_item",
     )
-    with contextlib.closing(connect(snapshot(root, pin))) as db:
+    if candidate or "file" in selected:
+        check_scope(selected, req, cfg, grant)
+    path = snapshot(root, pin, selected.get("file"))
+    with contextlib.closing(connect(path)) as db:
         meta = metadata(db)
         check_scope(meta, req, cfg, grant)
+        if not candidate:
+            require(meta.get("qualification") != "pending", "reconciliation_required")
         require(
             all(selected.get(k) == v for k, v in meta.items())
             and selected["rights_record"] == "issue9-access.json",
@@ -539,12 +578,13 @@ def lookup(root, req, cache=None):
         "glossary": cfg["glossary"],
         "track": meta["track"],
         "items": results,
+        **({"review_candidate": True} if candidate else {}),
     }
 
 
 def dispatch(root, req, op):
-    if op == "lookup":
-        return lookup(root, req)
+    if op in ("lookup", "inspect-candidate"):
+        return lookup(root, req, candidate=(op == "inspect-candidate"))
     require(op in ("build", "promote", "rollback"), "unknown_operation")
     fd = os.open(root / ".issue9-lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a") as lock:

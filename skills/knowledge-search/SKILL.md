@@ -78,3 +78,5 @@ For Table 7-2 row 5.2.1b, space segment equipment, use the address record's `res
 4. Each request revalidates the private digest and current rights. Do not retain or reuse result text across calls as an authorization cache. Repeat the lookup before reuse. An unreachable permission, corrupt snapshot, private pin mismatch or changed selection makes the affected lookup unavailable. The supported text-only workflow and independent common retrieval remain available if their own dependencies pass. Failure of common runtime verification blocks all commands launched through its helper.
 
 For role-based discovery, supply a batch item with `rules_for_role: true`, role, domain, context and item ID. Matching curated rule IDs are limited to 64 per item. Batch role items with term or unit items in the same pinned request.
+
+For curator verification before selection, use inspect-candidate with the same installed command and JSON request as lookup. The private candidate binding supplies the filename. The result carries review_candidate=true and cannot establish selection, qualification or release.

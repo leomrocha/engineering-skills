@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -349,6 +350,70 @@ class PrivateEdition(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.p = Project(self.home / "alpha", "alpha")
+
+    def test_named_candidate_inspection_and_promotion_boundary(self):
+        p = self.p
+        selection = p.publish()
+        original = p.private / "issue9-selection.json"
+        saved = original.read_bytes()
+        named = p.private / "fixture-edition_knowledge-base.sqlite3"
+        shutil.copyfile(lang.snapshot(p.private, p.pin), named)
+        named.chmod(0o600)
+        with contextlib.closing(sqlite3.connect(named)) as db:
+            db.execute("INSERT INTO metadata VALUES('qualification', ?)", ('"pending"',))
+            db.commit()
+        pin = lang.digest(named.read_bytes())
+        pointer = p.private / "issue9-candidate.json"
+        binding = dict(selection, qualification="pending", file=named.name, snapshot=pin)
+        pointer.write_text(json.dumps(binding))
+        pointer.chmod(0o600)
+        query = p.query(snapshot=pin)
+        result = lang.dispatch(p.private, query, "inspect-candidate")
+        self.assertTrue(result["review_candidate"])
+        self.assertEqual(result["items"][0]["disposition"], "review_sense")
+        self.assertEqual(original.read_bytes(), saved)
+        os.link(named, p.private / (pin + ".sqlite3"))
+        with self.assertRaisesRegex(lang.Failure, "reconciliation_required"):
+            lang.select(p.private, {**p.req, "snapshot": pin}, "promote")
+        self.assertEqual(original.read_bytes(), saved)
+        pointer.write_text(json.dumps(dict(binding, file="../outside.sqlite3")))
+        with self.assertRaisesRegex(lang.Failure, "unsafe_private_path"):
+            lang.dispatch(p.private, query, "inspect-candidate")
+        pointer.write_text(json.dumps(binding))
+        p.cfg["grants"] = [g for g in p.cfg["grants"] if g["operation"] != "lookup"]
+        p.save()
+        with self.assertRaisesRegex(lang.Failure, "permission_missing"):
+            lang.dispatch(p.private, query, "inspect-candidate")
+
+    def test_named_selected_snapshot_uses_configured_file(self):
+        p = self.p
+        p.pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        named = p.private / "fixture-knowledge.sqlite3"
+        os.link(lang.snapshot(p.private, p.pin), named)
+        p.cfg["snapshot_files"] = {p.pin: named.name}
+        p.save()
+        selected = lang.select(
+            p.private, {**p.req, "snapshot": p.pin, "previous": None}, "promote"
+        )
+        self.assertEqual(selected["file"], named.name)
+        self.assertEqual(lang.lookup(p.private, p.query())["snapshot"], p.pin)
+        named.unlink()
+        with self.assertRaises(FileNotFoundError):
+            lang.lookup(p.private, p.query())
+
+    def test_source_word_totals_and_printed_entry_inventory(self):
+        words = [
+            {"id": "entry", "kind": "word", "locator": "p/row",
+             "data": {"approval": "approved"}},
+            {"id": "sense", "kind": "sense", "parent": "entry"},
+        ]
+        inv = {"publisher_word_counts": {"approved": 875, "unapproved": 1274},
+               "printed_dictionary_entries": {"entry": {
+                   "approval": "approved", "locator": "p/row", "senses": ["sense"]}}}
+        lang.reconcile_issue9_dictionary(words, inv)
+        inv["printed_dictionary_entries"]["entry"]["senses"] = ["other"]
+        with self.assertRaisesRegex(lang.Failure, "printed_inventory_mismatch"):
+            lang.reconcile_issue9_dictionary(words, inv)
 
     def test_build_replay_and_entire_inventory(self):
         p = self.p
