@@ -243,6 +243,15 @@ def build(m, destination):
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    candidates=[read(ROOT/'installers'/client/'CANDIDATE.json') for client in ('codex-cli','multiclient')]
+    identity=candidates[0]
+    write_receipt=destination.name==identity['candidate_archive']
+    if write_receipt:
+        receipt=destination.with_name(destination.name+'.sha256')
+        if any(c['candidate_archive']!=destination.name or c['candidate_archive_receipt']!=receipt.name for c in candidates):
+            raise ValueError('candidate digest receipt mismatch')
+        if receipt.exists():
+            raise ValueError('candidate digest receipt already exists')
     reserved = {'.engineering-skills', '.git', '__pycache__', 'node_modules'}
     with NamedTemporaryFile(dir=destination.parent) as tmp:
         with ZipFile(tmp, 'w', ZIP_DEFLATED) as archive:
@@ -255,6 +264,17 @@ def build(m, destination):
         tmp.flush()
         # Publish only the completed archive, without overwriting an existing release.
         os.link(tmp.name, destination)
+        if write_receipt:
+            try:
+                tmp.seek(0)
+                checksum=hashlib.file_digest(tmp,'sha256').hexdigest()
+                with NamedTemporaryFile(mode='w', dir=destination.parent) as proof:
+                    proof.write(f"{checksum}  {destination.name}\n")
+                    proof.flush()
+                    os.link(proof.name,receipt)
+            except BaseException:
+                destination.unlink()
+                raise
     return {'archive': str(destination), 'version': m['version'], 'files':len(m['files'])}
 
 

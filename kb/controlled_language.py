@@ -118,6 +118,14 @@ def validate(seed, inventory):
             or by_id.get(parent, {}).get("kind") in parents,
             "invalid_parent",
         )
+        if u["kind"] == "rule" and "roles" in data:
+            require(
+                isinstance(data["roles"], list)
+                and all(
+                    isinstance(role, str) and role.strip() for role in data["roles"]
+                ),
+                "invalid_rule_roles",
+            )
         if u["kind"] == "word":
             require(
                 data["approval"] in ("approved", "unapproved")
@@ -360,7 +368,15 @@ def select(root, req, operation):
     if operation == "rollback":
         require(pin in history, "unknown_predecessor")
     elif previous and previous["snapshot"] != pin:
+        # Authorize the pinned predecessor before hashing or opening its file.
+        check_scope(previous, req, cfg, grant)
         with contextlib.closing(connect(snapshot(root, previous["snapshot"]))) as old:
+            prior_meta = metadata(old)
+            check_scope(prior_meta, req, cfg, grant)
+            require(
+                all(previous.get(k) == v for k, v in prior_meta.items()),
+                "selection_conflict",
+            )
             with contextlib.closing(connect(snapshot(root, pin))) as new:
                 for table in ("unit", "reference", "term"):
                     prior = set(old.execute("SELECT * FROM " + table))
@@ -430,8 +446,26 @@ def lookup(root, req, cache=None):
                 ),
                 "invalid_query",
             )
-            require(("unit" in item) != ("term" in item), "invalid_query")
-            if "unit" in item:
+            require(
+                sum(k in item for k in ("unit", "term", "rules_for_role")) == 1,
+                "invalid_query",
+            )
+            if "rules_for_role" in item:
+                require(
+                    item["rules_for_role"] is True and bool(item["role"]),
+                    "invalid_query",
+                )
+                ids = [
+                    r[0]
+                    for r in db.execute(
+                        """SELECT DISTINCT u.id FROM unit u,
+                    json_each(u.payload,'$.roles') role WHERE u.kind='rule' AND role.value=?
+                    ORDER BY u.id LIMIT 65""",
+                        (item["role"],),
+                    )
+                ]
+                require(len(ids) <= 64, "role_result_limit")
+            elif "unit" in item:
                 ids = [
                     r[0]
                     for r in db.execute(

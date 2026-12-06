@@ -30,6 +30,17 @@ def save(path, obj):
 
 
 class PackageTests(unittest.TestCase):
+    def test_candidate_archive_receipt(self):
+        metas=[json.loads((ROOT/'installers'/name/'CANDIDATE.json').read_text()) for name in ('codex-cli','multiclient')]
+        name=metas[0]['candidate_archive']; target=self.work/name
+        self.assertTrue(all(m['candidate_archive_receipt']==name+'.sha256' for m in metas))
+        invoke(ROOT,self.work,'build',target)
+        command=['sha256sum','-c',name+'.sha256']
+        self.assertEqual(subprocess.run(command,cwd=self.work,capture_output=True).returncode,0)
+        with target.open('ab') as out:
+            out.write(b'changed')
+        self.assertNotEqual(subprocess.run(command,cwd=self.work,capture_output=True).returncode,0)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

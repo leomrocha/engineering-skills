@@ -1,6 +1,8 @@
 """Reconcile located review evidence for a rendered Markdown document. No writes."""
 
 import hashlib
+import re
+import time
 from pathlib import Path
 import sys
 import check
@@ -18,7 +20,7 @@ WORD_STATES = {
 RULE_STATES = {"applicable_pass", "inapplicable", "unresolved", "violation"}
 
 
-def audit(req):
+def _audit(req):
     local = check.review(req)
     inv = local["inventory"]
     rules = req.get("rule_inventory", [])
@@ -221,6 +223,210 @@ def audit(req):
         local_checks=local["checks"],
         handoff=local["handoff"],
     )
+
+
+def section_ranges(text):
+    """Split only at headings outside fenced code, preserving exact source offsets."""
+    cursor = 0
+    start = 0
+    fence = None
+    for line in text.splitlines(keepends=True):
+        if fence:
+            if re.fullmatch(
+                r"\s*" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line
+            ):
+                fence = None
+        elif match := check.OPEN.match(line):
+            fence = match[1]
+        elif re.match(r"^ {0,3}#{1,6}\s+\S", line) and cursor > start:
+            yield start, cursor
+            start = cursor
+        cursor += len(line)
+    if cursor > start:
+        yield start, cursor
+
+
+def grouped(req):
+    settings = req["grouping"]
+    action = settings["action"]
+    check.needed(action in ("index", "section", "reconcile"), "invalid_group_action")
+    limits = {
+        key: settings.get(key, default)
+        for key, default in (
+            ("max_bytes", 8192),
+            ("max_rows", 12000),
+            ("max_sections", 128),
+            ("time_ms", 5000),
+        )
+    }
+    check.needed(
+        all(type(v) is int and v > 0 for v in limits.values()), "invalid_group_budget"
+    )
+    start_time = time.monotonic()
+    text = req["text"]
+    artifact = check.digest(text.encode())
+    base = {k: v for k, v in req.items() if k not in ("grouping", "receipts", "text")}
+    basis = check.digest(
+        [
+            base,
+            artifact,
+            {
+                n: hashlib.sha256(Path(__file__).with_name(n).read_bytes()).hexdigest()
+                for n in ("audit.py", "check.py")
+            },
+        ]
+    )
+
+    def incomplete(reason, **details):
+        return dict(
+            status="incomplete",
+            coverage_complete=False,
+            publication_authorized=False,
+            artifact=artifact,
+            document_basis=basis,
+            reason=reason,
+            **details,
+        )
+
+    sections = []
+    byte_offset = 0
+    headings = set()
+    for lo, hi in section_ranges(text):
+        if (
+            len(sections) >= limits["max_sections"]
+            or (time.monotonic() - start_time) * 1000 > limits["time_ms"]
+        ):
+            return incomplete("group_budget_exhausted", processed=len(sections))
+        body = text[lo:hi]
+        length = len(body.encode())
+        sid = "section-" + str(len(sections) + 1)
+        heading = re.match(r"^ {0,3}#{1,6}\s+([^\n]+)", body)
+        if heading:
+            headings.add(heading[1].strip())
+        sections.append((sid, lo, hi, byte_offset, byte_offset + length))
+        byte_offset += length
+    index = [dict(id=sid, start=a, end=b) for sid, _, _, a, b in sections]
+    ids = [g["id"] for g in index]
+    if not sections or any(h not in headings for h in req.get("required_sections", [])):
+        return incomplete("missing_document_section", sections=index)
+    if action == "index":
+        return incomplete("section_reviews_required", sections=index)
+    if action == "section":
+        target = settings["section"]
+        check.needed(target in ids, "unknown_section")
+    else:
+        target = None
+    supplied = settings.get("section_receipts", {})
+    check.needed(set(supplied) <= set(ids), "unknown_section_receipt")
+    summaries = {}
+    for sid, lo, hi, byte_lo, byte_hi in sections:
+        if target and sid != target:
+            continue
+        if (
+            byte_hi - byte_lo > limits["max_bytes"]
+            or (time.monotonic() - start_time) * 1000 > limits["time_ms"]
+        ):
+            return incomplete(
+                "group_budget_exhausted", section=sid, processed=list(summaries)
+            )
+        # Bound local work before constructing the word-by-rule matrix. The conservative
+        # upper bound deliberately includes tokens and wording candidates per source byte.
+        if (hi - lo + 1) * (len(req.get("rule_inventory", [])) + 4) + 8 > limits[
+            "max_rows"
+        ]:
+            return incomplete(
+                "group_row_budget_exhausted", section=sid, processed=list(summaries)
+            )
+        local = {
+            **base,
+            "text": text[lo:hi],
+            "document_basis": basis,
+            "section_id": sid,
+            "required_sections": [],
+            "receipts": supplied.get(sid, []),
+        }
+        if any(
+            p["start"] < byte_hi
+            and p["end"] > byte_lo
+            and not (byte_lo <= p["start"] < p["end"] <= byte_hi)
+            for p in req.get("protected", [])
+        ):
+            return incomplete("protected_span_crosses_section", section=sid)
+        local["protected"] = [
+            {**p, "start": p["start"] - byte_lo, "end": p["end"] - byte_lo}
+            for p in req.get("protected", [])
+            if byte_lo <= p["start"] < p["end"] <= byte_hi
+        ]
+        if any(
+            k in req
+            for k in (
+                "count_reviews",
+                "rendered_region_count",
+                "columns",
+                "required_lines",
+                "required_source_lines",
+            )
+        ):
+            return incomplete(
+                "global_layout_or_count_review_requires_flat_audit", section=sid
+            )
+        out = _audit(local)
+        if (time.monotonic() - start_time) * 1000 > limits["time_ms"]:
+            return incomplete(
+                "group_budget_exhausted", section=sid, processed=list(summaries)
+            )
+        if target:
+            return {
+                **out,
+                "section": sid,
+                "source_byte_base": byte_lo,
+                "document_artifact": artifact,
+                "document_basis": basis,
+                "document_coverage_complete": False,
+            }
+        summaries[sid] = dict(
+            status=out["status"],
+            coverage_complete=out["coverage_complete"],
+            digest=out["verdict_digest"],
+            bytes=[byte_lo, byte_hi],
+        )
+    proof = settings.get("cross_section_review", {})
+    cross_basis = check.digest([basis, summaries])
+    refs = proof.get("evidence", [])
+    cross_valid = (
+        proof.get("basis") == cross_basis
+        and proof.get("reviewer") in req.get("authorized_reviewers", [])
+        and bool(proof.get("reviewer"))
+        and bool(proof.get("reason"))
+        and bool(refs)
+        and all(ref in req.get("evidence", {}) for ref in refs)
+        and proof.get("state") in ("pass", "violation")
+        and proof.get("sections") == ids
+    )
+    complete = bool(
+        cross_valid and all(s["coverage_complete"] for s in summaries.values())
+    )
+    failed = any(s["status"] == "findings" for s in summaries.values()) or (
+        cross_valid and proof["state"] == "violation"
+    )
+    return dict(
+        status="findings"
+        if failed
+        else "reviewed_within_track"
+        if complete
+        else "incomplete",
+        coverage_complete=complete,
+        publication_authorized=False,
+        artifact=artifact,
+        document_basis=basis,
+        sections=summaries,
+        cross_section_basis=cross_basis,
+        cross_section_status=proof["state"] if cross_valid else "review_required",
+    )
+
+
+def audit(req):
+    return grouped(req) if "grouping" in req else _audit(req)
 
 
 if __name__ == "__main__":

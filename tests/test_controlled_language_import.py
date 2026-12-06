@@ -521,6 +521,63 @@ class PrivateEdition(unittest.TestCase):
         with self.assertRaisesRegex(lang.Failure, "selection_conflict"):
             lang.lookup(p.private, p.query())
 
+    def test_promotion_requires_old_inventory_and_role_lookup(self):
+        p = self.p
+        first = p.publish()["snapshot"]
+        p.s["units"].extend(
+            [
+                unit(
+                    "heading-rule", "rule", roles=["heading"], **p.s["units"][1]["data"]
+                ),
+                unit(
+                    "procedure-rule",
+                    "rule",
+                    roles=["procedure"],
+                    **p.s["units"][1]["data"],
+                ),
+            ]
+        )
+        inv = inventory(p.s)
+        ip = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(ip)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=ip)
+        newer = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        promote = next(g for g in p.cfg["grants"] if g["operation"] == "promote")
+        promote["inventories"] = [ip]
+        p.save()
+        select = {**p.req, "previous": first, "snapshot": newer}
+        with (
+            mock.patch.object(lang, "snapshot", wraps=lang.snapshot) as opened,
+            self.assertRaisesRegex(lang.Failure, "pin_conflict"),
+        ):
+            lang.dispatch(p.private, select, "promote")
+        self.assertNotIn(mock.call(p.private, first), opened.call_args_list)
+        self.assertEqual(lang.lookup(p.private, p.query())["snapshot"], first)
+        promote["inventories"].append(p.ipin)
+        p.save()
+        lang.dispatch(p.private, select, "promote")
+        p.pin = newer
+        p.install()
+        q = p.query()
+        for role in ("procedure", "heading", "caption"):
+            q["items"].append(
+                dict(
+                    id=role,
+                    role=role,
+                    domain="fixture",
+                    context="fixture",
+                    rules_for_role=True,
+                )
+            )
+        ans = json.loads(p.cli(q).stdout)["items"]
+        self.assertEqual(ans[0]["disposition"], "review_sense")
+        self.assertEqual(
+            [[r["id"] for r in i["records"]] for i in ans[1:]],
+            [["procedure-rule"], ["heading-rule"], []],
+        )
+
     def test_competing_promotions(self):
         p = self.p
         pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
