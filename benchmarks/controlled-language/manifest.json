@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "language": "en",
+  "pinning": "sha256 of exact file bytes",
+  "files": {
+    "cases.json": "fab4a8a291f592a24580eeb1979d95231c3846c06b28099f9ca3596c717393f2",
+    "rubric.md": "b14fdea69854011cbb7c667517374640288a6f495c3308385516691d2dd71233",
+    "README.md": "95b640a4efb933a1fac29ee21e69192eb414e6c221fbdac7c32fe730e108db6b"
+  },
+  "cases": [
+    {
+      "id": "V0",
+      "family": "sense",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_rule_only"
+    },
+    {
+      "id": "V1",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V2",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V3",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V4",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V5",
+      "family": "enumeration",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V6",
+      "family": "sense",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V7",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V8",
+      "family": "claim",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V9",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V10",
+      "family": "enumeration",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V11",
+      "family": "reporting",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V12",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V13",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V14",
+      "family": "reporting",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "V15",
+      "family": "heading",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "register_excerpt_only"
+    },
+    {
+      "id": "D6.1",
+      "family": "scope",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.2",
+      "family": "scope",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.3",
+      "family": "claim",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.4",
+      "family": "claim",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.5",
+      "family": "scope",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.6",
+      "family": "enumeration",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.7",
+      "family": "scope",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.8",
+      "family": "scope",
+      "split": "authoring",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "excerpt_only"
+    },
+    {
+      "id": "D6.9",
+      "family": "reporting",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "reported_only"
+    },
+    {
+      "id": "D6.10",
+      "family": "enumeration",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "reported_only"
+    },
+    {
+      "id": "D6.11",
+      "family": "reporting",
+      "split": "held_out",
+      "evidence_status": "synthetic_complete",
+      "source_replay_status": "BLOCKED_SOURCE_DEPENDENT",
+      "source_evidence_status": "reported_only"
+    }
+  ]
+}

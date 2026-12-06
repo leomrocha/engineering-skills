@@ -51,6 +51,20 @@ def manifest():
     return m
 
 
+def check_drafting_fallback(manifest):
+    heading = "Draft and review in English"
+    skills = {item['id']: item for item in manifest['components'] if item['kind'] == 'skill'}
+
+    def procedure(key):
+        item = skills[key]
+        return section(inside(ROOT, item['path']), dict(item, heading=heading)).strip()
+
+    canonical = procedure('engineering-controlled-language')
+    for key in ('engineering-writing', 'engineering-discussion'):
+        if procedure(key) != canonical:
+            raise ValueError(f"{key}: drafting fallback differs from engineering-controlled-language")
+
+
 def section(path, item):
     lines = path.read_text().splitlines(keepends=True)
     wanted = '## ' + item['heading']
@@ -125,6 +139,13 @@ def route(m, role, mode):
         result['procedure'] = resolve(m, entry['id'], None)
     if mode == 'local-retrieval':
         result['procedure'] = resolve(m, 'knowledge-search', None)
+    if mode != 'wait':
+        skills = {item['id']: item for item in m['components'] if item['kind'] == 'skill'}
+        writing = skills['engineering-writing']
+        result['drafting'] = [
+            {'id': key, 'path': skills[key]['path']}
+            for key in (writing['id'], *writing['on_request'])
+        ]
     return result
 
 
@@ -218,13 +239,19 @@ def review_case(record):
 
 
 def build(m, destination):
+    check_drafting_fallback(m)
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    reserved = {'.engineering-skills', '.git', '__pycache__', 'node_modules'}
     with NamedTemporaryFile(dir=destination.parent) as tmp:
         with ZipFile(tmp, 'w', ZIP_DEFLATED) as archive:
             for name in m['files']:
-                archive.write(inside(ROOT, name), name)
+                source = inside(ROOT, name)
+                if (Path(name).as_posix() != name or reserved.intersection(Path(name).parts)
+                        or source.is_symlink() or not source.is_file()):
+                    raise ValueError(f"expected a distributable source file: {name}")
+                archive.write(source, name)
         tmp.flush()
         # Publish only the completed archive, without overwriting an existing release.
         os.link(tmp.name, destination)
@@ -236,7 +263,7 @@ def main():
     parser.add_argument('--config', type=Path, default=ROOT / '_local/config.json')
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('resolve').add_argument('id')
-    routing = commands.add_parser('route', help='Select a role and optional discussion procedure')
+    routing = commands.add_parser('route', help='Select a role and optional procedure and drafting skills')
     routing.add_argument('role')
     routing.add_argument('--mode', choices=['wait', 'discussion', 'local-retrieval'], default='wait')
     commands.add_parser('intake').add_argument('record', type=Path)

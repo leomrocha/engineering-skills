@@ -1,20 +1,22 @@
 # Engineering Skills multi-client project setup
 
-Engineering Skills 0.5.23 includes seven skills and a common SQLite database. The setup adapter installs selected skills through Skills CLI 1.10.0, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
+The Engineering Skills 0.5.24 controlled-language candidate includes eight skills and the 0.5.23 common SQLite database. The setup adapter installs selected skills through Skills CLI 1.10.0, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
 
 ## Build the runtime and install Skills CLI
 
 From the repository root, build a packaged runtime in a separate directory. Keep the installation project, runtime build, and setup stage separate.
 
 ```sh
-python3 scripts/package.py build /path/to/engineering-skills-runtime.zip
-unzip -q /path/to/engineering-skills-runtime.zip -d /path/to/engineering-skills-runtime
+python3 scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.zip
+unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.zip -d /path/to/engineering-skills-runtime
 (cd installers/multiclient/tooling && DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npm ci --ignore-scripts --no-audit --no-fund)
 cli="$PWD/installers/multiclient/tooling/skills-npx.mjs"
 node "$cli" --version
 ```
 
 The packaged runtime includes one common database. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Knowledge procedures require the project runtime and its pinned SQLite database. Keep project and private observations in separate files.
+
+For the controlled-language candidate, follow the [controlled-language operator guide](../../docs/controlled-language.md). Use the client-specific skill directory for direct Format. Use the project-root helper for local checks, audit and private retrieval. The setup client ID selects the skill directory and instruction file. No controlled-language hook adapter is included.
 
 ## Install skills from the packaged runtime with npx
 
@@ -25,7 +27,7 @@ node "$cli" add /path/to/engineering-skills-runtime --agent codex --copy --yes -
 node "$cli" install --agent codex --yes --frozen-lockfile
 ```
 
-Choose `--skill '*'` to install all seven skills. Keep the selected runtime source available for lockfile restore. This command installs the skill files and writes `skills-lock.json`. To add automatic startup and SQLite access in the same project, stage project setup with `--adopt-installed` as described below.
+Choose `--skill '*'` to install all eight skills. Keep the selected runtime source available for lockfile restore. This command installs the skill files and writes `skills-lock.json`. To add automatic startup and SQLite access in the same project, stage project setup with `--adopt-installed` as described below.
 
 ## Preview and apply project setup
 
@@ -37,7 +39,7 @@ python3 installers/multiclient/adapter/project_setup.py stage \
   --runtime /path/to/engineering-skills-runtime --cli "$cli" --skill engineering-discussion
 ```
 
-Omit `--skill` to install all seven skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime and SQLite hashes. After approving the exact plan, use its ID:
+Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime and SQLite hashes. After approving the exact plan, use its ID:
 
 ```sh
 python3 installers/multiclient/adapter/project_setup.py apply \
@@ -77,7 +79,7 @@ Inspect the disable plan before applying. The adapter removes unchanged managed 
 
 ## Run the installer fixtures
 
-Set `SKILLS_CLI_PATH` to the pinned CLI file and `ENGINEERING_SKILLS_TEST_RUNTIME` to a packaged runtime outside the source checkout. Run from the repository root:
+Set `SKILLS_CLI_PATH` to the pinned CLI file and `ENGINEERING_SKILLS_TEST_RUNTIME` to the extracted candidate root. Set `ENGINEERING_SKILLS_TEST_BASELINE` to an extracted 0.5.23 runtime to exercise an upgrade from 0.5.23. Run from the repository root:
 
 ```sh
 python3 -B -m unittest discover -s installers/multiclient/tests -v
