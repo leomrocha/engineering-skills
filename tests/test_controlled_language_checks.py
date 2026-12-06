@@ -4,6 +4,7 @@ import copy
 import importlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -72,6 +73,303 @@ def confirmation(req, text):
 
 
 class LocatedChecks(unittest.TestCase):
+    @unittest.skipUnless(
+        os.environ.get("B5_ISSUE9_TEST") == "1",
+        "requires selected owner-authorized Issue 9 source",
+    )
+    def test_installed_edition_dispositions(self):
+        private = Path(os.environ["ENGINEERING_SKILLS_BINDING"]).parent / "private"
+        access = json.loads((private / "issue9-access.json").read_bytes())
+        selected = json.loads((private / "issue9-selection.json").read_bytes())
+        req = request("B5")
+        req.update(
+            track="issue9",
+            source_scope={k: access[k] for k in ("project", "edition", "purpose")},
+            original_request="Return the identifier B5 exactly.",
+            term_evidence={},
+            evidence={"identifier": {"value": "B5"}},
+            authorized_reviewers=[access["recipient"]],
+        )
+        pins = req["pins"]
+        pins.update({k: selected[k] for k in ("snapshot", "policy", "glossary")})
+        pins.update(
+            recipient=access["recipient"],
+            edition_inventory=selected["inventory_digest"],
+        )
+        ids = {
+            f"rule-{section}.{n}"
+            for section, size in enumerate((14, 2, 7, 5, 5, 6, 3, 7, 4), 1)
+            for n in range(1, size + 1)
+        }
+        records = check.edition_records(req, ids)
+        self.assertIsNotNone(records)
+        rules = [
+            dict(id=k, namespace="issue9", locator=records[k]["locator"])
+            for k in sorted(ids)
+        ]
+        req["rule_inventory"] = rules
+        pins["source_inventory"] = check.digest(rules)
+        req["protected"] = [
+            dict(
+                start=0,
+                end=2,
+                digest=check.digest(b"B5"),
+                reason="Requested verbatim identifier",
+            )
+        ]
+        out = audit.audit(req)
+        self.assertFalse(out["gaps"])
+        self.assertFalse(out["coverage_complete"])
+        dispositions = []
+        for row in out["coverage"]:
+            kind = row["kind"]
+            state, reason = {
+                "word": ("fixed_literal", "The requested identifier is protected."),
+                "rule": (
+                    "inapplicable",
+                    "This span consists exclusively of the required verbatim identifier.",
+                ),
+                "local": (
+                    "inapplicable",
+                    "This identifier has no prose or sentence to assess.",
+                ),
+                "document": (
+                    "pass",
+                    "The answer contains exactly the supplied identifier in the requested format.",
+                ),
+            }[kind]
+            dispositions.append(
+                dict(
+                    key=row["key"],
+                    basis=out["review_basis"],
+                    reviewer=access["recipient"],
+                    state=state,
+                    reason=reason,
+                    evidence=["identifier"],
+                )
+            )
+        req["receipts"] = dispositions
+        out = audit.audit(req)
+        self.assertEqual(out["status"], "reviewed_within_track")
+        self.assertTrue(out["coverage_complete"])
+        self.assertFalse(out["publication_authorized"])
+        self.assertEqual(req["text"].encode(), b"B5")
+        for text, source_id, project_id, source_state, project_state in (
+            (
+                "This valve opens.",
+                "rule-4.5",
+                "adjectives",
+                "applicable_pass",
+                "unresolved",
+            ),
+            (
+                "Check both valves:\n- Inlet\n- Outlet.",
+                "rule-4.3",
+                "list_punctuation",
+                "applicable_pass",
+                "violation",
+            ),
+            (
+                "Select the larger diameter.",
+                "rule-4.5",
+                "adjectives",
+                "applicable_pass",
+                "applicable_pass",
+            ),
+            (
+                "Select the excellent larger diameter.",
+                "rule-4.5",
+                "adjectives",
+                "applicable_pass",
+                "violation",
+            ),
+        ):
+            case = {
+                **req,
+                "text": text,
+                "protected": [],
+                "receipts": [],
+                "evidence": {
+                    "basis": {
+                        "selection": "Compare the inlet and outlet diameters and choose the greater value.",
+                        "host": "Omit a colon introducing examples or explanations.",
+                    }
+                },
+            }
+            result = audit.audit(case)
+            region = result["inventory"]["regions"][0]["id"]
+            expected = {
+                f"{region}/rule/{source_id}": source_state,
+                f"{region}/project/{project_id}": project_state,
+            }
+            case["receipts"] = [
+                dict(
+                    key=k,
+                    state=v,
+                    reviewer=access["recipient"],
+                    basis=result["review_basis"],
+                    reason="Located fixture disposition for the cited criterion.",
+                    evidence=["basis"],
+                )
+                for k, v in expected.items()
+            ]
+            checked = audit.audit(case)
+            self.assertFalse(checked["errors"])
+            self.assertEqual(
+                {
+                    r["key"]: r["disposition"]
+                    for r in checked["coverage"]
+                    if r["key"] in expected
+                },
+                expected,
+            )
+        case = {
+            **req,
+            "text": "# Report\nCaption: arm.\n# Appendix\nOpen the valve.",
+            "protected": [],
+            "receipts": [],
+            "evidence": {
+                "figure": {"description": "A pivoting machine component."},
+                "appendix": {"role": "procedure"},
+            },
+        }
+        case["term_evidence"] = {}
+        initial = audit.audit(case)
+        caption = initial["inventory"]["regions"][1]
+        arm = next(w for w in caption["words"] if w["text"] == "arm")
+        senses = check.edition_records(req, {"p166.r4.sense1", "p166.r4.sense2"})
+        self.assertTrue(
+            all(
+                senses[k]["data"]["part_of_speech"] == "v"
+                for k in ("p166.r4.sense1", "p166.r4.sense2")
+            )
+        )
+        appendix = initial["inventory"]["regions"][-1]
+        appendix_key = appendix["id"] + "/rule/rule-5.1"
+        for key, state, reason, reference in (
+            (
+                arm["id"],
+                "violation",
+                "The caption names a machine part. Both cited senses are verbs; no project term evidence was supplied.",
+                "figure",
+            ),
+            (
+                appendix_key,
+                "applicable_pass",
+                "The only instruction contains three separate counting units.",
+                "appendix",
+            ),
+        ):
+            case["receipts"].append(
+                dict(
+                    key=key,
+                    state=state,
+                    reviewer=access["recipient"],
+                    basis=initial["review_basis"],
+                    reason=reason,
+                    evidence=[reference],
+                )
+            )
+        checked = audit.audit(case)
+        self.assertEqual(checked["status"], "findings")
+        self.assertFalse(checked["errors"])
+        case["receipts"].pop()
+        self.assertEqual(
+            next(r for r in audit.audit(case)["coverage"] if r["key"] == appendix_key)[
+                "execution"
+            ],
+            "did_not_run",
+        )
+        quoted = {
+            **req,
+            "text": "The report says “excellent”.",
+            "protected": [],
+            "receipts": [],
+        }
+        quoted_inventory = check.inventory(quoted)
+        self.assertTrue(
+            next(
+                w
+                for w in quoted_inventory["regions"][0]["words"]
+                if w["text"] == "excellent"
+            )["protected"]
+        )
+        del req["receipts"]
+        # Match an occurrence to its actual entry. A cited sense for a different
+        # spelling cannot count as checked even when the reviewer names it.
+        sense_id = "p149.r1.sense1"
+        source_entry = check.edition_records(req, {sense_id})[sense_id]
+        req["term_evidence"] = {
+            sense_id: dict(snapshot=pins["snapshot"], locator=source_entry["locator"])
+        }
+        for token, expected in (
+            (source_entry["data"]["label"], True),
+            ("unrelated", False),
+        ):
+            case = {**req, "text": token, "protected": []}
+            first = audit.audit(case)
+            word = next(r for r in first["coverage"] if r["kind"] == "word")
+            case["receipts"] = [
+                dict(
+                    key=word["key"],
+                    basis=first["review_basis"],
+                    reviewer=access["recipient"],
+                    evidence=["identifier"],
+                    reason="Test of source identity and spelling.",
+                    state="approved_sense",
+                    entry=sense_id,
+                )
+            ]
+            checked = audit.audit(case)
+            self.assertEqual(not checked["errors"], expected)
+            self.assertFalse(checked["coverage_complete"])
+        req["term_evidence"] = {}
+        rules.pop()
+        pins["source_inventory"] = check.digest(rules)
+        self.assertIn(
+            "edition_rule_inventory_conflict",
+            [g["reason"] for g in audit.audit(req)["gaps"]],
+        )
+        del req["protected"]
+        req["text"] = "Open the valve."
+        reg = check.inventory(req)["regions"][0]
+        words = reg["words"]
+        count = dict(
+            region=reg["id"],
+            start=words[0]["start"],
+            end=words[-1]["end"],
+            groups=[[w["id"]] for w in words],
+            rule="rule-5.1",
+            role="procedure",
+            limit=20,
+            basis=check.inventory(req)["artifact"],
+            reviewer=req["owner"],
+            reason="Three separate counting units.",
+        )
+        req["count_reviews"] = [count]
+        rule = dict(
+            id=count["rule"],
+            limit=20,
+            role="procedure",
+            locator=records["rule-5.1"]["locator"],
+        )
+        req["rules"] = [rule]
+        self.assertEqual(
+            check.review(req)["checks"][-1]["finding"], "none_within_checked_scope"
+        )
+        req["text"] = "Open " + " ".join(["valve"] * 20) + "."
+        inv = check.inventory(req)
+        words = inv["regions"][0]["words"]
+        count.update(
+            basis=inv["artifact"],
+            end=words[-1]["end"],
+            groups=[[w["id"]] for w in words],
+            reason="21 occurrences separated by spaces.",
+        )
+        self.assertEqual(check.review(req)["checks"][-1]["finding"], "confirmed")
+        rule["limit"] = count["limit"] = 21
+        self.assertEqual(check.review(req)["checks"][-1]["execution"], "did_not_run")
+
     def test_unicode_repeated_protection_and_table(self):
         text = "# Scope\n- café café `X-2` remains.\n  - Record x\\|y.\n| Part | Limit |\n| --- | --- |\n| `a|b` | 12 |"
         req = request(text)
