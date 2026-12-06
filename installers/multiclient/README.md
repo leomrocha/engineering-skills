@@ -7,8 +7,8 @@ The Engineering Skills 0.5.24 controlled-language candidate includes eight skill
 From the repository root, build a packaged runtime in a separate directory. Keep the installation project, runtime build, and setup stage separate.
 
 ```sh
-python3 scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.zip
-unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.zip -d /path/to/engineering-skills-runtime
+python3 scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-c2.zip
+unzip -q /path/to/engineering-skills-0.5.24-controlled-language-c2.zip -d /path/to/engineering-skills-runtime
 (cd installers/multiclient/tooling && DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npm ci --ignore-scripts --no-audit --no-fund)
 cli="$PWD/installers/multiclient/tooling/skills-npx.mjs"
 node "$cli" --version
@@ -86,3 +86,5 @@ python3 -B -m unittest discover -s installers/multiclient/tests -v
 ```
 
 The fixtures exercise disposable projects. They cover installation paths, lockfile restore, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.
+
+The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-c2.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.

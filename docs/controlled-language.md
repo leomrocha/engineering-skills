@@ -65,6 +65,42 @@
 3. Inspect the JSON `inventory`, `checks` and `handoff`. The checker locates spans and preserves the original request in the handoff. The drafting agent decides the meaning from the drawing and selected noun sense. The answer is “The sample clip is at the test port.” Exit 2 reports invalid input. Check execution and findings are recorded separately in the JSON.
 4. If the project binding is unavailable, the installed helper exits 3 with `project runtime binding unavailable`. Writing and Discussion can use their embedded drafting procedure and the supplied project evidence. With a fixture drawing explicitly identifying the sample clip, the answer can still name the sample clip. Describe the unavailable dependency when local assurance is part of the request.
 
+## Verify an authorized revision through the installed checker
+
+Run the following from the disposable project used above. Set `PROJECT_ROOT` to its absolute path. The Python block constructs a confirmation for this example after comparing the stated fact and the instructions. The candidate must preserve the fixture identifier and requested subject. In an actual review the owner supplies the judgment and reason for each candidate.
+
+```sh
+python3 -B - <<'EXAMPLE'
+import hashlib, json
+from pathlib import Path
+
+def sha(obj):
+    raw = json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+request = {"request_id": "guide-revision", "owner": "engineering-writing",
+           "original_request": "Name the fixture component.", "text": "The fixture uses `AX`.",
+           "mode": "answer", "amendments": [], "pins": {"policy": "fixture-v1"},
+           "evidence": {"drawing": "The fixture uses AX."}}
+candidate = "The fixture component is `AX`."
+before = json.dumps(request, ensure_ascii=False)
+Path("original-review.json").write_text(before)
+basis = sha(["revision-v2", request, hashlib.sha256(candidate.encode()).hexdigest()])
+proposal = {"request_id": request["request_id"], "owner": request["owner"], "text": candidate,
+            "confirmation": {"basis": basis, "reviewer": request["owner"],
+                "reason": "The drawing names AX and the candidate retains that literal.",
+                "facts_scope_order_conditions_preserved": True, "request_answered": True}}
+submission = {**request, "operation": "verify_revision", "proposal": proposal}
+Path("verified-proposal.json").write_text(json.dumps(submission))
+submission["amendments"] = ["Also identify the drawing revision."]
+Path("stale-proposal.json").write_text(json.dumps(submission))
+EXAMPLE
+python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < verified-proposal.json
+python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < stale-proposal.json
+```
+
+The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
+
 ## Build, select, retrieve and roll back a private snapshot
 
 1. The project owner provisions `.engineering-skills/private/` with mode 0700 and `issue9-access.json` with mode 0600 under the local OS account. The access record contains `project`, `uid`, `curator`, `recipient`, `purpose`, `policy`, `glossary` and `grants`. Each grant pins `operation`, `edition`, `recipient`, `purpose`, `evidence`, `representations` and `inventories`. An expiry timestamp includes a time zone. For import, promotion and rollback, the caller runs as the configured OS UID and sends the configured recipient, which must equal the configured curator. For lookup, send the configured recipient and purpose and use a lookup grant. Isolate recipients at the OS account level when they must have different file access.
@@ -179,3 +215,10 @@
 1. Writing, Discussion, Format and the explicit helper commands operate with hooks disabled. The installer configures project skill discovery. A supported installer target identifies a skill discovery route.
 2. A future hook requires a host with a supported hook interface, an implemented adapter for that interface, a verified project binding and explicit owner opt-in for the project. Its scope is diagnostic only. Disable an enabled adapter using its verified host-specific procedure, then repeat the same explicit invocation and check that the host emits no hook diagnostics.
 3. This release has no hook adapter or hook enable/disable command. Keep the host hook configuration absent to use the hook-disabled route. An installer host ID outside the supported list receives an invalid-choice error and exits 2 before creating a setup stage. Project setup and project disable commands concern the installed skills and runtime.
+
+## Audit bounded sections
+
+1. On the audit JSON add `"grouping":{"action":"index","max_sections":128,"max_bytes":8192,"max_rows":12000,"time_ms":5000}`. Send it through the same installed audit.py command. The index returns section IDs and half-open byte ranges in the original document. Limits are per-invocation operator inputs. Exceeding a limit returns incomplete coverage with the affected section or progress count.
+2. For each section use `"grouping":{"action":"section","section":"section-1"}` with the full original document and evidence. Only that section's rows, character mapping and checks are returned. Add `source_byte_base` to a local span offset to locate its original byte. Attach the receipts for a section under `grouping.section_receipts["section-1"]`. The section review basis includes the document basis; editing another section invalidates the receipt.
+3. For final reconciliation set `grouping.action` to `reconcile` and include the keyed raw section receipts. The tool verifies one section at a time and returns its digest, status and byte range. Submit a cross-section review with `basis` from `cross_section_basis`, ordered `sections`, authorized `reviewer`, `state` (pass or violation), `reason` and evidence IDs. Relay terminology conflicts across sections in that review. The output remains incomplete for missing receipts, a missing cross-section judgment or budget exhaustion. Count and layout constraints that require a whole-document check explicitly fall back to the flat audit.
+4. For a batched role-based corpus request, include an item with its own ID, role, domain, context and `"rules_for_role":true` alongside ordinary term requests. Only matching curated rule roles are selected. An unindexed role returns absent. An ambiguous term still returns all senses for judgment. A curator encodes the role labels in each applicable rule's data.roles array. The role query refuses a result larger than 64 rule IDs.

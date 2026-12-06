@@ -46,6 +46,7 @@ def inventory(request):
     source = request["text"]
     artifact = digest(source.encode())
     regions, gaps, boundaries = [], [], [0]
+    literal_spans = []
     for ch in source:
         boundaries.append(boundaries[-1] + len(ch.encode()))
     protects = request.get("protected", [])
@@ -62,7 +63,7 @@ def inventory(request):
         )
 
     def region(start, end, path, kind, literal=False):
-        if end <= start:
+        if end < start or (end == start and kind != "cell"):
             return
         chars = []
         mapping = []
@@ -80,8 +81,7 @@ def inventory(request):
                     )
                 )
 
-        cursor = start
-        if not literal:
+        def inline(cursor, end):
             while match := TOKEN.search(source, cursor, end):
                 add(cursor, match.start())
                 token = match.group()
@@ -94,6 +94,7 @@ def inventory(request):
                         source, b, end
                     )
                     if close:
+                        literal_spans.append(("code_span", source[a : close.end()]))
                         add(b, close.start(), True)
                         b = close.end()
                     else:
@@ -102,13 +103,20 @@ def inventory(request):
                         )
                         add(a, b)
                 elif token.startswith("["):
-                    add(a + 1, a + token.index("]"))
+                    inline(a + 1, a + token.index("]"))
                 else:
+                    literal_spans.append(("quotation", source[a:b]))
                     add(a, b, True)
                 cursor = b
-        add(cursor, end, literal)
+            add(cursor, end)
+
+        if literal:
+            literal_spans.append((kind, source[start:end]))
+            add(start, end, True)
+        else:
+            inline(start, end)
         rendered = "".join(chars)
-        if not rendered.strip():
+        if not rendered.strip() and kind != "cell":
             return
         rid = f"region-{len(regions) + 1}"
         reg = dict(
@@ -145,7 +153,30 @@ def inventory(request):
     section = "document"
     fence = None
     offset = 0
-    for line_no, raw in enumerate(source.splitlines(keepends=True), 1):
+    lines = source.splitlines(keepends=True)
+    table_end = 0
+    table_header = None
+
+    def cell_ranges(line):
+        separators = []
+        ticks = 0
+        for match in re.finditer(r"\\.|`+|\|", line):
+            token = match.group()
+            if token.startswith("`"):
+                if not ticks:
+                    ticks = len(token)
+                elif ticks == len(token):
+                    ticks = 0
+            elif token == "|" and not ticks:
+                separators.append(match.start())
+        if not separators or line[: separators[0]].strip():
+            return []
+        ends = separators[1:]
+        if line[separators[-1] + 1 :].strip():
+            ends = ends + [len(line)]
+        return [(start + 1, end) for start, end in zip(separators, ends)]
+
+    for line_no, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
         start = offset
         offset += len(raw)
@@ -154,6 +185,7 @@ def inventory(request):
             if re.fullmatch(
                 r"\s*" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line
             ):
+                literal_spans.append(("fence_end", line))
                 fence = None
                 continue
             region(start, start + len(line), path, "code", True)
@@ -171,9 +203,14 @@ def inventory(request):
             continue
         opening = OPEN.match(line)
         if opening:
+            literal_spans.append(("fence_start", line))
             fence = opening[1]
             continue
-        if not line.strip() or HEADER.match(line):
+        if not line.strip():
+            table_header = None
+            continue
+        if table_header and line_no == table_header + 1:
+            table_end = line_no
             continue
         if re.search(
             r"^ {4}[^ ]|^ {0,3}(?:-{3,}|={3,}|[*_]{3,})\s*$|~~|&(?:#\d+|[A-Za-z]+);|^\s*[-*] \[[ xX]\]|^\s*\d+[.)]\S",
@@ -188,33 +225,29 @@ def inventory(request):
             r"!\[|<[/!A-Za-z]|(?<!\\)[*_]{1,3}\S|^\s*\[.+?\]:", line
         ):
             gaps.append({"path": path, "reason": "unverified_rendering_or_figure"})
-        if "|" in line and line.strip().startswith("|"):
-            # Locate separators outside inline literals and escaped pipe characters.
-            fences = 0
-            begin = None
-            cell = 0
-            for tok in re.finditer(r"\\.|`+|\|", line):
-                if tok.group().startswith("`"):
-                    n = len(tok.group())
-                    if not fences:
-                        fences = n
-                    elif fences == n:
-                        fences = 0
-                elif tok.group() == "|" and not fences:
-                    if begin is not None:
-                        cell += 1
-                        region(
-                            start + begin,
-                            start + tok.start(),
-                            path + f"/cell-{cell}",
-                            "cell",
-                        )
-                    begin = tok.end()
-            if begin is not None and line[begin:].strip():
-                region(
-                    start + begin, start + len(line), path + f"/cell-{cell + 1}", "cell"
-                )
+        cells = cell_ranges(line)
+        if cells and line_no < len(lines):
+            delimiter = lines[line_no].rstrip("\r\n")
+            separators = cell_ranges(delimiter)
+            if len(cells) == len(separators) and all(
+                re.fullmatch(r":?-{3,}:?", delimiter[a:b].strip())
+                for a, b in separators
+            ):
+                table_header = line_no
+                table_end = line_no
+        if (
+            cells
+            and table_header is not None
+            and (line_no == table_header or line_no == table_end + 1)
+        ):
+            table_end = line_no
+            for index, (a, b) in enumerate(cells, 1):
+                region(start + a, start + b, path + f"/cell-{index}", "cell")
+            if line_no == table_header:
+                for r in regions[-len(cells) :]:
+                    r["header"] = True
         else:
+            table_header = None
             kind = "paragraph"
             n = 0
             if pref:
@@ -232,7 +265,12 @@ def inventory(request):
     if not regions:
         gaps.append({"path": "document", "reason": "no_reviewable_content"})
     return dict(
-        version=1, format="markdown", artifact=artifact, regions=regions, gaps=gaps
+        version=1,
+        format="markdown",
+        artifact=artifact,
+        regions=regions,
+        gaps=gaps,
+        literal_spans=literal_spans,
     )
 
 
@@ -293,7 +331,7 @@ def assess(request, inv):
     if cols is not None:
         heads = {}
         for r in inv["regions"]:
-            if r["kind"] == "cell":
+            if r.get("header"):
                 heads.setdefault(r["path"].split("/cell")[0], []).append(
                     r["rendered"].strip()
                 )
@@ -310,7 +348,12 @@ def assess(request, inv):
         )
     if request.get("required_lines"):
         for line in request["required_lines"]:
-            matched = line in request["text"].splitlines()
+            matched = any(
+                r["rendered"].strip() == line
+                and r["kind"] not in ("code", "quote")
+                and not all(r["immutable"])
+                for r in inv["regions"]
+            )
             checks.append(
                 verdict(
                     "request.line",
@@ -318,7 +361,7 @@ def assess(request, inv):
                     "ran",
                     "none_within_checked_scope" if matched else "confirmed",
                     "applicable",
-                    "required literal line",
+                    "required rendered instruction",
                 )
             )
     checks.append(
@@ -331,6 +374,19 @@ def assess(request, inv):
             "compare original request, claim evidence, vocabulary and final answer",
         )
     )
+    for line in request.get("required_source_lines", []):
+        checks.append(
+            verdict(
+                "request.source_line",
+                "document",
+                "ran",
+                "none_within_checked_scope"
+                if line in request["text"].splitlines()
+                else "confirmed",
+                "applicable",
+                "exact source line comparison",
+            )
+        )
     groups = request.get("count_reviews", [])
     if not groups:
         checks.append(
@@ -438,6 +494,30 @@ def review(request):
     )
 
 
+def revision_basis(request, candidate):
+    """Pin all review inputs, including transaction owner, request and old/new revisions."""
+    context = {k: v for k, v in request.items() if k not in ("proposal", "operation")}
+    return digest(["revision-v2", context, digest(candidate.encode())])
+
+
+def locked_spans(result, text):
+    raw = text.encode()
+    spans = []
+    for reg in result["inventory"]["regions"]:
+        start = None
+        previous = None
+        for (lo, hi), locked in zip(reg["mapping"], reg["immutable"]):
+            if start is not None and (not locked or lo != previous):
+                spans.append((reg["kind"], raw[start:previous]))
+                start = None
+            if locked and start is None:
+                start = lo
+            previous = hi
+        if start is not None:
+            spans.append((reg["kind"], raw[start:previous]))
+    return spans
+
+
 class Revision:
     """One outer, in-memory transaction. Nested skills receive its existing instance."""
 
@@ -460,7 +540,6 @@ class Revision:
             return {"status": "stopped"}
         self.remaining -= 1
         old = self.request["text"]
-        old_digest = digest(old.encode())
         new_digest = digest(candidate.encode())
         self.closed = True
         if new_digest in self.seen:
@@ -500,13 +579,9 @@ class Revision:
                 for v in filter(None, locked.split("\0"))
             ):
                 return {"status": "rejected", "reason": "protected_content_changed"}
-        evidence = self.request.get("evidence", {})
         if not (
             confirmation
-            and confirmation.get("basis")
-            == digest(
-                [self.request["original_request"], evidence, old_digest, new_digest]
-            )
+            and confirmation.get("basis") == revision_basis(self.request, candidate)
             and confirmation.get("reviewer") == owner
             and confirmation.get("reason")
             and confirmation.get("facts_scope_order_conditions_preserved") is True
@@ -522,15 +597,9 @@ class Revision:
                 return {"status": "rejected", "reason": "protected_mapping_required"}
         result = review(updated)
 
-        def protected_words(view):
-            return [
-                (w["text"], r["kind"])
-                for r in view["inventory"]["regions"]
-                for w in r["words"]
-                if w["protected"]
-            ]
-
-        if protected_words(result) != protected_words(self.result):
+        if locked_spans(result, candidate) != locked_spans(self.result, old) or result[
+            "inventory"
+        ].get("literal_spans") != self.result["inventory"].get("literal_spans"):
             return {"status": "rejected", "reason": "protected_rendering_changed"}
         if any(c["finding"] == "confirmed" for c in result["checks"]):
             return {

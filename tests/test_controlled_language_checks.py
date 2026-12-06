@@ -63,14 +63,7 @@ def receipts(req):
 
 def confirmation(req, text):
     return dict(
-        basis=check.digest(
-            [
-                req["original_request"],
-                req["evidence"],
-                check.digest(req["text"].encode()),
-                check.digest(text.encode()),
-            ]
-        ),
+        basis=check.revision_basis(req, text),
         reviewer=req["owner"],
         reason="Compared the fixture source claims.",
         request_answered=True,
@@ -331,6 +324,126 @@ class LocatedChecks(unittest.TestCase):
             any(
                 g["reason"] == "missing_named_section" for g in audit.audit(req)["gaps"]
             )
+        )
+
+    def test_exact_locked_spans_and_link_labels(self):
+        for old, new in (
+            ("Use `a+b`. Record a+b and a/b.", "Use `a/b`. Record a+b and a+b."),
+            ("Use “++”. Log ++ and --.", "Use “--”. Log ++ and ++."),
+            ("Use `a+b` twice: `a+b`.", "Use `a-b` twice: `a+b`."),
+        ):
+            req = request(old)
+            self.assertEqual(
+                check.Revision(req).revise("B5", "writer", new, confirmation(req, new))[
+                    "status"
+                ],
+                "rejected",
+            )
+        req = request("Use `a+b` when needed.")
+        new = "At the fixture, use `a+b` when needed."
+        self.assertEqual(
+            check.Revision(req).revise("B5", "writer", new, confirmation(req, new))[
+                "status"
+            ],
+            "verified_revision",
+        )
+        reg = check.inventory(request(r"[use `AX` and x\|y](fixture) next"))["regions"][
+            0
+        ]
+        self.assertEqual(reg["rendered"], "use AX and x|y next")
+        self.assertEqual([w["text"] for w in reg["words"] if w["protected"]], ["AX"])
+
+    def test_table_and_rendered_line_contract(self):
+        for text, expected in (
+            ("| A | B |", "confirmed"),
+            ("| A || B |\n| --- | --- | --- |", "confirmed"),
+            ("| A | B |\n| --- | ! |", "confirmed"),
+            ("| A | B |\n| --- | --- |", "none_within_checked_scope"),
+        ):
+            req = request(text)
+            req["columns"] = ["A", "B"]
+            result = check.review(req)
+            self.assertEqual(
+                next(c for c in result["checks"] if c["rule"] == "request.columns")[
+                    "finding"
+                ],
+                expected,
+            )
+        req = request("~~~\nInspect.\n~~~")
+        req.update(required_lines=["Inspect."], required_source_lines=["Inspect."])
+        by_rule = {c["rule"]: c for c in check.review(req)["checks"]}
+        self.assertEqual(by_rule["request.line"]["finding"], "confirmed")
+        self.assertEqual(
+            by_rule["request.source_line"]["finding"], "none_within_checked_scope"
+        )
+
+    def test_receipt_requires_same_context(self):
+        req = request("Use the fixture.")
+        new = "Use this fixture."
+        receipt = confirmation(req, new)
+        for key, value in (
+            ("request_id", "other"),
+            ("amendments", ["another task"]),
+            ("pins", {"policy": "changed"}),
+            ("columns", ["extra"]),
+            ("owner", "other"),
+        ):
+            changed = {**req, key: value}
+            out = check.Revision(changed).revise(
+                changed["request_id"], changed["owner"], new, receipt
+            )
+            self.assertEqual(out["status"], "unresolved")
+
+    def test_grouped_audit_and_exhaustion(self):
+        req = request("# First\nValve.\n# Second\nValve.")
+
+        def run(action, **options):
+            return audit.audit({**req, "grouping": dict(action=action, **options)})
+
+        index = run("index")
+        self.assertEqual(len(index["sections"]), 2)
+        groups = {}
+        for section in index["sections"]:
+            sid = section["id"]
+            initial = run("section", section=sid)
+            self.assertEqual(initial["document_basis"], index["document_basis"])
+            self.assertEqual(initial["source_byte_base"], section["start"])
+            rows = []
+            for row in initial["coverage"]:
+                state = {"word": "approved_sense", "document": "pass"}.get(
+                    row["kind"], "applicable_pass"
+                )
+                rows.append(
+                    dict(
+                        key=row["key"],
+                        reviewer="reviewer",
+                        basis=initial["review_basis"],
+                        reason="fixture section",
+                        evidence=["gauge"],
+                        state=state,
+                        entry="fixture-entry",
+                    )
+                )
+            groups[sid] = rows
+        pending = run("reconcile", section_receipts=groups)
+        self.assertFalse(pending["coverage_complete"])
+        decision = dict(
+            basis=pending["cross_section_basis"],
+            reviewer="reviewer",
+            reason="Compared valve claims in both sections.",
+            evidence=["gauge"],
+            sections=list(groups),
+            state="violation",
+        )
+        final = run("reconcile", section_receipts=groups, cross_section_review=decision)
+        self.assertTrue(final["coverage_complete"])
+        self.assertEqual(final["status"], "findings")
+        self.assertEqual(
+            run("section", section="section-1", max_bytes=2)["reason"],
+            "group_budget_exhausted",
+        )
+        self.assertEqual(
+            run("index", max_sections=1)["reason"], "group_budget_exhausted"
         )
 
     def test_actual_cli_readonly_and_format_renderer(self):
