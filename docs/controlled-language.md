@@ -110,7 +110,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    ```sh
    python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-a.json
    python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-a.json
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-b.json
+   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-b.json > build-b-result.json
    python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-b.json
    python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py rollback < rollback-a.json
    ```
@@ -138,7 +138,32 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    }
    ```
 
-5. Candidate A returns the fixture fastener sense and its source locator. In a disposable project, remove the lookup grant and repeat the same lookup. The helper exits 2 and returns `{"diagnostic":"permission_missing","status":"unavailable"}`. Keep private access records, snapshots and retrieved content inside the authorized project.
+5. The selected candidate A returns the fixture fastener sense and locator `fixture/S1`. After rollback, the curator can inspect B without changing the selection. The lookup grant must cover B's representation and inventory digests. In this disposable project, create `issue9-candidate.json` from the saved build response and use the same lookup shape with B's digest.
+
+   ```sh
+   python3 -B - "$PROJECT_ROOT" <<'EXAMPLE'
+   import json
+   import os
+   from pathlib import Path
+   import sys
+
+   private = Path(sys.argv[1]) / ".engineering-skills" / "private"
+   candidate = json.loads(Path("build-b-result.json").read_bytes())
+   candidate.pop("counts")
+   candidate["rights_record"] = "issue9-access.json"
+   candidate["file"] = candidate["snapshot"] + ".sqlite3"
+   pointer = private / "issue9-candidate.json"
+   with open(pointer, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+       json.dump(candidate, file)
+   query = json.loads(Path("lookup-selected.json").read_bytes())
+   query["snapshot"] = candidate["snapshot"]
+   Path("inspect-b.json").write_text(json.dumps(query))
+   EXAMPLE
+   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py inspect-candidate < inspect-b.json
+   ```
+
+   The result includes `review_candidate: true`, B's digest and the fixture sense. The selection still points to A. For a separately named immutable file, the candidate pointer uses its database basename under `file`. To select that named file later, map its verified digest to its basename in `issue9-access.json` under `snapshot_files` and retain the digest-named copy for retention checks and rollback. Qualification marked `pending` permits candidate inspection and blocks promotion and ordinary lookup.
+6. In the disposable project, remove the lookup grant and repeat the same selected lookup and candidate inspection. Both exit 2 and return `{"diagnostic":"permission_missing","status":"unavailable"}`. Keep private access records, snapshots and retrieved content inside the authorized project.
 
 ## Audit a release document
 
@@ -208,7 +233,13 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py < audit-reconciled.json
    ```
 
-4. Compare the returned artifact digest with the input Markdown SHA-256 and compare the `review_basis` and coverage keys across both calls. The fixture moves from `incomplete` to `findings` with `coverage_complete: true`, a confirmed wrong-sense caption and identical Markdown bytes. Read `coverage`, `gaps`, `errors`, `local_checks` and `verdict_digest` together. Unsupported rendering and missing receipts leave gaps. A changed input invalidates prior receipts. The release owner records a separate disposition. The audit returns `publication_authorized: false`. Full Issue 9 qualification requires authorized source evidence and the full-edition assessment path.
+4. Compare the returned artifact digest with the input Markdown SHA-256 and compare the `review_basis` and coverage keys across both calls. The fixture moves from `incomplete` to `findings` with `coverage_complete: true`, a confirmed wrong-sense caption and identical Markdown bytes. Read `coverage`, `gaps`, `errors`, `local_checks` and `verdict_digest` together. Unsupported rendering and missing receipts leave gaps. A changed input invalidates prior receipts. The release owner records a separate disposition. The audit returns `publication_authorized: false`. The synthetic audit covers the fixture declared in the request.
+
+5. To audit against ASD-STE100 Issue 9, use the same installed command in a project with an authorized selection marked `source_reconciled`.
+   1. Set `track` to `issue9`. Supply `source_scope` with `project`, `edition` and `purpose`. Set `pins.snapshot`, `pins.policy` and `pins.glossary` from the selection. Use the authorized lookup recipient in `pins.recipient` and the selected corpus inventory digest in `pins.edition_inventory`.
+   2. Supply all 53 writing rule IDs and their source locators under `rule_inventory` with namespace `issue9`. Use the canonical JSON digest of that array for `pins.source_inventory`. The two inventory pins identify different inputs.
+   3. Use a selected sense ID or a governed form ID with its sense ID for lexical approval. Pin each term's locator and snapshot. Supply the applicable project domain for technical terms. The reviewer determines which meaning applies to the passage.
+   4. Use the pinned lookup recipient for reviewer dispositions. Record separate project dispositions for adjectives and list punctuation for every region. An unavailable source lookup produces `source_lookup_unavailable`. Missing or mismatched Issue 9 rules produce `edition_rule_inventory_conflict`. Both leave coverage incomplete.
 
 ## Optional host hook
 
