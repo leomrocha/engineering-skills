@@ -3,22 +3,23 @@ import hashlib,json,os,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
-CLI=ROOT/'tooling/node_modules/skills/bin/cli.mjs'
+CLI=Path(os.environ.get('SKILLS_CLI_PATH',ROOT/'tooling/node_modules/skills/bin/cli.mjs')).resolve()
 SETUP=ROOT/'adapter/setup.py'
-RUNTIME=ROOT/'release/engineering-skills'
+RUNTIME=Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME',ROOT/'release/engineering-skills')).resolve()
+VERSION=json.loads((RUNTIME/'engineering-package.json').read_text())['version']
 FIXTURE=ROOT/'tests/fixtures/unrelated'
 
 def run(cmd,cwd=None,check=True,input=None):
     env=dict(os.environ,DISABLE_TELEMETRY='1')
     return subprocess.run(cmd,cwd=cwd,env=env,text=True,capture_output=True,check=check,input=input)
 
-def install(project,skills=None,existing_agents=None,preexisting=False):
+def install(project,skills=None,existing_agents=None,preexisting=False,runtime=RUNTIME):
     project.mkdir(parents=True,exist_ok=True)
     if existing_agents is not None:(project/'AGENTS.md').write_text(existing_agents)
     if preexisting:
         run(['node',str(CLI),'add',str(FIXTURE),'--skill','owner-unrelated','--agent','codex','--copy','--yes'],cwd=project)
     stage=project.parent/(project.name+'-stage')
-    cmd=[PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage)]
+    cmd=[PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(runtime)]
     if skills:
         for name in skills:cmd.extend(['--skill',name])
     run(cmd,cwd=ROOT)
@@ -33,14 +34,15 @@ class SetupTests(unittest.TestCase):
     def tearDown(self): shutil.rmtree(self.tmp,ignore_errors=True)
 
     def test_one_skill_route_from_subdir_restore_when_source_hidden(self):
-        project=self.tmp/'one';install(project,['knowledge-search'])
-        self.assertTrue((project/'.agents/skills/knowledge-search/SKILL.md').is_file())
+        hidden=self.tmp/'runtime-source.hidden'
+        source=self.tmp/'runtime-source'
+        shutil.copytree(RUNTIME,source)
+        install(self.tmp/'separate-source',['knowledge-search'],runtime=source)
+        project=self.tmp/'separate-source'
         binding=json.loads((project/'.engineering-skills/binding.json').read_text())
         self.assertEqual(binding['database_sha256'],hashlib.sha256((project/binding['runtime_path']/'kb/engineering.sqlite3').read_bytes()).hexdigest())
         sub=project/'nested/subdir';sub.mkdir(parents=True)
         helper=project/'.engineering-skills/run.py'
-        hidden=ROOT/'release/engineering-skills.hidden'
-        source=ROOT/'release/engineering-skills'
         source.rename(hidden)
         try:
             def snapshot():
@@ -56,23 +58,25 @@ class SetupTests(unittest.TestCase):
             report=json.loads(c4.stdout);self.assertEqual(len(report['items']),53);self.assertTrue(all(x['outcome']=='UNKNOWN' for x in report['items']))
             self.assertEqual(snapshot(),before,'read-only routing/retrieval/review wrote project files')
             shutil.rmtree(project/'.agents/skills/knowledge-search')
-            run(['node',str(CLI),'install','--agent','codex','--copy','--yes'],cwd=project)
+            run(['node',str(CLI),'install','--agent','codex','--copy','--yes','--frozen-lockfile'],cwd=project)
             self.assertTrue((project/'.agents/skills/knowledge-search/SKILL.md').is_file())
         finally:hidden.rename(source)
 
     def test_all_skills_preconfigured_project_preserves_owner_and_lock(self):
         clean=self.tmp/'clean-all';install(clean)
-        self.assertEqual(len([p for p in (clean/'.agents/skills').iterdir() if p.is_dir()]),7)
+        selected={p.name for p in (RUNTIME/'skills').iterdir() if (p/'SKILL.md').is_file()}
+        self.assertIn('engineering-controlled-language',selected)
+        self.assertEqual({p.name for p in (clean/'.agents/skills').iterdir() if p.is_dir()},selected)
         project=self.tmp/'all';install(project,existing_agents='# Owner instructions\n\nKeep this text.\n',preexisting=True)
         lock=json.loads((project/'skills-lock.json').read_text())
-        self.assertEqual(len([p for p in (project/'.agents/skills').iterdir() if p.is_dir()]),8)
+        self.assertEqual({p.name for p in (project/'.agents/skills').iterdir() if p.is_dir()},selected|{'owner-unrelated'})
         self.assertIn('owner-unrelated',lock['skills'])
         self.assertTrue((project/'.agents/skills/owner-unrelated/SKILL.md').is_file())
         agents=(project/'AGENTS.md').read_text();self.assertIn('Keep this text.',agents);self.assertIn('Engineering Skills project runtime',agents)
 
     def test_wrong_approval_and_skill_collision_make_no_project_writes(self):
         project=self.tmp/'blocked';project.mkdir();stage=self.tmp/'blocked-stage'
-        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--skill','knowledge-search'],cwd=ROOT)
+        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage),'--approval','wrong','--cli',str(CLI)],cwd=ROOT,check=False)
         self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills').exists())
         skill=project/'.agents/skills/knowledge-search';skill.mkdir(parents=True);(skill/'SKILL.md').write_text('Owner edit.\n')
@@ -83,19 +87,19 @@ class SetupTests(unittest.TestCase):
     def test_cli_upgrade_rollback_and_project_isolation(self):
         first=self.tmp/'first';install(first,['knowledge-search'])
         second=self.tmp/'second';install(second)
-        old=first/'.engineering-skills/runtime/0.5.23'
-        newer=first/'.engineering-skills/runtime/0.5.24-candidate'
+        old=first/'.engineering-skills/runtime'/VERSION
+        newer=first/'.engineering-skills/runtime/0.5.25-fixture'
         shutil.copytree(old,newer)
-        manifest=json.loads((newer/'engineering-package.json').read_text());manifest['version']='0.5.24-candidate';(newer/'engineering-package.json').write_text(json.dumps(manifest,indent=2)+'\n')
+        manifest=json.loads((newer/'engineering-package.json').read_text());manifest['version']='0.5.25-fixture';(newer/'engineering-package.json').write_text(json.dumps(manifest,indent=2)+'\n')
         before=(first/'.agents/skills/knowledge-search/SKILL.md').read_bytes()
         run(['node',str(CLI),'add',str(newer),'--skill','knowledge-search','--agent','codex','--copy','--yes','--force'],cwd=first)
         upgraded=json.loads((first/'skills-lock.json').read_text())['skills']['knowledge-search']['source']
-        self.assertIn('0.5.24-candidate',upgraded)
+        self.assertIn('0.5.25-fixture',upgraded)
         run(['node',str(CLI),'add',str(old),'--skill','knowledge-search','--agent','codex','--copy','--yes','--force'],cwd=first)
         rolled=json.loads((first/'skills-lock.json').read_text())['skills']['knowledge-search']['source']
-        self.assertIn('0.5.23',rolled)
+        self.assertIn(VERSION,rolled)
         self.assertEqual((first/'.agents/skills/knowledge-search/SKILL.md').read_bytes(),before)
-        self.assertEqual(len([p for p in (second/'.agents/skills').iterdir() if p.is_dir()]),7)
+        self.assertTrue((second/'.agents/skills/engineering-controlled-language/SKILL.md').is_file())
         run(['node',str(CLI),'remove','knowledge-search','--agent','codex','--yes'],cwd=first)
         self.assertFalse((first/'.agents/skills/knowledge-search').exists())
         self.assertTrue((second/'.agents/skills/knowledge-search/SKILL.md').is_file())
@@ -103,6 +107,11 @@ class SetupTests(unittest.TestCase):
 
     def test_guarded_remove_preserves_owner_edits_and_unrelated_files(self):
         project=self.tmp/'remove';install(project,existing_agents='# Owner rules\n\nKeep custom policy.\n',preexisting=True)
+        private = project / '.engineering-skills/private'
+        private.mkdir(mode=0o700)
+        marker = private / 'fixture-marker.txt'
+        secret = b'B7_CANDIDATE_' + b'PRIVATE_MARKER_C24_V1'
+        marker.write_bytes(secret)
         edited=project/'.agents/skills/engineering-writing/SKILL.md'
         edited.write_text(edited.read_text()+'\nOwner addition.\n')
         preview=run([PY,str(ROOT/'adapter/remove.py'),'--project',str(project),'--cli',str(CLI),'--skill','engineering-writing'],cwd=ROOT)
@@ -111,6 +120,7 @@ class SetupTests(unittest.TestCase):
         self.assertIn('Owner addition.',edited.read_text())
         self.assertTrue((project/'.agents/skills/owner-unrelated/SKILL.md').is_file())
         self.assertIn('Keep custom policy.',(project/'AGENTS.md').read_text())
+        self.assertEqual(marker.read_bytes(),secret)
         last=self.tmp/'last';install(last,['engineering-writing'],existing_agents='# Keep me\n')
         run([PY,str(ROOT/'adapter/remove.py'),'--project',str(last),'--cli',str(CLI),'--apply'],cwd=ROOT)
         self.assertTrue((last/'AGENTS.md').read_text().startswith('# Keep me'))
@@ -118,25 +128,25 @@ class SetupTests(unittest.TestCase):
 
     def test_stale_stage_and_cli_failure_roll_back(self):
         project=self.tmp/'stale';project.mkdir();stage=self.tmp/'stage-stale'
-        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--skill','knowledge-search'],cwd=ROOT)
+        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
         (stage/'runtime/README.md').write_text('changed after review')
         plan=json.loads((stage/'plan.json').read_text())
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage),'--approval',plan['plan_id'],'--cli',str(CLI)],cwd=ROOT,check=False)
         self.assertNotEqual(result.returncode,0);self.assertIn('tree digest changed',result.stderr);self.assertFalse((project/'AGENTS.md').exists())
         stage2=self.tmp/'stage-cli-fail'
-        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage2),'--skill','knowledge-search'],cwd=ROOT)
+        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage2),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
         fake=self.tmp/'fail.mjs';fake.write_text('process.exit(1)\n')
         plan2=json.loads((stage2/'plan.json').read_text())
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage2),'--approval',plan2['plan_id'],'--cli',str(fake)],cwd=ROOT,check=False)
-        self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills/runtime/0.5.23').exists())
+        self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills/runtime'/VERSION).exists())
 
     def test_database_digest_mismatch_blocks_runtime_and_text_skill_is_independent(self):
         project=self.tmp/'digest';install(project,['knowledge-search'])
-        db=project/'.engineering-skills/runtime/0.5.23/kb/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
+        db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
         result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
         self.assertEqual(result.returncode,3);self.assertIn('digest mismatch',result.stderr)
         db.write_bytes(original)
-        runtime=project/'.engineering-skills/runtime/0.5.23'
+        runtime=project/'.engineering-skills/runtime'/VERSION
         moved=project/'.engineering-skills/runtime/held'
         runtime.rename(moved)
         result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)

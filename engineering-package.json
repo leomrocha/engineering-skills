@@ -1,12 +1,16 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.23",
+  "version": "0.5.24",
   "format_version": 1,
   "files": [
     "LICENSE",
     "MANUAL-VALIDATION.md",
     "README.md",
     "SOURCE-REGISTER.md",
+    "benchmarks/controlled-language/README.md",
+    "benchmarks/controlled-language/cases.json",
+    "benchmarks/controlled-language/manifest.json",
+    "benchmarks/controlled-language/rubric.md",
     "benchmarks/lammps-result.json",
     "benchmarks/lammps_pair.py",
     "benchmarks/opensees-result.json",
@@ -15,12 +19,50 @@
     "contracts/catalogue-lookup.json",
     "contracts/config.example.json",
     "contracts/package.md",
+    "docs/controlled-language.md",
     "engineering-package.json",
+    "installers/codex-cli/CANDIDATE.json",
+    "installers/codex-cli/DESIGN-CONTRACT.md",
+    "installers/codex-cli/README.md",
+    "installers/codex-cli/REFERENCES.md",
+    "installers/codex-cli/SKILL-DEPENDENCIES.md",
+    "installers/codex-cli/adapter/AGENTS.fragment.md",
+    "installers/codex-cli/adapter/COMPATIBILITY.md",
+    "installers/codex-cli/adapter/remove.py",
+    "installers/codex-cli/adapter/run.py",
+    "installers/codex-cli/adapter/setup.py",
+    "installers/codex-cli/fixtures/scenarios.json",
+    "installers/codex-cli/preimplementation-skill-inventory.json",
+    "installers/codex-cli/tests/fixtures/unrelated/SKILL.md",
+    "installers/codex-cli/tests/test_setup.py",
+    "installers/codex-cli/tooling/package-lock.json",
+    "installers/codex-cli/tooling/package.json",
+    "installers/multiclient/CANDIDATE.json",
+    "installers/multiclient/DESIGN-CONTRACT.md",
+    "installers/multiclient/README.md",
+    "installers/multiclient/REFERENCES.md",
+    "installers/multiclient/SKILL-DEPENDENCIES.md",
+    "installers/multiclient/adapter/AGENTS.fragment.md",
+    "installers/multiclient/adapter/COMPATIBILITY.md",
+    "installers/multiclient/adapter/clients.json",
+    "installers/multiclient/adapter/project_setup.py",
+    "installers/multiclient/adapter/project_upgrade.py",
+    "installers/multiclient/adapter/run.py",
+    "installers/multiclient/fixtures/scenarios.json",
+    "installers/multiclient/preimplementation-skill-inventory.json",
+    "installers/multiclient/tests/fixtures/unrelated/SKILL.md",
+    "installers/multiclient/tests/test_multiclient.py",
+    "installers/multiclient/tests/test_upgrade.py",
+    "installers/multiclient/tooling/package-lock.json",
+    "installers/multiclient/tooling/package.json",
+    "installers/multiclient/tooling/skills-npx.mjs",
     "kb/RELATIONAL.md",
     "kb/RESOURCES.md",
     "kb/acquire.py",
     "kb/catalog.py",
     "kb/compare.py",
+    "kb/controlled_language.py",
+    "kb/controlled_language.sql",
     "kb/corpus.jsonl",
     "kb/engineering.sqlite3",
     "kb/example.json",
@@ -2329,6 +2371,9 @@
     "profiles/evidence.md",
     "profiles/specialists.md",
     "scripts/package.py",
+    "skills/engineering-controlled-language/SKILL.md",
+    "skills/engineering-controlled-language/audit.py",
+    "skills/engineering-controlled-language/check.py",
     "skills/engineering-discussion/SKILL.md",
     "skills/engineering-discussion/references/building-programming.md",
     "skills/engineering-discussion/references/practice.md",
@@ -2359,6 +2404,8 @@
     "tests/test_appendix_handoff.py",
     "tests/test_book_workflows.py",
     "tests/test_building_programming_skill.py",
+    "tests/test_controlled_language_checks.py",
+    "tests/test_controlled_language_import.py",
     "tests/test_ecss_lower_handoff.py",
     "tests/test_entry_group_handoff.py",
     "tests/test_equation_handoff.py",
@@ -2369,6 +2416,7 @@
     "tests/test_full_c4.py",
     "tests/test_installed_appendix_j_matrix.py",
     "tests/test_installed_civil_and_heritage.py",
+    "tests/test_installed_controlled_language.py",
     "tests/test_installed_documentation_and_enrichment.py",
     "tests/test_installed_ecss_equipment_assignment.py",
     "tests/test_installed_ecss_legend.py",
@@ -2523,18 +2571,32 @@
       "contract_version": 1
     },
     {
+      "id": "engineering-controlled-language",
+      "name": "Engineering controlled language",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/engineering-controlled-language/SKILL.md"
+    },
+    {
       "id": "engineering-discussion",
       "name": "Engineering discussion",
       "kind": "skill",
       "owner": "engineering-skills",
-      "path": "skills/engineering-discussion/SKILL.md"
+      "path": "skills/engineering-discussion/SKILL.md",
+      "on_request": [
+        "engineering-controlled-language",
+        "engineering-writing"
+      ]
     },
     {
       "id": "engineering-writing",
       "name": "Engineering writing",
       "kind": "skill",
       "owner": "engineering-skills",
-      "path": "skills/engineering-writing/SKILL.md"
+      "path": "skills/engineering-writing/SKILL.md",
+      "on_request": [
+        "engineering-controlled-language"
+      ]
     },
     {
       "id": "verified-improvement",
@@ -2562,7 +2624,10 @@
       "kind": "skill",
       "name": "Engineering records",
       "owner": "engineering-skills",
-      "path": "skills/engineering-format/SKILL.md"
+      "path": "skills/engineering-format/SKILL.md",
+      "on_request": [
+        "engineering-controlled-language"
+      ]
     }
   ],
   "profile_procedure": "skills/engineering-discussion/SKILL.md"

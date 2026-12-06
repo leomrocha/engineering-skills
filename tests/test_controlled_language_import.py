@@ -1,0 +1,603 @@
+"""Private issue inventory fixtures. All words and policies below are project-authored."""
+
+import concurrent.futures
+import contextlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "language", ROOT / "kb/controlled_language.py"
+)
+lang = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lang)
+
+
+def unit(uid, kind, **data):
+    parent = data.pop("parent", None)
+    refs = data.pop("references", [])
+    return dict(
+        id=uid,
+        kind=kind,
+        parent=parent,
+        locator="fixture/" + uid,
+        data=data,
+        references=refs,
+    )
+
+
+def seed():
+    units = [
+        unit("P", "page", physical=1, printed="A", disposition="inventory"),
+        unit(
+            "R",
+            "rule",
+            section="1",
+            condition="fixture only",
+            applicability="fixture prose",
+            exceptions=[],
+            procedure="inspect operation",
+            exception_evidence="fixture glossary",
+            pass_criteria="operation named",
+        ),
+        unit(
+            "GR",
+            "recommendation",
+            guidance="Supply context.",
+            applicability="fixture captions",
+        ),
+        unit(
+            "W",
+            "word",
+            label="sample clip",
+            approval="approved",
+            column_locators=["A", "B", "C", "D"],
+        ),
+        unit(
+            "S1",
+            "sense",
+            parent="W",
+            label="sample clip",
+            part_of_speech="noun",
+            meaning="fixture fastener",
+            use_conditions=["assembly"],
+        ),
+        unit(
+            "S2",
+            "sense",
+            parent="W",
+            label="sample clip",
+            part_of_speech="verb",
+            meaning="secure the sample",
+            use_conditions=["fixture"],
+        ),
+        unit(
+            "F",
+            "form",
+            parent="S1",
+            label="sample clips",
+            grammatical_role="plural",
+            transitivity=None,
+            conditions=["countable"],
+        ),
+        unit(
+            "V",
+            "form",
+            parent="S2",
+            label="sample clips",
+            grammatical_role="present",
+            transitivity="object required",
+            conditions=["fixture object"],
+        ),
+        unit(
+            "U",
+            "word",
+            label="attach sample",
+            approval="unapproved",
+            column_locators=["A", "B", "C", "D"],
+        ),
+        unit(
+            "SU",
+            "sense",
+            parent="U",
+            label="attach sample",
+            part_of_speech="verb",
+            meaning="fixture action",
+            use_conditions=[],
+        ),
+        unit(
+            "A",
+            "alternative",
+            parent="SU",
+            label="secure the coupon",
+            position=1,
+            target_kind="phrase",
+            conditions=["reconstruct sentence"],
+        ),
+        unit(
+            "AT",
+            "alternative",
+            parent="SU",
+            label="coupon nest",
+            position=2,
+            target_kind="technical_term",
+            conditions=[],
+            references=[["target", "T"]],
+        ),
+        unit(
+            "AW",
+            "alternative",
+            parent="SU",
+            label="sample clip",
+            position=3,
+            target_kind="word",
+            conditions=[],
+            references=[["target", "W"]],
+        ),
+        unit(
+            "EX",
+            "example",
+            parent="A",
+            ste="Secure the fixture coupon.",
+            non_ste="Attach sample here.",
+        ),
+        unit(
+            "E",
+            "exception",
+            parent="F",
+            condition="fixture mass noun",
+            evidence="drawing 2",
+        ),
+        unit(
+            "T",
+            "technical_term",
+            label="coupon nest",
+            concept="coupon holder",
+            domain="fixture",
+            evidence="fixture drawing",
+            category="technical_noun",
+            usage="fixed name",
+        ),
+        unit(
+            "TV",
+            "technical_term",
+            label="nest coupon",
+            concept="insert coupon",
+            domain="fixture",
+            evidence="fixture drawing",
+            category="technical_verb",
+            usage="fixture operation",
+        ),
+        unit(
+            "I",
+            "index",
+            label="fixture terms",
+            references=[["canonical", "W"], ["applicable", "R"]],
+        ),
+    ]
+    units.extend(
+        unit(
+            "H" + str(i), "help", parent="S1", category=i, text="Fixture help " + str(i)
+        )
+        for i in range(1, 5)
+    )
+    for u in units:
+        u["source_page"] = 1
+    return dict(
+        edition="fixture-9",
+        track="synthetic",
+        representations=[lang.digest(b"authored fixture")],
+        policy="policy-1",
+        glossary="glossary-1",
+        units=units,
+    )
+
+
+def inventory(s):
+    units = s["units"]
+    counts = {kind: sum(u["kind"] == kind for u in units) for kind in lang.TYPES}
+    counts.update(
+        {
+            k: sum(u["kind"] == "word" and u["data"]["approval"] == k for u in units)
+            for k in ("approved", "unapproved")
+        }
+    )
+    return dict(
+        edition=s["edition"],
+        track=s["track"],
+        representations=s["representations"],
+        units={u["id"]: lang.digest(lang.canonical(u).encode()) for u in units},
+        counts=counts,
+    )
+
+
+class Project:
+    def __init__(self, path, name):
+        self.home = path
+        self.private = path / ".engineering-skills/private"
+        self.private.mkdir(parents=True, mode=0o700)
+        self.s = seed()
+        self.req = dict(
+            project=name,
+            edition=self.s["edition"],
+            recipient="fixture-curator",
+            purpose="qualification",
+        )
+        self.cfg = {
+            **self.req,
+            "curator": "fixture-curator",
+            "uid": os.geteuid(),
+            "policy": self.s["policy"],
+            "glossary": self.s["glossary"],
+            "grants": [],
+        }
+        self.inv = inventory(self.s)
+        self.ipin = lang.digest(lang.canonical(self.inv).encode())
+        for op in ("import", "promote", "rollback", "lookup"):
+            self.cfg["grants"].append(
+                dict(
+                    operation=op,
+                    edition=self.req["edition"],
+                    recipient=self.req["recipient"],
+                    purpose=self.req["purpose"],
+                    evidence="Project-authored fixture permission",
+                    representations=self.s["representations"],
+                    inventories=[self.ipin],
+                )
+            )
+        self.save()
+        self.build_req = {
+            **self.req,
+            "seed": self.s,
+            "inventory": self.inv,
+            "inventory_digest": self.ipin,
+        }
+
+    def save(self):
+        path = self.private / "issue9-access.json"
+        path.write_text(json.dumps(self.cfg))
+        path.chmod(0o600)
+
+    def publish(self, previous=None):
+        self.pin = lang.dispatch(self.private, self.build_req, "build")["snapshot"]
+        return lang.dispatch(
+            self.private,
+            {**self.req, "snapshot": self.pin, "previous": previous},
+            "promote",
+        )
+
+    def query(self, **changes):
+        item = dict(
+            id="q",
+            role="caption",
+            domain="fixture",
+            context="fixture caption",
+            term="sample clips",
+        )
+        return {
+            **self.req,
+            "snapshot": self.pin,
+            "locale": "en",
+            "request_id": "case",
+            "items": [item],
+            **changes,
+        }
+
+    def install(self):
+        home = self.private.parent
+        runtime = home / "runtime"
+        kb = runtime / "kb"
+        kb.mkdir(parents=True)
+        for f in ("controlled_language.py", "controlled_language.sql"):
+            shutil.copy(ROOT / "kb" / f, kb / f)
+        shutil.copy(ROOT / "installers/multiclient/adapter/run.py", home / "run.py")
+        for name in (
+            "knowledge.py",
+            "relational.py",
+            "resource_store.py",
+            "resource_model.py",
+            "schema.sql",
+            "seed.json",
+        ):
+            shutil.copy(ROOT / "kb" / name, kb / name)
+        subprocess.run(
+            [sys.executable, "-B", kb / "knowledge.py", "build"],
+            check=True,
+            capture_output=True,
+        )
+        (runtime / "engineering-package.json").write_text('{"version":"fixture"}')
+        (home / "binding.json").write_text(
+            json.dumps(
+                dict(
+                    runtime_path=".engineering-skills/runtime",
+                    package_version="fixture",
+                    database_sha256=lang.digest(
+                        (kb / "engineering.sqlite3").read_bytes()
+                    ),
+                )
+            )
+        )
+        return home / "run.py"
+
+    def cli(self, query):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                self.private.parent / "run.py",
+                "kb/controlled_language.py",
+                "lookup",
+            ],
+            input=json.dumps(query),
+            text=True,
+            capture_output=True,
+            cwd=self.private,
+        )
+
+
+class PrivateEdition(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.p = Project(self.home / "alpha", "alpha")
+
+    def test_build_replay_and_entire_inventory(self):
+        p = self.p
+        first = p.publish()
+        repeated = lang.dispatch(p.private, p.build_req, "build")
+        self.assertEqual(first["logical_digest"], repeated["logical_digest"])
+        with contextlib.closing(
+            lang.connect(lang.snapshot(p.private, first["snapshot"]))
+        ) as a:
+            with contextlib.closing(
+                lang.connect(lang.snapshot(p.private, repeated["snapshot"]))
+            ) as b:
+                for table in ("unit", "reference", "term", "metadata"):
+                    self.assertEqual(
+                        sorted(a.execute("SELECT * FROM " + table)),
+                        sorted(b.execute("SELECT * FROM " + table)),
+                    )
+        result = lang.lookup(p.private, p.query())
+        self.assertEqual(result["items"][0]["disposition"], "review_sense")
+        for u in p.s["units"]:
+            query = p.query()
+            item = query["items"][0]
+            del item["term"]
+            item["unit"] = u["id"]
+            candidates = lang.lookup(p.private, query)["items"][0]["records"]
+            actual = next(r for r in candidates if r["id"] == u["id"])
+            self.assertEqual(actual["data"], u["data"])
+            self.assertEqual(actual["locator"], u["locator"])
+            self.assertEqual(actual["parent"], u["parent"])
+            self.assertEqual(actual["source_page"], u["source_page"])
+            self.assertEqual(
+                sorted(map(tuple, actual["references"])),
+                sorted(map(tuple, u["references"])),
+            )
+        item = p.query()["items"][0]
+        self.assertEqual(
+            lang.lookup(
+                p.private,
+                p.query(items=[{**item, "term": "coupon nest", "domain": "other"}]),
+            )["items"][0]["disposition"],
+            "absent",
+        )
+
+    def test_inventory_and_reference_failures(self):
+        p = self.p
+        for change in (
+            "field",
+            "omitted",
+            "duplicate",
+            "reference",
+            "parent",
+            "full_edition",
+        ):
+            obj = json.loads(json.dumps(p.build_req))
+            s = obj["seed"]
+            if change == "field":
+                s["units"][0]["locator"] = "altered"
+            if change == "omitted":
+                s["units"].pop()
+            if change == "duplicate":
+                s["units"].append(s["units"][0])
+            if change == "reference":
+                s["units"][0]["references"] = [["missing", "XX"]]
+            if change == "parent":
+                s["units"][0]["parent"] = "W"
+            if change == "full_edition":
+                s["track"] = "issue9"
+            if change in ("parent", "reference"):
+                inv = inventory(s)
+                pin = lang.digest(lang.canonical(inv).encode())
+                p.cfg["grants"][0]["inventories"].append(pin)
+                p.save()
+                obj.update(inventory=inv, inventory_digest=pin)
+            with self.subTest(change=change), self.assertRaises(lang.Failure):
+                lang.dispatch(p.private, obj, "build")
+        self.assertFalse(any(p.private.glob("*.sqlite3")))
+
+    def test_interruption_preserves_old_reader_and_rollback(self):
+        p = self.p
+        first = p.publish()["snapshot"]
+        with contextlib.closing(lang.connect(lang.snapshot(p.private, first))) as old:
+            p.s["units"].append(
+                unit("P2", "page", physical=2, printed="B", disposition="blank")
+            )
+            inv = inventory(p.s)
+            pin = lang.digest(lang.canonical(inv).encode())
+            for grant in p.cfg["grants"]:
+                grant["inventories"].append(pin)
+            p.save()
+            p.build_req.update(inventory=inv, inventory_digest=pin)
+            newer = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+            with (
+                mock.patch.object(
+                    lang.os, "replace", side_effect=OSError("interrupted")
+                ),
+                self.assertRaises(OSError),
+            ):
+                lang.dispatch(
+                    p.private,
+                    {**p.req, "previous": first, "snapshot": newer},
+                    "promote",
+                )
+            self.assertEqual(
+                lang.read(p.private / "issue9-selection.json")["snapshot"], first
+            )
+            p.publish(first)
+            lang.dispatch(
+                p.private, {**p.req, "previous": newer, "snapshot": first}, "rollback"
+            )
+            self.assertEqual(
+                old.execute("SELECT count(*) FROM unit WHERE id='P2'").fetchone(), (0,)
+            )
+
+    def test_revoked_cache(self):
+        p = self.p
+        p.publish()
+        cache = {}
+        live = lang.lookup(p.private, p.query(), cache)
+        self.assertTrue(cache)
+        self.assertEqual(live, lang.lookup(p.private, p.query(), cache))
+        p.cfg["grants"][-1]["revoked"] = True
+        p.save()
+        with self.assertRaisesRegex(lang.Failure, "permission_missing"):
+            lang.lookup(p.private, p.query(), cache)
+
+    def test_retention_and_permissions(self):
+        p = self.p
+        first = p.publish()["snapshot"]
+        p.s["units"][0]["data"]["printed"] = "changed"
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=pin)
+        candidate = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        with self.assertRaisesRegex(lang.Failure, "retention_failure"):
+            lang.dispatch(
+                p.private,
+                {**p.req, "previous": first, "snapshot": candidate},
+                "promote",
+            )
+        self.assertEqual(
+            lang.read(p.private / "issue9-selection.json")["snapshot"], first
+        )
+        p.cfg["curator"] = "other"
+        p.save()
+        with self.assertRaisesRegex(lang.Failure, "curator_required"):
+            lang.dispatch(p.private, p.build_req, "build")
+        p.cfg["curator"] = p.req["recipient"]
+        p.cfg["grants"][0]["revoked"] = True
+        p.save()
+        with self.assertRaisesRegex(lang.Failure, "permission_missing"):
+            lang.dispatch(p.private, p.build_req, "build")
+
+    def test_interrupted_build_and_selection_tamper(self):
+        p = self.p
+        p.publish()
+        existing = set(p.private.iterdir())
+        with (
+            mock.patch.object(lang.os, "link", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            lang.dispatch(p.private, p.build_req, "build")
+        self.assertEqual(set(p.private.iterdir()), existing)
+        selection = p.private / "issue9-selection.json"
+        value = lang.read(selection)
+        value["project"] = "other"
+        selection.write_text(json.dumps(value))
+        with self.assertRaisesRegex(lang.Failure, "selection_conflict"):
+            lang.lookup(p.private, p.query())
+
+    def test_competing_promotions(self):
+        p = self.p
+        pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+
+        def worker():
+            try:
+                lang.dispatch(
+                    p.private, {**p.req, "previous": None, "snapshot": pin}, "promote"
+                )
+                return "selected"
+            except lang.Failure as exc:
+                return str(exc)
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            self.assertCountEqual(
+                [f.result() for f in [pool.submit(worker), pool.submit(worker)]],
+                ["selected", "selection_changed"],
+            )
+
+    def test_installed_isolation_revocation_and_corruption(self):
+        p = self.p
+        p.install()
+        p.publish()
+        q = Project(self.home / "beta", "beta")
+        q.install()
+        q.publish()
+        self.assertNotEqual(p.pin, q.pin)
+        self.assertEqual(p.cli(p.query()).returncode, 0)
+        self.assertEqual(q.cli(q.query()).returncode, 0)
+        for changed in (
+            p.query(project="beta"),
+            p.query(snapshot=q.pin),
+            p.query(recipient="stranger"),
+        ):
+            res = p.cli(changed)
+            self.assertEqual(res.returncode, 2)
+            self.assertNotIn("fixture fastener", res.stdout + res.stderr)
+        p.cfg["grants"][-1]["revoked"] = True
+        p.save()
+        res = p.cli(p.query())
+        self.assertEqual(
+            json.loads(res.stdout),
+            {"status": "unavailable", "diagnostic": "permission_missing"},
+        )
+        p.cfg["grants"][-1]["revoked"] = False
+        p.cfg["glossary"] = "changed"
+        p.save()
+        self.assertEqual(
+            json.loads(p.cli(p.query()).stdout)["diagnostic"], "pin_conflict"
+        )
+        p.cfg["glossary"] = "glossary-1"
+        p.save()
+        path = lang.snapshot(p.private, p.pin)
+        path.chmod(0o600)
+        path.write_bytes(b"broken")
+        self.assertEqual(
+            json.loads(p.cli(p.query()).stdout)["diagnostic"], "snapshot_corrupt"
+        )
+        self.assertEqual(q.cli(q.query()).returncode, 0)
+        common = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                p.private.parent / "run.py",
+                "kb/knowledge.py",
+                "search",
+                "NASA",
+            ],
+            capture_output=True,
+            text=True,
+            cwd=p.private,
+        )
+        self.assertEqual(common.returncode, 0, common.stderr)
+        self.assertTrue(json.loads(common.stdout))
+        (p.private.parent / "runtime/kb/engineering.sqlite3").write_bytes(b"bad common")
+        self.assertEqual(p.cli(p.query()).returncode, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -79,3 +79,11 @@ The European Commission Joint Research Centre's 2014 worked example for footing 
 ## 0.5.23 structural and simulation references
 
 The JRC floor calculations use the 2014 report, chapters 1 and 3, printed pages 21 and 89–90. Each simulation resource identifies its publisher, version or dated web representation, input and output scope, and access or reuse limits. Consult the [full edition register](kb/rework/continuation/complete-source-register-0523.md) and the software worklist. The benchmark scripts and observations in benchmarks/ are separate synthetic exercises. Solver executables and third-party packages are supplied by their respective publishers. The separate bibliography manifest records the basis for including or omitting original source files.
+
+## ASD-STE100 Simplified Technical English, Issue 9
+
+1. Issuer: Aerospace, Security and Defence Industries Association of Europe (ASD). Edition date: 2025-01-15. The PDF identifies ASD STEMG as author.
+2. PDF observed in place on 2026-12-06: `ASD-STE100_ISSUE9.pdf`, 434 pages, `application/pdf`, 3,316,157 bytes. SHA-256: `d1f4ea9e7cd6e46b47aa9057209f99e78c0e9cfc4e27a5b07895b05c1a166431`.
+3. Text observed in place on 2026-12-06: `ASD-STE100_ISSUE9.txt`, `text/plain`, 1,170,813 bytes. SHA-256: `a216fe199bd6e9c77fc743dfe6dc081ee5f245adcb115ed6ca1aa45ee50fa3f5`.
+4. The inspection established local file identity. Acquisition dates, acquisition URLs and the derivation of the text representation have no supplied receipts.
+5. Rights locators: PDF physical page 2 and text lines 22–55 for ownership and usage terms; text lines 1583–1587 for distribution. The project authorized inspection. The supplied records establish no project grant for reproduction, corpus indexing, recipient disclosure or redistribution. Use project-authored synthetic fixtures for those operations pending applicable rights evidence.

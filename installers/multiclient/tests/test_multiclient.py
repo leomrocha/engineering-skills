@@ -77,10 +77,11 @@ class MultiClientSetup(unittest.TestCase):
                 self.assertEqual(result['status'], 'APPLIED')
                 shutil.rmtree(project)
 
-    def test_all_seven_skills_install_and_existing_instruction_is_preserved(self):
+    def test_all_skills_install_and_existing_instruction_is_preserved(self):
         clean = self.project('all-skills-clean')
         clean_result, _ = self.install('codex-cli', clean, 'all-skills-clean')
         expected_skills = {p.name for p in (RUNTIME / 'skills').iterdir() if (p / 'SKILL.md').is_file()}
+        self.assertIn('engineering-controlled-language', expected_skills)
         self.assertEqual(set(clean_result['skills']), expected_skills)
         self.assertTrue(all((clean / '.agents/skills' / name / 'SKILL.md').is_file() for name in expected_skills))
         shutil.rmtree(clean)
@@ -108,7 +109,7 @@ class MultiClientSetup(unittest.TestCase):
         self.assertTrue((b / '.claude/skills/engineering-writing/SKILL.md').is_file())
         self.assertNotIn('codex-cli', json.loads((a / '.engineering-skills/registry.json').read_text())['clients'])
         # Restore the client skill through the official lockfile, then reinstall is not duplicated.
-        r = run(['node', str(CLI), 'install', '--agent', 'codex', '--yes'], cwd=a)
+        r = run(['node', str(CLI), 'install', '--agent', 'codex', '--yes', '--frozen-lockfile'], cwd=a)
         self.assertTrue((a / '.agents/skills/engineering-writing/SKILL.md').is_file())
         self.assertEqual(removed_plan['scope'], 'project')
 

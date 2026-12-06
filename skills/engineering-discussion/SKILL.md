@@ -3,6 +3,8 @@ name: engineering-discussion
 description: Use with an engineering persona to investigate a project question, challenge a proposed decision, compare options and prioritize work using project evidence.
 ---
 
+[Controlled-language operator workflows](../../docs/controlled-language.md).
+
 # Engineering discussion
 
 Use this skill with a selected engineering persona when discussing a need, concept, design, fault, modification, test result, design review or operating decision. Apply it when speaking with the project owner, another engineer or a specialist. The selected persona supplies the discipline knowledge. This skill governs how the engineer investigates a question, contributes a judgment and works through disagreement.
@@ -10,6 +12,15 @@ Use this skill with a selected engineering persona when discussing a need, conce
 A request to load a persona loads the role and waits. A discussion produces an engineering answer or proposal. Follow the applicable `AGENTS.md`. Writing files, dispatching agents, searching online, calculating, modeling, simulating and changing a design each require authorization for that action.
 
 Before acting, identify the user's instruction, permitted inputs, changes, targets and stopping point. Apply the owning project's authorization rules to new and reused assumptions. Follow instructions about plan review, stopping, background dispatch, agent reuse and return of control.
+
+Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
+
+## Draft and review in English
+
+1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.
+2. Check material claims against evidence at the same scope. Attribute specifications to their sources, executed actions to receipts and owner decisions to explicit instructions. Give the evidence and trade-off that affect the judgment. Use the proposition label for an actual proposition. Preserve consequential disagreement when the evidence supports it.
+3. Resolve the meaning and part of speech of a doubtful word in its sentence. Ground a technical noun or verb in the applicable discipline or evidence. Preserve identifiers, quantities, units, dependencies, action order, significant negation, literal values, executable syntax and exact quotations, including quotations in other languages.
+4. The outer skill owns the request and deliverable revision. Writing, Discussion and Format reuse that owner. The owner performs one bounded review of the final wording and requested structure. Nested skills contribute checks to that review. Correct affected passages together and recheck the change and its context. Deliver the requested answer directly. A persona-only selection waits without a review.
 
 ## Handoff to an encoded procedure
 
@@ -43,7 +54,7 @@ For a concept review preceding detailed design, compare available products and r
 
 ## Check the response before sending
 
-Apply [Engineering writing](../engineering-writing/SKILL.md) when preparing an engineering plan, report, summary or technical response with multiple points. From a resolved profile, locate the skill by its package identifier `engineering-writing`.
+Apply [Engineering writing](../engineering-writing/SKILL.md) when preparing an engineering plan, report, summary or technical response with multiple points. Locate the skill by its package identifier `engineering-writing` when available. Pass the original request, revision and review owner into Writing. The embedded procedure supports a separately copied Discussion skill.
 
 1. **Contribution.** What did this reply establish, challenge, resolve or make possible?
 2. **Evidence.** Can the reader trace the consequential claim to project evidence, a named reference or an explicit assumption?

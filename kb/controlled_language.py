@@ -1,0 +1,552 @@
+"""Private edition inventory and lookup. JSON on stdin and stdout; no network."""
+
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import tempfile
+
+
+class Failure(ValueError):
+    """Stable diagnostic safe to return without exposing corpus contents."""
+
+
+def require(condition, diagnostic):
+    if not condition:
+        raise Failure(diagnostic)
+
+
+def canonical(value):
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    )
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def trusted(path, directory=False):
+    st = path.lstat()
+    require(
+        not path.is_symlink()
+        and (path.is_dir() if directory else path.is_file())
+        and st.st_uid == os.geteuid()
+        and not st.st_mode & 0o077,
+        "unsafe_private_path",
+    )
+    return path
+
+
+def project_root():
+    binding = Path(os.environ["ENGINEERING_SKILLS_BINDING"]).resolve(strict=True)
+    require(
+        binding.name == "binding.json" and binding.parent.name == ".engineering-skills",
+        "binding_conflict",
+    )
+    return trusted(binding.parent / "private", directory=True)
+
+
+def sha(value):
+    require(
+        isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "invalid_digest"
+    )
+    return value
+
+
+# Required fields and possible parents for each source or project record.
+TYPES = {
+    "page": ("physical printed disposition", ()),
+    "rule": (
+        "section condition applicability exceptions procedure exception_evidence pass_criteria",
+        (),
+    ),
+    "recommendation": ("guidance applicability", ()),
+    "word": ("label approval column_locators", ()),
+    "sense": ("label part_of_speech meaning use_conditions", ("word",)),
+    "form": ("label grammatical_role transitivity conditions", ("sense",)),
+    "alternative": ("label position target_kind conditions", ("sense",)),
+    "example": ("ste non_ste", ("alternative", "sense", "rule", "recommendation")),
+    "help": (
+        "category text",
+        ("form", "alternative", "sense", "rule", "recommendation"),
+    ),
+    "exception": ("condition evidence", ("rule", "form", "sense")),
+    "technical_term": ("label concept domain evidence category usage", ()),
+    "index": ("label", ()),
+}
+
+
+def validate(seed, inventory):
+    units = seed["units"]
+    by_id = {u["id"]: u for u in units}
+    require(units and len(units) == len(by_id), "duplicate_or_empty_inventory")
+    expected = inventory["units"]
+    require(set(expected) == set(by_id), "inventory_mismatch")
+    for uid, u in by_id.items():
+        fields, parents = TYPES[u["kind"]]
+        data = u["data"]
+        require(
+            isinstance(uid, str)
+            and uid
+            and isinstance(u["locator"], str)
+            and u["locator"]
+            and isinstance(data, dict)
+            and all(f in data for f in fields.split()),
+            "invalid_unit",
+        )
+        require(
+            expected[uid] == digest(canonical(u).encode()), "inventory_field_mismatch"
+        )
+        parent = u.get("parent")
+        require(
+            (not parents and parent is None)
+            or by_id.get(parent, {}).get("kind") in parents,
+            "invalid_parent",
+        )
+        if u["kind"] == "word":
+            require(
+                data["approval"] in ("approved", "unapproved")
+                and len(data["column_locators"]) == 4,
+                "invalid_dictionary_columns",
+            )
+        if u["kind"] == "help":
+            require(data["category"] in (1, 2, 3, 4), "invalid_help_category")
+        if u["kind"] == "technical_term":
+            require(
+                data["category"] in ("technical_noun", "technical_verb")
+                and data["domain"],
+                "invalid_technical_term",
+            )
+        if u["kind"] == "alternative":
+            require(
+                isinstance(data["position"], int)
+                and data["position"] > 0
+                and data["target_kind"] in ("word", "phrase", "technical_term"),
+                "invalid_alternative",
+            )
+        for relation, target in u.get("references", []):
+            require(bool(relation) and target in by_id, "invalid_reference")
+    positions = [
+        (u["parent"], u["data"]["position"])
+        for u in units
+        if u["kind"] == "alternative"
+    ]
+    require(len(set(positions)) == len(positions), "duplicate_alternative_position")
+    counts = {kind: sum(u["kind"] == kind for u in units) for kind in TYPES}
+    for status in ("approved", "unapproved"):
+        counts[status] = sum(
+            u["kind"] == "word" and u["data"]["approval"] == status for u in units
+        )
+    require(counts == inventory["counts"], "inventory_count_mismatch")
+    if seed["track"] == "issue9":
+        rules = [u for u in units if u["kind"] == "rule"]
+        pages = [u["data"]["physical"] for u in units if u["kind"] == "page"]
+        require(
+            set(pages) == set(range(1, 435))
+            and len({u["data"]["section"] for u in rules}) == 9,
+            "publisher_structure_mismatch",
+        )
+        require(
+            all(
+                u.get("source_page") in pages
+                for u in units
+                if u["kind"] not in ("technical_term", "page")
+            ),
+            "unlocated_edition_unit",
+        )
+        require(
+            counts["rule"] == 53
+            and counts["recommendation"] == 8
+            and counts["approved"] == 875
+            and counts["unapproved"] == 1274
+            and counts["page"] == 434,
+            "publisher_totals_mismatch",
+        )
+    else:
+        require(seed["track"] == "synthetic", "unsupported_track")
+    return by_id
+
+
+def authorize(root, request, operation):
+    cfg = read(trusted(root / "issue9-access.json"))
+    require(
+        cfg["uid"] == os.geteuid()
+        and request["project"] == cfg["project"]
+        and request["recipient"] == cfg["recipient"]
+        and request["purpose"] == cfg["purpose"],
+        "scope_denied",
+    )
+    current = datetime.datetime.now(datetime.timezone.utc)
+    if operation in ("import", "promote", "rollback"):
+        require(cfg["recipient"] == cfg["curator"], "curator_required")
+    allowed = []
+    for grant in cfg["grants"]:
+        if (
+            grant["operation"] == operation
+            and grant["edition"] == request["edition"]
+            and grant["recipient"] == cfg["recipient"]
+            and grant["purpose"] == cfg["purpose"]
+            and grant["evidence"]
+            and not grant.get("revoked", False)
+        ):
+            if (
+                grant.get("expires")
+                and datetime.datetime.fromisoformat(grant["expires"]) <= current
+            ):
+                continue
+            allowed.append(grant)
+    require(allowed, "permission_missing")
+    return cfg, allowed
+
+
+def write_selection(root, value):
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(canonical(value).encode())
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(tmp, root / "issue9-selection.json")
+        fd = os.open(root, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def connect(path):
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+
+
+def snapshot(root, pin):
+    path = trusted(root / (sha(pin) + ".sqlite3"))
+    require(digest(path.read_bytes()) == pin, "snapshot_corrupt")
+    return path
+
+
+def metadata(db):
+    return {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM metadata")}
+
+
+def check_scope(meta, request, cfg, grant):
+    require(
+        meta["project"] == request["project"]
+        and meta["edition"] == request["edition"]
+        and meta["schema"] == 1
+        and any(
+            meta["representations"] == row["representations"]
+            and meta["inventory_digest"] in row["inventories"]
+            for row in grant
+        )
+        and meta["policy"] == cfg["policy"]
+        and meta["glossary"] == cfg["glossary"],
+        "pin_conflict",
+    )
+
+
+def build(root, req):
+    cfg, grant = authorize(root, req, "import")
+    seed, inv = req["seed"], req["inventory"]
+    pin = digest(canonical(inv).encode())
+    meta = {
+        k: seed[k]
+        for k in ("edition", "track", "representations", "policy", "glossary")
+    }
+    for representation in meta["representations"]:
+        sha(representation)
+    require(
+        meta["representations"] and pin == sha(req["inventory_digest"]),
+        "inventory_pin_mismatch",
+    )
+    meta.update(schema=1, project=req["project"], inventory_digest=pin)
+    check_scope(meta, req, cfg, grant)
+    units = validate(seed, inv)
+    require(
+        inv["edition"] == meta["edition"]
+        and inv["track"] == meta["track"]
+        and inv["representations"] == meta["representations"],
+        "inventory_scope_mismatch",
+    )
+    meta["logical_digest"] = digest(
+        canonical(sorted(units.values(), key=lambda u: u["id"])).encode()
+    )
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as f:
+        path = Path(f.name)
+    try:
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.executescript(Path(__file__).with_suffix(".sql").read_text())
+            with db:
+                db.executemany(
+                    "INSERT INTO metadata VALUES (?,?)",
+                    sorted((k, canonical(v)) for k, v in meta.items()),
+                )
+                for uid, u in sorted(units.items()):
+                    db.execute(
+                        "INSERT INTO unit VALUES (?,?,?,?,?,?)",
+                        (
+                            uid,
+                            u["kind"],
+                            u["locator"],
+                            u.get("parent"),
+                            canonical(u["data"]),
+                            canonical(u.get("source_page")),
+                        ),
+                    )
+                for uid, u in sorted(units.items()):
+                    if u["kind"] in (
+                        "word",
+                        "sense",
+                        "form",
+                        "technical_term",
+                        "index",
+                    ) and u["data"].get("label"):
+                        db.execute(
+                            "INSERT INTO term VALUES (?,?)",
+                            (u["data"]["label"].casefold(), uid),
+                        )
+                    db.executemany(
+                        "INSERT INTO reference VALUES (?,?,?)",
+                        [(uid, r, t) for r, t in sorted(u.get("references", []))],
+                    )
+            require(
+                db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+                "integrity_failure",
+            )
+        cfg, grant = authorize(root, req, "import")
+        check_scope(meta, req, cfg, grant)
+        pin = digest(path.read_bytes())
+        path.chmod(0o400)
+        dest = root / (pin + ".sqlite3")
+        try:
+            os.link(path, dest)
+        except FileExistsError:
+            snapshot(root, pin)
+        return {"snapshot": pin, **meta, "counts": inv["counts"]}
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def select(root, req, operation):
+    cfg, grant = authorize(root, req, operation)
+    pin = req["snapshot"]
+    with contextlib.closing(connect(snapshot(root, pin))) as db:
+        meta = metadata(db)
+    check_scope(meta, req, cfg, grant)
+    pointer = root / "issue9-selection.json"
+    previous = read(trusted(pointer)) if pointer.exists() else {}
+    require(req["previous"] == previous.get("snapshot"), "selection_changed")
+    history = previous.get("history", [])
+    if operation == "rollback":
+        require(pin in history, "unknown_predecessor")
+    elif previous and previous["snapshot"] != pin:
+        with contextlib.closing(connect(snapshot(root, previous["snapshot"]))) as old:
+            with contextlib.closing(connect(snapshot(root, pin))) as new:
+                for table in ("unit", "reference", "term"):
+                    prior = set(old.execute("SELECT * FROM " + table))
+                    require(
+                        prior.issubset(set(new.execute("SELECT * FROM " + table))),
+                        "retention_failure",
+                    )
+    if previous.get("snapshot") and previous["snapshot"] not in history:
+        history = history + [previous["snapshot"]]
+    result = {
+        **meta,
+        "snapshot": pin,
+        "history": history,
+        "rights_record": "issue9-access.json",
+    }
+    cfg, grant = authorize(root, req, operation)
+    check_scope(meta, req, cfg, grant)
+    write_selection(root, result)
+    return result
+
+
+def lookup(root, req, cache=None):
+    cfg, grant = authorize(root, req, "lookup")
+    selected = read(trusted(root / "issue9-selection.json"))
+    pin = sha(req["snapshot"])
+    require(selected["snapshot"] == pin, "selection_changed")
+    require(req["locale"] == "en" and len(req["items"]) <= 256, "invalid_query")
+    results = []
+    # Only a caller-owned draft cache may span calls. Stored values are immutable JSON.
+    cache_key = canonical(
+        [
+            str(root.resolve()),
+            cfg["uid"],
+            cfg["project"],
+            cfg["recipient"],
+            cfg["purpose"],
+            pin,
+            cfg["policy"],
+            cfg["glossary"],
+            grant,
+            req["locale"],
+            req["items"],
+        ]
+    )
+    require(
+        len({i["id"] for i in req["items"]}) == len(req["items"]),
+        "duplicate_query_item",
+    )
+    with contextlib.closing(connect(snapshot(root, pin))) as db:
+        meta = metadata(db)
+        check_scope(meta, req, cfg, grant)
+        require(
+            all(selected.get(k) == v for k, v in meta.items())
+            and selected["rights_record"] == "issue9-access.json",
+            "selection_conflict",
+        )
+        if cache is not None and cache_key in cache:
+            results = json.loads(cache[cache_key])
+            pending = []
+        else:
+            pending = req["items"]
+        for item in pending:
+            require(
+                all(
+                    isinstance(item[k], str)
+                    for k in ("id", "context", "role", "domain")
+                ),
+                "invalid_query",
+            )
+            require(("unit" in item) != ("term" in item), "invalid_query")
+            if "unit" in item:
+                ids = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT id FROM unit WHERE id=?", (item["unit"],)
+                    )
+                ]
+            else:
+                ids = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT id FROM term WHERE label=? ORDER BY id",
+                        (item["term"].casefold(),),
+                    )
+                ]
+            records = {}
+            for uid in ids:
+                # Include the dictionary entry, its senses and their governed forms.
+                top = uid
+                while True:
+                    parent = db.execute(
+                        "SELECT parent FROM unit WHERE id=?", (top,)
+                    ).fetchone()[0]
+                    if not parent:
+                        break
+                    top = parent
+                rows = db.execute(
+                    """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL
+                        SELECT u.id FROM unit u JOIN tree ON u.parent=tree.id)
+                        SELECT id,kind,locator,parent,payload,source_page FROM unit JOIN tree USING(id) ORDER BY id""",
+                    (top,),
+                )
+                for key, kind, locator, parent, payload, source_page in rows:
+                    data = json.loads(payload)
+                    if kind == "technical_term" and data["domain"] != item["domain"]:
+                        continue
+                    records[key] = dict(
+                        id=key,
+                        kind=kind,
+                        locator=locator,
+                        parent=parent,
+                        data=data,
+                        source_page=json.loads(source_page),
+                        references=list(
+                            db.execute(
+                                "SELECT relation,target FROM reference WHERE src=? ORDER BY relation,target",
+                                (key,),
+                            )
+                        ),
+                    )
+            sense_count = sum(r["kind"] == "sense" for r in records.values())
+            status = (
+                "absent"
+                if not records
+                else "review_sense"
+                if sense_count > 1
+                else "retrieved"
+            )
+            results.append(
+                dict(id=item["id"], disposition=status, records=list(records.values()))
+            )
+    cfg, grant = authorize(root, req, "lookup")
+    check_scope(meta, req, cfg, grant)
+    if cache is not None:
+        cache[cache_key] = canonical(results)
+    return {
+        "request_id": req["request_id"],
+        "snapshot": pin,
+        "edition": meta["edition"],
+        "project": meta["project"],
+        "policy": cfg["policy"],
+        "glossary": cfg["glossary"],
+        "track": meta["track"],
+        "items": results,
+    }
+
+
+def dispatch(root, req, op):
+    if op == "lookup":
+        return lookup(root, req)
+    require(op in ("build", "promote", "rollback"), "unknown_operation")
+    fd = os.open(root / ".issue9-lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a") as lock:
+        trusted(root / ".issue9-lock")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return build(root, req) if op == "build" else select(root, req, op)
+
+
+def main():
+    try:
+        require(len(sys.argv) == 2, "unknown_operation")
+        result = dispatch(project_root(), json.load(sys.stdin), sys.argv[1])
+    except (
+        Failure,
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        IndexError,
+        sqlite3.Error,
+    ) as exc:
+        print(
+            canonical(
+                {
+                    "status": "unavailable",
+                    "diagnostic": str(exc)
+                    if isinstance(exc, Failure)
+                    else "invalid_or_missing_input",
+                }
+            )
+        )
+        return 2
+    print(canonical(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

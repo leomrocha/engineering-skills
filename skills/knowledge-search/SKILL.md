@@ -3,6 +3,8 @@ name: knowledge-search
 description: Find versioned engineering resources, follow protocols and checklists, and evaluate observations against scoped source records during authorized local retrieval.
 ---
 
+[Controlled-language operator workflows](../../docs/controlled-language.md).
+
 ## Follow an encoded procedure
 
 The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engineering-skills/run.py`. This helper checks the project binding and database digest before running a command from the pinned runtime. When using the original source checkout instead of an installed project, retain the package-root `scripts/` and `kb/` commands. Never assume the installed skill directory is the package root. If the installed binding is missing or its package/database digest does not match, report the missing dependency and keep text-only procedures available.
@@ -67,3 +69,10 @@ Use `python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py get` f
 4. Record the source, tested subitem, observations and result in the project handoff. The authorized project owner decides tailoring. A completed cell check records an interpretation only.
 
 For Table 7-2 row 5.2.1b, space segment equipment, use the address record's `resource_pins` to replay the relevant branch. First request the supplier's lower-level engineering assignments. If at least one lower-level element is assigned, use `R-ECSS-MATRIX-5-2-1B-EQUIPMENT-ORDINARY`. If the assignment record confirms none, use `R-ECSS-MATRIX-5-2-1B-EQUIPMENT` for the comment exception. If assignment evidence is missing, report UNKNOWN and request it. Keep the resource revision and snapshot with the decision owner’s handoff.
+
+## Look up private English rules and terms
+
+1. Read the selected snapshot digest and edition from the authorized project's `.engineering-skills/private/issue9-selection.json`. Pin both for the draft. The private file `issue9-access.json` supplies the current recipient, purpose, grants and glossary/policy revisions. The lookup does not accept a caller-supplied database path or grant.
+2. Send JSON on stdin to `python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py lookup`. Supply project, recipient, purpose, edition, snapshot, locale (`en`), request_id and items. Each item takes its own ID, role, domain, context and either a term (including multiword forms) or unit ID. Batch related items for one request.
+3. Read the returned source locators, senses, form conditions, alternatives and reference targets. Use the sentence context to decide which sense applies. A technical-term record requires the matching domain. A recommendation carries advisory status through its kind. A returned reference ID can be retrieved in a subsequent authorized query. Treat absent terms and multiple senses as distinct outcomes.
+4. Each request revalidates the private digest and current rights. Do not retain or reuse result text across calls as an authorization cache. Repeat the lookup before reuse. An unreachable permission, corrupt snapshot, private pin mismatch or changed selection makes the affected lookup unavailable. The supported text-only workflow and independent common retrieval remain available if their own dependencies pass. Failure of common runtime verification blocks all commands launched through its helper.

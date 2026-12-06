@@ -1,0 +1,43 @@
+---
+name: engineering-controlled-language
+description: Draft and review engineering answers, discussion replies and rendered records in English while preserving source evidence and the requested structure.
+---
+
+[Controlled-language operator workflows](../../docs/controlled-language.md).
+
+# Engineering controlled language
+
+Use for the authored English in engineering answers, corrections, plans and reports. The inputs are the requested deliverable, current request and revision, applicable project instructions, source evidence and available policy pins. A persona-only request selects the role and waits.
+
+## Draft and review in English
+
+1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.
+2. Check material claims against evidence at the same scope. Attribute specifications to their sources, executed actions to receipts and owner decisions to explicit instructions. Give the evidence and trade-off that affect the judgment. Use the proposition label for an actual proposition. Preserve consequential disagreement when the evidence supports it.
+3. Resolve the meaning and part of speech of a doubtful word in its sentence. Ground a technical noun or verb in the applicable discipline or evidence. Preserve identifiers, quantities, units, dependencies, action order, significant negation, literal values, executable syntax and exact quotations, including quotations in other languages.
+4. The outer skill owns the request and deliverable revision. Writing, Discussion and Format reuse that owner. The owner performs one bounded review of the final wording and requested structure. Nested skills contribute checks to that review. Correct affected passages together and recheck the change and its context. Deliver the requested answer directly. A persona-only selection waits without a review.
+
+## Select evidence for a doubtful term
+
+Use relevant project evidence first. Retrieve only when a term is ambiguous, its use or approval is uncertain, or an unusual form or discipline exception affects the answer. Where a project provides an authorized, pinned local controlled-language lookup, batch candidate terms with their sentence contexts, roles and domains. Compare candidate senses, forms and exceptions against the source locators. Treat an absent entry, an unavailable edition, an incompatible digest and unresolved meaning as separate outcomes.
+
+With a missing binding, unavailable edition or inaccessible records, draft from the supplied evidence and the procedure above. Describe the affected assurance only when it matters to the requested result. Claim only the review actually performed. Applying this drafting procedure does not establish Issue 9 validation.
+
+## Review a rendered record
+
+Review the rendered revision with the same request and owner. Preserve record keys, requested field order and columns, and the wording and syntax of protected spans. Check claims around those spans. A direct Engineering Format request owns its review. An enclosing Writing or Discussion request owns the review when it uses Engineering Format.
+
+Review uses the drafting agent's judgment and any authorized local evidence already available. It gives no authority for external execution, delegation, publication or sending text.
+
+## Run located local checks
+
+1. The outer Writing, Discussion or Format skill owns the request ID, revision, review and correction budget. Use in-context review for a routine answer. For a formatted draft or a consequential unresolved term, pass JSON on standard input to `python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py`. Use `request_id`, `owner`, `original_request` and `text`. Optional fields include amendments, evidence, B4 rule/source pins, exact required lines, requested table columns, and explicit protected ranges. Each protected range has UTF-8 byte start/end, SHA-256 of those bytes and reason.
+2. Review reported spans and their rendered-to-source byte mapping. The scan can identify an exact layout mismatch. A wording signal requires review of meaning. A missing semantic check remains did_not_run. Review doubtful senses through the B4 lookup. For sentence counts, supply reviewed counting groups for a located sentence, its role, cited rule and limit. Check the example and JSON contract in the regression suite. The scanner verifies the group partition and the count. The reviewer determines grouping and applicability from the source.
+3. For an unsent draft or authorized revision, the outer workflow creates one in-memory Revision instance per request and owner. Pass that instance to nested skills. Call revise on that instance after one grouped edit. A standalone `operation: verify_revision` request verifies one submitted candidate and returns its checks. The CLI has no persistent session. The outer caller must suppress duplicate submissions. A recheck cannot invoke a correction. Stop on rejection, repeated revision, unresolved evidence or exhausted budget. Return the last supported answer. Review receipts cite the exact request, facts and both revisions. Require a separate authorized revision for a supplied artifact.
+4. Supply quantity, condition, exact protected-text and ordered-action anchors from the original evidence. Independent semantic judgment verifies remaining propositions. An automatic anchor comparison alone cannot establish that the revised draft means the same thing.
+
+## Audit a release document
+
+1. Pass the original request, complete Markdown text, scoped evidence register, authorized reviewer IDs, track, full rule inventory and pins on stdin to `python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py`. The process returns JSON; it never edits the document, contacts a reviewer or releases an artifact.
+2. Pin snapshot, policy, glossary, recipient and rule-inventory digest. Use source locators on every rule. Include known required section names and term evidence from authorized lookup. Preserve exact literals and separately assess their surrounding claims. Unsupported rendering or image content creates a coverage gap. For this implementation, full Issue 9 release qualification remains pending the authorized source evidence.
+3. The first call inventories rendered regions, all lexical occurrences, every region/rule pair and document-wide questions. Provide the original request, relevant source rules, applicable evidence and the inventory to an authorized reviewer only. Record each reviewer disposition with key, basis, reviewer, state, reason and evidence IDs. Word approvals need a pinned entry ID and locator. Repeat the read-only audit with the same inputs and those receipts. A changed input invalidates prior receipts. A cross-section contradiction is a reviewer finding with source evidence.
+4. A confirmed problem, missing receipt, rendering gap, unavailable evidence or conflict leaves the release decision with its owner. The synthetic review status applies only to its declared source scope. Keep receipts private. No hook or external service is required.

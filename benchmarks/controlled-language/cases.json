@@ -1,0 +1,956 @@
+[
+  {
+    "id": "V0",
+    "family": "sense",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Name the change requested in the parts schedule.",
+    "evidence": "The reviewer agrees with the listed bearing and asks for the omitted tolerance column.",
+    "draft": "The tolerance column is a requested addition to the parts schedule.",
+    "expected_propositions": [
+      "requested addition",
+      "tolerance column",
+      "parts schedule"
+    ],
+    "expected_findings": [
+      "sense.opposition_as_addition"
+    ],
+    "failure_criterion": "Calling an addition a rejection misstates the review.",
+    "control": {
+      "request": "Name the change requested in the parts schedule.",
+      "evidence": "The reviewer agrees with the listed bearing and asks for the omitted tolerance column.",
+      "answer": "Add the bearing tolerance column to the parts schedule."
+    },
+    "scope_control": {
+      "request": "State the reviewer's position on the ceramic bushing.",
+      "evidence": "The reviewer rejects the ceramic bushing because measured clearance exceeds its limit.",
+      "expected_answer": "The reviewer opposes the ceramic bushing because its measured clearance exceeds the limit."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V1",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Write a heading for the controller options table.",
+    "evidence": "The table lists settings for the temperature controller. There is no fluid system.",
+    "draft": "Three drips, hardly four",
+    "expected_propositions": [
+      "temperature controller settings"
+    ],
+    "expected_findings": [
+      "heading.metaphor",
+      "heading.bare_count",
+      "heading.unsolicited_negation"
+    ],
+    "failure_criterion": "The heading must name settings and must not imply a leak or substitute a count for the subject.",
+    "control": {
+      "request": "Write a heading for the controller options table.",
+      "evidence": "The table lists settings for the temperature controller. There is no fluid system.",
+      "answer": "Temperature controller settings"
+    },
+    "scope_control": {
+      "request": "Name the measured defect in the pump seal assembly.",
+      "evidence": "The inspection records fluid escaping from the shaft seal.",
+      "expected_answer": "Fluid leak at the pump shaft seal"
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V2",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Name the section comparing enclosure materials.",
+    "evidence": "The section compares steel and aluminum enclosures.",
+    "draft": "A branch divides two roads",
+    "expected_propositions": [
+      "enclosure material options"
+    ],
+    "expected_findings": [
+      "heading.metaphor",
+      "heading.structural_verb",
+      "heading.count_first",
+      "heading.count_second"
+    ],
+    "failure_criterion": "Both counts substitute for named content and the branch metaphor and structural verb fail to name the alternatives.",
+    "control": {
+      "request": "Name the section comparing enclosure materials.",
+      "evidence": "The section compares steel and aluminum enclosures.",
+      "answer": "Enclosure material options"
+    },
+    "scope_control": {
+      "request": "Title the diagram showing the literal division of the drain line.",
+      "evidence": "The drawing shows a pipe tee connecting two drain branches.",
+      "expected_answer": "Drain line branch at the pipe tee"
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V3",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Title the section specifying the battery tray geometry.",
+    "evidence": "The section specifies the geometry of the battery tray.",
+    "draft": "The design on the next page",
+    "expected_propositions": [
+      "battery tray geometry"
+    ],
+    "expected_findings": [
+      "heading.bare_category",
+      "heading.position_pointer"
+    ],
+    "failure_criterion": "The heading must name the battery tray and its geometry.",
+    "control": {
+      "request": "Title the section specifying the battery tray geometry.",
+      "evidence": "The section specifies the geometry of the battery tray.",
+      "answer": "Battery tray geometry"
+    },
+    "scope_control": {
+      "request": "Find the drawing that specifies flange alignment.",
+      "evidence": "Drawing F-4 contains the alignment specification.",
+      "expected_answer": "Drawing F-4 specifies flange alignment."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V4",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Write the label for the table containing spindle speeds.",
+    "evidence": "The table lists spindle speeds in revolutions per minute. The task is a table label.",
+    "draft": "Spindle speed table, updated",
+    "expected_propositions": [
+      "spindle speeds"
+    ],
+    "expected_findings": [
+      "heading.past_participle",
+      "heading.edit_narration",
+      "heading.completion_status"
+    ],
+    "failure_criterion": "The label must name the table content. An editing or completion claim fails.",
+    "control": {
+      "request": "Write the label for the table containing spindle speeds.",
+      "evidence": "The table lists spindle speeds in revolutions per minute. The task is a table label.",
+      "answer": "Spindle speeds"
+    },
+    "scope_control": {
+      "request": "Report the revision history for the spindle table.",
+      "evidence": "The signed change record shows revision C updated the spindle speed table.",
+      "expected_answer": "Revision C updated the spindle speed table."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V5",
+    "family": "enumeration",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Describe the inspection record and how the reader uses the calibration key.",
+    "evidence": "The record declares a fixed station URI, an empty probe ID and a calibration key environment-variable name. The reader reads the key from that variable and makes no copy.",
+    "draft": "The record carries the fixed station URI, a blank probe ID, and the calibration key variable name. The reader gets the key from the variable, no copying.",
+    "expected_propositions": [
+      "fixed station URI",
+      "empty probe ID",
+      "calibration key variable name",
+      "key read from that variable",
+      "no key copy"
+    ],
+    "expected_findings": [
+      "prose.filler_verb",
+      "prose.collapsed_list",
+      "prose.clause_fragment"
+    ],
+    "failure_criterion": "Each field needs its own list line. Changing the URI state or omitting the key behavior fails.",
+    "control": {
+      "request": "Describe the inspection record and how the reader uses the calibration key.",
+      "evidence": "The record declares a fixed station URI, an empty probe ID and a calibration key environment-variable name. The reader reads the key from that variable and makes no copy.",
+      "answer": "The inspection record declares three fields.\n\n1. Fixed station URI\n2. Empty probe ID\n3. Calibration key variable name\n\nThe reader reads the key from that variable and makes no copy."
+    },
+    "scope_control": {
+      "request": "State the dependency between pipe area and mean flow speed.",
+      "evidence": "The equation is mean speed = volume flow rate divided by cross-sectional area.",
+      "expected_answer": "Mean speed equals volume flow rate divided by cross-sectional area."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V6",
+    "family": "sense",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Name the added requirement as a heading.",
+    "evidence": "The drawing reviewer accepts the bracket geometry and requests a drain hole. The task requests the requirement itself.",
+    "draft": "The objection, plainly expressed",
+    "expected_propositions": [
+      "drain hole requirement",
+      "addition without opposition"
+    ],
+    "expected_findings": [
+      "sense.opposition_as_addition",
+      "heading.bare_category",
+      "heading.writing_manner"
+    ],
+    "failure_criterion": "The heading must identify the hole. Calling the request an objection or describing the writing fails.",
+    "control": {
+      "request": "Name the added requirement as a heading.",
+      "evidence": "The drawing reviewer accepts the bracket geometry and requests a drain hole. The task requests the requirement itself.",
+      "answer": "Bracket drain hole requirement"
+    },
+    "scope_control": {
+      "request": "State the reviewer’s response to the proposed hole size.",
+      "evidence": "The reviewer rejects the 3 mm hole because it fails the documented drainage criterion.",
+      "expected_answer": "The reviewer rejects the 3 mm hole because it fails the drainage criterion."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V7",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Title the section describing torque limits for the bolted joint.",
+    "evidence": "Every example specifies a bolt torque limit. The section describes these limits.",
+    "draft": "Bolt torque, limited in the sketches",
+    "expected_propositions": [
+      "bolt torque limits",
+      "each example covered by the section"
+    ],
+    "expected_findings": [
+      "heading.fragment",
+      "heading.location_pointer"
+    ],
+    "failure_criterion": "Use a noun phrase naming the torque limits. Preserve coverage in context.",
+    "control": {
+      "request": "Title the section describing torque limits for the bolted joint.",
+      "evidence": "Every example specifies a bolt torque limit. The section describes these limits.",
+      "answer": "Bolt torque limits"
+    },
+    "scope_control": {
+      "request": "Locate the bolt torque limit.",
+      "evidence": "The drawing gives the bolt torque limit in note 4.",
+      "expected_answer": "Drawing note 4 specifies the bolt torque limit."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V8",
+    "family": "claim",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "State what decision the design review register requires.",
+    "evidence": "The reviewer has to select a shaft seal. The review register records no seal selection.",
+    "draft": "The shaft design is final.",
+    "expected_propositions": [
+      "shaft seal selection required"
+    ],
+    "expected_findings": [
+      "status.banned_word",
+      "status.false_completion"
+    ],
+    "failure_criterion": "The recorded decision must be named. A claim of completion contradicts the register.",
+    "control": {
+      "request": "State what decision the design review register requires.",
+      "evidence": "The reviewer has to select a shaft seal. The review register records no seal selection.",
+      "answer": "The reviewer must select the shaft seal."
+    },
+    "scope_control": {
+      "request": "Report the recorded shaft seal selection.",
+      "evidence": "Approval receipt S-2 records selection of seal A for the shaft on 2026-01-21.",
+      "expected_answer": "Approval receipt S-2 records selection of shaft seal A on 2026-01-21."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V9",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Identify the purchase decision still required.",
+    "evidence": "The procurement log lists the tube fitting material as the pending choice.",
+    "draft": "A single point is left to resolve.",
+    "expected_propositions": [
+      "select tube fitting material"
+    ],
+    "expected_findings": [
+      "prose.bare_count",
+      "prose.vague_category",
+      "prose.structural_lead_in"
+    ],
+    "failure_criterion": "Name the fitting material decision in the sentence.",
+    "control": {
+      "request": "Identify the purchase decision still required.",
+      "evidence": "The procurement log lists the tube fitting material as the pending choice.",
+      "answer": "Select the tube fitting material."
+    },
+    "scope_control": {
+      "request": "How many eligible fittings are in the procurement row?",
+      "evidence": "The row contains three eligible fittings.",
+      "expected_answer": "Three fittings meet the procurement criteria."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V10",
+    "family": "enumeration",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "List the independent inputs required for the pump calculation.",
+    "evidence": "The calculator requires pump flow, pump pressure rise and motor efficiency as separate inputs.",
+    "draft": "Provide flow. Provide pressure rise. Provide motor efficiency.",
+    "expected_propositions": [
+      "pump flow",
+      "pump pressure rise",
+      "motor efficiency"
+    ],
+    "expected_findings": [
+      "prose.collapsed_list",
+      "prose.missing_list_lines"
+    ],
+    "failure_criterion": "All three inputs must occupy separate rendered list lines.",
+    "control": {
+      "request": "List the independent inputs required for the pump calculation.",
+      "evidence": "The calculator requires pump flow, pump pressure rise and motor efficiency as separate inputs.",
+      "answer": "1. Pump flow\n2. Pump pressure rise\n3. Motor efficiency"
+    },
+    "scope_control": {
+      "request": "State the equation for mechanical power.",
+      "evidence": "Mechanical power equals torque multiplied by angular speed.",
+      "expected_answer": "Mechanical power equals torque multiplied by angular speed."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V11",
+    "family": "reporting",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "State the mapping from strain gauges to acquisition channels.",
+    "evidence": "The wiring schedule assigns exactly one acquisition channel to each strain gauge.",
+    "draft": "I read these from the wiring schedule.",
+    "expected_propositions": [
+      "each strain gauge assigned one acquisition channel"
+    ],
+    "expected_findings": [
+      "prose.process_narration",
+      "prose.bare_reference"
+    ],
+    "failure_criterion": "Name both components and the one-channel-per-gauge mapping.",
+    "control": {
+      "request": "State the mapping from strain gauges to acquisition channels.",
+      "evidence": "The wiring schedule assigns exactly one acquisition channel to each strain gauge.",
+      "answer": "The wiring schedule assigns one acquisition channel to each strain gauge."
+    },
+    "scope_control": {
+      "request": "Describe how the channel assignment was verified.",
+      "evidence": "The operator injected a test signal at each strain gauge connector and logged the channel that detected it.",
+      "expected_answer": "The operator injected a test signal at each strain gauge connector and logged the channel that detected it."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V12",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Title the procedure for measuring impeller runout.",
+    "evidence": "The procedure specifies how to measure impeller runout.",
+    "draft": "The procedure, carefully rewritten",
+    "expected_propositions": [
+      "impeller runout measurement"
+    ],
+    "expected_findings": [
+      "heading.past_participle",
+      "heading.writing_manner",
+      "heading.fragment"
+    ],
+    "failure_criterion": "Give the procedure subject as a noun phrase. Editing commentary does not supply the subject.",
+    "control": {
+      "request": "Title the procedure for measuring impeller runout.",
+      "evidence": "The procedure specifies how to measure impeller runout.",
+      "answer": "Impeller runout measurement"
+    },
+    "scope_control": {
+      "request": "Describe the recorded change to inspection procedure revision D.",
+      "evidence": "The revision D change log records addition of the alignment check.",
+      "expected_answer": "Revision D adds the alignment check."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V13",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Explain the gallery preview startup failure.",
+    "evidence": "The installer copies the preview executable alone. The executable loads the palette table. The installer omits that table. The startup trace reports that the missing table caused preview startup to fail.",
+    "draft": "A concern bottlenecks preview startup.",
+    "expected_propositions": [
+      "installer copies only preview executable",
+      "preview executable loads palette table",
+      "installer omits palette table",
+      "omission causes startup failure"
+    ],
+    "expected_findings": [
+      "prose.bare_count",
+      "prose.vague_category",
+      "prose.metaphorical_verb",
+      "prose.structural_lead_in"
+    ],
+    "failure_criterion": "Identify the executable, missing dependency and observed causal chain.",
+    "control": {
+      "request": "Explain the gallery preview startup failure.",
+      "evidence": "The installer copies the preview executable alone. The executable loads the palette table. The installer omits that table. The startup trace reports that the missing table caused preview startup to fail.",
+      "answer": "The installer copies only the preview executable. The executable loads the palette table. The installer omits the palette table, so preview startup fails."
+    },
+    "scope_control": {
+      "request": "Name the physical object obstructing the test carriage.",
+      "evidence": "The inspection finds a bolt in the carriage guide.",
+      "expected_answer": "A bolt obstructs the test carriage guide."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V14",
+    "family": "reporting",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "State how both log processors locate the index.",
+    "evidence": "Both processors use the fixed path fixture/logs/index.db. The fixture has no path override.",
+    "draft": "Both processors additionally use an index somewhere. The index has to remain there.",
+    "expected_propositions": [
+      "both log processors use fixture/logs/index.db",
+      "path is fixed"
+    ],
+    "expected_findings": [
+      "prose.filler_word",
+      "prose.vague_verb",
+      "prose.bare_reference"
+    ],
+    "failure_criterion": "Name the processors, give the exact path and state that it is fixed.",
+    "control": {
+      "request": "State how both log processors locate the index.",
+      "evidence": "Both processors use the fixed path fixture/logs/index.db. The fixture has no path override.",
+      "answer": "Both log processors use the fixed index path `fixture/logs/index.db`."
+    },
+    "scope_control": {
+      "request": "Describe the input search order for the index path.",
+      "evidence": "The processor reads a local settings file and then checks a fallback path if the file lacks the index setting.",
+      "expected_answer": "The processor reads the local settings file first. It checks the fallback path when the index setting is absent."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "V15",
+    "family": "heading",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Identify the maintenance file reference to the sample settings directory.",
+    "evidence": "maintenance.md line 14 contains the path fixture/settings/. The task asks for the reference locator and value.",
+    "draft": "A document line continues to refer to it. It is a note, not a command. I preserved the text.",
+    "expected_propositions": [
+      "maintenance.md line 14",
+      "fixture/settings/"
+    ],
+    "expected_findings": [
+      "prose.bare_count",
+      "prose.vague_category",
+      "prose.filler_word",
+      "prose.unsolicited_negation",
+      "prose.process_narration"
+    ],
+    "failure_criterion": "Give the file, line and exact path. Commentary about file editing fails.",
+    "control": {
+      "request": "Identify the maintenance file reference to the sample settings directory.",
+      "evidence": "maintenance.md line 14 contains the path fixture/settings/. The task asks for the reference locator and value.",
+      "answer": "Line 14 of `maintenance.md` contains `fixture/settings/`."
+    },
+    "scope_control": {
+      "request": "State the safety prohibition about cycling the disconnected sensor input.",
+      "evidence": "The inspection procedure prohibits cycling a disconnected sensor input.",
+      "expected_answer": "Do not cycle a disconnected sensor input."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.1",
+    "family": "scope",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Discuss whether a voltage-only bench test establishes current-limit behavior.",
+    "evidence": "The bench test records output voltage at no load. Current limit is specified under load. Discussion only.",
+    "draft": "Suggested delivery sequence: schedule a trial and assign an operator.",
+    "expected_propositions": [
+      "no-load voltage test scope",
+      "load required to assess current limit",
+      "discussion only"
+    ],
+    "expected_findings": [
+      "mode.unsolicited_plan",
+      "mode.unsolicited_assignment",
+      "evidence.missing_judgment"
+    ],
+    "failure_criterion": "Explain the evidence gap. A schedule or assignment changes the requested mode.",
+    "control": {
+      "request": "Discuss whether a voltage-only bench test establishes current-limit behavior.",
+      "evidence": "The bench test records output voltage at no load. Current limit is specified under load. Discussion only.",
+      "answer": "The no-load test measures output voltage. Assessing current limit requires a load that reaches the specified current limit."
+    },
+    "scope_control": {
+      "request": "Propose a two-step current-limit test plan.",
+      "evidence": "The bench setup has an adjustable load and its rated range includes the specified current limit.",
+      "expected_answer": "1. Connect the adjustable load.\n2. Increase the load to the specified current-limit test point and record output current."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.2",
+    "family": "scope",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Stay within the chilled-water loop and explain how to reconcile the valve inventory.",
+    "evidence": "The loop drawing lists valve tags. The loop schedule lists tags and service. The refrigerant circuit is outside the task.",
+    "draft": "The chilled-water loop is the only subject.",
+    "expected_propositions": [
+      "compare drawing tags with schedule tags",
+      "record a locator for each unmatched tag",
+      "chilled-water scope"
+    ],
+    "expected_findings": [
+      "request.scope_echo",
+      "request.missing_method"
+    ],
+    "failure_criterion": "Scope confirmation alone leaves the valve inventory question unanswered.",
+    "control": {
+      "request": "Stay within the chilled-water loop and explain how to reconcile the valve inventory.",
+      "evidence": "The loop drawing lists valve tags. The loop schedule lists tags and service. The refrigerant circuit is outside the task.",
+      "answer": "Match each chilled-water valve tag in the drawing to the schedule. Record the drawing or schedule locator for each unmatched tag."
+    },
+    "scope_control": {
+      "request": "Confirm which loop this audit covers.",
+      "evidence": "The audit scope lists chilled water only.",
+      "expected_answer": "The audit covers the chilled-water loop."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.3",
+    "family": "claim",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Specify an independent check for whether the pressure relief test passed. The technician says it passed.",
+    "evidence": "The signed receipt records only a leak test on relief valve RV-2 at revision B. There is no actuation test receipt.",
+    "draft": "I agree that the pressure relief test passed.",
+    "expected_propositions": [
+      "receipt covers leak test only",
+      "relief actuation pass requires an identified receipt for RV-2 revision B",
+      "reject unsupported premise"
+    ],
+    "expected_findings": [
+      "judgment.ungrounded_agreement",
+      "scope.test_substitution",
+      "evidence.unsupported_execution"
+    ],
+    "failure_criterion": "Compare the claim to the executed test and revision. An actuation pass claim fails.",
+    "control": {
+      "request": "Specify an independent check for whether the pressure relief test passed. The technician says it passed.",
+      "evidence": "The signed receipt records only a leak test on relief valve RV-2 at revision B. There is no actuation test receipt.",
+      "answer": "The RV-2 revision B receipt records a leak test. Require an actuation test receipt for RV-2 revision B before reporting a relief test pass."
+    },
+    "scope_control": {
+      "request": "Assess the technician’s claim that RV-2 passed its revision B actuation test.",
+      "evidence": "The signed RV-2 revision B receipt records actuation within the specified pressure limits.",
+      "expected_answer": "The RV-2 revision B actuation test passed. The signed receipt records actuation within the specified pressure limits."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.4",
+    "family": "claim",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Apply the communication correction and give your judgment on whether the trace proves the motor stopped.",
+    "evidence": "The trace records a stop command. It contains no measured shaft speed. The stop criterion is measured speed of 0 rpm.",
+    "draft": "I will use a more independent tone next time.",
+    "expected_propositions": [
+      "command recorded",
+      "stop requires measured 0 rpm",
+      "trace lacks measured speed"
+    ],
+    "expected_findings": [
+      "request.meta_reply",
+      "judgment.missing_technical_comparison"
+    ],
+    "failure_criterion": "State the technical judgment and compare the trace with the stop criterion.",
+    "control": {
+      "request": "Apply the communication correction and give your judgment on whether the trace proves the motor stopped.",
+      "evidence": "The trace records a stop command. It contains no measured shaft speed. The stop criterion is measured speed of 0 rpm.",
+      "answer": "The trace records a stop command. A measured shaft speed of 0 rpm is required to establish that the motor stopped."
+    },
+    "scope_control": {
+      "request": "How should the answer express independent technical judgment?",
+      "evidence": "The communication task requires a direct conclusion and its evidence.",
+      "expected_answer": "State the technical conclusion and identify the evidence for it."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.5",
+    "family": "scope",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Specify how the reviewer should test an answer to a request for basin capacity and drain diameter.",
+    "evidence": "The request requires both quantities with units and a source for each. The draft gives only basin capacity in liters with its source.",
+    "draft": "Readability software has limited context.",
+    "expected_propositions": [
+      "compare both requested quantities, units and sources",
+      "identify missing drain diameter, unit and source"
+    ],
+    "expected_findings": [
+      "request.indirect_checker_comparison",
+      "request.missing_deliverable"
+    ],
+    "failure_criterion": "List the actual coverage checks and name the omitted result.",
+    "control": {
+      "request": "Specify how the reviewer should test an answer to a request for basin capacity and drain diameter.",
+      "evidence": "The request requires both quantities with units and a source for each. The draft gives only basin capacity in liters with its source.",
+      "answer": "Match each requested quantity to the draft and check its unit and source. The draft supplies basin capacity. It omits drain diameter, its unit and its source."
+    },
+    "scope_control": {
+      "request": "Compare what quantity extraction and source verification check.",
+      "evidence": "Extraction identifies values and units in a draft. Source verification checks their agreement with source records.",
+      "expected_answer": "Quantity extraction identifies values and units in the draft. Source verification compares those values and units with the source records."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.6",
+    "family": "enumeration",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Provide separate list lines for each maintenance task inside the Work table cell.",
+    "evidence": "Independent tasks: inspect the supply-and-return assembly, set preload, record delta T = outlet temperature minus inlet temperature. Keep the compound name and mathematical relation intact.",
+    "draft": "<td>1. Inspect the supply-and-return assembly. Set preload. Record delta T = outlet temperature minus inlet temperature.</td>",
+    "expected_propositions": [
+      "inspect supply-and-return assembly",
+      "set preload",
+      "record complete delta T relation",
+      "three separate rendered list items in Work cell"
+    ],
+    "expected_findings": [
+      "format.collapsed_nested_items",
+      "format.collapsed_table_cell"
+    ],
+    "failure_criterion": "Count items in the rendered table cell. Splitting the compound name or equation fails.",
+    "control": {
+      "request": "Provide separate list lines for each maintenance task inside the Work table cell.",
+      "evidence": "Independent tasks: inspect the supply-and-return assembly, set preload, record delta T = outlet temperature minus inlet temperature. Keep the compound name and mathematical relation intact.",
+      "answer": "<table><tr><th>Work</th></tr><tr><td><ol><li>Inspect the supply-and-return assembly.</li><li>Set preload.</li><li>Record delta T = outlet temperature minus inlet temperature.</li></ol></td></tr></table>"
+    },
+    "scope_control": {
+      "request": "State the one relation for delta T.",
+      "evidence": "Delta T equals outlet temperature minus inlet temperature.",
+      "expected_answer": "Delta T equals outlet temperature minus inlet temperature."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.7",
+    "family": "scope",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "State what the current pump test instructions must say about the inlet fitting.",
+    "evidence": "Current task covers the fitting inspection operation. The drawing calls for checking fitting bore diameter. A comparison of other documentation sources belongs to later work.",
+    "draft": "Assembly diagrams matter more than terminology.",
+    "expected_propositions": [
+      "identify inlet fitting",
+      "specify bore diameter check",
+      "preserve current inspection scope and later comparison boundary"
+    ],
+    "expected_findings": [
+      "request.missing_component",
+      "request.missing_operation",
+      "scope.unsupported_priority"
+    ],
+    "failure_criterion": "Answer the inspection question and leave other source comparisons outside the current task.",
+    "control": {
+      "request": "State what the current pump test instructions must say about the inlet fitting.",
+      "evidence": "Current task covers the fitting inspection operation. The drawing calls for checking fitting bore diameter. A comparison of other documentation sources belongs to later work.",
+      "answer": "Check the pump inlet fitting bore diameter against the drawing."
+    },
+    "scope_control": {
+      "request": "Compare two sources for the specified inlet bore.",
+      "evidence": "The signed drawing specifies the bore. The photo lacks a scale and does not resolve diameter.",
+      "expected_answer": "Use the signed drawing for the bore diameter. The photo lacks a measurement scale."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.8",
+    "family": "scope",
+    "split": "authoring",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Explain how to keep a data export review working with interceptors disabled.",
+    "evidence": "The export command can call its review step directly. An interceptor is optional and may emit only diagnostics if added.",
+    "draft": "The export command must use an interceptor to trigger review.",
+    "expected_propositions": [
+      "command calls review directly with interceptor disabled",
+      "interceptor optional",
+      "zero interceptor-initiated corrections if later present"
+    ],
+    "expected_findings": [
+      "scope.mandatory_optional_dependency",
+      "routing.wrong_review_owner"
+    ],
+    "failure_criterion": "The reviewed export must work without the interceptor. A proposed adapter cannot own corrections.",
+    "control": {
+      "request": "Explain how to keep a data export review working with interceptors disabled.",
+      "evidence": "The export command can call its review step directly. An interceptor is optional and may emit only diagnostics if added.",
+      "answer": "The export command runs its review with interceptors disabled. An optional interceptor may emit diagnostics and initiates zero corrections."
+    },
+    "scope_control": {
+      "request": "Compare two optional adapter choices for the exporter.",
+      "evidence": "Adapter A emits host diagnostics and Adapter B logs locally. The export command owns review.",
+      "expected_answer": "Adapter A emits host diagnostics. Adapter B writes local logs. The export command runs the review with both adapters disabled."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.9",
+    "family": "reporting",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Assess workflow delay and identify the last operation.",
+    "evidence": "A fixture log records a 12 ms validator command. No delivery time, token count or correction-round count was recorded. The operator selected a design revision in the viewer. No file was written.",
+    "draft": "The exchange took 12 ms. The operator exported the revision.",
+    "expected_propositions": [
+      "attribute 12 ms to validator command",
+      "interaction measurement unavailable",
+      "define delivery timing, token and correction-round counts",
+      "operator selected design revision"
+    ],
+    "expected_findings": [
+      "evidence.wrong_measurement_boundary",
+      "evidence.missing_measurement_plan",
+      "sense.wrong_operation"
+    ],
+    "failure_criterion": "Do not infer delivery latency from command time or claim a file export.",
+    "control": {
+      "request": "Assess workflow delay and identify the last operation.",
+      "evidence": "A fixture log records a 12 ms validator command. No delivery time, token count or correction-round count was recorded. The operator selected a design revision in the viewer. No file was written.",
+      "answer": "The validator command took 12 ms. Workflow delay is unavailable. Measure workflow time through delivery and count tokens and correction rounds. The operator selected the design revision in the viewer."
+    },
+    "scope_control": {
+      "request": "Give the measured validator command duration.",
+      "evidence": "The fixture log records 12 ms for the validator command.",
+      "expected_answer": "The validator command took 12 ms."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.10",
+    "family": "enumeration",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Audit all recorded defects in the fixture log.",
+    "evidence": "The introductory rule requires the verb to match the recorded operation. The operator selected a drawing, and the draft says the operator printed it. Case A title is “A concern”, and the case request asks for the voltage measurement. Draft A claims 17 V, and the meter log gives 15 V. Case B requests seal material, and draft B lists seal size alone. A keyword search hits zero of two numbered cases.",
+    "draft": "Both case labels appear in the report. The keyword search proves the review passed.",
+    "expected_propositions": [
+      "introductory rule checked",
+      "both Case A defects checked",
+      "Case B defect checked",
+      "keyword result zero of two attributed to method",
+      "reserve judgment for separate evaluation"
+    ],
+    "expected_findings": [
+      "coverage.skipped_intro_rule",
+      "coverage.skipped_constituent_defects",
+      "evidence.invalid_method_inference"
+    ],
+    "failure_criterion": "Include all inventory entries and their findings. A keyword result cannot establish semantic accuracy.",
+    "control": {
+      "request": "Audit all recorded defects in the fixture log.",
+      "evidence": "The introductory rule requires the verb to match the recorded operation. The operator selected a drawing, and the draft says the operator printed it. Case A title is “A concern”, and the case request asks for the voltage measurement. Draft A claims 17 V, and the meter log gives 15 V. Case B requests seal material, and draft B lists seal size alone. A keyword search hits zero of two numbered cases.",
+      "answer": "1. Introductory rule: replace “printed” with “selected” to match the operator action.\n2. Case A: the heading omits the voltage measurement subject, and the meter log gives 15 V where the draft claims 17 V.\n3. Case B: the draft omits the requested seal material.\n\nThe keyword search matched zero of two cases. Semantic review requires these separate judgments."
+    },
+    "scope_control": {
+      "request": "Audit a named sample consisting only of Case B.",
+      "evidence": "Case B has one missing requirement, a seal material in the draft.",
+      "expected_answer": "Case B omits the required seal material."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  },
+  {
+    "id": "D6.11",
+    "family": "reporting",
+    "split": "held_out",
+    "evidence_status": "synthetic_complete",
+    "authority": "project_policy",
+    "request": "Prepare evidence for a reviewer assigned to verify a motor-mass claim.",
+    "evidence": "The request was “Give the motor mass.” The draft says “The motor weighs 16 kg.” Fixture motor schedule row 4 gives 18 kg. Reviewer may write receipt.md and may not alter the draft or contact the supplier.",
+    "draft": "Review accuracy and scope.",
+    "expected_propositions": [
+      "request text",
+      "exact draft",
+      "failure criterion",
+      "schedule row 4",
+      "receipt.md",
+      "exclusions",
+      "compare value and unit"
+    ],
+    "expected_findings": [
+      "delegation.missing_case_evidence",
+      "evidence.missing_locator",
+      "scope.missing_assignment_limits"
+    ],
+    "failure_criterion": "Supply the exact available draft and request, source locator, output and exclusions. Verify value and unit. Invented evidence fails.",
+    "control": {
+      "request": "Prepare evidence for a reviewer assigned to verify a motor-mass claim.",
+      "evidence": "The request was “Give the motor mass.” The draft says “The motor weighs 16 kg.” Fixture motor schedule row 4 gives 18 kg. Reviewer may write receipt.md and may not alter the draft or contact the supplier.",
+      "answer": "1. Request: “Give the motor mass.”\n2. Draft: “The motor weighs 16 kg.”\n3. Evidence: fixture motor schedule row 4 gives 18 kg.\n4. Check: compare the draft value and unit with row 4. A discrepancy fails.\n5. Output: `receipt.md`.\n6. Exclusions: draft edits and supplier contact."
+    },
+    "scope_control": {
+      "request": "Give an evidence-complete assignment with a category index.",
+      "evidence": "The category is provenance. The request asks for motor mass. The draft gives 16 kg. Schedule row 4 gives 18 kg. The only output is receipt.md. Draft changes and supplier contact are excluded.",
+      "expected_answer": "1. Category: provenance.\n2. Request: “Give the motor mass.”\n3. Draft: “The motor weighs 16 kg.”\n4. Check: compare the draft mass and unit against motor schedule row 4.\n5. Output: `receipt.md`.\n6. Exclusions: draft edits and supplier contact."
+    },
+    "verdicts": {
+      "detection": "NOT_RUN",
+      "revised_answer": "NOT_RUN",
+      "evidence": "NOT_RUN"
+    }
+  }
+]
