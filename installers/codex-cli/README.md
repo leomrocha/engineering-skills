@@ -1,6 +1,6 @@
 # Engineering Skills — Codex CLI setup reference candidate
 
-The Engineering Skills 0.5.24 controlled-language candidate uses the 0.5.23 common SQLite database and the Codex CLI project setup adapter. The adapter installs project skills and the local runtime with hooks disabled.
+The Engineering Skills 0.5.24 controlled-language candidate 3 uses the 0.5.23 common SQLite database and the Codex CLI project setup adapter. The adapter installs project skills and the local runtime with hooks disabled.
 
 ## Scope and dependency ownership
 
@@ -24,8 +24,8 @@ From the repository root, build and extract the common package into a new tempor
 
 ```sh
 runtime_build=$(mktemp -d)
-python3 -B scripts/package.py build "$runtime_build/engineering-skills-0.5.24-controlled-language-c2.zip"
-python3 -m zipfile -e "$runtime_build/engineering-skills-0.5.24-controlled-language-c2.zip" "$runtime_build/runtime"
+python3 -B scripts/package.py build "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip"
+python3 -m zipfile -e "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip" "$runtime_build/runtime"
 ```
 
 From `installers/codex-cli`, pass `--runtime "$runtime_build/runtime"` when staging. If running the adapter from the extracted candidate, use the extraction root as `--runtime`.
@@ -80,4 +80,4 @@ An owner-authorized private database path must be explicit and outside the commo
 
 See `DESIGN-CONTRACT.md`, `SKILL-DEPENDENCIES.md`, `REFERENCES.md`, `fixtures/scenarios.json`, for the review basis. The candidate archive includes the installer fixtures.
 
-The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-c2.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.
+The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-candidate.3.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.
