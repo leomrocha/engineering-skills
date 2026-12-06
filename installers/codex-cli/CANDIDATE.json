@@ -1,6 +1,6 @@
 {
   "candidate_id": "engineering-skills-codex-project-setup",
-  "candidate_version": "0.5.24-codex-cli-controlled-language-candidate.2",
+  "candidate_version": "0.5.24-codex-cli-controlled-language-candidate.3",
   "base_package_version": "0.5.23",
   "base_package_sha256": "d9484c64201fd86b85c9a9078849ba4d20610c71b16e84db4399d30dc8c52d7c",
   "common_database_sha256": "cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a",
@@ -17,9 +17,9 @@
   "preserved_baseline_modified": false,
   "publication": "none",
   "runtime_package_version": "0.5.24",
-  "candidate_archive": "engineering-skills-0.5.24-controlled-language-c2.zip",
+  "candidate_archive": "engineering-skills-0.5.24-controlled-language-candidate.3.zip",
   "controlled_language_scope": "Synthetic cases, local checker and audit fixtures, and project-private snapshot tooling",
-  "candidate_archive_receipt": "engineering-skills-0.5.24-controlled-language-c2.zip.sha256",
+  "candidate_archive_receipt": "engineering-skills-0.5.24-controlled-language-candidate.3.zip.sha256",
   "hash_roles": {
     "base_package_sha256": "earlier 0.5.23 base package",
     "reference_archive_sha256": "earlier reference archive",
