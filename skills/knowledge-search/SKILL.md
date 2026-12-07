@@ -80,3 +80,14 @@ For Table 7-2 row 5.2.1b, space segment equipment, use the address record's `res
 For role-based discovery, supply a batch item with `rules_for_role: true`, role, domain, context and item ID. Matching curated rule IDs are limited to 64 per item. Batch role items with term or unit items in the same pinned request.
 
 For curator verification before selection, use inspect-candidate with the same installed command and JSON request as lookup. The private candidate binding supplies the filename. The result carries review_candidate=true and cannot establish selection, qualification or release.
+
+## Query the ontology layer and explain a derived fact
+
+Run every command as `python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/ontology.py COMMAND`. Read `kb/ONTOLOGY.md` under the bound runtime. All query commands are read-only.
+
+1. **Find an entity from a written form.** Query the view `entity_label` by `label` and `language`. Several rows with different `domain_id` values are several meanings. Select the meaning from the domain of the task and the context of the question. Report the other meanings as alternatives. Source: OntoLex-Lemon, https://www.w3.org/2016/05/ontolex/, section 3.4.
+2. **Read a definition with its citation.** Query `entity_definition`. Return the definition, domain, authority and the source title, URI, edition and locator. Prefer `domain_passage`, then `domain_reference`, then `general_reference`.
+3. **Answer a competency question.** Run `query "SELECT ..."` for one question, or `cq FILE` for a file of questions. Read views: `passage_citation`, `entity_label`, `entity_definition`, `relation`, `fact_source_passage`. Derived facts are present only after a reasoning run; read `reasoning_run` for its date and rule digest. Source: Grüninger and Fox 1995, https://www.eil.utoronto.ca/wp-content/uploads/enterprise-modelling/papers/gruninger-ijcai95.pdf, section 3.
+4. **Explain a derived fact.** Run `explain FACT_ID`. Return each step: the triple, the rule ID and version, the premise facts and the source passages. Every derivation ends in asserted facts that cite a passage. A `kb:violates` fact names the rule that found an inconsistency. Source of the rules: OWL 2 Profiles, https://www.w3.org/TR/owl2-profiles/, section 4.3.
+5. **Check coverage before an answer.** Run `closure`. An open occurrence or an entity without a meaning limits the answer. Report the limit with the answer.
+6. **Check the release.** Run `verify`. `MATCH` means the ontology rows equal the reviewed release. `CHANGED` or `UNSEALED` means the answer comes from unreviewed records. Report that status.
