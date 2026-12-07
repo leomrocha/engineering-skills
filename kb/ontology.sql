@@ -134,6 +134,30 @@ CREATE TABLE IF NOT EXISTS form_decision(
   form_id TEXT PRIMARY KEY REFERENCES lexical_form,
   decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
   reason TEXT NOT NULL);
+-- Candidate terms of one recognition run (kb/passages.py terms) per document. The closure check lists each
+-- candidate whose normalized form has no meaning and no form decision.
+CREATE TABLE IF NOT EXISTS term_candidate(
+  document_id TEXT NOT NULL REFERENCES source_document,
+  normalized TEXT NOT NULL,
+  language TEXT NOT NULL,
+  method TEXT NOT NULL CHECK(method IN ('parser','pattern','statistical','language_model','manual')),
+  occurrences INTEGER NOT NULL DEFAULT 1,
+  passage_id TEXT REFERENCES source_passage,
+  noise TEXT,
+  PRIMARY KEY(document_id,normalized,language));
+-- A candidate string that must not enter the KB (protected content or content outside the KB scope).
+-- Only the SHA-256 of the normalized string is stored; the string itself is not stored.
+CREATE TABLE IF NOT EXISTS excluded_form(
+  term_sha256 TEXT PRIMARY KEY CHECK(length(term_sha256)=64),
+  decision TEXT NOT NULL CHECK(decision IN ('protected','out_of_scope')),
+  reason TEXT NOT NULL);
+-- One removed row of a curated table, with the reason. The removed row is kept as JSON.
+CREATE TABLE IF NOT EXISTS record_withdrawal(
+  withdrawal_id TEXT PRIMARY KEY,
+  table_name TEXT NOT NULL,
+  record TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  withdrawn_on TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ontology_release(
   release_id TEXT PRIMARY KEY,
   rows_sha256 TEXT NOT NULL,
@@ -141,6 +165,10 @@ CREATE TABLE IF NOT EXISTS ontology_release(
   reviewer TEXT NOT NULL,
   reviewed_at TEXT NOT NULL,
   CHECK(author<>reviewer));
+-- A meaning is current when today is inside its validity dates. A replaced meaning gets valid_until.
+CREATE VIEW IF NOT EXISTS current_meaning AS
+  SELECT m.* FROM meaning m WHERE (m.valid_from IS NULL OR m.valid_from<=date('now'))
+    AND (m.valid_until IS NULL OR m.valid_until>date('now'));
 -- Read interface for competency questions.
 CREATE VIEW IF NOT EXISTS passage_citation AS
   SELECT p.passage_id,p.locator AS passage_locator,p.summary,p.statement_id,s.section_id,s.locator AS section_locator,
@@ -148,12 +176,12 @@ CREATE VIEW IF NOT EXISTS passage_citation AS
   FROM source_passage p JOIN document_section s USING(section_id) JOIN document_edition e USING(edition_id) JOIN source_document d USING(document_id);
 CREATE VIEW IF NOT EXISTS entity_label AS
   SELECT m.entity_id,m.meaning_id,m.domain_id,f.written_form AS label,f.language,mf.form_type
-  FROM meaning m JOIN meaning_form mf USING(meaning_id) JOIN lexical_form f USING(form_id);
+  FROM current_meaning m JOIN meaning_form mf USING(meaning_id) JOIN lexical_form f USING(form_id);
 CREATE VIEW IF NOT EXISTS entity_definition AS
   SELECT m.entity_id,e.kind,m.meaning_id,m.domain_id,m.definition,m.definition_kind,m.authority,
          COALESCE(c.title,m.reference_title) AS source_title,COALESCE(c.url,m.reference_uri) AS source_uri,
          COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator
-  FROM meaning m JOIN entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
+  FROM current_meaning m JOIN entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
 CREATE VIEW IF NOT EXISTS relation AS
   SELECT f.* FROM fact f JOIN entity p ON p.entity_id=f.predicate WHERE p.kind IN ('object_property','datatype_property');
 CREATE VIEW IF NOT EXISTS fact_explanation AS
@@ -173,13 +201,25 @@ CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
     AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.form_id=o.form_id);
 CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
   SELECT o.occurrence_id,o.passage_id,o.form_id,count(DISTINCT mf.meaning_id) AS meanings FROM entity_occurrence o
-  JOIN meaning_form mf USING(form_id) WHERE o.meaning_id IS NULL GROUP BY o.occurrence_id HAVING count(DISTINCT mf.meaning_id)>1;
+  JOIN meaning_form mf USING(form_id) JOIN current_meaning m ON m.meaning_id=mf.meaning_id
+  WHERE o.meaning_id IS NULL GROUP BY o.occurrence_id HAVING count(DISTINCT mf.meaning_id)>1;
 CREATE VIEW IF NOT EXISTS entity_without_definition AS
-  SELECT e.* FROM entity e WHERE NOT EXISTS(SELECT 1 FROM meaning m WHERE m.entity_id=e.entity_id);
+  SELECT e.* FROM entity e WHERE e.status='active' AND (e.valid_until IS NULL OR e.valid_until>date('now'))
+    AND NOT EXISTS(SELECT 1 FROM current_meaning m WHERE m.entity_id=e.entity_id);
 CREATE VIEW IF NOT EXISTS pointer_meaning AS
-  SELECT m.* FROM meaning m WHERE m.definition_status='pointer';
+  SELECT m.* FROM current_meaning m WHERE m.definition_status='pointer';
 CREATE VIEW IF NOT EXISTS meaning_without_label AS
-  SELECT m.* FROM meaning m WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
+  SELECT m.* FROM current_meaning m WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
+-- One canonical form of two entities in one domain: pattern recognition cannot resolve its occurrences.
+CREATE VIEW IF NOT EXISTS shared_canonical_label AS
+  SELECT m.domain_id,f.normalized,f.language,count(DISTINCT m.entity_id) AS entities,group_concat(DISTINCT m.entity_id) AS entity_ids
+  FROM current_meaning m JOIN meaning_form mf ON mf.meaning_id=m.meaning_id AND mf.form_type='canonical'
+  JOIN lexical_form f ON f.form_id=mf.form_id GROUP BY m.domain_id,f.normalized,f.language HAVING count(DISTINCT m.entity_id)>1;
+-- A candidate term without a meaning and without a form decision for its normalized form.
+CREATE VIEW IF NOT EXISTS untriaged_candidate AS
+  SELECT c.* FROM term_candidate c WHERE NOT EXISTS(SELECT 1 FROM lexical_form f WHERE f.normalized=c.normalized AND (
+    EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=f.form_id)
+    OR EXISTS(SELECT 1 FROM form_decision d WHERE d.form_id=f.form_id)));
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
   SELECT f.fact_id,t.term FROM fact f JOIN (SELECT fact_id,subject AS term FROM fact UNION SELECT fact_id,predicate FROM fact
     UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
@@ -190,6 +230,10 @@ CREATE VIEW IF NOT EXISTS document_without_recognition AS
   SELECT e.document_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
   JOIN document_edition e USING(edition_id) GROUP BY e.document_id
   HAVING sum(EXISTS(SELECT 1 FROM entity_occurrence o WHERE o.passage_id=p.passage_id))=0;
+CREATE VIEW IF NOT EXISTS document_without_term_run AS
+  SELECT e.document_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
+  JOIN document_edition e USING(edition_id) WHERE NOT EXISTS(SELECT 1 FROM term_candidate c WHERE c.document_id=e.document_id)
+  GROUP BY e.document_id;
 CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
   SELECT p.passage_id FROM source_passage p WHERE (p.summary IS NULL OR trim(p.summary)='') AND (
     EXISTS(SELECT 1 FROM meaning m WHERE m.passage_id=p.passage_id)
@@ -202,12 +246,24 @@ CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
 CREATE VIEW IF NOT EXISTS class_without_superclass AS
   SELECT e.entity_id FROM entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
     AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
+-- Predicates that declare or describe an entity and give no domain relation: rdf:type, rdfs:isDefinedBy,
+-- each annotation property, and each property with a fact 'rdfs:subPropertyOf rdfs:isDefinedBy'.
+CREATE VIEW IF NOT EXISTS declaration_predicate AS
+  SELECT 'rdf:type' AS predicate UNION SELECT 'rdfs:isDefinedBy'
+  UNION SELECT entity_id FROM entity WHERE kind='annotation_property'
+  UNION SELECT subject FROM fact WHERE predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' AND object_kind='entity';
 CREATE VIEW IF NOT EXISTS entity_without_relation AS
   SELECT e.entity_id,e.kind FROM entity e WHERE NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
-    AND f.predicate<>'rdf:type' AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity')));
+    AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
+    AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity')));
 CREATE VIEW IF NOT EXISTS property_without_domain AS
-  SELECT e.entity_id FROM entity e WHERE e.kind='object_property'
+  SELECT e.entity_id,e.kind FROM entity e WHERE e.kind IN ('object_property','datatype_property')
     AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:domain');
 CREATE VIEW IF NOT EXISTS property_without_range AS
-  SELECT e.entity_id FROM entity e WHERE e.kind='object_property'
+  SELECT e.entity_id,e.kind FROM entity e WHERE e.kind IN ('object_property','datatype_property')
     AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:range');
+-- An earlier version of a reasoning rule that stays active with no end date while a later version exists.
+-- Case rules keep their versions in the statement layer (rule_version) and are left out.
+CREATE VIEW IF NOT EXISTS superseded_rule_open AS
+  SELECT r.rule_id,r.version FROM inference_rule r WHERE r.kind IN ('owl2rl','kb') AND r.status='active' AND r.valid_until IS NULL
+    AND EXISTS(SELECT 1 FROM inference_rule n WHERE n.rule_id=r.rule_id AND n.version>r.version);
