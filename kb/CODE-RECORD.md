@@ -1,0 +1,160 @@
+# Knowledge base code record
+
+Record of the `kb/` code and the `installers/` folder at branch `improve/ontology-creation`, base commit `41bc16e`. Each entry names the purpose, the tables, the functions and the commands. All Python code uses the standard library only. SQLite FTS5 is required for the ranked search indexes.
+
+## Database layers
+
+1. **Statement layer.** Schema `kb/schema.sql`, `PRAGMA user_version=4`. Writer `kb/relational.py`. Publisher documents, editions, sections, statements, aliases, subjects and versioned rules.
+2. **Resource layer.** Schema `kb/resources.sql`. Writer `kb/resource_store.py`. Reviewed resource revisions (protocols, checklists, tools, materials, components, tolerances and others), steps, comparisons, links, rule pins and sealed snapshots.
+3. **Source representation layer.** Schema `kb/source_representation.sql`. One row per acquired representation of an edition (URL, SHA-256, bytes, type, date).
+4. **Project run layer.** Schema `kb/project.sql`. Only in a new project-local file written by `knowledge.py infer --project-run`.
+5. **Private English layer.** Schema `kb/controlled_language.sql`. Only in private project snapshots written by `kb/controlled_language.py`.
+
+The shipped database `kb/engineering.sqlite3` holds layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
+
+## kb/schema.sql
+
+Statement layer DDL. All statements use `CREATE ... IF NOT EXISTS`.
+
+| Object | Kind | Content |
+|---|---|---|
+| `source_document` | table | `document_id` PK, `issuer`, `title` |
+| `document_edition` | table | `edition_id` PK, `document_id` FK, `revision`, `publication_type`, `url` |
+| `document_section` | table | `section_id` PK, `edition_id` FK, `locator` |
+| `source_statement` | table | `statement_id` PK, `section_id` FK, `statement_kind` in (`requirement`, `recommendation`, `definition`, `reported_result`, `scope_description`), `statement_text`, `scope`, `limits`, `status`, `acquisition`, `procedure_choice` |
+| `requirement`, `recommendation`, `term_definition`, `reported_result` | views | `source_statement` filtered by `statement_kind` |
+| `acquisition_receipt` | table | one receipt per edition: `url`, `sha256`, `bytes`, `content_type`, `retrieved` |
+| `statement_relationship` | table | `subject_id`, `predicate`, `object_id` (statements), `scope`. `relational.build` writes `related_primary` and `supersedes`. The shipped database has 9 predicates, 44 rows; 32 rows are `supersedes` |
+| `term_alias` | table | `label`, `language`, `statement_id`, `source_section_id` |
+| `rule_version` | table | `rule_id`, `version` PK, `scope`, `conclusion_predicate`, `cited_statement_id` |
+| `rule_premise` | table | `rule_id`, `version`, `position` PK, `predicate` |
+| `citation_path` | view | document, edition, section, statement and citing rule in one row |
+| `subject` | table | `subject_id` PK, `name`, `parent_subject_id` (tree) |
+| `subject_alias` | table | subject labels by language with source section |
+| `statement_subject` | table | statement to subject |
+| `edition_timing` | table | `publication_date`, `applicable_from`, `applicable_until` per edition |
+| `edition_successor` | table | `previous_edition_id` to `next_edition_id` |
+| `rule_review` | view | rule versions whose cited edition has a successor |
+| `statement_discipline` | table | statement to discipline label |
+
+A rule is a conjunction of premise predicates that concludes one predicate. Premises and conclusions are predicate names, not statement IDs. The rule cites one statement.
+
+## kb/relational.py
+
+SQLite adapter of the statement layer. Rule execution stays in `knowledge.py`.
+
+| Function | Action |
+|---|---|
+| `identity(prefix, *parts)` | Stable ID: prefix and the first 24 hex digits of the SHA-256 of the JSON parts. |
+| `insert(db, table, values)` | Inserts a row. An identical row is skipped. A different row with the same key fails on the key. |
+| `rebuild_index(db)` | Rebuilds the FTS5 table `statement_fts` from `citation_path`. |
+| `build(db, seed)` | Runs `schema.sql`, imports `evidence`, relations, subject tables, `aliases` and `rules` from a seed JSON object. Refuses a version 0.3 database and a rule cited on an `enrichment` or `public-scope-only` edition. Returns `{"inserted": N}`. |
+| `records(db, table)` | Reads rules (`table='rule'`) or evidence records back as seed-shaped dictionaries. |
+| `migrate(db, source)` | Reads the 0.3 tables `evidence` and `rule` from an old file and builds them into the new file. |
+| `save_run(project, source, result)` | Creates a new project file, copies the public database into it, adds `project.sql` and stores the case, observations, conclusions and premise states. |
+
+## kb/knowledge.py
+
+CLI over the statement layer: offline search, append-only import and deterministic rule replay.
+
+| Command | Action |
+|---|---|
+| `build [--seed FILE]` | `relational.build` into `--db`. Refused on a database that holds a resource snapshot. |
+| `migrate-03 OLD` | `relational.migrate` into a new `--db`. |
+| `search TERM` | Exact ID match first, then alias match, then substring match over the JSON of each record. |
+| `navigate ID` | `citation_path` rows for a document, edition, section, statement or rule ID. |
+| `infer CASE [--project-run FILE]` | Rule replay. Prints the proof and the database SHA-256. Optional project run file. |
+
+`infer(db, case, pinned_only=False)` is the inference engine. Input: `facts` (lists of Boolean observations per predicate), `scopes` (applicability per scope: `applicable`, `not_applicable`, `unknown`, `conflict`) and optional `rule_versions`. It orders the rules so that a rule runs after the producers of its inputs, and it refuses a cycle. Each rule result is one of `PASS`, `FAIL`, `UNKNOWN`, `CONFLICT`, `NOT_APPLICABLE`. Missing observations give `UNKNOWN`. Contrary observations give `CONFLICT`. A withdrawn or inactive cited statement gives `UNKNOWN`. Each proof step holds the rule, the applicability, the premise states, the result and the citation. The decision field is always `OPEN`. One rule has a hard-coded scope exception (`national_oversight` with subject `aircraft_design`).
+
+Every command checks `resource_store.public_only`. A database with a resource snapshot is also checked by `verify_common`.
+
+## kb/resource_rules.py
+
+Dependency resolution and replay of rule-backed resources.
+
+| Function | Action |
+|---|---|
+| `contract(db, resource)` | Recursive CTE over `resource_link` with relation `depends_on`, joined to `resource_rule` and `rule_version`. Returns the pinned rules with inputs and citations, and the primitive inputs. Refuses two rules with one output and a derived predicate without a pinned producer. |
+| `replay(db, resource, args)` | Maps the caller scope to applicability, keeps only primitive facts, refuses supplied derived facts, calls `knowledge.infer(..., pinned_only=True)`, adds the resource pin and section, edition and document IDs to each step. Returns the final step, the derivation and the primitive observations. |
+
+## kb/resource_model.py
+
+Typed comparisons and calculations without SQLite.
+
+| Name | Content |
+|---|---|
+| `KINDS` | Resource kinds: concept, definition, requirement, recommendation, assumption, equation, reported_result, worked_example, reasoning_check, protocol, process, checklist, tool, material, component, tolerance, reference. |
+| `OUTCOMES`, `BRANCHES` | The five outcomes and the default next action for each. |
+| `valid`, `observed` | Type and unit checks of one observation field. Several distinct values give `CONFLICT`. A missing value or unit gives `UNKNOWN`. |
+| `compare(check, facts)` | Operators `eq`, `eq_field`, `ge`, `le`, `present`, `yyyymmdd`, `abs_diff_le`. |
+| `calculate(spec, facts)` | Operations `reciprocal`, `availability_ratio`, `cyclomatic_single_graph`, `sum`, `product`. A non-finite result gives `UNKNOWN`. |
+| `evaluate(resource, case, rule_proof)` | Gates the calculation on the other checks and the rule proof, runs the checks, combines outcomes in the order `CONFLICT`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `PASS`, maps steps to outcomes and returns the next step and next action. |
+
+## kb/resource_store.py
+
+Writer and reader of the resource layer.
+
+| Function | Action |
+|---|---|
+| `TABLES`, `BASE_TABLES` | Resource-layer and statement-layer table lists. |
+| `public_only(db)` | Refuses a database with any table outside the two lists and the FTS5 tables. |
+| `distribution_digest(db)`, `verify_common(db)` | Canonical digest over all rows. The digest must match a `snapshot_export_seal`. Foreign keys must hold. |
+| `add_resource(db, r, review)` | Validates and inserts one resource JSON object with dates, steps, checklist, comparisons, branches, details, links, rule pin and calculation. |
+| `import_reviewed(db, data, review, base_hash)` | Imports JSON Lines resources under a review receipt, creates a snapshot with its members and seal. |
+| `get(db, id, rev, snapshot)` | Reads one resource revision with citation, dates, steps, checks, checklist, branches, details, links, rule and source representation. |
+| `discover(db, args)` | Keyword (BM25), phrase or exact search with filters. |
+| `rebuild_resource_index(db)`, `applicability_dates` | FTS5 index of resources and date applicability. |
+
+## kb/resources.sql
+
+Resource layer DDL: `resource_revision`, `resource_dates`, `publication_dates`, `protocol_step`, `resource_checklist`, `checklist_item`, `reasoning_comparison`, `protocol_branch`, `resource_detail`, `resource_link`, `resource_rule`, `resource_snapshot`, `snapshot_member`, `resource_calculation`, `calculation_input`, `snapshot_export_seal`, `step_comparison`, and the views `material_specification`, `component_specification`, `tool_specification`, `tolerance_specification`.
+
+## kb/resources.py
+
+CLI and read interface of the resource layer. Commands: `build DEST INPUT REVIEW [--source-seed SEED]`, `markdown DIR`, `private-init`, `private-add`, `private-list`, `private-impact` (file argument, JSON on stdin), `discover`, `get`, `evaluate`, `select`, `source` (JSON on stdin) and `mcp`. `decision()` combines `resource_rules.replay` and `resource_model.evaluate` with date applicability.
+
+## Other kb files
+
+| File | Action |
+|---|---|
+| `kb/acquire.py` | Fetches one HTTPS URL on the same host, streams a SHA-256 digest, limits the size to 64 MiB and prints a receipt. `--save PATH` also writes the bytes to a new file. The file is created only after a complete response and is never replaced. |
+| `kb/catalog.py` | `find` (exact, keyword, phrase, vector; filters subject, publisher, edition, source, kind, discipline, publication type, as-of, scope, applicability), `links`, `reindex`, `jsonl`, `triples` (N-Triples with `urn:engineering-pilot:` IRIs) and `restore`. |
+| `kb/promote.py` | Local selection of a candidate database: retention check against the previous snapshot, `test_knowledge.py` run, atomic pointer update. |
+| `kb/compare.py` | Compares evidence available to one synthetic review with and without retrieval. |
+| `kb/table72.py` | Address lookup in `kb/rework/continuation/table72-addresses.jsonl`. |
+| `kb/resource_private.py` | Owner-only private SQLite file: `private_record`, `private_reference`. |
+| `kb/resource_mcp.py` | Read-only MCP server over stdio with tools `discover`, `select`, `get`, `evaluate`, `source`. |
+| `kb/controlled_language.py` | Private English edition: `build`, `promote`, `rollback`, `lookup`, `inspect-candidate`. Schema `kb/controlled_language.sql`: `metadata`, `unit`, `reference`, `term`. |
+| `kb/project.sql` | Project run tables: `inference_run`, `project_applicability`, `project_observation`, `inference_conclusion`, `evaluated_premise`, view `conclusion_trace`. |
+| `kb/source_representation.sql` | `source_representation` table. |
+| `kb/seed.json`, `kb/example.json` | Seed evidence and rules for `build`; example case for `infer`. |
+| `kb/RELATIONAL.md`, `kb/RESOURCES.md` | Operator documentation of the statement layer and of the resource layer. |
+
+## Gaps for an ontology
+
+1. No table holds an entity or concept separate from a statement. `subject` is a tree of topics, not a class hierarchy.
+2. No table separates a written form, a meaning (sense) and an entity. `term_alias` links a label straight to a statement.
+3. No relation table between entities. `statement_relationship` links statements only, and has no declared predicate vocabulary (no domain, range or characteristics).
+4. Rules conclude Boolean predicates of a case. No rule derives a new stored fact, and no derived fact is stored with a trace.
+5. `infer` evaluates premises with no negation, no variables and no joins.
+6. `catalog.py triples` exports table rows as N-Triples with private IRIs. It exports no RDFS or OWL vocabulary.
+7. No passage table: a section has a locator, and a statement has text. No table records an occurrence of a term in a passage.
+
+## installers/
+
+| Path | Action |
+|---|---|
+| `installers/multiclient/adapter/project_setup.py` | Commands `stage`, `apply`, `stage-disable`, `apply-disable`. Stages a plan in a separate directory, then applies it after approval by plan ID: versioned runtime copy under `.engineering-skills/runtime/VERSION-HASH12`, `binding.json`, `registry.json`, `run.py`, skill install through the pinned Skills CLI and a managed block in the client instruction file. `--adopt-installed` adopts skill copies from an earlier Skills CLI install. |
+| `installers/multiclient/adapter/project_upgrade.py` | Commands `stage`, `apply`, `rollback`, `recover` for a runtime update of all registered clients. |
+| `installers/multiclient/adapter/run.py` | Project helper. Reads `binding.json`, checks the runtime path, package version and database SHA-256, then runs one relative file of the runtime with `ENGINEERING_SKILLS_RUNTIME` and `ENGINEERING_SKILLS_BINDING` set. |
+| `installers/multiclient/adapter/clients.json` | Ten clients with Skills CLI agent name, skill directory and instruction file. |
+| `installers/multiclient/tooling/` | npm lockfile pinning `skills` 1.10.0 and the launcher `skills-npx.mjs`. |
+| `installers/multiclient/tests/` | Installer fixtures. They need `SKILLS_CLI_PATH` and `ENGINEERING_SKILLS_TEST_RUNTIME`. |
+| `installers/codex-cli/` | Earlier Codex CLI adapter: `setup.py` (`stage`, `apply`), `remove.py`, `run.py`. |
+
+### Install defect and fix
+
+1. Cause: the Skills CLI copies the directory of each skill (`skills/NAME/`). `skills/knowledge-curation/` held only `SKILL.md`. The commands that the skill text calls are in `kb/`, outside the skill directory. The helper `.engineering-skills/run.py` and `binding.json` are written only by `project_setup.py apply`, which needs a repository checkout, a built runtime and the npm tooling.
+2. Fix: `skills/knowledge-curation/scripts/bind_runtime.py` and an identical copy in `skills/knowledge-search/scripts/`. The Skills CLI now installs the script with the skill. The script copies the files listed in `engineering-package.json` from a package root (`--runtime DIR`, or `--clone [URL]` through `git`) to `.engineering-skills/runtime/VERSION-HASH12`, copies `run.py`, and writes `binding.json`. The tree hash, runtime path and binding fields are the same as in `project_setup.py`. It never replaces a different runtime, helper or binding.
+3. Checks: `tests/test_bind_runtime.py`; a local `npx skills add PATH --skill knowledge-curation` followed by `bind_runtime.py --runtime` and `run.py kb/knowledge.py search FHWA-METHOD`.
