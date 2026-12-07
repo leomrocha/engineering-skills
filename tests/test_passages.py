@@ -217,5 +217,121 @@ INSERT INTO meaning VALUES('copied','First-order logic is used. A default graph 
         self.assertEqual(passages.longest_run('a b c d'.split(), 'x b c d y'.split()), 3)
 
 
+DUPLICATE = """<html><body><h2>Example</h2><p>A class here.</p><h2>Example</h2><p>A class there.</p>
+<h2 id="end">End</h2><p>The type of a thing. A class.</p></body></html>
+"""
+NOISY = """<html><body><h2 id="a">1 Text</h2>
+<p>A graph pattern matches. A graph pattern binds. A graph pattern fails.</p>
+<pre>ex:shoe size ex:shoe size ex:shoe size http://www.example.org/a http://www.example.org/b http://www.example.org/c</pre>
+</body></html>
+"""
+
+
+class Iteration2(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, text):
+        path = Path(self.tmp.name) / name
+        path.write_text(text)
+        return path
+
+    def test_repeated_locators_get_numbered_keys_and_map_to_their_own_passage(self):
+        path = self.write('d.html', DUPLICATE)
+        keys = [s['key'] for s in passages.spans(path)[1]]
+        self.assertEqual(keys, ['Example', 'Example #2', 'end'])
+        out = passages.find(path, tree_db(), {'Example': 'psg:one', 'Example #2': 'psg:two'}, domain='lang')
+        self.assertEqual(sorted({o['passage_id'] for o in out['occurrences']}), ['psg:one', 'psg:two'])
+
+    def test_terms_give_the_span_and_flag_identifier_parts_and_urls(self):
+        found = {t['term']: t for t in passages.terms(self.write('n.html', NOISY))}
+        self.assertEqual((found['graph pattern']['key'], found['graph pattern']['noise']), ('a', None))
+        self.assertEqual(found['ex shoe']['noise'] if 'ex shoe' in found else found['shoe size']['noise'], 'identifier_part')
+        self.assertEqual(found['www example']['noise'], 'url')
+        glossary = {t['term']: t for t in passages.terms(self.write('g.html', GLOSSARY))}
+        self.assertEqual((glossary['focus node']['key'], glossary['first-order logic']['key']), ('g', 't'))
+        rdf = {t['term']: t for t in passages.terms(self.write('o.owl', RDFXML))}
+        self.assertEqual(rdf['temporal part']['anchor'], 'Part')
+        ordered = passages.terms(self.write('n2.html', NOISY))
+        self.assertIsNone(ordered[0]['noise'])
+        records = passages.candidates(ordered, 'doc-1', {'a': 'psg:a'})['candidates']
+        self.assertTrue(all(r['document_id'] == 'doc-1' and r['passage_id'] == 'psg:a' for r in records))
+
+    def test_terms_leave_out_excluded_digests(self):
+        db = sqlite3.connect(':memory:')
+        digest = hashlib.sha256('focus node'.encode()).hexdigest()
+        db.executescript("CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);"
+                         f"CREATE TABLE excluded_form(term_sha256 TEXT); INSERT INTO excluded_form VALUES('{digest}');")
+        found = {t['term'] for t in passages.terms(self.write('g.html', GLOSSARY), db=db)}
+        self.assertNotIn('focus node', found)
+        self.assertIn('default graph', found)
+
+    def test_stop_forms_and_source_resolution(self):
+        path = self.write('d.html', DUPLICATE)
+        mapping = {'Example': 'psg:one', 'Example #2': 'psg:two', 'end': 'psg:end'}
+        plain = passages.find(path, tree_db(), mapping)
+        self.assertTrue(all('meaning_id' not in o for o in plain['occurrences'] if o['written_form'] == 'class'))
+        stopped = passages.find(path, tree_db(), mapping, stop_forms=['class'])
+        self.assertFalse([o for o in stopped['occurrences'] if o['written_form'] == 'class'])
+        resolved = passages.find(path, tree_db(), mapping, resolutions={'class': 'm-class-method'})
+        self.assertEqual({o.get('meaning_id') for o in resolved['occurrences'] if o['written_form'] == 'class'},
+                         {'m-class-method'})
+
+    def test_overlap_masks_names_and_finds_six_word_runs(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript("""
+CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT);
+CREATE TABLE source_passage(passage_id TEXT, summary TEXT);
+CREATE TABLE inference_rule(rule_id TEXT, version INTEGER, condition TEXT, action TEXT, passage_id TEXT);
+CREATE TABLE rule_exception(rule_id TEXT, version INTEGER, position INTEGER, description TEXT, passage_id TEXT);
+INSERT INTO lexical_form VALUES('f','the very long name of one thing','en');
+INSERT INTO meaning VALUES('named','The very long name of one thing is a kind of entity.','psg:t'),
+                          ('close','A default graph again and a logic.','psg:t');
+""")
+        source = GLOSSARY.replace('<p>We use', '<p>The very long name of one thing. We use')
+        path = self.write('g.html', source)
+        out = passages.overlap(path, db, {'t': 'psg:t'})
+        self.assertEqual([r['record'] for r in out], [])
+        db.execute("UPDATE meaning SET definition='First-order logic again. A default graph again here.' WHERE meaning_id='close'")
+        out = passages.overlap(path, db, {'t': 'psg:t'})
+        self.assertEqual([r['record'] for r in out], ['close'])
+        unmasked = passages.overlap(path, db, {'t': 'psg:t'}, mask_words=0)
+        self.assertIn('named', [r['record'] for r in unmasked])
+
+    def test_support_lists_short_spans_and_spans_without_the_term(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript("""
+CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE meaning(meaning_id TEXT, passage_id TEXT, valid_until TEXT);
+CREATE TABLE meaning_form(meaning_id TEXT, form_id TEXT);
+INSERT INTO lexical_form VALUES('f1','default graph','en'),('f2','focus node','en');
+INSERT INTO meaning VALUES('m1','psg:g',NULL),('m2','psg:t',NULL),('m3','psg:t','2000-01-01');
+INSERT INTO meaning_form VALUES('m1','f1'),('m2','f2'),('m3','f2');
+""")
+        out = passages.support(self.write('g.html', GLOSSARY), db, {'g': 'psg:g', 't': 'psg:t'}, min_words=5)
+        self.assertEqual([(r['meaning_id'], r['form_found']) for r in out], [('m2', False)])
+
+    def test_inspect_reports_duplicates_order_and_line_quality(self):
+        path = self.write('x.txt', "1 Intro\ntext-\n2 Next\na\n1.5 Back\nmore \u2022\u2022 text\n2 Next\nend\n")
+        report = passages.inspect(path)
+        self.assertEqual(report['duplicate_locators'], [['2 Next', 2]])
+        self.assertEqual(report['numbered_out_of_order'], ['1.5 Back'])
+        self.assertEqual(report['hyphen_line_ends'], 1)
+        self.assertGreater(report['short_line_share'], 0)
+        self.assertGreater(report['odd_character_share'], 0)
+
+    def test_cli_map_and_terms_document_output(self):
+        path = self.write('d.html', DUPLICATE)
+        run = lambda *args: json.loads(subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), *args],  # noqa: E731
+                                                      capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(run('map', str(path), '--prefix', 'psg:D:'),
+                         {'Example': 'psg:D:Example', 'Example #2': 'psg:D:Example-2', 'end': 'psg:D:end'})
+        self.assertIn('candidates', run('terms', str(path), '--document', 'doc-1', '--min-count', '2'))
+
+
 if __name__ == '__main__':
     unittest.main()

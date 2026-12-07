@@ -698,5 +698,167 @@ class ShippedDatabaseTests(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), [[1]])
 
 
+
+P3 = 'psg:TEST-OD101-S3'
+
+
+def kb_rule(rule_id, version, body, head, filters=(), **extra):
+    return dict(rule_id=rule_id, version=version, kind='kb', condition='c', action='a', passage_id=P3, body=body,
+                head=head, filters=list(filters), **extra)
+
+
+class Iteration2Tests(unittest.TestCase):
+    def setUp(self):
+        self.db = new_db()
+        self.document = self.db.execute("SELECT d.document_id FROM source_document d WHERE title LIKE 'Ontology Development%'").fetchone()[0]
+
+    def test_a_pointer_meaning_is_replaced_by_a_new_meaning_and_closed(self):
+        pointer = dict(meaning_id='mP', entity_id='ex:Term', domain_id='general', authority='domain_passage',
+                       definition='Named in section 3.', passage_id=P3, definition_status='pointer')
+        ontology.load(self.db, dict(entities=[dict(entity_id='ex:Term', kind='class')], meanings=[pointer],
+                                    forms=[dict(meaning_id='mP', written_form='term', language='en', form_type='canonical')]))
+        self.assertEqual(ontology.closure(self.db)['pointer_meaning']['count'], 1)
+        with self.assertRaisesRegex(ValueError, 'definition_status holds a different value'):
+            ontology.load(self.db, dict(meanings=[dict(pointer, definition_status='defined')]))
+        ontology.load(self.db, dict(
+            meanings=[dict(pointer, valid_until='2000-01-01'),
+                      dict(pointer, meaning_id='mD', definition='A word with a fixed meaning in a field.',
+                           definition_status='defined')],
+            forms=[dict(meaning_id='mD', written_form='term', language='en', form_type='canonical')]))
+        report = ontology.closure(self.db)
+        self.assertEqual((report['pointer_meaning']['count'], report['entity_without_definition']['count']), (0, 0))
+        self.assertEqual(ontology.query(self.db, "SELECT meaning_id FROM entity_definition WHERE entity_id='ex:Term'"), [['mD']])
+
+    def test_one_canonical_label_of_two_entities_in_one_domain_is_listed(self):
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:B', kind='individual')],
+            meanings=[dict(meaning_id=m, entity_id=e, domain_id='general', authority='domain_passage', definition='d',
+                           passage_id=P3) for m, e in (('mA', 'ex:A'), ('mB', 'ex:B'))],
+            forms=[dict(meaning_id=m, written_form='step one', language='en', form_type='canonical') for m in ('mA', 'mB')]))
+        report = ontology.structure(self.db)
+        self.assertEqual(report['shared_canonical_label']['items'], [['general', 'step one', 'en', 'ex:A,ex:B']])
+        self.assertEqual(report['status'], 'INCOMPLETE')
+
+    def test_candidates_need_a_meaning_or_a_decision_and_excluded_strings_stay_out(self):
+        self.assertIn(self.document, [r[0] for r in ontology.coverage(self.db)['document_without_term_run']['items']])
+        ontology.load(self.db, dict(candidates=[
+            dict(document_id=self.document, term='graph pattern', method='statistical', count=9),
+            dict(document_id=self.document, term='www example', method='statistical', count=4, noise='url'),
+            dict(document_id=self.document, term='Secret  Phrase', method='parser', count=1)]))
+        self.assertNotIn(self.document, [r[0] for r in ontology.coverage(self.db)['document_without_term_run']['items']])
+        report = ontology.closure(self.db)
+        self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern', 'secret phrase', 'www example'])
+        digest = ontology.term_digest('secret phrase')
+        ontology.load(self.db, dict(decisions=[dict(written_form='www example', language='en', decision='not_a_term',
+                                                    reason='A URL fragment.')],
+                                    exclusions=[dict(term_sha256=digest, decision='protected', reason='Protected example.')]))
+        self.assertEqual([r[1] for r in ontology.closure(self.db)['untriaged_candidate']['items']], ['graph pattern'])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM term_candidate WHERE normalized LIKE '%secret%'").fetchone()[0], 0)
+        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='secret phrase', count=1)]))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM term_candidate WHERE normalized LIKE '%secret%'").fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT term_sha256 FROM excluded_form').fetchall(), [(digest,)])
+
+    def test_withdraw_removes_a_form_with_its_occurrences_and_keeps_the_record(self):
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:Kind', kind='class')],
+            meanings=[dict(meaning_id='mK', entity_id='ex:Kind', domain_id='general', authority='domain_passage',
+                           definition='A group of things.', passage_id=P3)],
+            forms=[dict(meaning_id='mK', written_form='kind', language='en', form_type='canonical'),
+                   dict(meaning_id='mK', written_form='type', language='en', form_type='synonym')],
+            occurrences=[dict(passage_id=P3, written_form='type', language='en', start_offset=1, method='pattern', meaning_id='mK'),
+                         dict(passage_id=P3, written_form='kind', language='en', start_offset=9, method='pattern', meaning_id='mK')]))
+        with self.assertRaisesRegex(ValueError, 'reason'):
+            ontology.withdraw(self.db, dict(forms=[dict(meaning_id='mK', written_form='type', language='en')]))
+        with self.assertRaisesRegex(ValueError, 'is a lexical form'):
+            ontology.load(self.db, dict(exclusions=[dict(written_form='Type', decision='out_of_scope', reason='r')]))
+        result = ontology.withdraw(self.db, dict(reason='A common word gives false matches.', date='2026-12-07',
+                                                 forms=[dict(meaning_id='mK', written_form='type', language='en', protected=True)]))
+        self.assertEqual(result['removed'], {'meaning_form': 1, 'entity_occurrence': 1, 'lexical_form': 1})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lexical_form WHERE written_form='type'").fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM entity_occurrence').fetchone()[0], 1)
+        stored = [json.loads(r[0]) for r in self.db.execute("SELECT record FROM record_withdrawal WHERE table_name='lexical_form'")]
+        self.assertEqual(stored[0]['written_form'], 'sha256:' + ontology.term_digest('type'))
+        ontology.load(self.db, dict(exclusions=[dict(written_form='Type', decision='out_of_scope', reason='r')]))
+        self.assertEqual(ontology.closure(self.db)['status'], 'CLOSED')
+
+    def test_structure_checks_datatype_properties_declarations_and_rule_versions(self):
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:number', kind='datatype_property'), dict(entity_id='ex:declaredIn', kind='object_property'),
+                      dict(entity_id='ex:note', kind='annotation_property'), dict(entity_id='ex:A', kind='class'),
+                      dict(entity_id='ex:B', kind='class')],
+            facts=facts(('ex:A', 'ex:declaredIn', 'ex:B'), ('ex:A', 'ex:note', 'text', 'literal'),
+                        ('ex:declaredIn', 'rdfs:domain', 'owl:Thing'), ('ex:declaredIn', 'rdfs:range', 'owl:Thing'))))
+        shape = ontology.structure(self.db)
+        self.assertEqual(shape['property_without_domain']['items'], [['ex:number']])
+        unconnected = [r[0] for r in shape['entity_without_relation']['items']]
+        self.assertNotIn('ex:A', unconnected)
+        self.assertIn('ex:note', unconnected)
+        declared = ontology.structure(self.db, ['ex:declaredIn'])
+        self.assertIn('ex:A', [r[0] for r in declared['entity_without_relation']['items']])
+        ontology.load(self.db, dict(facts=facts(('ex:declaredIn', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy'))))
+        self.assertIn('ex:A', [r[0] for r in ontology.structure(self.db)['entity_without_relation']['items']])
+        cycle = [['?a', 'rdfs:subClassOf', '?b'], ['?b', 'rdfs:subClassOf', '?a']]
+        disjoint = [['?c', 'rdfs:subClassOf', '?a'], ['?c', 'rdfs:subClassOf', '?b'], ['?a', 'owl:disjointWith', '?b']]
+        ontology.load(self.db, dict(rules=[
+            kb_rule('ex:cycle', 1, cycle, ['?a', V, 'ex:cycle', 'literal']),
+            kb_rule('ex:disjoint', 1, disjoint, ['?c', V, 'ex:disjoint', 'literal'])]))
+        shape = ontology.structure(self.db)
+        self.assertEqual([r[:2] for r in shape['rule_filter_warning']['items']], [['ex:cycle', 1], ['ex:disjoint', 1]])
+        ontology.load(self.db, dict(rules=[
+            kb_rule('ex:cycle', 2, cycle, ['?a', V, 'ex:cycle', 'literal'], [['?a', '<>', '?b']], valid_from='2026-01-01'),
+            kb_rule('ex:disjoint', 2, disjoint, ['?c', V, 'ex:disjoint', 'literal'], [['?c', '<>', 'owl:Nothing']])]))
+        shape = ontology.structure(self.db)
+        self.assertEqual(shape['rule_filter_warning']['count'], 0)
+        self.assertEqual(shape['superseded_rule_open']['items'], [['ex:disjoint', 1]])
+        self.assertEqual(self.db.execute("SELECT valid_until FROM inference_rule WHERE rule_id='ex:cycle' AND version=1").fetchone()[0],
+                         '2026-01-01')
+        ontology.load(self.db, dict(rules=[kb_rule('ex:disjoint', 1, disjoint, ['?c', V, 'ex:disjoint', 'literal'],
+                                                   valid_until='2026-02-01')]))
+        self.assertEqual(ontology.structure(self.db)['superseded_rule_open']['count'], 0)
+
+    def test_stale_owl2rl_rules_are_listed_and_a_new_version_closes_the_old(self):
+        self.assertEqual(ontology.owl2rl_stale(self.db), [])
+        with self.db:
+            self.db.execute("UPDATE inference_rule SET condition='old text' WHERE rule_id='owl2rl:prp-dom'")
+        self.assertEqual(ontology.owl2rl_stale(self.db), ['owl2rl:prp-dom'])
+        self.assertEqual(ontology.structure(self.db)['owl2rl_stale']['items'], [['owl2rl:prp-dom']])
+        result = ontology.load_owl2rl(self.db, '2026-12-01')
+        self.assertEqual(result['added'], ['owl2rl:prp-dom v2'])
+        rows = self.db.execute("SELECT version,valid_from,valid_until FROM inference_rule WHERE rule_id='owl2rl:prp-dom' ORDER BY 1").fetchall()
+        self.assertEqual(rows, [(1, None, '2026-12-01'), (2, '2026-12-01', None)])
+        self.assertEqual(ontology.owl2rl_stale(self.db), [])
+
+    def test_a_query_that_quotes_an_answer_label_is_a_lookup_unless_it_is_a_question_term(self):
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:Slot', kind='class'), dict(entity_id='ex:Class', kind='class')],
+            meanings=[dict(meaning_id=m, entity_id=e, domain_id='general', authority='domain_passage', definition='d',
+                           passage_id=P3) for m, e in (('mS', 'ex:Slot'), ('mC', 'ex:Class'))],
+            forms=[dict(meaning_id='mS', written_form='slot', language='en', form_type='canonical'),
+                   dict(meaning_id='mC', written_form='class', language='en', form_type='canonical')],
+            facts=facts(('ex:Slot', 'rdfs:subClassOf', 'ex:Class'))))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cq.sql'
+            path.write_text("""-- CQ: CQ-LABEL
+-- expect: [["ex:Class"]]
+SELECT entity_id FROM entity_label WHERE label='class';
+-- CQ: CQ-LIKE
+-- expect: [["ex:Class"]]
+SELECT entity_id FROM entity WHERE entity_id LIKE 'ex:Cl%';
+-- CQ: CQ-TERM
+-- terms: ["class"]
+-- expect: [["ex:Class"]]
+SELECT entity_id FROM entity_label WHERE label='class';
+-- CQ: CQ-JOIN
+-- expect: [["ex:Class"]]
+SELECT object FROM fact WHERE predicate='rdfs:subClassOf' AND subject=(SELECT entity_id FROM entity_label WHERE label='slot');
+""")
+            results = {r['id']: r['status'] for r in ontology.competency(self.db, path)}
+        self.assertEqual(results, {'CQ-LABEL': 'LOOKUP', 'CQ-LIKE': 'LOOKUP', 'CQ-TERM': 'PASS', 'CQ-JOIN': 'PASS'})
+
+    def test_cli_term_digest(self):
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), 'term-digest', 'Secret  Phrase'],
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)['term_sha256'], ontology.term_digest('secret phrase'))
+
 if __name__ == '__main__':
     unittest.main()
