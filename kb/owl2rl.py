@@ -5,9 +5,9 @@ https://www.w3.org/TR/owl2-profiles/, section 4.3, tables 4 to 9. The rule names
 source tables. Conditions and actions are written in own words. A rule that the source marks as an
 inconsistency produces the fact (x, kb:violates, rule ID) in place of 'false'.
 
-Not implemented in this version: eq-ref, eq-diff2, eq-diff3, prp-ap, prp-spo2, prp-adp, prp-key,
-prp-npa2, cls-thing, cls-nothing1, cls-maxqc1 to cls-maxqc4, cls-oo, cax-adc, dt-type1, dt-type2,
-dt-eq, dt-diff, scm-cls, scm-op, scm-dp. See kb/ONTOLOGY.md.
+Not implemented: eq-ref (one sameAs fact per term; the store compares terms by identity), cls-thing,
+cls-nothing1 and prp-ap (axiomatic triples without premises), dt-type1, dt-type2, dt-eq and dt-diff
+(they need the value spaces of the datatypes). See kb/ONTOLOGY.md.
 """
 from reasoning import VIOLATION
 
@@ -57,6 +57,28 @@ member(c,owner,ci,chain) AS (SELECT w.c,w.owner,f.object,json_insert(w.chain,'$[
 """
 
 
+def merge(*arrays):
+    """SQL expression: one JSON array with the distinct elements of the given JSON array expressions."""
+    parts = ' UNION '.join(f'SELECT value FROM json_each({a})' for a in arrays)
+    return f'(SELECT json_group_array(value) FROM ({parts}))'
+
+
+ALL_CHAINS = "(SELECT json_group_array(value) FROM (SELECT DISTINCT j.value FROM member mm, json_each(mm.chain) j WHERE mm.owner={owner}))"
+
+
+def pair_sql(list_predicate, declared_type, join, head):
+    """Two different members ci and cj of a list of a declared type, joined by the facts of join.
+
+    join: SQL that joins f1 and f2 to the members m1 and m2. head: SQL of the subject column.
+    The premises are the type fact, the list facts of both members, f1 and f2.
+    """
+    return _members(list_predicate) + f""", hit(z,prem) AS (SELECT {head},{merge('json_array(a.fact_id)', 'm1.chain', 'm2.chain', 'json_array(f1.fact_id)', 'json_array(f2.fact_id)')}
+  FROM member m1 JOIN member m2 ON m1.owner=m2.owner AND m1.ci<>m2.ci
+  JOIN active_fact a ON a.subject=m1.c AND a.predicate='rdf:type' AND a.object='{declared_type}' AND a.object_kind='entity'
+  {join})
+SELECT z,'{VIOLATION}',{{name}},'literal',min(prem) FROM hit GROUP BY z"""
+
+
 def list_sql(name):
     if name == 'scm-int':
         return _members('owl:intersectionOf') + "SELECT c,'rdfs:subClassOf',ci,'entity',min(chain) FROM member GROUP BY c,ci"
@@ -70,9 +92,55 @@ FROM member m JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.c AND 
 FROM member m JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity' GROUP BY t.subject,m.c"""
     if name == 'cls-int1':
         return _members('owl:intersectionOf') + """, typed(x,c,owner,ci,fid) AS (SELECT DISTINCT t.subject,m.c,m.owner,m.ci,t.fact_id FROM member m
-  JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity')
-SELECT x,'rdf:type',c,'entity',json_insert(json_group_array(fid),'$[#]',owner) FROM typed y GROUP BY x,c,owner
-HAVING count(DISTINCT ci)=(SELECT count(DISTINCT ci) FROM member m2 WHERE m2.owner=y.owner)"""
+  JOIN active_fact t ON t.predicate='rdf:type' AND t.object=m.ci AND t.object_kind='entity'),
+hit(x,c,owner) AS (SELECT x,c,owner FROM typed y GROUP BY x,c,owner
+  HAVING count(DISTINCT ci)=(SELECT count(DISTINCT ci) FROM member m2 WHERE m2.owner=y.owner))
+SELECT h.x,'rdf:type',h.c,'entity',(SELECT json_group_array(value) FROM (
+  SELECT DISTINCT j.value FROM member mm, json_each(mm.chain) j WHERE mm.owner=h.owner
+  UNION SELECT y.fid FROM typed y WHERE y.x=h.x AND y.owner=h.owner)) FROM hit h"""
+    if name == 'cls-oo':
+        return _members('owl:oneOf') + "SELECT ci,'rdf:type',c,'entity',min(chain) FROM member GROUP BY c,ci"
+    if name == 'cax-adc':
+        return pair_sql('owl:members', 'owl:AllDisjointClasses', """JOIN active_fact f1 ON f1.predicate='rdf:type' AND f1.object=m1.ci AND f1.object_kind='entity'
+  JOIN active_fact f2 ON f2.predicate='rdf:type' AND f2.object=m2.ci AND f2.subject=f1.subject AND f2.object_kind='entity'""",
+                        'f1.subject').replace('{name}', "'owl2rl:cax-adc'")
+    if name == 'prp-adp':
+        return pair_sql('owl:members', 'owl:AllDisjointProperties', """JOIN active_fact f1 ON f1.predicate=m1.ci
+  JOIN active_fact f2 ON f2.predicate=m2.ci AND f2.subject=f1.subject AND f2.object=f1.object AND f2.object_kind=f1.object_kind""",
+                        'f1.subject').replace('{name}', "'owl2rl:prp-adp'")
+    if name in ('eq-diff2', 'eq-diff3'):
+        members = 'owl:members' if name == 'eq-diff2' else 'owl:distinctMembers'
+        return pair_sql(members, 'owl:AllDifferent', """JOIN active_fact f1 ON f1.subject=m1.ci AND f1.predicate='owl:sameAs' AND f1.object=m2.ci AND f1.object_kind='entity'
+  JOIN active_fact f2 ON f2.fact_id=f1.fact_id""", 'm1.c').replace('{name}', f"'owl2rl:{name}'")
+    if name == 'prp-spo2':
+        return _members('owl:propertyChainAxiom') + """, n(owner,c,len) AS (SELECT owner,c,count(*) FROM member GROUP BY owner),
+path(owner,start,node,k,prem) AS (
+  SELECT m.owner,f.subject,f.object,0,json_array(f.fact_id) FROM member m
+    JOIN active_fact f ON f.predicate=m.ci AND f.object_kind='entity' WHERE json_array_length(m.chain)=2
+  UNION
+  SELECT p.owner,p.start,f.object,p.k+1,json_insert(p.prem,'$[#]',f.fact_id) FROM path p
+    JOIN member m ON m.owner=p.owner AND json_array_length(m.chain)=p.k+3
+    JOIN active_fact f ON f.subject=p.node AND f.predicate=m.ci AND f.object_kind='entity')
+SELECT p.start,n.c,p.node,'entity',min((SELECT json_group_array(value) FROM (
+  SELECT DISTINCT j.value FROM member mm, json_each(mm.chain) j WHERE mm.owner=p.owner
+  UNION ALL SELECT value FROM json_each(p.prem))))
+FROM path p JOIN n ON n.owner=p.owner AND p.k=n.len-1 GROUP BY p.start,n.c,p.node"""
+    if name == 'prp-key':
+        return _members('owl:hasKey') + """, n(owner,len) AS (SELECT owner,count(DISTINCT ci) FROM member GROUP BY owner),
+pair(owner,c,x,y,ci,f1,f2) AS (SELECT m.owner,m.c,f1.subject,f2.subject,m.ci,min(f1.fact_id),min(f2.fact_id) FROM member m
+  JOIN active_fact f1 ON f1.predicate=m.ci
+  JOIN active_fact f2 ON f2.predicate=m.ci AND f2.object=f1.object AND f2.object_kind=f1.object_kind AND f2.subject<>f1.subject
+  GROUP BY m.owner,m.c,f1.subject,f2.subject,m.ci),
+hit(owner,c,x,y) AS (SELECT owner,c,x,y FROM pair p GROUP BY owner,c,x,y
+  HAVING count(DISTINCT ci)=(SELECT len FROM n WHERE n.owner=p.owner))
+SELECT h.x,'owl:sameAs',h.y,'entity',(SELECT json_group_array(value) FROM (
+  SELECT DISTINCT j.value FROM member mm, json_each(mm.chain) j WHERE mm.owner=h.owner
+  UNION SELECT tx.fact_id UNION SELECT ty.fact_id
+  UNION SELECT f1 FROM pair q WHERE q.owner=h.owner AND q.x=h.x AND q.y=h.y
+  UNION SELECT f2 FROM pair q WHERE q.owner=h.owner AND q.x=h.x AND q.y=h.y))
+FROM hit h JOIN active_fact tx ON tx.subject=h.x AND tx.predicate='rdf:type' AND tx.object=h.c AND tx.object_kind='entity'
+  JOIN active_fact ty ON ty.subject=h.y AND ty.predicate='rdf:type' AND ty.object=h.c AND ty.object_kind='entity'
+GROUP BY h.x,h.y"""
     raise KeyError(name)
 
 
@@ -97,6 +165,10 @@ RULES = [
       [['?o', 'owl:sameAs', '?o2'], ['?s', '?p', '?o']], ['?s', '?p', '?o2']),
     P('eq-diff1', 4, 'x is stated to be the same as y and also different from y.', 'Record an inconsistency on x.',
       [['?x', 'owl:sameAs', '?y'], ['?x', 'owl:differentFrom', '?y']], violation('eq-diff1')),
+    S('eq-diff2', 4, 'x declares a group of different individuals (members), and two members are the same.',
+      'Record an inconsistency on x.', list_sql('eq-diff2'), VIOLATION),
+    S('eq-diff3', 4, 'x declares a group of different individuals (distinct members), and two members are the same.',
+      'Record an inconsistency on x.', list_sql('eq-diff3'), VIOLATION),
     P('prp-dom', 5, 'Property p has domain c, and x has a value for p.', 'x is an instance of c.',
       [['?p', 'rdfs:domain', '?c'], ['?x', '?p', '?y']], ['?x', T, '?c']),
     P('prp-rng', 5, 'Property p has range c, and an entity y is a value of p.', 'y is an instance of c.',
@@ -114,6 +186,12 @@ RULES = [
       [['?p', T, 'owl:SymmetricProperty'], ['?x', '?p', '?y']], ['?y', '?p', '?x']),
     P('prp-asyp', 5, 'p is asymmetric, x relates to y, and y relates to x through p.', 'Record an inconsistency on x.',
       [['?p', T, 'owl:AsymmetricProperty'], ['?x', '?p', '?y'], ['?y', '?p', '?x']], violation('prp-asyp')),
+    S('prp-adp', 5, 'x declares a group of pairwise disjoint properties, and u relates to v through two of them.',
+      'Record an inconsistency on u.', list_sql('prp-adp'), VIOLATION),
+    S('prp-spo2', 5, 'p is the property chain p1 ... pn, and u0 reaches un through p1 to pn in order.',
+      'u0 relates to un through p.', list_sql('prp-spo2'), None),
+    S('prp-key', 5, 'Class c has the key properties p1 ... pn, x and y are instances of c, and they have the same value '
+      'for each key property.', 'x is the same as y.', list_sql('prp-key'), 'owl:sameAs'),
     S('prp-trp', 5, 'p is transitive, x relates to y, and y relates to z through p.', 'x relates to z through p.',
       transitive_sql(), None),
     P('prp-spo1', 5, 'p1 is a sub-property of p2, and x relates to y through p1.', 'x relates to y through p2.',
@@ -132,6 +210,10 @@ RULES = [
       'Record an inconsistency on the assertion.',
       [['?x', 'owl:sourceIndividual', '?i1'], ['?x', 'owl:assertionProperty', '?p'], ['?x', 'owl:targetIndividual', '?i2'],
        ['?i1', '?p', '?i2']], violation('prp-npa1')),
+    P('prp-npa2', 5, 'A negative property assertion states that i does not have the literal value lt for p, and i has '
+      'value lt for p.', 'Record an inconsistency on the assertion.',
+      [['?x', 'owl:sourceIndividual', '?i'], ['?x', 'owl:assertionProperty', '?p'], ['?x', 'owl:targetValue', '?lt', 'literal'],
+       ['?i', '?p', '?lt']], violation('prp-npa2')),
     P('cls-nothing2', 6, 'x is an instance of the empty class.', 'Record an inconsistency on x.',
       [['?x', T, 'owl:Nothing']], violation('cls-nothing2')),
     S('cls-int1', 6, 'x is an instance of every member class of the intersection that defines c.', 'x is an instance of c.',
@@ -163,6 +245,25 @@ RULES = [
       'y1 is the same as y2.',
       [['?x', 'owl:maxCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y1'],
        ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+    P('cls-maxqc1', 6, 'Restriction x allows no value of class c for property p, u is an instance of x, and u has a value '
+      'y of class c for p.', 'Record an inconsistency on u.',
+      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+       ['?u', T, '?x'], ['?u', '?p', '?y'], ['?y', T, '?c']], violation('cls-maxqc1', '?u')),
+    P('cls-maxqc2', 6, 'Restriction x allows no value of any class for property p, u is an instance of x, and u has a '
+      'value for p.', 'Record an inconsistency on u.',
+      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+       ['?u', T, '?x'], ['?u', '?p', '?y']], violation('cls-maxqc2', '?u')),
+    P('cls-maxqc3', 6, 'Restriction x allows at most one value of class c for property p, u is an instance of x, and u has '
+      'values y1 and y2 of class c for p.', 'y1 is the same as y2.',
+      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+       ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?y1', T, '?c'], ['?u', '?p', '?y2'], ['?y2', T, '?c']],
+      ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+    P('cls-maxqc4', 6, 'Restriction x allows at most one value of any class for property p, u is an instance of x, and u '
+      'has values y1 and y2 for p.', 'y1 is the same as y2.',
+      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+       ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
+    S('cls-oo', 6, 'c is the enumeration of a list of individuals.', 'Each individual of the list is an instance of c.',
+      list_sql('cls-oo'), T),
     P('cax-sco', 7, 'c1 is a subclass of c2, and x is an instance of c1.', 'x is an instance of c2.',
       [['?c1', 'rdfs:subClassOf', '?c2'], ['?x', T, '?c1']], ['?x', T, '?c2']),
     P('cax-eqc1', 7, 'c1 is equivalent to c2, and x is an instance of c1.', 'x is an instance of c2.',
@@ -171,6 +272,23 @@ RULES = [
       [['?c1', 'owl:equivalentClass', '?c2'], ['?x', T, '?c2']], ['?x', T, '?c1']),
     P('cax-dw', 7, 'c1 and c2 are disjoint, and x is an instance of both.', 'Record an inconsistency on x.',
       [['?c1', 'owl:disjointWith', '?c2'], ['?x', T, '?c1'], ['?x', T, '?c2']], violation('cax-dw')),
+    S('cax-adc', 7, 'x declares a group of pairwise disjoint classes, and z is an instance of two of them.',
+      'Record an inconsistency on z.', list_sql('cax-adc'), VIOLATION),
+    P('scm-cls', 9, 'c is a class.', 'c is a subclass of itself.', [['?c', T, 'owl:Class']], ['?c', 'rdfs:subClassOf', '?c']),
+    P('scm-cls-equivalent', 9, 'c is a class.', 'c is equivalent to itself.', [['?c', T, 'owl:Class']],
+      ['?c', 'owl:equivalentClass', '?c']),
+    P('scm-cls-thing', 9, 'c is a class.', 'c is a subclass of the universal class.', [['?c', T, 'owl:Class']],
+      ['?c', 'rdfs:subClassOf', 'owl:Thing']),
+    P('scm-cls-nothing', 9, 'c is a class.', 'The empty class is a subclass of c.', [['?c', T, 'owl:Class']],
+      ['owl:Nothing', 'rdfs:subClassOf', '?c']),
+    P('scm-op', 9, 'p is an object property.', 'p is a sub-property of itself.', [['?p', T, 'owl:ObjectProperty']],
+      ['?p', 'rdfs:subPropertyOf', '?p']),
+    P('scm-op-equivalent', 9, 'p is an object property.', 'p is equivalent to itself.', [['?p', T, 'owl:ObjectProperty']],
+      ['?p', 'owl:equivalentProperty', '?p']),
+    P('scm-dp', 9, 'p is a datatype property.', 'p is a sub-property of itself.', [['?p', T, 'owl:DatatypeProperty']],
+      ['?p', 'rdfs:subPropertyOf', '?p']),
+    P('scm-dp-equivalent', 9, 'p is a datatype property.', 'p is equivalent to itself.', [['?p', T, 'owl:DatatypeProperty']],
+      ['?p', 'owl:equivalentProperty', '?p']),
     S('scm-sco', 9, 'c1 is a subclass of c2, and c2 is a subclass of c3.', 'c1 is a subclass of c3.',
       transitive_sql('rdfs:subClassOf'), 'rdfs:subClassOf'),
     P('scm-eqc1', 9, 'c1 is equivalent to c2.', 'c1 is a subclass of c2.',

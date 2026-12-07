@@ -1,13 +1,17 @@
 """Forward-chaining SQL engine over the ontology layer.
 
 Rules are SELECT statements over the temporary view active_fact. Each rule returns the columns
-subject, predicate, object, object_kind and premises (a JSON array of fact IDs). The engine inserts
-each new row as a derived fact with its trace, and repeats the rules of one stratum until no rule adds
-a fact (fixed point). Strata run in ascending order. A rule exception (NOT EXISTS) may negate only a
-predicate that no rule of the same or a later stratum produces (stratified negation).
+subject, predicate, object, object_kind and premises (a JSON array of fact IDs), and optionally the
+columns datatype and language. The engine inserts each new row as a derived fact with its trace.
+Strata run in ascending order. In stratum S, the rules of every stratum up to S run until no rule adds
+a fact (fixed point), so the facts of stratum S are closed under the rules of the lower strata.
+A rule exception (NOT EXISTS) may negate only a predicate that no rule of the same or a later stratum
+produces (stratified negation). After the run, each rule with an exception is evaluated again; a fact
+that the rule derived and no longer derives stops the run (the negated predicate appeared later).
 """
 import hashlib
 import json
+import re
 import sqlite3
 
 from relational import identity
@@ -15,18 +19,41 @@ from relational import identity
 MAX_ROUNDS = 10000
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
 VIOLATION = 'kb:violates'
+NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
+# Tables that a rule body must read through active_fact only (validity dates apply there).
+FACT_TABLES = {'fact', 'fact_trace', 'fact_premise'}
 
 
-def fact_id(subject, predicate, obj, kind='entity'):
-    return identity('fact', subject, predicate, obj, kind)
+def fact_id(subject, predicate, obj, kind='entity', datatype=None, language=None):
+    """Fact identity. Datatype and language enter the identity only when one of them is set."""
+    if datatype is None and language is None:
+        return identity('fact', subject, predicate, obj, kind)
+    return identity('fact', subject, predicate, obj, kind, datatype, language)
 
 
 def register(db):
-    db.create_function('fact_id', 4, fact_id, deterministic=True)
+    db.create_function('fact_id', -1, fact_id, deterministic=True)
 
 
 def read_only(action, *_):
     return sqlite3.SQLITE_OK if action in READ_ACTIONS else sqlite3.SQLITE_DENY
+
+
+def rule_only(action, table, _column, _database, source):
+    """Authorizer of a rule body: read-only, and the fact tables only through the view active_fact."""
+    if action not in READ_ACTIONS:
+        return sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_READ and table in FACT_TABLES and source is None:
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+def run_rule(db, sql):
+    db.set_authorizer(rule_only)
+    try:
+        return db.execute(sql).fetchall()
+    finally:
+        db.set_authorizer(None)
 
 
 def run_select(db, sql, params=()):
@@ -39,7 +66,7 @@ def run_select(db, sql, params=()):
 
 
 def validate(db, sql):
-    """Check that a rule body is one read-only SELECT with the five output columns."""
+    """Check that a rule body is one read-only SELECT over active_fact with five or seven output columns."""
     register(db)
     if ';' in sql.strip().rstrip(';'):
         raise ValueError('a rule body is one statement')
@@ -48,13 +75,14 @@ def validate(db, sql):
         db.execute('CREATE TEMP VIEW active_fact AS SELECT * FROM main.fact')
     try:
         cursor = db.cursor()
-        db.set_authorizer(read_only)
+        db.set_authorizer(rule_only)
         try:
             cursor.execute('SELECT * FROM (' + sql + ') LIMIT 0')
         finally:
             db.set_authorizer(None)
-        if len(cursor.description) != 5:
-            raise ValueError('a rule body returns subject, predicate, object, object_kind and premises')
+        if len(cursor.description) not in (5, 7):
+            raise ValueError('a rule body returns subject, predicate, object, object_kind and premises, '
+                             'optionally followed by datatype and language')
     except sqlite3.DatabaseError as error:
         raise ValueError('invalid rule body: ' + str(error)) from error
     finally:
@@ -138,17 +166,21 @@ def compile_pattern(body, head, negated=(), filters=()):
         tables = ','.join(f'active_fact n{g}_{j}' for j in range(len(group)))
         where.append(f'NOT EXISTS(SELECT 1 FROM {tables} WHERE {" AND ".join(inner_where) or "1"})')
     out = [binding[x][0] if _is_var(x) else _literal(x) for x in head[:3]]
+    datatype = language = 'NULL'
     if len(head) == 4:
         out_kind = _literal(head[3])
     elif _is_var(head[2]):
         ref, column, alias = binding[head[2]]
         out_kind = f'{alias}.object_kind' if column == 'object' else "'entity'"
+        if column == 'object':
+            datatype, language = f'{alias}.datatype', f'{alias}.language'
     else:
         out_kind = "'entity'"
     premises = ','.join(f't{i}.fact_id' for i in range(len(body)))
     tables = ','.join(f'active_fact t{i}' for i in range(len(body)))
     return (f'SELECT DISTINCT {out[0]} AS subject,{out[1]} AS predicate,{out[2]} AS object,{out_kind} AS object_kind,'
-            f'json_array({premises}) AS premises FROM {tables} WHERE {" AND ".join(where) or "1"}')
+            f'json_array({premises}) AS premises,{datatype} AS datatype,{language} AS language '
+            f'FROM {tables} WHERE {" AND ".join(where) or "1"}')
 
 
 def rule_record(rule):
@@ -182,12 +214,31 @@ def active_rules(db, as_of, kinds=('owl2rl', 'kb')):
         ORDER BY stratum,priority,rule_id""", dict(names, d=as_of)).fetchall()
 
 
+def exceptions(db, rule_id, version):
+    return [r[0] for r in db.execute('SELECT negated_predicate FROM rule_exception WHERE rule_id=? AND version=? '
+                                     'ORDER BY position', (rule_id, version))]
+
+
+def check_negation(body_sql, declared):
+    """Refuse a rule body with a negation and no declared exception, or a declared predicate absent from the SQL."""
+    if NEGATION.search(body_sql) and not declared:
+        raise ValueError('a rule body with NOT EXISTS, NOT IN or EXCEPT must declare each negated predicate '
+                         'in rule_exception')
+    for predicate in declared:
+        if _literal(predicate) not in body_sql:
+            raise ValueError('declared exception predicate ' + predicate + ' does not occur in the rule body')
+
+
 def check_stratification(db, rules):
     """Refuse a rule whose exception negates a predicate produced in its own or a later stratum."""
     problems = []
-    for rule_id, version, _, stratum, *_ in rules:
-        for (negated,) in db.execute('SELECT negated_predicate FROM rule_exception WHERE rule_id=? AND version=?',
-                                     (rule_id, version)):
+    for rule_id, version, _, stratum, _, _, body in rules:
+        declared = exceptions(db, rule_id, version)
+        try:
+            check_negation(body, declared)
+        except ValueError as error:
+            problems.append(f'{rule_id}: {error}')
+        for negated in declared:
             for other in rules:
                 if other[3] >= stratum and (other[5] is None or other[5] == negated):
                     problems.append(f'{rule_id} negates {negated}, produced by {other[0]} in stratum {other[3]}')
@@ -209,8 +260,31 @@ def clear_derived(db):
     db.execute('DELETE FROM reasoning_run')
 
 
+ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.fact f WHERE origin='derived'
+    OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
+    OR fact_id IN (SELECT fact_id FROM main.fact_trace)"""
+
+
+def _rows(db, rule_id, head_predicate, body):
+    """Rows of one rule body as (fact ID, subject, predicate, object, kind, datatype, language, premises)."""
+    out = []
+    for row in run_rule(db, body):
+        s, p, o, kind, premises = row[:5]
+        datatype, language = row[5:7] if len(row) == 7 else (None, None)
+        if s is None or p is None or o is None:
+            continue
+        if head_predicate is not None and p != head_predicate:
+            raise ValueError(f'rule {rule_id} declares head predicate {head_predicate} and derived {p}')
+        out.append((fact_id(s, p, o, kind, datatype, language), s, p, o, kind, datatype, language, premises))
+    return out
+
+
 def reason(db, as_of, kinds=('owl2rl', 'kb')):
-    """Recompute all derived facts for the date as_of. Returns the run summary."""
+    """Recompute all derived facts for the date as_of. Returns the run summary.
+
+    An asserted fact outside its validity dates is inactive. When a rule derives the same triple at the date,
+    the existing row gets a trace and becomes active through it; its origin stays 'asserted'.
+    """
     register(db)
     rules = active_rules(db, as_of, kinds)
     check_stratification(db, rules)
@@ -222,29 +296,26 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
         clear_derived(db)
         db.execute('INSERT INTO reasoning_run(run_id,as_of,rule_digest) VALUES (?,?,?)', (run_id, as_of, digest))
         db.execute('DROP VIEW IF EXISTS temp.active_fact')
-        db.execute("""CREATE TEMP VIEW active_fact AS SELECT * FROM main.fact WHERE origin='derived'
-            OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))""" %
-                   (_literal(as_of), _literal(as_of)))
+        db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
         total_rounds = 0
         for stratum in sorted({r[3] for r in rules}):
-            layer = [r for r in rules if r[3] == stratum]
+            layer = [r for r in rules if r[3] <= stratum]
             while True:
                 total_rounds += 1
                 if total_rounds > MAX_ROUNDS:
                     raise ValueError('no fixed point within the round limit')
                 added = 0
-                for rule_id, version, *_rest, body in layer:
+                for rule_id, version, _kind, _stratum, _priority, head_predicate, body in layer:
                     batch = {}
-                    for s, p, o, kind, premises in run_select(db, body):
-                        if s is None or p is None or o is None:
+                    for fid, s, p, o, kind, datatype, language, premises in _rows(db, rule_id, head_predicate, body):
+                        if fid in batch or db.execute('SELECT 1 FROM active_fact WHERE fact_id=?', (fid,)).fetchone():
                             continue
-                        fid = fact_id(s, p, o, kind)
-                        if fid in batch or db.execute('SELECT 1 FROM fact WHERE fact_id=?', (fid,)).fetchone():
-                            continue
-                        batch[fid] = (s, p, o, kind, json.loads(premises))
-                    for fid, (s, p, o, kind, _) in batch.items():
-                        db.execute("""INSERT INTO fact(fact_id,subject,predicate,object,object_kind,origin,run_id)
-                            VALUES (?,?,?,?,?,'derived',?)""", (fid, s, p, o, kind, run_id))
+                        batch[fid] = (s, p, o, kind, datatype, language, json.loads(premises))
+                    for fid, (s, p, o, kind, datatype, language, _) in batch.items():
+                        if not db.execute('SELECT 1 FROM fact WHERE fact_id=?', (fid,)).fetchone():
+                            db.execute("""INSERT INTO fact(fact_id,subject,predicate,object,object_kind,datatype,language,
+                                origin,run_id) VALUES (?,?,?,?,?,?,?,'derived',?)""",
+                                       (fid, s, p, o, kind, datatype, language, run_id))
                     for fid, (*_, premises) in batch.items():
                         db.execute('INSERT INTO fact_trace VALUES (?,?,?,?,?)', (fid, rule_id, version, run_id, total_rounds))
                         db.executemany('INSERT INTO fact_premise VALUES (?,?,?)',
@@ -252,17 +323,31 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
                     added += len(batch)
                 if not added:
                     break
+        check_stable(db, rules, run_id)
         missing = db.execute("""SELECT count(*) FROM fact_premise p WHERE NOT EXISTS
             (SELECT 1 FROM fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
         if missing:
             raise ValueError('a rule cites a premise that is not a fact')
-        derived = db.execute("SELECT count(*) FROM fact WHERE origin='derived'").fetchone()[0]
-        violations = db.execute('SELECT count(*) FROM fact WHERE predicate=?', (VIOLATION,)).fetchone()[0]
+        derived = db.execute('SELECT count(*) FROM fact_trace WHERE run_id=?', (run_id,)).fetchone()[0]
+        violations = db.execute('SELECT count(*) FROM active_fact WHERE predicate=?', (VIOLATION,)).fetchone()[0]
         db.execute('UPDATE reasoning_run SET rounds=?,derived=?,inconsistencies=? WHERE run_id=?',
                    (total_rounds, derived, violations, run_id))
         db.execute('DROP VIEW temp.active_fact')
     return dict(run_id=run_id, as_of=as_of, rules=len(rules), rounds=total_rounds, derived=derived,
                 inconsistencies=violations)
+
+
+def check_stable(db, rules, run_id):
+    """Evaluate each rule with an exception again. Each fact that it derived must still follow."""
+    for rule_id, version, _kind, _stratum, _priority, head_predicate, body in rules:
+        if not exceptions(db, rule_id, version):
+            continue
+        now = {row[0] for row in _rows(db, rule_id, head_predicate, body)}
+        lost = [fid for fid, in db.execute('SELECT fact_id FROM fact_trace WHERE run_id=? AND rule_id=? AND version=?',
+                                           (run_id, rule_id, version)) if fid not in now]
+        if lost:
+            raise ValueError(f'negation is not stratified: {rule_id} derived {len(lost)} facts whose negated '
+                             'predicate a later round produced')
 
 
 def explain(db, root):
