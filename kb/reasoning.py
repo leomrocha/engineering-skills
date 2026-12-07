@@ -332,9 +332,11 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
         violations = db.execute('SELECT count(*) FROM active_fact WHERE predicate=?', (VIOLATION,)).fetchone()[0]
         db.execute('UPDATE reasoning_run SET rounds=?,derived=?,inconsistencies=? WHERE run_id=?',
                    (total_rounds, derived, violations, run_id))
+        by_rule = dict(db.execute('SELECT rule_id,count(*) FROM fact_trace WHERE run_id=? GROUP BY rule_id ORDER BY 2 DESC,1',
+                                  (run_id,)).fetchall())
         db.execute('DROP VIEW temp.active_fact')
     return dict(run_id=run_id, as_of=as_of, rules=len(rules), rounds=total_rounds, derived=derived,
-                inconsistencies=violations)
+                inconsistencies=violations, derived_by_rule=by_rule)
 
 
 def check_stable(db, rules, run_id):
@@ -351,22 +353,35 @@ def check_stable(db, rules, run_id):
 
 
 def explain(db, root):
-    """Return the derivation tree of one fact: each step with rule, premises and source passages."""
-    rows = db.execute("""WITH RECURSIVE step(fact_id,depth) AS (
-          VALUES(?,0)
-          UNION SELECT p.premise_fact_id,step.depth+1 FROM step JOIN fact_premise p USING(fact_id))
-        SELECT f.fact_id,min(step.depth),f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
-               t.rule_id,t.version,r.passage_id,t.round
-        FROM step JOIN fact f USING(fact_id) LEFT JOIN fact_trace t USING(fact_id)
-        LEFT JOIN inference_rule r USING(rule_id,version) GROUP BY f.fact_id ORDER BY min(step.depth),f.fact_id""",
-                      (root,)).fetchall()
-    if not rows:
+    """Return the derivation tree of one fact: each step with rule, premises and source passages.
+
+    A breadth-first walk over fact_premise visits each fact once; depth is the length of the shortest path from
+    the root. The time grows with the number of distinct facts in the tree, not with the number of paths.
+    """
+    if not db.execute('SELECT 1 FROM fact WHERE fact_id=?', (root,)).fetchone():
         raise ValueError('unknown fact ' + root)
+    depth, order, frontier = {root: 0}, [root], [root]
+    premises_of = {}
+    while frontier:
+        following = []
+        for fid in frontier:
+            premises = [r[0] for r in db.execute('SELECT premise_fact_id FROM fact_premise WHERE fact_id=? ORDER BY position',
+                                                 (fid,))]
+            premises_of[fid] = premises
+            for premise in premises:
+                if premise not in depth:
+                    depth[premise] = depth[fid] + 1
+                    order.append(premise)
+                    following.append(premise)
+        frontier = following
     steps = []
-    for fid, depth, s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_ in rows:
-        premises = [r[0] for r in db.execute('SELECT premise_fact_id FROM fact_premise WHERE fact_id=? ORDER BY position', (fid,))]
-        steps.append(dict(fact_id=fid, depth=depth, triple=[s, p, o], object_kind=kind, origin=origin,
+    for fid in sorted(order, key=lambda f: (depth[f], f)):
+        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_ = db.execute(
+            """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round
+               FROM fact f LEFT JOIN fact_trace t USING(fact_id) LEFT JOIN inference_rule r USING(rule_id,version)
+               WHERE f.fact_id=?""", (fid,)).fetchone()
+        steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, origin=origin,
                           passage_id=passage, rule=None if rule_id is None else dict(id=rule_id, version=version,
-                          passage_id=rule_passage, round=round_), premises=premises))
+                          passage_id=rule_passage, round=round_), premises=premises_of[fid]))
     passages = sorted({x for step in steps for x in (step['passage_id'], step['rule'] and step['rule']['passage_id']) if x})
     return dict(fact_id=root, steps=steps, source_passages=passages)

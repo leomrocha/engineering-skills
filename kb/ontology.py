@@ -12,9 +12,16 @@ Commands (JSON output):
   term-digest TEXT           SHA-256 of the normalized text, for an excluded form
   closure                    closure check: open occurrences, untriaged candidates, entities, pointer entries, terms
   coverage                   documents without recognition or term run, cited passages without summary
-  structure [--declaration P] classes without superclass, entities without relation, properties without domain or
-                             range, canonical forms shared in one domain, open superseded rules, rule filter
-                             warnings, stale OWL 2 RL rules, violations
+  structure [--declaration P] [--upper CLASS]
+                             classes without superclass, entities without relation, properties without domain or
+                             range, canonical forms shared in one domain, origin properties with a domain, property
+                             axioms on non-properties, types from domain or range only, classes outside the upper
+                             level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations;
+                             review lists (plural canonical forms, phrase forms)
+  export-records RECORDS OCCURRENCES  write the curated records as two load files
+  counts                     row counts of the ontology tables, for a rebuild comparison
+  screen GUARD [--records FILE]  stored strings that match a subject guard (regular expressions)
+  triage-sample RULE --seed S [--size N]  reproducible sample of the strings that a triage rule decided
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
   check-owl FILE             OWL 2 RL consistency check of a Turtle file (needs owlrl)
@@ -178,14 +185,16 @@ FILLABLE = {'source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'meaning': (('meaning_id',), ('valid_until',)),
             'entity': (('entity_id',), ('replaced_by', 'valid_until')),
             'fact': (('fact_id',), ('valid_until',)),
-            'inference_rule': (('rule_id', 'version'), ('valid_until',))}
+            'inference_rule': (('rule_id', 'version'), ('valid_until',)),
+            'triage_rule': (('triage_rule_id',), ('sample_seed', 'sample_size', 'sample_terms', 'checked_on'))}
 
 
 def insert_or_fill(db, table, values):
     """Insert a row. For an existing key, set the fillable columns that are null; refuse any other change.
 
     Fillable columns: source_passage.summary and span_sha256, entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, fact.valid_until, inference_rule.valid_until. An entity status can change
+    entity.replaced_by and valid_until, fact.valid_until, inference_rule.valid_until, and the sample fields of
+    triage_rule. An entity status can change
     from 'active' to 'deprecated' only.
     """
     keys, fillable = FILLABLE[table]
@@ -268,8 +277,13 @@ def load(db, data):
             fid = form_id(o['written_form'], o['language'])
             insert(db, 'lexical_form', (fid, o['written_form'], o['language'], normalize(o['written_form'])))
             oid = o.get('occurrence_id') or identity('occ', o['passage_id'], fid, o.get('start_offset'))
-            insert_or_fill(db, 'entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'), o.get('start_offset'),
-                                             o.get('end_offset'), o['method']))
+            try:
+                insert_or_fill(db, 'entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'),
+                                                         o.get('start_offset'), o.get('end_offset'), o['method']))
+            except ValueError as error:
+                raise ValueError(f"{error}. Occurrence of '{o['written_form']}' in {o['passage_id']} at "
+                                 f"{o.get('start_offset')}: another meaning or method is stored for it. A form that is "
+                                 'a common phrase gives such conflicts; see the phrase_form list of structure') from error
         for f in data.get('facts', []):
             s, p, o = f['triple']
             kind = f.get('object_kind', 'entity')
@@ -277,10 +291,21 @@ def load(db, data):
                                 f.get('datatype'), f.get('language'),
                                 'asserted', f['passage_id'], None, f.get('valid_from'), f.get('valid_until')))
         load_rules(db, data.get('rules', []))
+        for x in data.get('extractions', []):
+            insert(db, 'extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
+                                             x['text_sha256'], x['extracted_on']))
+        for t in data.get('triage_rules', []):
+            insert_or_fill(db, 'triage_rule', (t['triage_rule_id'], t['test'], t['decision'], t.get('sample_seed'),
+                                               t.get('sample_size'), t.get('sample_terms'), t.get('checked_on')))
         for d in data.get('decisions', []):
             fid = form_id(d['written_form'], d['language'])
             insert(db, 'lexical_form', (fid, d['written_form'], d['language'], normalize(d['written_form'])))
             insert(db, 'form_decision', (fid, d['decision'], d['reason']))
+            if d.get('triage_rule_id'):
+                rule = db.execute('SELECT decision FROM triage_rule WHERE triage_rule_id=?', (d['triage_rule_id'],)).fetchone()
+                if rule is None or rule[0] != d['decision']:
+                    raise ValueError(f"decision {fid}: triage rule {d['triage_rule_id']} is missing or gives another decision")
+                insert(db, 'triage_assignment', (fid, d['triage_rule_id']))
         for w in data.get('edition_watch', []):
             insert(db, 'edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
@@ -303,15 +328,19 @@ def load_exclusions(db, items):
     An item gives term_sha256 (see term-digest) or written_form; only the digest is stored. A lexical form with
     the same normalized text must be withdrawn first (`withdraw` with "protected": true).
     """
+    if not items:
+        return
+    forms = {hashlib.sha256(n.encode()).hexdigest() for n, in db.execute('SELECT DISTINCT normalized FROM lexical_form')}
+    candidates = {}
+    for norm, in db.execute('SELECT DISTINCT normalized FROM term_candidate'):
+        candidates.setdefault(hashlib.sha256(norm.encode()).hexdigest(), []).append(norm)
     for x in items:
         digest = x.get('term_sha256') or term_digest(x['written_form'])
-        for norm, in db.execute('SELECT DISTINCT normalized FROM lexical_form').fetchall():
-            if hashlib.sha256(norm.encode()).hexdigest() == digest:
-                raise ValueError(f'excluded form {digest[:12]} is a lexical form; withdraw it first')
+        if digest in forms:
+            raise ValueError(f'excluded form {digest[:12]} is a lexical form; withdraw it first')
         insert(db, 'excluded_form', (digest, x['decision'], x['reason']))
-        for norm, in db.execute('SELECT DISTINCT normalized FROM term_candidate').fetchall():
-            if hashlib.sha256(norm.encode()).hexdigest() == digest:
-                db.execute('DELETE FROM term_candidate WHERE normalized=?', (norm,))
+        for norm in candidates.pop(digest, []):
+            db.execute('DELETE FROM term_candidate WHERE normalized=?', (norm,))
 
 
 def _withdraw_row(db, table, where, params, reason, today, mask):
@@ -382,6 +411,7 @@ def withdraw(db, data):
         for d in data.get('decisions', []):
             fid = form_id(d['written_form'], d['language'])
             touched.add(fid)
+            count('triage_assignment', _withdraw_row(db, 'triage_assignment', 'form_id=?', [fid], reason, today, False))
             count('form_decision', _withdraw_row(db, 'form_decision', 'form_id=?', [fid], reason, today, False))
         for c in data.get('candidates', []):
             where, params = 'normalized=?', [normalize(c['term'])]
@@ -394,7 +424,7 @@ def withdraw(db, data):
                 count('lexical_form', _withdraw_row(db, 'lexical_form', 'form_id=?', [fid], reason, today, fid in masked))
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise ValueError('withdrawal breaks a foreign key')
-    return dict(removed=removed, date=today)
+    return dict(removed={k: v for k, v in removed.items() if v}, date=today)
 
 
 def owl2rl_passages(db):
@@ -515,51 +545,196 @@ def query(db, sql, params=()):
 ID = re.compile(r'[A-Za-z][\w.-]*:[^\s\'"]+')
 
 
-def _like(pattern):
-    """Regular expression of an SQL LIKE pattern (case-insensitive, no escape character)."""
-    return re.compile(''.join('.*' if c == '%' else '.' if c == '_' else re.escape(c) for c in pattern), re.I | re.S)
+NUMBER_WORDS = {str(n): words for n, words in enumerate((
+    (), ('one', 'first'), ('two', 'second'), ('three', 'third'), ('four', 'fourth'), ('five', 'fifth'), ('six', 'sixth'),
+    ('seven', 'seventh'), ('eight', 'eighth'), ('nine', 'ninth'), ('ten', 'tenth'), ('eleven', 'eleventh'),
+    ('twelve', 'twelfth')))}
 
 
-def named_answers(db, sql, expect, terms=()):
-    """Expected identifiers that the SQL text names: the identifier itself as a quoted literal, a lexical form of
-    the identifier as a quoted literal (case folded), or a LIKE pattern that matches the identifier or one of its
-    forms. Identifiers and forms listed in terms (the terms of the question) are allowed."""
+def _in_question(text, question):
+    """True when text occurs in the question (case folded, at a word start; a plural ending may follow). A number
+    from 1 to 12 also matches its cardinal or ordinal word."""
+    text = ' '.join(str(text).casefold().split())
+    folded = ' '.join(question.casefold().split())
+    if not text:
+        return False
+    if re.search(r'(?<!\w)' + re.escape(text), folded):
+        return True
+    return any(re.search(r'\b' + w + r'\b', folded) for w in NUMBER_WORDS.get(text, ()))
+
+
+def schema_values():
+    """Enumeration values of the CHECK constraints of ontology.sql (for example 'asserted', 'canonical'): query
+    structure, never answer content."""
+    script = (ROOT / 'ontology.sql').read_text()
+    values = set()
+    for group in re.findall(r"IN\s*\(((?:\s*'[^']*'\s*,?)+)\)", script):
+        values |= set(re.findall(r"'([^']*)'", group))
+    return values
+
+
+def predicate_quotes(sql):
+    """Quoted literals compared with a predicate column (predicate='p', predicate IN ('p','q')): the relation that
+    the query follows."""
+    out = set(re.findall(r"predicate\s*(?:=|<>)\s*'((?:[^']|'')*)'", sql, re.I))
+    for group in re.findall(r"predicate\s+(?:NOT\s+)?IN\s*\(([^()]*)\)", sql, re.I):
+        out |= set(re.findall(r"'((?:[^']|'')*)'", group))
+    return out
+
+
+def _labels(db, entity_id):
+    return [r[0] for r in db.execute('SELECT DISTINCT label FROM entity_label WHERE entity_id=?', (entity_id,))]
+
+
+def _question_term(db, value, question):
+    """A quoted value is a question term when it occurs in the question, or when it is an entity ID and one of
+    its labels occurs in the question."""
+    if _in_question(value, question):
+        return True
+    return bool(ID.fullmatch(value)) and any(_in_question(label, question) for label in _labels(db, value))
+
+
+TOKEN = re.compile(r"'(?:[^']|'')*'|\w+|[(),]|\S")
+
+
+def output_constants(sql):
+    """Quoted literals that are whole output columns of a SELECT list (for example SELECT 'source', ...): labels
+    of the result rows, not values that the query looks up."""
+    tokens = TOKEN.findall(sql)
+    state, out = {0: None}, set()
+    depth = 0
+    for i, token in enumerate(tokens):
+        upper = token.upper()
+        if token == '(':
+            depth += 1
+            state[depth] = None
+        elif token == ')':
+            depth = max(depth - 1, 0)
+        elif upper == 'SELECT':
+            state[depth] = 'select'
+        elif upper == 'FROM':
+            state[depth] = None
+        elif token.startswith("'") and state.get(depth) == 'select':
+            before = tokens[i - 1].upper() if i else ''
+            after = tokens[i + 1].upper() if i + 1 < len(tokens) else ''
+            if before in ('SELECT', 'DISTINCT', ',') and after in (',', 'AS', 'FROM', ''):
+                out.add(token[1:-1].replace("''", "'"))
+    return out
+
+
+def _literals(sql):
+    """Quoted literals of the SQL text, and the LIKE or GLOB patterns among them."""
     quoted = [q.replace("''", "'") for q in re.findall(r"'((?:[^']|'')*)'", sql)]
-    allowed = {str(t).casefold() for t in terms}
-    plain = {q.casefold() for q in quoted} - allowed
-    patterns = [_like(q) for q in quoted if ('%' in q or '_' in q) and q.casefold() not in allowed]
+    patterns = [q.replace("''", "'") for q in re.findall(r"(?:LIKE|GLOB)\s+'((?:[^']|'')*)'", sql, re.I)]
+    patterns += [q for q in quoted if '%' in q]
+    return quoted, sorted(set(patterns))
+
+
+def _pattern_regex(pattern):
+    """Regular expression of a LIKE pattern ('%', '_') or a GLOB pattern ('*', '?'), case-insensitive."""
+    wild = {'%': '.*', '_': '.', '*': '.*', '?': '.'}
+    return re.compile(''.join(wild.get(c, re.escape(c)) for c in pattern), re.I | re.S)
+
+
+def named_answers(db, sql, expect, terms=(), question=None):
+    """Answer content that the SQL text names. Each item is an expected identifier or value.
+
+    1. An expected identifier quoted as a literal, or a lexical form of it quoted (case folded).
+    2. An expected value that is no identifier (a number, a name, a definition) quoted as a literal.
+    3. A quoted literal of 4 or more characters that is part of a label of an expected identifier (a label built
+       by string concatenation).
+    4. A LIKE or GLOB pattern that matches an expected identifier, one of its labels or definitions, or an expected
+       value.
+    A quoted literal that is a whole output column of a SELECT list and no identifier is a row label and stays
+    allowed (output_constants). A literal compared with the predicate column names the relation that the query
+    follows and stays allowed (predicate_quotes). Allowed quotes. With a question text: a literal that occurs in the question, an entity ID with a label in the
+    question, and a declared term that passes the same test. A pattern is allowed only when each of its fixed
+    parts occurs in the question. Without a question text: the declared terms, as plain literals only.
+    """
+    quoted, patterns = _literals(sql)
+    constants = {c.casefold() for c in output_constants(sql) if not ID.fullmatch(c)}
+    constants |= {q.casefold() for q in predicate_quotes(sql)}
+    if question is not None:
+        allowed = {q.casefold() for q in quoted if _question_term(db, q, question)}
+        allowed |= {str(t).casefold() for t in terms if _question_term(db, str(t), question)}
+        free_patterns = {q for q in patterns if all(_in_question(part, question)
+                                                    for part in re.split(r'[%_*?]+', q) if part.strip())}
+    else:
+        allowed = {str(t).casefold() for t in terms if not re.search(r'[%*?]', str(t))}
+        free_patterns = set()
+    plain = {q.casefold() for q in quoted} - allowed - constants
+    checked = [_pattern_regex(q) for q in patterns if q not in free_patterns]
+    values = {v for row in expect for v in row if v is not None and not isinstance(v, bool)}
     out = set()
-    for value in {v for row in expect for v in row if isinstance(v, str) and ID.fullmatch(v)}:
-        if value.casefold() in allowed:
+    for value in values:
+        text = str(value)
+        if ID.fullmatch(text) and text.split(':', 1)[0] not in BUILTIN:
+            if text.casefold() in allowed:
+                continue
+            labels = [n for n in _labels(db, text) if n.casefold() not in allowed]
+            names = [text] + labels
+            definitions = [d for d, in db.execute('SELECT definition FROM entity_definition WHERE entity_id=?', (text,))]
+            if any(n.casefold() in plain for n in names) \
+                    or any(p.fullmatch(n) for p in checked for n in names + definitions) \
+                    or any(len(q) >= 4 and re.search('[A-Za-z]', q) and q in n.casefold() and q != n.casefold()
+                           for q in plain for n in labels):
+                out.add(text)
+        elif not ID.fullmatch(text):
+            folded = text.casefold()
+            if folded in allowed:
+                continue
+            if folded in plain or any(p.fullmatch(text) for p in checked):
+                out.add(text)
+    return sorted(out)
+
+
+def unanchored_terms(db, sql, terms, question):
+    """Quoted entity IDs, labels and stored literal values that do not come from the question: the query starts
+    from a chosen record or value. Literals compared with the predicate column (the relation that the query
+    follows), built-in vocabulary, enumeration values of the schema and output constants are query structure and
+    stay allowed. Needs a question text."""
+    quoted, _ = _literals(sql)
+    structure = output_constants(sql) | predicate_quotes(sql) | schema_values()
+    out = set()
+    for q in quoted:
+        if q in structure or (ID.fullmatch(q) and q.split(':', 1)[0] in BUILTIN) or _question_term(db, q, question):
             continue
-        names = [value] + [r[0] for r in db.execute('SELECT DISTINCT label FROM entity_label WHERE entity_id=?', (value,))]
-        names = [n for n in names if n.casefold() not in allowed]
-        if any(n.casefold() in plain for n in names) or any(p.fullmatch(n) for p in patterns for n in names):
-            out.add(value)
+        if db.execute("SELECT 1 FROM fact WHERE object=? AND object_kind='literal'", (q,)).fetchone():
+            out.add(q)
+            continue
+        if ID.fullmatch(q):
+            if db.execute('SELECT 1 FROM entity WHERE entity_id=?', (q,)).fetchone():
+                out.add(q)
+        elif db.execute('SELECT 1 FROM entity_label WHERE label=?', (q,)).fetchone():
+            out.add(q)
     return sorted(out)
 
 
 def competency(db, path):
     """Run the blocks of a competency-question SQL file.
 
-    A block starts with '-- CQ: ID'. An optional '-- expect: JSON' line gives the expected rows. An optional
-    '-- terms: JSON' line lists the terms of the question (labels or IDs) that the SQL may quote.
-    Status: PASS (rows equal the expectation), FAIL, or LOOKUP (rows equal the expectation, but the SQL text
-    quotes an expected identifier or an expected string value that is no declared question term, so the query
-    proves that the record exists, not that the KB finds it). See named_answers.
+    A block starts with '-- CQ: ID'. Optional lines: '-- question: TEXT' (the question in words), '-- expect: JSON'
+    (the expected rows) and '-- terms: JSON' (terms of the question that the SQL may quote).
+    Status of a block with an expectation: FAIL (rows differ), LOOKUP (rows equal the expectation, but the SQL
+    names answer content, see named_answers, or starts from a record that the question does not name, see
+    unanchored_terms), else PASS. A block without a question line gets a note: its quotes are checked against
+    the declared terms only, and the start of the query is not checked.
     """
     blocks, current = [], None
     for line in Path(path).read_text().splitlines():
         head = re.match(r'--\s*CQ:\s*(\S+)', line)
         expect = re.match(r'--\s*expect:\s*(.+)', line)
         terms = re.match(r'--\s*terms:\s*(.+)', line)
+        question = re.match(r'--\s*question:\s*(.+)', line)
         if head:
-            current = dict(id=head.group(1), sql=[], expect=None, terms=[])
+            current = dict(id=head.group(1), sql=[], expect=None, terms=[], question=None)
             blocks.append(current)
         elif expect and current is not None:
             current['expect'] = json.loads(expect.group(1))
         elif terms and current is not None:
             current['terms'] = json.loads(terms.group(1))
+        elif question and current is not None:
+            current['question'] = question.group(1).strip()
         elif current is not None:
             current['sql'].append(line)
     results = []
@@ -568,12 +743,23 @@ def competency(db, path):
         rows = query(db, sql)
         result = dict(id=block['id'], rows=rows)
         if block['expect'] is not None:
-            named = named_answers(db, sql, block['expect'], block['terms'])
+            named = named_answers(db, sql, block['expect'], block['terms'], block['question'])
+            unanchored = unanchored_terms(db, sql, block['terms'], block['question']) if block['question'] else []
+            if block['question'] is None:
+                result['note'] = 'no question line: the start of the query is not checked'
+            else:
+                invalid = [t for t in block['terms'] if not _question_term(db, str(t), block['question'])
+                           and not (ID.fullmatch(str(t)) and str(t).split(':', 1)[0] in BUILTIN)]
+                if invalid:
+                    result['terms_not_in_question'] = invalid
             if rows != block['expect']:
                 result['status'] = 'FAIL'
-            elif named:
+            elif named or unanchored:
                 result['status'] = 'LOOKUP'
-                result['named_answers'] = named
+                if named:
+                    result['named_answers'] = named
+                if unanchored:
+                    result['unanchored'] = unanchored
             else:
                 result['status'] = 'PASS'
         results.append(result)
@@ -631,6 +817,7 @@ def closure(db):
         'pointer_meaning': 'SELECT meaning_id,entity_id FROM pointer_meaning ORDER BY 1',
         'meaning_without_label': 'SELECT meaning_id FROM meaning_without_label ORDER BY 1',
         'fact_unknown_term': 'SELECT fact_id,term FROM fact_unknown_term WHERE term<>? ORDER BY 1,2',
+        'triage_rule_unchecked': 'SELECT triage_rule_id,sample_size,sample_terms,decided FROM triage_rule_unchecked ORDER BY 1',
     }, 'CLOSED', 'OPEN')
 
 
@@ -640,15 +827,77 @@ def coverage(db):
         'document_without_recognition': 'SELECT document_id,passages FROM document_without_recognition ORDER BY 1',
         'document_without_term_run': 'SELECT document_id,passages FROM document_without_term_run ORDER BY 1',
         'cited_passage_without_summary': 'SELECT passage_id FROM cited_passage_without_summary ORDER BY 1',
+        'document_without_extraction': 'SELECT document_id,edition_id,passages FROM document_without_extraction ORDER BY 1,2',
     }, 'COVERED', 'PARTIAL')
 
 
-def structure(db, declarations=()):
-    """Structure check: hierarchy, relations, domains and ranges, rule versions and filters, OWL 2 RL rules of
-    the code, and active inconsistencies (kb:violates).
+STOP_WORDS = frozenset("""a an and are as at be been but by can do does each for from has have if in into is it its may
+must no not of on or should such than that the their then there these this those to was were which with""".split())
+SINGULAR_EXCEPTIONS = ('ss', 'us', 'is', 'ics', 'ous')
+
+
+def _singular(text):
+    """Singular of the last word of an English form, or None when the last word has no plural ending."""
+    head, _, last = text.rpartition(' ')
+    if len(last) < 4 or not last.endswith('s') or last.endswith(SINGULAR_EXCEPTIONS):
+        return None
+    if last.endswith('ies'):
+        stem = [last[:-3] + 'y']
+    elif last.endswith(('ches', 'shes', 'xes', 'sses')):
+        stem = [last[:-2], last[:-1]]
+    else:
+        stem = [last[:-1]]
+    return [(head + ' ' + w).strip() for w in stem]
+
+
+def review_lists(db):
+    """Lists for a reading by the author. They do not change the structure status.
+
+    plural_canonical_label: an English canonical form whose last word has a plural ending, and whose singular is a
+      lexical form or a term candidate.
+    phrase_form: a form of 2 or more words that starts or ends with a function word (for example 'kind of'). Pattern
+      recognition then matches ordinary text; record such a form under --stop-forms of find.
+    """
+    known = {n for n, in db.execute('SELECT normalized FROM lexical_form')}
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='term_candidate'").fetchone():
+        known |= {n for n, in db.execute('SELECT normalized FROM term_candidate')}
+    plural = []
+    for entity, label in db.execute("""SELECT DISTINCT l.entity_id,f.normalized FROM entity_label l
+            JOIN lexical_form f ON f.written_form=l.label AND f.language=l.language
+            WHERE l.form_type='canonical' AND l.language='en' ORDER BY 1"""):
+        singular = _singular(label)
+        if singular and any(w in known for w in singular):
+            plural.append([entity, label])
+    phrases = []
+    for written, language in db.execute("SELECT written_form,language FROM lexical_form WHERE language<>'zxx' "
+                                        'AND form_id IN (SELECT form_id FROM meaning_form) ORDER BY 1'):
+        words = normalize(written).split(' ')
+        if len(words) >= 2 and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS):
+            phrases.append([written, language])
+    return dict(plural_canonical_label=dict(count=len(plural), items=plural[:50]),
+                phrase_form=dict(count=len(phrases), items=phrases[:50]))
+
+
+def classes_outside(db, roots):
+    """Classes whose asserted superclass chain reaches none of the roots (an upper-level class)."""
+    marks = ','.join('?' for _ in roots)
+    return [list(r) for r in db.execute(f"""WITH RECURSIVE up(class,super) AS (
+          SELECT subject,object FROM fact WHERE origin='asserted' AND predicate='rdfs:subClassOf' AND object_kind='entity'
+          UNION SELECT up.class,f.object FROM up JOIN fact f ON f.subject=up.super AND f.origin='asserted'
+            AND f.predicate='rdfs:subClassOf' AND f.object_kind='entity')
+        SELECT e.entity_id FROM entity e WHERE e.kind='class' AND e.entity_id NOT IN ({marks})
+          AND NOT EXISTS(SELECT 1 FROM up WHERE up.class=e.entity_id AND up.super IN ({marks})) ORDER BY 1""",
+                                        list(roots) * 2)]
+
+
+def structure(db, declarations=(), upper=()):
+    """Structure check: hierarchy, relations, domains and ranges, property axioms, types from domain or range
+    only, rule versions and filters, OWL 2 RL rules of the code, and active inconsistencies (kb:violates).
 
     declarations: further predicates that declare an entity and give no domain relation (view
     declaration_predicate lists the built-in ones). An entity with facts of these predicates only is unconnected.
+    upper: upper-level classes; each class must reach one of them through asserted rdfs:subClassOf facts.
+    The output key 'review' holds lists for a reading (review_lists); they do not change the status.
     """
     checks = {
         'class_without_superclass': 'SELECT entity_id FROM class_without_superclass ORDER BY 1',
@@ -657,9 +906,16 @@ def structure(db, declarations=()):
         'property_without_range': 'SELECT entity_id FROM property_without_range ORDER BY 1',
         'shared_canonical_label': 'SELECT domain_id,normalized,language,entity_ids FROM shared_canonical_label ORDER BY 1,2',
         'superseded_rule_open': 'SELECT rule_id,version FROM superseded_rule_open ORDER BY 1,2',
+        'declaration_property_with_domain': 'SELECT entity_id,predicate FROM declaration_property_with_domain ORDER BY 1,2',
+        'property_axiom_on_non_property': 'SELECT subject,predicate,object,term,kind FROM property_axiom_on_non_property '
+                                          'ORDER BY 1,2,3',
+        'type_from_domain_only': 'SELECT entity_id,class,rule_id FROM type_from_domain_only ORDER BY 2,1',
         'violation': 'SELECT subject,object FROM fact WHERE predicate=? ORDER BY 1,2',
     }
     out = _report(db, checks, 'COMPLETE', 'INCOMPLETE')
+    if upper:
+        outside = classes_outside(db, upper)
+        out['class_outside_upper'] = dict(count=len(outside), items=outside[:50], upper=sorted(upper))
     if declarations:
         marks = ','.join('?' for _ in declarations)
         rows = db.execute(f"""SELECT e.entity_id,e.kind FROM entity e WHERE NOT EXISTS(SELECT 1 FROM fact f
@@ -675,6 +931,7 @@ def structure(db, declarations=()):
     out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale[:50]])
     checks_only = {k: v for k, v in out.items() if k != 'status'}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
+    out['review'] = review_lists(db)
     return out
 
 
@@ -708,6 +965,138 @@ def compare_editions(db, old, new):
         affected[table] = sorted(set(rows))
     return dict(old=old, new=new, added=added, removed=removed, changed=changed, no_digest=no_digest,
                 unchanged=len(common) - len(changed) - len(no_digest), affected=affected)
+
+
+# Record files
+def _record(names, row, skip_null=True):
+    return {k: v for k, v in zip(names, row) if not (skip_null and v is None)}
+
+
+def export_records(db):
+    """The curated records of the layer as two load files: records (every list of `load` except occurrences)
+    and occurrences. A `load` of both files into a new layer gives the same curated rows. Derived facts, traces,
+    reasoning runs, OWL 2 RL rules (`load-owl2rl`), releases and withdrawal rows are not exported. Excluded forms
+    are exported as digests. Rows are sorted by key, so two exports of one state are equal byte for byte.
+    """
+    def rows(sql, params=()):
+        cursor = db.execute(sql, params)
+        names = [c[0] for c in cursor.description]
+        return names, cursor.fetchall()
+
+    def table(sql, params=(), skip_null=True):
+        names, data = rows(sql, params)
+        return [_record(names, r, skip_null) for r in data]
+    out = dict(namespaces=dict(db.execute(f"SELECT prefix,iri FROM namespace WHERE prefix NOT IN "
+                                          f"({','.join(repr(p) for p in NAMESPACES)}) ORDER BY prefix")))
+    out['passages'] = table('SELECT passage_id,section_id,statement_id,ordinal,locator,summary,span_sha256 FROM source_passage '
+                            "WHERE statement_id IS NULL OR passage_id<>'psg:'||statement_id ORDER BY passage_id")
+    out['domains'] = table('SELECT domain_id,label,parent_domain_id,subject_id FROM domain WHERE domain_id<>? '
+                           'AND (subject_id IS NULL OR subject_id<>domain_id) ORDER BY domain_id', (GENERAL,))
+    out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM entity "
+                            "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
+    out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definition_kind,authority,passage_id,reference_title,"
+                            "reference_uri,reference_edition,reference_locator,valid_from,valid_until,definition_status "
+                            "FROM meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
+                            "ORDER BY meaning_id")
+    out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM meaning_form mf "
+                         "JOIN lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
+                         "(SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
+    names, data = rows("SELECT subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until "
+                       "FROM fact WHERE origin='asserted' ORDER BY subject,predicate,object,object_kind,datatype,language")
+    out['facts'] = []
+    for row in data:
+        record = _record(names[3:], row[3:])
+        out['facts'].append(dict(triple=list(row[:3]), **record))
+    out['rules'] = []
+    names, data = rows("SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
+                       "passage_id,status,valid_from,valid_until FROM inference_rule WHERE kind='kb' ORDER BY rule_id,version")
+    for row in data:
+        record = _record(names, row)
+        pattern = record.pop('body_pattern', None)
+        if pattern:
+            record.pop('body_sql', None)
+            record.update(json.loads(pattern))
+        exceptions = table('SELECT negated_predicate,description,passage_id FROM rule_exception WHERE rule_id=? AND version=? '
+                           'ORDER BY position', (record['rule_id'], record['version']))
+        if exceptions:
+            record['exceptions'] = exceptions
+        out['rules'].append(record)
+    out['extractions'] = table('SELECT * FROM extraction_record ORDER BY edition_id,tool,arguments')
+    out['triage_rules'] = table('SELECT * FROM triage_rule ORDER BY triage_rule_id')
+    out['decisions'] = table('SELECT f.written_form,f.language,d.decision,d.reason,a.triage_rule_id FROM form_decision d '
+                             'JOIN lexical_form f USING(form_id) LEFT JOIN triage_assignment a USING(form_id) ORDER BY 1,2')
+    out['edition_watch'] = table('SELECT * FROM edition_watch ORDER BY document_id')
+    out['exclusions'] = table('SELECT term_sha256,decision,reason FROM excluded_form ORDER BY term_sha256')
+    names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM term_candidate '
+                       'ORDER BY document_id,normalized,language')
+    out['candidates'] = [dict(_record(['document_id', 'term', 'language', 'method', 'count', 'passage_id', 'noise'], r))
+                         for r in data]
+    occurrences = table('SELECT o.occurrence_id,o.passage_id,f.written_form,f.language,o.start_offset,o.end_offset,o.method,'
+                        'o.meaning_id FROM entity_occurrence o JOIN lexical_form f USING(form_id) ORDER BY o.occurrence_id')
+    return {k: v for k, v in out.items() if v}, dict(occurrences=occurrences)
+
+
+def counts_report(db):
+    """Row counts of the ontology tables, with asserted and derived facts apart, for a rebuild comparison."""
+    out = counts(db)
+    for origin in ('asserted', 'derived'):
+        out['fact_' + origin] = db.execute('SELECT count(*) FROM fact WHERE origin=?', (origin,)).fetchone()[0]
+    return out
+
+
+SCREEN_SQL = (
+    ('lexical_form', 'form_id', 'written_form'), ('term_candidate', "document_id||' '||normalized", 'normalized'),
+    ('meaning', 'meaning_id', 'definition'), ('source_passage', 'passage_id', 'summary'), ('entity', 'entity_id', 'entity_id'),
+    ('entity', 'entity_id', 'iri'), ('fact', 'fact_id', 'object'), ('inference_rule', "rule_id||' v'||version",
+                                                                    "condition||' '||action"),
+    ('form_decision', 'form_id', 'reason'), ('domain', 'domain_id', 'label'),
+    ('record_withdrawal', 'withdrawal_id', 'record'))
+
+
+def _json_strings(value, path='$'):
+    if isinstance(value, str):
+        yield path, value
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _json_strings(item, f'{path}[{i}]')
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _json_strings(item, f'{path}.{key}')
+
+
+def screen(db, patterns, files=()):
+    """Stored strings that match one of the regular expressions of a subject guard (case-insensitive).
+
+    The guard lists the words of the subjects that must not enter the KB. Keep the guard file outside the
+    repository. The scan reads every string column that holds names or text (SCREEN_SQL) and every string of the
+    given JSON files. Each match gives the table or file, the key or JSON path and the pattern number; the output
+    holds no matched text.
+    """
+    compiled = [re.compile(p, re.I) for p in patterns]
+    found = []
+    for table, key, column in SCREEN_SQL:
+        if not db.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (table,)).fetchone():
+            continue
+        for k, value in db.execute(f'SELECT {key},{column} FROM {table} WHERE {column} IS NOT NULL'):
+            for n, pattern in enumerate(compiled):
+                if pattern.search(str(value)):
+                    found.append([table, k, column, n])
+    for name in files:
+        for path, value in _json_strings(json.loads(Path(name).read_text())):
+            for n, pattern in enumerate(compiled):
+                if pattern.search(value):
+                    found.append([str(name), path, None, n])
+    return dict(status='CLEAN' if not found else 'MATCH', count=len(found), items=found)
+
+
+def triage_sample(db, rule_id, size, seed):
+    """A reproducible sample of the strings that one triage rule decided: the first `size` strings in the order
+    of SHA-256(seed + normalized string). Read each string and record the count of terms of the KB subject in
+    the triage rule (sample_size, sample_terms)."""
+    strings = [n for n, in db.execute('SELECT f.normalized FROM triage_assignment a JOIN lexical_form f USING(form_id) '
+                                      'WHERE a.triage_rule_id=?', (rule_id,))]
+    strings.sort(key=lambda n: hashlib.sha256((seed + n).encode()).hexdigest())
+    return dict(triage_rule_id=rule_id, seed=seed, decided=len(strings), sample=strings[:size])
 
 
 # Turtle export
@@ -806,7 +1195,8 @@ def check_owl(path):
 
 # Tables added after the first release. They enter the digest only when they hold rows,
 # so the digest of an earlier release stays valid.
-LATER_TABLES = ('form_decision', 'term_candidate', 'excluded_form', 'record_withdrawal')
+LATER_TABLES = ('form_decision', 'term_candidate', 'excluded_form', 'record_withdrawal', 'extraction_record',
+                'triage_rule', 'triage_assignment')
 
 
 def rows_digest(db):
@@ -861,8 +1251,21 @@ def main():
     sub.add_parser('cq').add_argument('file', type=Path)
     sub.add_parser('closure')
     sub.add_parser('coverage')
-    sub.add_parser('structure').add_argument('--declaration', action='append', default=[],
-                                             help='predicate that declares an entity and gives no domain relation')
+    st = sub.add_parser('structure')
+    st.add_argument('--declaration', action='append', default=[],
+                    help='predicate that declares an entity and gives no domain relation')
+    st.add_argument('--upper', action='append', default=[], help='upper-level class that every class must reach')
+    x = sub.add_parser('export-records')
+    x.add_argument('records', type=Path)
+    x.add_argument('occurrences', type=Path)
+    sub.add_parser('counts')
+    sc = sub.add_parser('screen')
+    sc.add_argument('guard', type=Path, help='JSON list of regular expressions, kept outside the repository')
+    sc.add_argument('--records', action='append', default=[], type=Path, help='JSON file to scan as well')
+    ts = sub.add_parser('triage-sample')
+    ts.add_argument('rule')
+    ts.add_argument('--size', type=int, default=100)
+    ts.add_argument('--seed', required=True)
     sub.add_parser('owl2rl-seed')
     c = sub.add_parser('compare-editions')
     c.add_argument('old')
@@ -914,7 +1317,19 @@ def main():
         elif a.action == 'coverage':
             result = coverage(db)
         elif a.action == 'structure':
-            result = structure(db, a.declaration)
+            result = structure(db, a.declaration, a.upper)
+        elif a.action == 'export-records':
+            records, occurrences = export_records(db)
+            for path, data in ((a.records, records), (a.occurrences, occurrences)):
+                path.write_text(json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
+            result = dict(records=str(a.records), occurrences=str(a.occurrences),
+                          counts={k: len(v) for k, v in records.items()}, occurrence_count=len(occurrences['occurrences']))
+        elif a.action == 'counts':
+            result = counts_report(db)
+        elif a.action == 'screen':
+            result = screen(db, json.loads(a.guard.read_text()), a.records)
+        elif a.action == 'triage-sample':
+            result = triage_sample(db, a.rule, a.size, a.seed)
         elif a.action == 'compare-editions':
             result = compare_editions(db, a.old, a.new)
         elif a.action == 'export-owl':
