@@ -1,10 +1,16 @@
-"""Hash one authorized publisher response without retaining its bytes."""
+"""Hash one authorized publisher response. Optionally save its bytes to a new local file."""
+import argparse
 import datetime
 import hashlib
 import json
+import os
+from pathlib import Path
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
+
+LIMIT = 64 * 1024**2
 
 
 class SamePublisher(urllib.request.HTTPRedirectHandler):
@@ -15,22 +21,67 @@ class SamePublisher(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
-def acquire(url):
+def acquire(url, save=None):
+    """Stream the response into a SHA-256 digest.
+
+    With save, the bytes also go to a temporary file in the directory of save.
+    The temporary file becomes save only after the full response passes the checks.
+    An existing save path is never replaced. On failure no file remains.
+    """
     target = urllib.parse.urlsplit(url)
     if target.scheme != 'https' or target.username or target.password:
         raise ValueError('expected authorized HTTPS publication')
-    with urllib.request.build_opener(SamePublisher).open(url, timeout=30) as response:
-        digest = hashlib.sha256()
-        size = 0
-        while chunk := response.read(65536):
-            size += len(chunk)
-            if size > 64 * 1024**2:
-                raise ValueError('publication exceeds pilot limit')
-            digest.update(chunk)
-        return dict(url=response.url, sha256=digest.hexdigest(), bytes=size,
-                    content_type=response.headers.get_content_type(),
-                    retrieved=datetime.datetime.now(datetime.timezone.utc).isoformat())
+    destination = None
+    if save is not None:
+        destination = Path(save).absolute()
+        if destination.exists() or destination.is_symlink():
+            raise ValueError(f'save path exists: {destination}')
+        if not destination.parent.is_dir():
+            raise ValueError(f'save directory missing: {destination.parent}')
+    stream = None
+    try:
+        if destination is not None:
+            stream = tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.acquire-', delete=False)
+        with urllib.request.build_opener(SamePublisher).open(url, timeout=30) as response:
+            digest = hashlib.sha256()
+            size = 0
+            while chunk := response.read(65536):
+                size += len(chunk)
+                if size > LIMIT:
+                    raise ValueError('publication exceeds pilot limit')
+                digest.update(chunk)
+                if stream is not None:
+                    stream.write(chunk)
+            receipt = dict(url=response.url, sha256=digest.hexdigest(), bytes=size,
+                           content_type=response.headers.get_content_type(),
+                           retrieved=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        if stream is not None:
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            # os.link fails if the destination appeared after the first check. No file is replaced.
+            os.link(stream.name, destination)
+            os.unlink(stream.name)
+            stream = None
+            receipt['saved_path'] = str(destination)
+        return receipt
+    finally:
+        if stream is not None:
+            stream.close()
+            Path(stream.name).unlink(missing_ok=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('url')
+    parser.add_argument('--save', type=Path, help='new local file for the response bytes; an existing file is never replaced')
+    args = parser.parse_args(argv)
+    print(json.dumps(acquire(args.url, args.save), indent=2))
 
 
 if __name__ == '__main__':
-    print(json.dumps(acquire(sys.argv[1]), indent=2))
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print(json.dumps({'error': str(error)}), file=sys.stderr)
+        sys.exit(2)
