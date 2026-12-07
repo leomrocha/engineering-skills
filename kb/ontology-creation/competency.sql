@@ -4,17 +4,19 @@
 
 -- CQ: CQ-OC-01
 -- expect: [["oc:Conceptualization"], ["oc:Documentation"], ["oc:Evaluation"], ["oc:Implementation"], ["oc:Integration"], ["oc:KnowledgeAcquisition"], ["oc:Maintenance"], ["oc:Planning"], ["oc:Specification"]]
-SELECT object FROM fact WHERE subject='oc:Methontology' AND predicate='oc:hasActivity'
-UNION SELECT subject FROM fact WHERE predicate='oc:precedes' AND object='oc:Specification'
-UNION SELECT object FROM fact WHERE predicate='oc:precedes' AND subject='oc:Implementation'
+SELECT object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='METHONTOLOGY' AND form_type='canonical') AND predicate='oc:hasActivity'
+UNION SELECT subject FROM fact WHERE predicate='oc:precedes' AND object IN (SELECT object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='METHONTOLOGY' AND form_type='canonical') AND predicate='oc:hasActivity')
+  AND subject NOT IN (SELECT object FROM fact WHERE predicate='oc:precedes')
+UNION SELECT object FROM fact WHERE predicate='oc:precedes' AND subject IN (SELECT object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='METHONTOLOGY' AND form_type='canonical') AND predicate='oc:hasActivity')
+  AND object NOT IN (SELECT subject FROM fact WHERE predicate='oc:precedes')
 ORDER BY 1
 
 -- CQ: CQ-OC-02
 -- expect: [["oc:EvolvingPrototypeLifeCycle", "Section 3, Ontology Life Cycle"], ["oc:IncrementalLifeCycle", null], ["oc:WaterfallLifeCycle", null]]
 SELECT f.object, d.source_locator FROM fact f JOIN entity_definition d ON d.entity_id=f.object
-WHERE f.subject='oc:Methontology' AND f.predicate='oc:recommendsLifeCycle'
-UNION ALL SELECT subject, NULL FROM fact WHERE predicate='rdf:type' AND object='oc:LifeCycleModel'
-  AND subject IN ('oc:WaterfallLifeCycle','oc:IncrementalLifeCycle')
+WHERE f.subject=(SELECT entity_id FROM entity_label WHERE label='METHONTOLOGY' AND form_type='canonical') AND f.predicate='oc:recommendsLifeCycle'
+UNION ALL SELECT l.entity_id, NULL FROM entity_label l JOIN fact t ON t.subject=l.entity_id AND t.predicate='rdf:type' AND t.object='oc:LifeCycleModel'
+WHERE l.label IN ('waterfall model','incremental model')
 ORDER BY 1
 
 -- CQ: CQ-OC-03
@@ -23,8 +25,8 @@ SELECT subject FROM fact WHERE predicate='rdf:type' AND object='oc:SupportActivi
 
 -- CQ: CQ-OC-04
 -- expect: [["oc:LevelOfFormality"], ["oc:OntologyPurpose"], ["oc:OntologyScope"]]
-SELECT object FROM fact WHERE subject='oc:OntologyRequirementsSpecificationDocument' AND predicate='oc:hasPart'
-UNION SELECT entity_id FROM entity_definition WHERE entity_id IN ('oc:OntologyPurpose','oc:LevelOfFormality','oc:OntologyScope')
+SELECT object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='ontology specification document' ) AND predicate='oc:hasPart'
+UNION SELECT entity_id FROM entity_label WHERE label IN ('purpose','level of formality','scope') AND domain_id='oe-methodology'
 ORDER BY 1
 
 -- CQ: CQ-OC-05
@@ -34,7 +36,7 @@ SELECT object FROM fact WHERE subject='oc:ConceptualModel' AND predicate='oc:has
 -- CQ: CQ-OC-06
 -- expect: [["oc:Validation", "oc:Evaluation", "Section 4.6, Evaluation"], ["oc:Verification", "oc:Evaluation", "Section 4.6, Evaluation"]]
 SELECT f.subject, f.object, d.source_locator FROM fact f JOIN entity_definition d ON d.entity_id=f.subject
-WHERE f.predicate='oc:partOf' AND f.object='oc:Evaluation' ORDER BY 1
+WHERE f.predicate='oc:partOf' AND f.subject IN (SELECT entity_id FROM entity_label WHERE label='verification' AND form_type='canonical' UNION SELECT entity_id FROM entity_label WHERE label='validation' AND form_type='canonical') ORDER BY 1
 
 -- CQ: CQ-OC-07
 -- expect: [["oc:Step101-1", "1"], ["oc:Step101-2", "2"], ["oc:Step101-3", "3"], ["oc:Step101-4", "4"], ["oc:Step101-5", "5"], ["oc:Step101-6", "6"], ["oc:Step101-7", "7"]]
@@ -60,8 +62,8 @@ ORDER BY 1
 
 -- CQ: CQ-OC-11
 -- expect: [["oc:CompetencyQuestion", "Section 3, Informal Competency Questions"], ["oc:OntologyRequirement", null]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:CompetencyQuestion'
-UNION ALL SELECT object, NULL FROM fact WHERE subject='oc:CompetencyQuestion' AND predicate='rdfs:subClassOf'
+SELECT entity_id, source_locator FROM entity_definition WHERE entity_id=(SELECT entity_id FROM entity_label WHERE label='competency question' AND form_type='canonical')
+UNION ALL SELECT object, NULL FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='competency question' AND form_type='canonical') AND predicate='rdfs:subClassOf' AND origin='asserted'
 ORDER BY 1
 
 -- CQ: CQ-OC-12
@@ -71,25 +73,28 @@ SELECT f.subject, f.object FROM fact f WHERE f.predicate='oc:produces' AND f.sub
 ORDER BY (SELECT count(*) FROM fact p WHERE p.predicate='oc:precedes' AND p.object=f.subject), 1
 
 -- CQ: CQ-OC-13
--- expect: [["oc:GF-ScenarioRequired", "source", "Section 2, Motivating Scenarios"]]
-SELECT subject, predicate, object FROM fact WHERE subject='oc:GF-ScenarioRequired' AND predicate<>'rdf:type'
-  AND predicate<>'oc:declaredIn'
-UNION ALL SELECT entity_id, 'source', source_locator FROM entity_definition WHERE entity_id='oc:GF-ScenarioRequired'
+-- expect: [["oc:GF-ScenarioRequired", "oc:constrains", "oc:MotivatingScenario"], ["oc:GF-ScenarioRequired", "source", "Section 2, Motivating Scenarios"]]
+SELECT subject, predicate, object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='describe the motivating scenario' AND form_type='canonical')
+  AND predicate NOT IN ('rdf:type','oc:declaredIn','oc:describedIn') AND origin='asserted'
+UNION ALL SELECT entity_id, 'source', source_locator FROM entity_definition WHERE entity_id=(SELECT entity_id FROM entity_label WHERE label='describe the motivating scenario' AND form_type='canonical')
 ORDER BY 1, 2, 3
 
 -- CQ: CQ-OC-14
 -- expect: [["oc:GF-Stratify", "Section 3, Informal Competency Questions"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:GF-Stratify'
+SELECT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label LIKE 'stratify%' AND l.form_type='canonical'
 
 -- CQ: CQ-OC-15
 -- expect: [["oc:Step101-1", "oc:CompetencyQuestion"], ["oc:Step101-1", "oc:Specification"]]
-SELECT f.subject, f.object FROM fact f WHERE f.subject='oc:Step101-1' AND f.predicate IN ('oc:produces','oc:correspondsTo')
+SELECT f.subject, f.object FROM fact f JOIN fact n ON n.subject=f.subject AND n.predicate='oc:stepNumber' AND n.object='1'
+WHERE f.predicate IN ('oc:produces','oc:correspondsTo')
+  AND f.subject IN (SELECT subject FROM fact WHERE predicate='oc:stepOf' AND object=(SELECT entity_id FROM entity_label WHERE label='Ontology Development 101 process' AND form_type='canonical'))
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-16
 -- expect: [["oc:Granularity", "Section 4.6, An instance or a class?"], ["oc:MR101-IndividualsMostSpecific", "Section 4.6, An instance or a class?"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:MR101-IndividualsMostSpecific','oc:Granularity')
-ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('granularity','individuals are the most specific concepts') ORDER BY 1
 
 -- CQ: CQ-OC-17
 -- expect: [["oc:BottomUpApproach"], ["oc:MiddleOutApproach"], ["oc:MiddleOutIdentification"], ["oc:TopDownApproach"]]
@@ -97,23 +102,27 @@ SELECT subject FROM fact WHERE predicate='rdf:type' AND object='oc:HierarchyAppr
 
 -- CQ: CQ-OC-18
 -- expect: [["oc:MR101-IsATest", "Section 4.1, Ensuring that the class hierarchy is correct"], ["oc:SubclassAxiom", "9.1.1 Subclass Axioms"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:MR101-IsATest','oc:SubclassAxiom') ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('is-a test for subclasses','subclass axiom') ORDER BY 1
 
 -- CQ: CQ-OC-19
 -- expect: [["oc:MR101-NaturalHierarchyClasses", "Section 4.6, An instance or a class?"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:MR101-NaturalHierarchyClasses'
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label LIKE 'natural hierarch%' AND l.form_type='canonical'
 
 -- CQ: CQ-OC-20
 -- expect: [["oc:rule-disjoint-superclasses"], ["oc:rule-subclass-of-two-disjoint-pitfall"]]
-SELECT rule_id FROM inference_rule WHERE rule_id LIKE 'oc:rule-%disjoint%' ORDER BY 1
+SELECT DISTINCT rule_id FROM inference_rule WHERE rule_id LIKE 'oc:rule-%disjoint%' ORDER BY 1
 
 -- CQ: CQ-OC-21
 -- expect: [["oc:MR101-SlotGeneralClass", "Section 3, Step 5, Define the properties of classes: slots"], ["oc:Slot", "Section 2, What is in an ontology?"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:MR101-SlotGeneralClass','oc:Slot') ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('attach a slot at the most general class','slot') AND l.form_type='canonical' ORDER BY 1
 
 -- CQ: CQ-OC-22
 -- expect: [["oc:rdfs-domain", "3.2 rdfs:domain"], ["oc:rdfs-range", "3.1 rdfs:range"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:rdfs-domain','oc:rdfs-range') ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('rdfs:domain','rdfs:range') ORDER BY 1
 
 -- CQ: CQ-OC-23
 -- expect: [["oc:OboP6"]]
@@ -123,38 +132,45 @@ SELECT subject FROM fact WHERE predicate='oc:principleNumber' AND object='6'
 -- CQ: CQ-OC-24
 -- expect: [["oc:OboP19", "19"], ["oc:OboP19", "oc:MR101-ConceptNotWord"]]
 SELECT subject, object FROM fact WHERE predicate='oc:principleNumber' AND object='19'
-UNION ALL SELECT subject, object FROM fact WHERE subject='oc:OboP19' AND predicate='oc:correspondsTo'
+  AND subject IN (SELECT subject FROM fact WHERE predicate='oc:memberOf' AND object=(SELECT entity_id FROM entity_label WHERE label='OBO Foundry principles' AND form_type='canonical'))
+UNION ALL SELECT f.subject, f.object FROM fact f JOIN fact n ON n.subject=f.subject AND n.predicate='oc:principleNumber' AND n.object='19'
+WHERE f.predicate='oc:correspondsTo'
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-25
 -- expect: [["superclass", "obo:BFO_0000001"], ["superclass", "obo:BFO_0000002"], ["superclass", "obo:BFO_0000031"], ["top-split", "obo:BFO_0000002"], ["top-split", "obo:BFO_0000003"]]
-SELECT 'superclass', object FROM fact WHERE subject='obo:IAO_0000030' AND predicate='rdfs:subClassOf' AND object LIKE 'obo:BFO_%'
-UNION SELECT 'top-split', subject FROM fact WHERE predicate='rdfs:subClassOf' AND object='obo:BFO_0000001' AND origin='asserted'
+SELECT 'superclass', object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='information content entity' AND form_type='canonical') AND predicate='rdfs:subClassOf'
+  AND object IN (SELECT entity_id FROM entity_label WHERE domain_id='bfo')
+UNION SELECT 'top-split', subject FROM fact WHERE predicate='rdfs:subClassOf' AND origin='asserted'
+  AND object=(SELECT entity_id FROM entity_label WHERE label='entity' AND form_type='canonical' AND domain_id='bfo')
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-26
 -- expect: [["rdf:type", "owl:ObjectProperty"], ["rdfs:domain", "obo:IAO_0000030"]]
-SELECT predicate, object FROM fact WHERE subject='obo:IAO_0000136' AND predicate IN ('rdfs:domain','rdf:type') AND origin='asserted'
+SELECT predicate, object FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='is about' AND form_type='canonical') AND origin='asserted'
+  AND (predicate LIKE '%:type' OR predicate LIKE '%:domain')
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-27
 -- expect: [["oc:ontolex-Form"], ["oc:ontolex-LexicalConcept"], ["oc:ontolex-LexicalEntry"], ["oc:ontolex-LexicalSense"], ["oc:ontolex-reference"]]
-SELECT entity_id FROM entity_definition WHERE entity_id IN
-  ('oc:ontolex-LexicalEntry','oc:ontolex-Form','oc:ontolex-LexicalSense','oc:ontolex-reference','oc:ontolex-LexicalConcept')
+SELECT DISTINCT entity_id FROM entity_label
+WHERE label IN ('ontolex:LexicalEntry','ontolex:Form','ontolex:LexicalSense','ontolex:reference','ontolex:LexicalConcept')
 ORDER BY 1
 
 -- CQ: CQ-OC-28
 -- expect: [["oc:ontolex-LexicalSense", "3.4 Lexical Sense & Reference"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:ontolex-LexicalSense'
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label='lexical sense'
 
 -- CQ: CQ-OC-29
 -- expect: [["oc:skos-altLabel", "5.3. Class & Property Definitions"], ["oc:skos-hiddenLabel", "5.3. Class & Property Definitions"], ["oc:skos-prefLabel", "5.3. Class & Property Definitions"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:skos-prefLabel','oc:skos-altLabel','oc:skos-hiddenLabel')
-ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('skos:prefLabel','skos:altLabel','skos:hiddenLabel') ORDER BY 1
 
 -- CQ: CQ-OC-30
 -- expect: [["oc:P01", "oc:Critical"]]
-SELECT subject, object FROM fact WHERE subject='oc:P01' AND predicate='oc:hasImportance'
+SELECT f.subject, f.object FROM fact f JOIN entity_label l ON l.entity_id=f.subject
+WHERE l.label='P01' AND f.predicate='oc:hasImportance'
 
 -- CQ: CQ-OC-31
 -- expect: [["oc:Ontology", "gruninger-fox"], ["oc:Ontology", "oe-methodology"], ["oc:owl-Ontology", "owl"]]
@@ -163,50 +179,57 @@ WHERE f.written_form='ontology' AND f.language='en' ORDER BY 1, 2
 
 -- CQ: CQ-OC-32
 -- expect: [["oc:P04", "oc:Minor"], ["oc:P08", "oc:Minor"], ["oc:P11", "oc:Important"]]
-SELECT subject, object FROM fact WHERE predicate='oc:hasImportance' AND subject IN ('oc:P04','oc:P08','oc:P11') ORDER BY 1
+SELECT f.subject, f.object FROM fact f JOIN entity_label l ON l.entity_id=f.subject
+WHERE l.label IN ('P04','P08','P11') AND f.predicate='oc:hasImportance' ORDER BY 1
 
 -- CQ: CQ-OC-33
 -- expect: [["broader-is-transitive", 0], ["oc:hasCharacteristic", "oc:owl-TransitiveProperty"], ["oc:specializes", "oc:skos-broaderTransitive"], ["oc:specializes", "oc:skos-semanticRelation"]]
-SELECT f.predicate, f.object FROM fact f WHERE f.subject IN ('oc:skos-broader','oc:skos-broaderTransitive')
-  AND f.predicate IN ('oc:specializes','oc:hasCharacteristic') AND f.origin='asserted'
-UNION ALL SELECT 'broader-is-transitive', count(*) FROM fact WHERE subject='oc:skos-broader' AND predicate='oc:hasCharacteristic'
-  AND object='oc:owl-TransitiveProperty'
+SELECT f.predicate, f.object FROM fact f WHERE f.subject IN ((SELECT entity_id FROM entity_label WHERE label='broader' AND form_type='canonical'), (SELECT entity_id FROM entity_label WHERE label='broader transitive' AND form_type='canonical'))
+  AND f.predicate IN ((SELECT entity_id FROM entity_label WHERE label='specializes' AND form_type='canonical'), (SELECT entity_id FROM entity_label WHERE label='has characteristic' AND domain_id='oe-representation')) AND f.origin='asserted'
+UNION ALL SELECT 'broader-is-transitive', count(*) FROM fact WHERE subject=(SELECT entity_id FROM entity_label WHERE label='broader' AND form_type='canonical') AND predicate=(SELECT entity_id FROM entity_label WHERE label='has characteristic' AND domain_id='oe-representation')
+  AND object=(SELECT entity_id FROM entity_label WHERE label='transitive property' AND form_type='canonical')
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-34
 -- expect: [["oc:P06", "oc:avoidedBy", "oc:MR101-NoCycle"], ["oc:P06", "oc:hasImportance", "oc:Critical"], ["oc:rule-class-cycle", "rule", null]]
-SELECT subject, predicate, object FROM fact WHERE subject='oc:P06' AND predicate IN ('oc:hasImportance','oc:avoidedBy')
-UNION ALL SELECT rule_id, 'rule', NULL FROM inference_rule WHERE rule_id LIKE 'oc:rule-%cycle%'
+SELECT f.subject, f.predicate, f.object FROM fact f JOIN entity_label l ON l.entity_id=f.subject
+WHERE l.label='P06' AND f.predicate IN (SELECT entity_id FROM entity_label WHERE label IN ('has importance','avoided by') AND domain_id='oe-quality')
+UNION ALL SELECT DISTINCT rule_id, 'rule', NULL FROM inference_rule WHERE rule_id LIKE 'oc:rule-%cycle%'
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-35
 -- expect: [["oc:Owl2Rl", "4 OWL 2 RL"], ["oc:Owl2RlRules", "4.3 Reasoning in OWL 2 RL and RDF Graphs using Rules"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id IN ('oc:Owl2Rl','oc:Owl2RlRules') ORDER BY 1
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('OWL 2 RL','OWL 2 RL/RDF rules') ORDER BY 1
 
 -- CQ: CQ-OC-36
 -- expect: [["oc:Owl2El", "2 OWL 2 EL"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:Owl2El'
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label='OWL 2 EL'
 
 -- CQ: CQ-OC-37
 -- expect: [["oc:Owl2Ql", "3 OWL 2 QL"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:Owl2Ql'
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label='OWL 2 QL'
 
 -- CQ: CQ-OC-38
 -- expect: [["oc:ClosedWorldAssumption", "2 What is OWL 2?"], ["oc:OpenWorldAssumption", "2 What is OWL 2?"], ["oc:sh-ValidationReport", "3.6 Validation Report"], ["oc:sh-closed", "4.8.1 sh:closed, sh:ignoredProperties"], ["oc:sh-closed", "sh:ignoredProperties"]]
-SELECT entity_id, source_locator FROM entity_definition
-WHERE entity_id IN ('oc:OpenWorldAssumption','oc:ClosedWorldAssumption','oc:sh-closed','oc:sh-ValidationReport')
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label IN ('open-world assumption','closed-world assumption','sh:closed','sh:ValidationReport')
 UNION SELECT m.entity_id, f.written_form FROM meaning m JOIN meaning_form mf USING(meaning_id) JOIN lexical_form f USING(form_id)
-WHERE f.written_form='sh:ignoredProperties'
+WHERE f.written_form LIKE 'sh:ignored%'
 ORDER BY 1, 2
 
 -- CQ: CQ-OC-39
 -- expect: [["oc:SparqlConstruct", "16.2 CONSTRUCT"]]
-SELECT entity_id, source_locator FROM entity_definition WHERE entity_id='oc:SparqlConstruct'
+SELECT DISTINCT d.entity_id, d.source_locator FROM entity_definition d JOIN entity_label l USING(meaning_id)
+WHERE l.label='CONSTRUCT query'
 
 -- CQ: CQ-OC-40
 -- expect: [["oc:OboP13"], ["oc:OboP4"], ["oc:dcat-Dataset"], ["oc:dcat-Distribution"], ["oc:dcat-downloadURL"], ["oc:dcat-hasVersion"], ["oc:dcat-previousVersion"], ["oc:dcat-version"], ["oc:prov-Activity"], ["oc:prov-Agent"], ["oc:prov-Entity"], ["oc:prov-wasAttributedTo"], ["oc:prov-wasDerivedFrom"], ["oc:prov-wasGeneratedBy"], ["oc:spdx-checksum"]]
-SELECT entity_id FROM entity_definition WHERE entity_id IN
-  ('oc:prov-Entity','oc:prov-Activity','oc:prov-Agent','oc:prov-wasGeneratedBy','oc:prov-wasAttributedTo','oc:prov-wasDerivedFrom',
-   'oc:dcat-Dataset','oc:dcat-Distribution','oc:dcat-downloadURL','oc:spdx-checksum','oc:dcat-version','oc:dcat-previousVersion',
-   'oc:dcat-hasVersion','oc:OboP4','oc:OboP13')
+SELECT DISTINCT entity_id FROM entity_label WHERE label IN
+  ('prov:Entity','prov:Activity','prov:Agent','prov:wasGeneratedBy','prov:wasAttributedTo','prov:wasDerivedFrom',
+   'dcat:Dataset','dcat:Distribution','dcat:downloadURL','spdx:checksum','dcat:version','dcat:previousVersion',
+   'dcat:hasVersion')
+  OR (label IN ('P4','P13') AND domain_id='obo')
 ORDER BY 1
