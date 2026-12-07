@@ -65,6 +65,28 @@ Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendatio
 
 `load` reads one JSON object with the optional lists `passages`, `domains`, `entities`, `meanings`, `forms`, `occurrences`, `facts`, `rules`, `edition_watch` and the object `namespaces`. The field names are the column names of `ontology.sql`. A form or occurrence gives `written_form` and `language`; a fact gives `triple`. An identical row is skipped. A changed row with an existing key fails.
 
+## Passages and named entity recognition
+
+`kb/passages.py` cuts a source representation into spans and finds lexical forms in them. It outputs offsets, locators and digests. It outputs no source text.
+
+    python -B kb/passages.py cut SOURCE.html
+    python -B kb/passages.py cut SOURCE.txt --format text --heading '^(\d+(\.\d+)*)\s'
+    python -B kb/passages.py find SOURCE.html --db candidate.sqlite3 --map map.json --domain DOMAIN_ID --first --candidates 'ex:[A-Za-z]+'
+
+1. `cut` gives one span per heading: ordinal, level, locator (heading text), anchor (HTML `id` or null), offsets and `span_sha256`. Text before the first heading is the span `(front matter)`.
+2. Normalized text has one line per block element. White space runs collapse to one space. In HTML, a line break outside `<pre>` counts as a space. `span_sha256` is the SHA-256 of the UTF-8 bytes of the normalized span. A change of layout only keeps the digest.
+3. A passage ID can be `psg:` plus a source key plus the section number or anchor. The `section_id` of a passage is `relational.identity('sec', edition_id, locator)` of the section that `knowledge.py build` creates.
+4. `find` reads `map.json` (span anchor or locator to passage ID) and writes `{"occurrences": [...]}` for `load`, with method `pattern`. Spans without a passage are skipped. `--first` keeps the first hit of each form per span.
+5. Resolution of a form with several meanings, for the passage domain D: the only meaning in D, else the only meaning in the nearest ancestor of D. When no meaning is in D or its ancestors, the meaning whose domain has the fewest edges to D in the domain tree. Two meanings in one domain or a tie leave the meaning null; `closure` lists the occurrence.
+6. Pattern recognition finds only known forms. `--candidates REGEX` adds a pattern for terms without a form, such as prefixed names. Each new hit becomes an occurrence without meaning, language `zxx`. `closure` lists it as unresolved until an entity and a form exist.
+7. Headings only start spans. A list item, a table row or a page of a PDF or image scan needs a manual passage with a locator and a null `span_sha256`. A scanned PDF needs text recognition (OCR) before `cut`.
+
+## Recurring modelling patterns
+
+1. **Built-in vocabulary terms.** A term of a standard vocabulary (for example `rdfs:domain`) cannot be an entity of the KB without punning. Record a proxy individual (`ns:rdfs-domain`) of a class such as `ns:PropertyTerm`, with `ns:definedBy` the specification and the prefixed name as a form with language `zxx`.
+2. **One form, several senses.** Two definitions of the same thing from two sources are two meanings of one entity. Two different things with one written form are two entities, each with its own meaning and domain. Give each method or source family its own domain when their senses differ.
+3. **Pointer entries.** A term that the sources name but that the KB does not yet define can get an entry whose definition states its kind, vocabulary and source section only. List these entries as open work.
+
 ## Competency questions
 
 A competency-question file is SQL. Each block starts with `-- CQ: ID`. An optional `-- expect: JSON` line gives the expected rows. `cq FILE` runs each block read-only and reports `PASS` or `FAIL` for blocks with an expectation. Read views: `passage_citation`, `entity_label`, `entity_definition`, `relation`, `fact_explanation`, `fact_source_passage`, and the closure views.
@@ -83,7 +105,7 @@ A competency-question file is SQL. Each block starts with `-- CQ: ID`. An option
 ## Seals and the shipped database
 
 1. `resource_store.public_only` accepts the ontology tables. The resource-layer seal (`snapshot_export_seal`) covers the statement and resource tables only. A change to the ontology layer keeps `verify_common` valid.
-2. New statement-layer records (documents, editions, sections, statements) in a sealed database need a reviewed snapshot: `resources.py build ... --source-seed`. This includes the OWL 2 RL source records.
+2. New statement-layer records (documents, editions, sections, statements) in a sealed database need a reviewed snapshot: `resources.py build ... --source-seed`. This includes the OWL 2 RL source records. `knowledge.py build` refuses a copy of a sealed database. Until the review exists, build a separate candidate database: `knowledge.py --db candidate.sqlite3 build --seed seed.json`, then `ontology.py init`, `load-owl2rl` and `load`.
 3. `seal` records the ontology digest under a review with a different author and reviewer. `verify` reports `UNSEALED`, `MATCH` or `CHANGED`.
 
 ## OWL export and consistency check
