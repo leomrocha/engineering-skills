@@ -11,7 +11,12 @@ Commands (JSON output):
       Fields: term, language, method, count, spans (number of spans that hold the term), ordinal, locator,
       anchor and key of the span of the definition markup (parser) or of the span with the most occurrences
       (statistical; first such span on a tie),
-      noise (null, 'url' or 'identifier_part'). Order: noise last, parser first, then by spans and count.
+      noise (null, 'url' or 'identifier_part'; a word before ': <' is a prefix declaration and counts as an
+      identifier part), alone (statistical terms: occurrences that are not inside a longer candidate; 0 for a pure
+      fragment), listing (true when the span of the term is front matter, a table of contents, an index or a
+      reference list; the placement chooses such a span only when no other span holds the term).
+      A bracket at either end of a term is removed only when it has no partner inside the term.
+      Order: noise last, parser first, then by spans and count.
       With --document, the output is {"candidates": [...]} for `ontology.py load`, with document_id and, with
       --map, the passage_id of the span.
   overlap FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--mask-words M]
@@ -19,12 +24,15 @@ Commands (JSON output):
       condition and action, exception description), give the longest run of words that the record shares with
       the span. Runs of at least N words (default 6) are listed. Words are compared case-folded, without
       punctuation. Before the comparison, the heading line of the span and each lexical form of DB with at least
-      M words (default 3) are masked in the record: a name or a heading is no copied prose. The output holds
-      record IDs and run lengths only.
-  support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N]
+      M words (default 3) are masked in the record: a name or a heading is no copied prose. For an RDF source, each
+      resource is also compared with the meanings of the entity with the same IRI, whatever passage they cite.
+      The output holds record IDs, span keys and run lengths only.
+  support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S]
       Citation check. For each meaning that cites a mapped passage, report the span when it holds fewer than N
-      words after its heading line (default 25), or when it holds none of the forms of the meaning.
-      Fields: meaning_id, passage_id, key, words, form_found.
+      words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
+      references), when it holds none of the forms of the meaning, or when it holds less than the share S
+      (default 0.3) of the content words of the definition.
+      Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
   cut FILE [--format F] [--heading REGEX]
       List the spans of FILE. A span starts at a heading and ends before the next heading.
       Fields: ordinal, level, locator (heading text), anchor (HTML id or null), key, start, end, span_sha256.
@@ -34,7 +42,8 @@ Commands (JSON output):
       A map skeleton: one entry per span, from the span key to PREFIX plus a passage name made of the key.
       Edit the passage names, then create the passages.
   inspect FILE [--format F] [--heading REGEX]
-      Quality of a text extraction: span count, duplicate locators, numbered headings out of order, share of
+      Quality of a text extraction: text_sha256 (SHA-256 of the file bytes, for the extraction record), span
+      count, duplicate locators, numbered headings out of order, share of
       lines of 1 or 2 characters, share of characters outside letters, digits, space and common punctuation,
       count of lines that end with a hyphen.
   find FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-length N] [--domain D] [--first]
@@ -290,9 +299,28 @@ class _Terms(HTMLParser):
 
 
 def _clean(term):
-    return ' '.join(term.split()).strip(' .,:;()[]"\'')
+    """Term without surrounding white space and punctuation. A bracket at an end is removed only when it has no
+    partner inside the term: 'has axiom(fol)' keeps its closing parenthesis."""
+    term = ' '.join(term.split()).strip(' .,:;"\'')
+    while term:
+        before = term
+        for opening, closing in ('()', '[]'):
+            inner = term[1:-1]
+            if term.startswith(opening) and term.endswith(closing) and inner.count(opening) == inner.count(closing) \
+                    and (opening not in inner or inner.index(opening) < inner.index(closing)):
+                term = inner
+            if term.endswith(closing) and term.count(opening) < term.count(closing):
+                term = term[:-1]
+            if term.startswith(opening) and term.count(opening) > term.count(closing):
+                term = term[1:]
+        term = term.strip(' .,:;"\'')
+        if term == before:
+            break
+    return term
 
 
+# A prefix declaration such as 'PREFIX ex: <http://...>' or '@prefix ex: <...>': the word before ':' is a prefix.
+PREFIX_DECLARATION = re.compile(r':\s*<')
 URL_WORDS = {'http', 'https', 'www', 'html', 'htm', 'php', 'jsp', 'aspx', 'com', 'org', 'net', 'edu', 'gov'}
 IDENTIFIER_MARKS = ':/#_=?&'
 
@@ -321,13 +349,15 @@ def _grams(text, longest=4):
                 inside = [line[matches[k].end():matches[k + 1].start()] for k in range(i, i + size - 1)]
                 adjacent = (len(before) == 2 and before[1] in IDENTIFIER_MARKS + '.' and before[0].isalnum()) \
                     or (len(after) == 2 and after[0] in IDENTIFIER_MARKS + '.' and after[1].isalnum()) \
-                    or any(sep and not any(c.isspace() for c in sep) for sep in inside)
+                    or any(sep and not any(c.isspace() for c in sep) for sep in inside) \
+                    or PREFIX_DECLARATION.match(line, end) is not None
                 key = ' '.join(w.casefold() for w in gram)
-                item = grams.setdefault(key, dict(count=0, adjacent=0, offsets=[]))
+                item = grams.setdefault(key, dict(count=0, adjacent=0, offsets=[], ends=[]))
                 item['count'] += 1
                 item['adjacent'] += bool(adjacent)
                 if len(item['offsets']) < 1000:
                     item['offsets'].append(offset + start)
+                    item['ends'].append(offset + end)
         offset += len(line) + 1
     return grams
 
@@ -386,8 +416,8 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
         if len(term) < 2:
             return None
         key = (term.casefold(), lang)
-        item = found.setdefault(key, dict(term=term, language=lang, method=method, count=0, spans=0, ordinal=None,
-                                          locator=None, anchor=None, key=None, noise=None))
+        item = found.setdefault(key, dict(term=term, language=lang, method=method, count=0, spans=0, alone=None, ordinal=None,
+                                          locator=None, anchor=None, key=None, noise=None, listing=False))
         item['count'] += count
         if method == 'parser' and (item['method'] != 'parser' or item['ordinal'] is None):
             item['method'] = 'parser'
@@ -408,6 +438,7 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
                 if tag in LABELS:
                     add(value, lang or language, 'parser', span=by_anchor.get(about))
     grams = _grams(text)
+    listing = {n for n, span in enumerate(items) if is_listing(text[span['start']:span['end']], span['locator'])}
     for gram, data in grams.items():
         if data['count'] >= min_count:
             item = add(gram, language, 'statistical', data['count'])
@@ -416,18 +447,60 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
                 for o in data['offsets']:
                     n = bisect.bisect_right(starts, o) - 1
                     per_span[n] = per_span.get(n, 0) + 1
-                place(item, min(per_span, key=lambda n: (-per_span[n], n)))
+                place(item, min(per_span, key=lambda n: (n in listing, -per_span[n], n)))
+    alone = _alone(grams, min_count)
     for item in found.values():
         data = grams.get(item['term'].casefold())
         if data:
             item['spans'] = len({bisect.bisect_right(starts, o) for o in data['offsets']})
+            item['alone'] = alone.get(item['term'].casefold(), 0)
         item['noise'] = noise(item['term'], data['count'] if data else 0, data['adjacent'] if data else 0)
+        item['listing'] = item['ordinal'] is not None and item['ordinal'] in listing
     known, digests = set(), excluded_digests(db)
     if db is not None:
         known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM lexical_form')}
     out = [item for item in found.values() if item['term'].casefold() not in known and not _is_excluded(item['term'], digests)]
     return sorted(out, key=lambda t: (t['noise'] is not None, t['method'] != 'parser', -t['spans'], -t['count'],
                                       t['term'].casefold()))
+
+
+LISTING_LOCATORS = ('(front matter)', 'contents', 'table of contents', 'index', 'references', 'bibliography')
+
+
+def is_listing(span_text, locator):
+    """True for a span that lists titles and gives no statement: front matter, a table of contents, an index or a
+    reference list (by its locator), or a span of 5 or more lines in which half the lines end with a page number."""
+    if locator.casefold().strip() in LISTING_LOCATORS:
+        return True
+    lines = [line for line in span_text.split('\n')[1:] if line.strip()]
+    return len(lines) >= 5 and sum(bool(re.search(r'(\.{2,}|\s)\d{1,4}$', line)) for line in lines) * 2 >= len(lines)
+
+
+def _alone(grams, min_count):
+    """For each word sequence with at least min_count occurrences: the number of its occurrences that are not
+    inside an occurrence of a longer such sequence. A fragment of a longer term has 0; a term that is also used
+    on its own keeps a count."""
+    import bisect
+    cover = {}
+    for data in grams.values():
+        if data['count'] >= min_count:
+            for start, end in zip(data['offsets'], data['ends']):
+                cover.setdefault(start, set()).add(end)
+    keys = sorted(cover)
+    out = {}
+    for gram, data in grams.items():
+        if data['count'] < min_count:
+            continue
+        free = 0
+        for start, end in zip(data['offsets'], data['ends']):
+            i = bisect.bisect_right(keys, start) - 1
+            inside = False
+            while i >= 0 and start - keys[i] <= 200 and not inside:
+                inside = any(e >= end and (keys[i], e) != (start, end) for e in cover[keys[i]])
+                i -= 1
+            free += not inside
+        out[gram] = free
+    return out
 
 
 def candidates(found, document_id, mapping=None):
@@ -496,31 +569,76 @@ def overlap(path, db, mapping, fmt=None, heading=None, min_words=6, mask_words=3
     """
     text, items = spans(path, fmt, heading)
     names = _names(db, mask_words)
-    out = []
+    by_iri = _entities_by_iri(db) if file_format(path, fmt) == 'rdf' else {}
+    out, seen = [], set()
     for item in items:
         passage = passage_of(mapping, item)
-        if not passage:
+        entities = by_iri.get(item['locator'], [])
+        if not passage and not entities:
             continue
         raw = text[item['start']:item['end']]
         span = _words(raw)
         local = names + ([tuple(_words(raw.split('\n', 1)[0]))] if mask_words else [])
         local = sorted({n for n in local if n}, key=len, reverse=True)
         grams = {tuple(span[i:i + min_words]) for i in range(len(span) - min_words + 1)}
-        for sql in RECORD_TEXTS:
-            for kind, record, value in db.execute(sql, (passage,)):
-                words = mask(_words(value or ''), local)
-                if any(tuple(words[i:i + min_words]) in grams for i in range(len(words) - min_words + 1)):
-                    out.append(dict(kind=kind, record=record, passage_id=passage, words=longest_run(words, span)))
+        texts = [row for sql in RECORD_TEXTS for row in db.execute(sql, (passage,))] if passage else []
+        for entity in entities:
+            texts += [('meaning', m, d) for m, d in db.execute('SELECT meaning_id,definition FROM meaning WHERE entity_id=?',
+                                                               (entity,))]
+        for kind, record, value in texts:
+            if (kind, record, item['key']) in seen:
+                continue
+            seen.add((kind, record, item['key']))
+            words = mask(_words(value or ''), local)
+            if any(tuple(words[i:i + min_words]) in grams for i in range(len(words) - min_words + 1)):
+                out.append(dict(kind=kind, record=record, passage_id=passage, key=item['key'], words=longest_run(words, span)))
     return sorted(out, key=lambda r: (-r['words'], r['record']))
 
 
-def support(path, db, mapping, fmt=None, heading=None, min_words=25):
-    """Meanings whose cited span is short (a title, a heading or a navigation block) or holds no form of the meaning.
+def _entities_by_iri(db):
+    """Entity IDs by full IRI: the iri column, else the prefixed ID expanded through the namespace table. An RDF
+    resource of a source is then compared with the meanings of its entity, whatever passage they cite."""
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='entity'").fetchone():
+        return {}
+    prefixes = dict(db.execute('SELECT prefix,iri FROM namespace'))
+    out = {}
+    for entity, iri in db.execute('SELECT entity_id,iri FROM entity'):
+        prefix, _, local = entity.partition(':')
+        full = iri or (prefixes[prefix] + local if prefix in prefixes and local else None)
+        if full:
+            out.setdefault(full, []).append(entity)
+    return out
 
-    A listed meaning needs a passage that states its claim, or a check by hand that the span holds it.
+
+CONTENT_STOP = frozenset("""a an and any are as at be been but by can do does each either for from has have if in into
+is it its may more most must no not of on one or other same should so some such than that the their them then there
+these they this those to two used uses using was were what when where which while who with without""".split())
+
+
+def content_share(definition, span_words):
+    """Share of the content words of a definition (no stop word, 3 or more letters) that occur in the span, also as
+    a prefix of 5 letters (plural, verb form)."""
+    words = [w for w in _words(definition) if len(w) >= 3 and w not in CONTENT_STOP]
+    if not words:
+        return 1.0
+    stems = {w[:5] for w in span_words}
+    return round(sum(w in span_words or w[:5] in stems for w in words) / len(words), 2)
+
+
+def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0.3):
+    """Meanings whose cited span cannot support the definition: a short span (a title, a heading or a navigation
+    block), a listing span (front matter, table of contents, index, references), a span without a form of the
+    meaning, or a span that holds less than min_share of the content words of the definition.
+
+    A listed meaning needs a passage that states its claim, or a check by hand that the span holds it. The share is
+    a word test: a span can name every word and still not state the claim, so the check finds only a part of the
+    unsupported citations.
     """
     text, items = spans(path, fmt, heading)
-    valid = 'valid_until' in [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    valid = 'valid_until' in columns
+    definition_column = 'definition' if 'definition' in columns else "''"
+
     current = " AND (m.valid_until IS NULL OR m.valid_until>date('now'))" if valid else ''
     out = []
     for item in items:
@@ -530,19 +648,25 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25):
         raw = text[item['start']:item['end']]
         body = raw.split('\n', 1)[1] if '\n' in raw else ''
         words = len(_words(body))
+        span_words = set(_words(raw))
         haystack = ' ' + ' '.join(_words(raw)) + ' '
-        for meaning, in db.execute(f'SELECT meaning_id FROM meaning m WHERE passage_id=?{current} ORDER BY 1', (passage,)).fetchall():
+        listing = is_listing(raw, item['locator'])
+        for meaning, definition in db.execute(f'SELECT meaning_id,{definition_column} FROM meaning m WHERE passage_id=?{current} '
+                                              'ORDER BY 1', (passage,)).fetchall():
             forms = [w for w, in db.execute('SELECT f.written_form FROM meaning_form mf JOIN lexical_form f USING(form_id) '
                                             'WHERE mf.meaning_id=?', (meaning,))]
             found = any(' ' + ' '.join(_words(f)) + ' ' in haystack for f in forms if _words(f))
-            if words < min_words or (forms and not found):
-                out.append(dict(meaning_id=meaning, passage_id=passage, key=item['key'], words=words, form_found=found))
+            share = content_share(definition, span_words)
+            if words < min_words or listing or (forms and not found) or share < min_share:
+                out.append(dict(meaning_id=meaning, passage_id=passage, key=item['key'], words=words, form_found=found,
+                                listing=listing, content_share=share))
     return out
 
 
 def inspect(path, fmt=None, heading=None):
     """Quality figures of a text extraction (see the module documentation)."""
     text, items = spans(path, fmt, heading)
+    text_sha256 = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     lines = text.split('\n')[:-1]
     counts = {}
     for item in items:
@@ -557,7 +681,7 @@ def inspect(path, fmt=None, heading=None):
             numbers.append(number)
     chars = text.replace('\n', '')
     odd = sum(1 for c in chars if not (c.isalnum() or c.isspace() or c in '.,;:()[]-\'"/%&+*=<>?!#@_'))
-    return dict(spans=len(items), duplicate_locators=sorted([k, v] for k, v in counts.items() if v > 1),
+    return dict(text_sha256=text_sha256, spans=len(items), duplicate_locators=sorted([k, v] for k, v in counts.items() if v > 1),
                 numbered_out_of_order=disorder[:50], numbered_out_of_order_count=len(disorder),
                 short_line_share=round(sum(1 for line in lines if len(line) <= 2) / max(len(lines), 1), 4),
                 odd_character_share=round(odd / max(len(chars), 1), 4),
@@ -567,7 +691,10 @@ def inspect(path, fmt=None, heading=None):
 def _forms(db, min_length):
     """Map each casefolded written form to its forms: (written, language, [(meaning_id, domain_id), ...])."""
     index = {}
-    valid = 'valid_until' in [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    valid = 'valid_until' in columns
+    definition_column = 'definition' if 'definition' in columns else "''"
+
     current = "WHERE (m.valid_from IS NULL OR m.valid_from<=date('now')) AND (m.valid_until IS NULL OR m.valid_until>date('now'))" \
         if valid else ''
     for written, language, meaning, domain in db.execute(f"""SELECT f.written_form,f.language,mf.meaning_id,m.domain_id
@@ -715,6 +842,7 @@ def main():
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
             command.add_argument('--min-words', type=int, default=25)
+            command.add_argument('--min-share', type=float, default=0.3)
         if name == 'map':
             command.add_argument('--prefix', required=True)
         if name == 'find':
@@ -740,7 +868,7 @@ def main():
             result = overlap(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.mask_words)
     elif a.action == 'support':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words)
+            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share)
     elif a.action == 'terms':
         if a.db:
             with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:

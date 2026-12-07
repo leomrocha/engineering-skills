@@ -158,6 +158,32 @@ CREATE TABLE IF NOT EXISTS record_withdrawal(
   record TEXT NOT NULL,
   reason TEXT NOT NULL,
   withdrawn_on TEXT NOT NULL);
+-- The text extraction of one edition: tool, version, arguments, heading expression and digest of the text.
+-- A later extraction with the same tool and arguments must give the same text_sha256.
+CREATE TABLE IF NOT EXISTS extraction_record(
+  edition_id TEXT NOT NULL REFERENCES document_edition,
+  tool TEXT NOT NULL,
+  tool_version TEXT NOT NULL,
+  arguments TEXT NOT NULL,
+  heading TEXT,
+  text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+  extracted_on TEXT NOT NULL,
+  PRIMARY KEY(edition_id,tool,arguments));
+-- A bulk triage rule: one test that gives the same form decision to many candidates. The rule is valid only
+-- after a sample of its decided strings was read: sample_size strings, sample_terms of them terms of the KB subject.
+-- The sample fields stay null until the sample is read; `load` sets them once.
+CREATE TABLE IF NOT EXISTS triage_rule(
+  triage_rule_id TEXT PRIMARY KEY,
+  test TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
+  sample_seed TEXT,
+  sample_size INTEGER CHECK(sample_size IS NULL OR sample_size>=0),
+  sample_terms INTEGER CHECK(sample_terms IS NULL OR (sample_terms>=0 AND sample_terms<=sample_size)),
+  checked_on TEXT);
+-- A form decision that a triage rule gave. A form decision without this row was read one by one.
+CREATE TABLE IF NOT EXISTS triage_assignment(
+  form_id TEXT PRIMARY KEY REFERENCES form_decision,
+  triage_rule_id TEXT NOT NULL REFERENCES triage_rule);
 CREATE TABLE IF NOT EXISTS ontology_release(
   release_id TEXT PRIMARY KEY,
   rows_sha256 TEXT NOT NULL,
@@ -184,12 +210,14 @@ CREATE VIEW IF NOT EXISTS entity_definition AS
   FROM current_meaning m JOIN entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
 CREATE VIEW IF NOT EXISTS relation AS
   SELECT f.* FROM fact f JOIN entity p ON p.entity_id=f.predicate WHERE p.kind IN ('object_property','datatype_property');
+-- Each fact of the derivation tree of a root fact, once. The recursion keeps no depth, so a fact reached through
+-- many paths is visited once. `ontology.py explain` gives the depth of each step.
 CREATE VIEW IF NOT EXISTS fact_explanation AS
-  WITH RECURSIVE step(root_id,fact_id,depth) AS (
-    SELECT fact_id,fact_id,0 FROM fact
+  WITH RECURSIVE step(root_id,fact_id) AS (
+    SELECT fact_id,fact_id FROM fact
     UNION
-    SELECT step.root_id,premise.premise_fact_id,step.depth+1 FROM step JOIN fact_premise premise USING(fact_id))
-  SELECT step.root_id,step.depth,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
+    SELECT step.root_id,premise.premise_fact_id FROM step JOIN fact_premise premise USING(fact_id))
+  SELECT step.root_id,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
          t.rule_id,t.version,r.passage_id AS rule_passage_id
   FROM step JOIN fact f USING(fact_id) LEFT JOIN fact_trace t USING(fact_id) LEFT JOIN inference_rule r USING(rule_id,version);
 CREATE VIEW IF NOT EXISTS fact_source_passage AS
@@ -267,3 +295,38 @@ CREATE VIEW IF NOT EXISTS property_without_range AS
 CREATE VIEW IF NOT EXISTS superseded_rule_open AS
   SELECT r.rule_id,r.version FROM inference_rule r WHERE r.kind IN ('owl2rl','kb') AND r.status='active' AND r.valid_until IS NULL
     AND EXISTS(SELECT 1 FROM inference_rule n WHERE n.rule_id=r.rule_id AND n.version>r.version);
+-- A bulk triage rule with decisions and without a valid sample: no sample, fewer strings read than
+-- min(decided strings, 100), or a sample that held a term of the KB subject.
+CREATE VIEW IF NOT EXISTS triage_rule_unchecked AS
+  SELECT r.triage_rule_id,r.sample_size,r.sample_terms,count(a.form_id) AS decided FROM triage_rule r
+  JOIN triage_assignment a USING(triage_rule_id) GROUP BY r.triage_rule_id
+  HAVING r.sample_size IS NULL OR r.sample_terms IS NULL OR r.sample_terms>0 OR r.sample_size<min(count(a.form_id),100);
+-- A document whose passages carry span digests and whose edition has no extraction record.
+CREATE VIEW IF NOT EXISTS document_without_extraction AS
+  SELECT e.document_id,e.edition_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
+  JOIN document_edition e USING(edition_id) WHERE p.span_sha256 IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM extraction_record x WHERE x.edition_id=e.edition_id)
+  GROUP BY e.document_id,e.edition_id;
+-- A property that only states origin (a sub-property of rdfs:isDefinedBy) and has a domain or a range:
+-- rules prp-dom and prp-rng then type every subject and object of each declaration fact.
+CREATE VIEW IF NOT EXISTS declaration_property_with_domain AS
+  SELECT DISTINCT f.subject AS entity_id,f.predicate FROM fact f
+  WHERE f.predicate IN ('rdfs:domain','rdfs:range') AND f.origin='asserted' AND EXISTS(SELECT 1 FROM fact s
+    WHERE s.subject=f.subject AND s.predicate='rdfs:subPropertyOf' AND s.object='rdfs:isDefinedBy' AND s.object_kind='entity');
+-- A property axiom whose subject (or object, for axioms between two properties) is an entity of a kind
+-- other than a property.
+CREATE VIEW IF NOT EXISTS property_axiom_on_non_property AS
+  SELECT f.fact_id,f.subject,f.predicate,f.object,e.entity_id AS term,e.kind FROM fact f
+  JOIN entity e ON e.entity_id=f.subject OR (e.entity_id=f.object AND f.object_kind='entity'
+    AND f.predicate IN ('owl:inverseOf','rdfs:subPropertyOf','owl:equivalentProperty','owl:propertyDisjointWith'))
+  WHERE f.origin='asserted' AND f.predicate IN ('owl:inverseOf','rdfs:subPropertyOf','owl:equivalentProperty',
+    'owl:propertyDisjointWith','rdfs:domain','rdfs:range')
+    AND e.kind NOT IN ('object_property','datatype_property','annotation_property');
+-- A type that only rules prp-dom or prp-rng give: no asserted type of the entity is the class or a subclass of it.
+CREATE VIEW IF NOT EXISTS type_from_domain_only AS
+  SELECT f.subject AS entity_id,f.object AS class,t.rule_id FROM fact f JOIN fact_trace t USING(fact_id)
+  WHERE f.predicate='rdf:type' AND f.origin='derived' AND t.rule_id IN ('owl2rl:prp-dom','owl2rl:prp-rng')
+    AND f.object NOT IN ('owl:Thing','rdfs:Resource')
+    AND NOT EXISTS(SELECT 1 FROM fact a WHERE a.subject=f.subject AND a.predicate='rdf:type' AND a.origin='asserted'
+      AND (a.object=f.object OR EXISTS(SELECT 1 FROM fact c WHERE c.subject=a.object AND c.predicate='rdfs:subClassOf'
+        AND c.object=f.object)));
