@@ -142,6 +142,44 @@ RULE_CASES = [
                   ('ex:S', 'owl:onProperty', 'ex:p'), ('ex:A', 'rdfs:subClassOf', 'ex:B')], ('ex:R', 'rdfs:subClassOf', 'ex:S')),
     ('scm-avf2', [('ex:R', 'owl:allValuesFrom', 'ex:A'), ('ex:R', 'owl:onProperty', 'ex:p'), ('ex:S', 'owl:allValuesFrom', 'ex:A'),
                   ('ex:S', 'owl:onProperty', 'ex:q'), ('ex:p', 'rdfs:subPropertyOf', 'ex:q')], ('ex:S', 'rdfs:subClassOf', 'ex:R')),
+    ('eq-diff2', [('ex:g', 'rdf:type', 'owl:AllDifferent'), ('ex:g', 'owl:members', 'ex:l1'), *L('ex:l1', 'ex:a', 'ex:l2'),
+                  *L('ex:l2', 'ex:b', 'rdf:nil'), ('ex:a', 'owl:sameAs', 'ex:b')], ('ex:g', V, 'owl2rl:eq-diff2', 'literal')),
+    ('eq-diff3', [('ex:g', 'rdf:type', 'owl:AllDifferent'), ('ex:g', 'owl:distinctMembers', 'ex:l1'), *L('ex:l1', 'ex:a', 'ex:l2'),
+                  *L('ex:l2', 'ex:b', 'rdf:nil'), ('ex:b', 'owl:sameAs', 'ex:a')], ('ex:g', V, 'owl2rl:eq-diff3', 'literal')),
+    ('prp-adp', [('ex:g', 'rdf:type', 'owl:AllDisjointProperties'), ('ex:g', 'owl:members', 'ex:l1'), *L('ex:l1', 'ex:p', 'ex:l2'),
+                 *L('ex:l2', 'ex:q', 'rdf:nil'), ('ex:a', 'ex:p', 'ex:b'), ('ex:a', 'ex:q', 'ex:b')], ('ex:a', V, 'owl2rl:prp-adp', 'literal')),
+    ('prp-spo2', [('ex:r', 'owl:propertyChainAxiom', 'ex:l1'), *L('ex:l1', 'ex:p', 'ex:l2'), *L('ex:l2', 'ex:q', 'ex:l3'),
+                  *L('ex:l3', 'ex:s', 'rdf:nil'), ('ex:a', 'ex:p', 'ex:b'), ('ex:b', 'ex:q', 'ex:c'), ('ex:c', 'ex:s', 'ex:d')],
+     ('ex:a', 'ex:r', 'ex:d')),
+    ('prp-key', [('ex:C', 'owl:hasKey', 'ex:l1'), *L('ex:l1', 'ex:p', 'ex:l2'), *L('ex:l2', 'ex:q', 'rdf:nil'),
+                 ('ex:x', 'rdf:type', 'ex:C'), ('ex:y', 'rdf:type', 'ex:C'), ('ex:x', 'ex:p', 'ex:v'), ('ex:y', 'ex:p', 'ex:v'),
+                 ('ex:x', 'ex:q', 'k1', 'literal'), ('ex:y', 'ex:q', 'k1', 'literal')], ('ex:x', 'owl:sameAs', 'ex:y')),
+    ('prp-npa2', [('ex:n', 'owl:sourceIndividual', 'ex:a'), ('ex:n', 'owl:assertionProperty', 'ex:p'),
+                  ('ex:n', 'owl:targetValue', '5', 'literal'), ('ex:a', 'ex:p', '5', 'literal')], ('ex:n', V, 'owl2rl:prp-npa2', 'literal')),
+    ('cls-maxqc1', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+                    ('ex:R', 'owl:onClass', 'ex:C'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:v', 'rdf:type', 'ex:C')],
+     ('ex:u', V, 'owl2rl:cls-maxqc1', 'literal')),
+    ('cls-maxqc2', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+                    ('ex:R', 'owl:onClass', 'owl:Thing'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v')],
+     ('ex:u', V, 'owl2rl:cls-maxqc2', 'literal')),
+    ('cls-maxqc3', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+                    ('ex:R', 'owl:onClass', 'ex:C'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:v', 'rdf:type', 'ex:C'),
+                    ('ex:u', 'ex:p', 'ex:w'), ('ex:w', 'rdf:type', 'ex:C')], ('ex:v', 'owl:sameAs', 'ex:w')),
+    ('cls-maxqc4', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+                    ('ex:R', 'owl:onClass', 'owl:Thing'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:u', 'ex:p', 'ex:w')],
+     ('ex:v', 'owl:sameAs', 'ex:w')),
+    ('cls-oo', [('ex:C', 'owl:oneOf', 'ex:l1'), *L('ex:l1', 'ex:a', 'ex:l2'), *L('ex:l2', 'ex:b', 'rdf:nil')], ('ex:b', 'rdf:type', 'ex:C')),
+    ('cax-adc', [('ex:g', 'rdf:type', 'owl:AllDisjointClasses'), ('ex:g', 'owl:members', 'ex:l1'), *L('ex:l1', 'ex:A', 'ex:l2'),
+                 *L('ex:l2', 'ex:B', 'rdf:nil'), ('ex:x', 'rdf:type', 'ex:A'), ('ex:x', 'rdf:type', 'ex:B')],
+     ('ex:x', V, 'owl2rl:cax-adc', 'literal')),
+    ('scm-cls', [('ex:A', 'rdf:type', 'owl:Class')], ('ex:A', 'rdfs:subClassOf', 'ex:A')),
+    ('scm-cls-equivalent', [('ex:A', 'rdf:type', 'owl:Class')], ('ex:A', 'owl:equivalentClass', 'ex:A')),
+    ('scm-cls-thing', [('ex:A', 'rdf:type', 'owl:Class')], ('ex:A', 'rdfs:subClassOf', 'owl:Thing')),
+    ('scm-cls-nothing', [('ex:A', 'rdf:type', 'owl:Class')], ('owl:Nothing', 'rdfs:subClassOf', 'ex:A')),
+    ('scm-op', [('ex:p', 'rdf:type', 'owl:ObjectProperty')], ('ex:p', 'rdfs:subPropertyOf', 'ex:p')),
+    ('scm-op-equivalent', [('ex:p', 'rdf:type', 'owl:ObjectProperty')], ('ex:p', 'owl:equivalentProperty', 'ex:p')),
+    ('scm-dp', [('ex:p', 'rdf:type', 'owl:DatatypeProperty')], ('ex:p', 'rdfs:subPropertyOf', 'ex:p')),
+    ('scm-dp-equivalent', [('ex:p', 'rdf:type', 'owl:DatatypeProperty')], ('ex:p', 'owl:equivalentProperty', 'ex:p')),
     ('scm-int', [('ex:C', 'owl:intersectionOf', 'ex:l1'), *L('ex:l1', 'ex:A', 'ex:l2'), *L('ex:l2', 'ex:B', 'rdf:nil')],
      ('ex:C', 'rdfs:subClassOf', 'ex:B')),
     ('scm-uni', [('ex:C', 'owl:unionOf', 'ex:l1'), *L('ex:l1', 'ex:A', 'ex:l2'), *L('ex:l2', 'ex:B', 'rdf:nil')],
@@ -398,6 +436,224 @@ class ExportAndReleaseTests(unittest.TestCase):
         self.assertEqual(ontology.verify(db)['status'], 'MATCH')
         ontology.load(db, dict(entities=[dict(entity_id='ex:New', kind='class')]))
         self.assertEqual(ontology.verify(db)['status'], 'CHANGED')
+
+
+class EngineCorrectnessTests(unittest.TestCase):
+    def test_facts_of_a_higher_stratum_are_closed_under_lower_rules(self):
+        db = new_db()
+        rule = dict(rule_id='kb:typed', version=1, kind='kb', stratum=1, condition='x is marked.', action='x is an A.',
+                    passage_id='psg:TEST-OD101-S4', body=[['?x', 'ex:marked', 'yes', 'literal']], head=['?x', 'rdf:type', 'ex:A'])
+        ontology.load(db, dict(rules=[rule], facts=facts(('ex:A', 'rdfs:subClassOf', 'ex:B'), ('ex:x', 'ex:marked', 'yes', 'literal'))))
+        reasoning.reason(db, AS_OF)
+        self.assertEqual(derived(db, 'ex:x', 'rdf:type', 'ex:A'), 'kb:typed')
+        self.assertEqual(derived(db, 'ex:x', 'rdf:type', 'ex:B'), 'owl2rl:cax-sco')
+
+    def test_an_expired_asserted_fact_does_not_block_its_derivation(self):
+        db = new_db()
+        old = dict(triple=['ex:x', 'rdf:type', 'ex:B'], passage_id='psg:TEST-OD101-S3', valid_until='2020-01-01')
+        ontology.load(db, dict(facts=facts(('ex:A', 'rdfs:subClassOf', 'ex:B'), ('ex:x', 'rdf:type', 'ex:A')) + [old]))
+        result = reasoning.reason(db, AS_OF)
+        fid = reasoning.fact_id('ex:x', 'rdf:type', 'ex:B')
+        self.assertEqual(reasoning.explain(db, fid)['steps'][0]['rule']['id'], 'owl2rl:cax-sco')
+        self.assertGreaterEqual(result['derived'], 1)
+
+    def test_a_raw_rule_with_an_undeclared_negation_is_refused(self):
+        db = new_db()
+        body = ("SELECT f.subject,'ex:q',f.object,f.object_kind,json_array(f.fact_id) FROM active_fact f WHERE f.predicate='ex:p' "
+                "AND NOT EXISTS(SELECT 1 FROM active_fact g WHERE g.subject=f.subject AND g.predicate='ex:q')")
+        rule = dict(rule_id='kb:raw', version=1, kind='kb', condition='c', action='a', passage_id='psg:TEST-OD101-S3',
+                    head_predicate='ex:q', body_sql=body)
+        with self.assertRaisesRegex(ValueError, 'declare each negated predicate'):
+            ontology.load(db, dict(rules=[rule]))
+        with db:
+            db.execute("INSERT INTO inference_rule(rule_id,version,kind,condition,action,head_predicate,body_sql,passage_id) "
+                       "VALUES ('kb:raw',1,'kb','c','a','ex:q',?,'psg:TEST-OD101-S3')", (body,))
+        with self.assertRaisesRegex(ValueError, 'not stratified'):
+            reasoning.reason(db, AS_OF)
+
+    def test_a_rule_must_derive_its_declared_head_predicate(self):
+        db = new_db()
+        body = "SELECT f.subject,'ex:other',f.object,f.object_kind,json_array(f.fact_id) FROM active_fact f WHERE f.predicate='ex:p'"
+        ontology.load(db, dict(rules=[dict(rule_id='kb:head', version=1, kind='kb', condition='c', action='a', head_predicate='ex:q',
+                                           passage_id='psg:TEST-OD101-S3', body_sql=body)], facts=facts(('ex:a', 'ex:p', 'ex:b'))))
+        with self.assertRaisesRegex(ValueError, 'declares head predicate'):
+            reasoning.reason(db, AS_OF)
+
+    def test_a_rule_body_reads_facts_only_through_active_fact(self):
+        db = new_db()
+        body = "SELECT subject,'ex:q',object,object_kind,json_array(fact_id) FROM fact WHERE predicate='ex:p'"
+        with self.assertRaises(ValueError):
+            ontology.load(db, dict(rules=[dict(rule_id='kb:direct', version=1, kind='kb', condition='c', action='a',
+                                               passage_id='psg:TEST-OD101-S3', body_sql=body)]))
+
+    def test_a_negation_broken_by_a_later_round_stops_the_run(self):
+        db = new_db()
+        rule = dict(rule_id='kb:mark', version=1, kind='kb', stratum=1, condition='x is an A without flag.', action='Mark x.',
+                    passage_id='psg:TEST-OD101-S4', body=[['?x', 'rdf:type', 'ex:A']], head=['?x', 'ex:marked', 'yes', 'literal'],
+                    negated=[[['?x', 'ex:flag', '?v']]], exceptions=[dict(negated_predicate='ex:flag', description='A flag exists.')])
+        ontology.load(db, dict(rules=[rule], facts=facts(('ex:x', 'rdf:type', 'ex:A'), ('ex:marked', 'rdfs:subPropertyOf', 'ex:flag'))))
+        with self.assertRaisesRegex(ValueError, 'not stratified'):
+            reasoning.reason(db, AS_OF)
+
+    def test_intersection_premises_cite_the_list_facts(self):
+        db = new_db()
+        case = dict((c[0], c) for c in RULE_CASES)['cls-int1']
+        ontology.load(db, dict(facts=facts(*case[1])))
+        reasoning.reason(db, AS_OF)
+        trace = reasoning.explain(db, reasoning.fact_id('ex:x', 'rdf:type', 'ex:C'))
+        cls_int1 = [s for s in trace['steps'] if s['rule'] and s['rule']['id'] == 'owl2rl:cls-int1'][0]
+        cited = {tuple(s['triple']) for s in trace['steps'] if s['fact_id'] in cls_int1['premises']}
+        self.assertTrue({('ex:l1', 'rdf:first', 'ex:A'), ('ex:l1', 'rdf:rest', 'ex:l2'), ('ex:l2', 'rdf:first', 'ex:B'),
+                         ('ex:C', 'owl:intersectionOf', 'ex:l1')} <= cited)
+
+    def test_typed_and_language_literals_are_different_facts(self):
+        db = new_db()
+        ontology.load(db, dict(facts=[
+            dict(triple=['ex:a', 'rdfs:label', 'five'], object_kind='literal', language='en', passage_id='psg:TEST-OD101-S3'),
+            dict(triple=['ex:a', 'rdfs:label', 'five'], object_kind='literal', language='fr', passage_id='psg:TEST-OD101-S3'),
+            dict(triple=['ex:a', 'rdfs:label', 'five'], object_kind='literal', passage_id='psg:TEST-OD101-S3'),
+            dict(triple=['ex:a', 'ex:p', 'five'], object_kind='literal', datatype='xsd:string', passage_id='psg:TEST-OD101-S3'),
+            dict(triple=['ex:p', 'rdfs:subPropertyOf', 'ex:q'], passage_id='psg:TEST-OD101-S3')]))
+        self.assertEqual(db.execute("SELECT count(*) FROM fact WHERE predicate='rdfs:label'").fetchone()[0], 3)
+        reasoning.reason(db, AS_OF)
+        self.assertEqual(db.execute("SELECT datatype FROM fact WHERE predicate='ex:q'").fetchone()[0], 'xsd:string')
+
+    def test_upgrade_of_an_earlier_layer(self):
+        db = new_db()
+        ontology.load(db, dict(facts=[dict(triple=['ex:a', 'rdfs:label', 'one'], object_kind='literal', language='en',
+                                           passage_id='psg:TEST-OD101-S3')]))
+        sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='fact'").fetchone()[0]
+        with db:
+            db.execute('PRAGMA writable_schema=ON')
+            db.execute("UPDATE sqlite_schema SET sql=? WHERE name='fact'",
+                       (sql.replace('UNIQUE(subject,predicate,object,object_kind,datatype,language)',
+                                    'UNIQUE(subject,predicate,object,object_kind)'),))
+            db.execute('PRAGMA writable_schema=OFF')
+        db.execute("UPDATE fact SET fact_id=? WHERE predicate='rdfs:label'", (reasoning.fact_id('ex:a', 'rdfs:label', 'one', 'literal'),))
+        db.commit()
+        ontology.create(db)
+        sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='fact'").fetchone()[0]
+        self.assertIn('UNIQUE(subject,predicate,object,object_kind,datatype,language)', sql)
+        self.assertEqual(db.execute("SELECT fact_id FROM fact WHERE predicate='rdfs:label'").fetchone()[0],
+                         reasoning.fact_id('ex:a', 'rdfs:label', 'one', 'literal', None, 'en'))
+        self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
+
+
+class RecordUpdateTests(unittest.TestCase):
+    def test_load_fills_a_null_digest_and_a_null_meaning_and_refuses_other_changes(self):
+        db = new_db()
+        ontology.load(db, dict(
+            entities=[dict(entity_id='ex:Step', kind='class')],
+            meanings=[dict(meaning_id='mS', entity_id='ex:Step', domain_id='general', authority='domain_passage',
+                           definition='A unit of a method.', passage_id='psg:TEST-OD101-S3')],
+            forms=[dict(meaning_id='mS', written_form='step', language='en', form_type='canonical')],
+            occurrences=[dict(passage_id='psg:TEST-OD101-S3', written_form='step', language='en', start_offset=3, method='pattern')]))
+        passage = db.execute("SELECT * FROM source_passage WHERE passage_id='psg:TEST-OD101-S3'").fetchone()
+        record = dict(passage_id=passage[0], section_id=passage[1], statement_id=passage[2], ordinal=passage[3], locator=passage[4])
+        ontology.load(db, dict(passages=[dict(record, span_sha256='a' * 64)],
+                               occurrences=[dict(passage_id='psg:TEST-OD101-S3', written_form='step', language='en', start_offset=3,
+                                                 method='pattern', meaning_id='mS')]))
+        self.assertEqual(db.execute("SELECT span_sha256 FROM source_passage WHERE passage_id='psg:TEST-OD101-S3'").fetchone()[0], 'a' * 64)
+        self.assertEqual(db.execute('SELECT meaning_id FROM entity_occurrence').fetchone()[0], 'mS')
+        with self.assertRaisesRegex(ValueError, 'different value'):
+            ontology.load(db, dict(passages=[dict(record, span_sha256='b' * 64)]))
+        with self.assertRaisesRegex(ValueError, 'different value'):
+            ontology.load(db, dict(passages=[dict(record, locator='Section 9')]))
+
+    def test_decisions_pointer_entries_coverage_and_structure(self):
+        db = new_db()
+        ontology.load(db, dict(
+            entities=[dict(entity_id='ex:Step', kind='class'), dict(entity_id='ex:Term', kind='class'),
+                      dict(entity_id='ex:p', kind='object_property')],
+            meanings=[dict(meaning_id='mS', entity_id='ex:Step', domain_id='general', authority='domain_passage',
+                           definition='A unit of a method.', passage_id='psg:TEST-OD101-S3'),
+                      dict(meaning_id='mT', entity_id='ex:Term', domain_id='general', authority='domain_passage',
+                           definition='Named in section 4.', passage_id='psg:TEST-OD101-S4', definition_status='pointer')],
+            forms=[dict(meaning_id='mS', written_form='step', language='en', form_type='canonical'),
+                   dict(meaning_id='mT', written_form='term', language='en', form_type='canonical')],
+            occurrences=[dict(passage_id='psg:TEST-OD101-S3', written_form='the method', language='en', start_offset=0, method='statistical')],
+            facts=facts(('ex:Step', 'rdfs:subClassOf', 'owl:Thing'))))
+        report = ontology.closure(db)
+        self.assertEqual((report['status'], report['pointer_meaning']['count'], report['unresolved_occurrence']['count']), ('OPEN', 1, 1))
+        ontology.load(db, dict(decisions=[dict(written_form='the method', language='en', decision='not_a_term',
+                                               reason='A determiner phrase.')]))
+        self.assertEqual(ontology.closure(db)['unresolved_occurrence']['count'], 0)
+        section = db.execute("SELECT section_id FROM source_passage WHERE passage_id='psg:TEST-OD101-S3'").fetchone()[0]
+        ontology.load(db, dict(passages=[dict(passage_id='psg:new', section_id=section, ordinal=5, locator='Section 3, item 2')],
+                               facts=[dict(triple=['ex:Step', 'ex:p', 'ex:Term'], passage_id='psg:new')]))
+        covered = ontology.coverage(db)
+        self.assertEqual(covered['status'], 'PARTIAL')
+        self.assertEqual(covered['cited_passage_without_summary']['items'], [['psg:new']])
+        shape = ontology.structure(db)
+        self.assertEqual(shape['class_without_superclass']['items'], [['ex:Term']])
+        self.assertEqual(shape['property_without_domain']['items'], [['ex:p']])
+        self.assertIn(['ex:p', 'object_property'], shape['entity_without_relation']['items'])
+
+    def test_document_without_recognition(self):
+        db = new_db()
+        ontology.load(db, dict(passages=[], occurrences=[]))
+        self.assertTrue(ontology.coverage(db)['document_without_recognition']['count'] >= 1)
+
+    def test_competency_lookup_is_reported(self):
+        db = new_db()
+        ontology.load(db, dict(entities=[dict(entity_id='ex:Slot', kind='class'), dict(entity_id='ex:Class', kind='class')],
+                               facts=facts(('ex:Slot', 'rdfs:subClassOf', 'ex:Class'))))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cq.sql'
+            path.write_text("""-- CQ: CQ-LOOKUP
+-- expect: [["ex:Class"]]
+SELECT entity_id FROM entity WHERE entity_id='ex:Class';
+-- CQ: CQ-JOIN
+-- expect: [["ex:Class"]]
+SELECT object FROM fact WHERE subject='ex:Slot' AND predicate='rdfs:subClassOf';
+""")
+            results = {r['id']: r['status'] for r in ontology.competency(db, path)}
+        self.assertEqual(results, {'CQ-LOOKUP': 'LOOKUP', 'CQ-JOIN': 'PASS'})
+
+    def test_edition_comparison_keeps_passages_with_one_locator_apart(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('PRAGMA foreign_keys=ON')
+        seed = dict(evidence=[dict(FIXTURE_DOC, id=f'E{rev}-S1', revision=rev, locator='S1', claim='c') for rev in ('2001', '2002')],
+                    rules=[])
+        relational.build(db, seed)
+        ontology.create(db)
+        sec = dict(db.execute('SELECT statement_id,section_id FROM source_statement'))
+        passages = []
+        for statement, section in sec.items():
+            for n in range(3):
+                digest = None if (statement == 'E2002-S1' and n == 2) else ('b' if (statement == 'E2002-S1' and n == 1) else 'a') * 64
+                passages.append(dict(passage_id=f'{statement}-{n}', section_id=section, ordinal=n, locator='S1', span_sha256=digest))
+        ontology.load(db, dict(passages=passages))
+        old = db.execute("SELECT edition_id FROM document_edition WHERE revision='2001'").fetchone()[0]
+        new = db.execute("SELECT edition_id FROM document_edition WHERE revision='2002'").fetchone()[0]
+        diff = ontology.compare_editions(db, old, new)
+        self.assertEqual((diff['changed'], diff['no_digest'], diff['unchanged']), (['S1 #2'], ['S1 #3'], 1))
+
+
+class ExportMappingTests(unittest.TestCase):
+    def test_export_uses_the_iri_and_one_preferred_label_per_language(self):
+        db = new_db()
+        ontology.load(db, dict(
+            namespaces={'ex': 'https://example.org/onto#'},
+            domains=[dict(domain_id='d1', label='D1'), dict(domain_id='d2', label='D2')],
+            entities=[dict(entity_id='ex:Thing1', iri='https://example.org/id/T1', kind='class'), dict(entity_id='ex:B', kind='class')],
+            meanings=[dict(meaning_id='m1', entity_id='ex:Thing1', domain_id='d1', authority='domain_passage', definition='First.',
+                           passage_id='psg:TEST-OD101-S3'),
+                      dict(meaning_id='m2', entity_id='ex:Thing1', domain_id='d2', authority='domain_passage', definition='Second.',
+                           passage_id='psg:TEST-OD101-S4')],
+            forms=[dict(meaning_id='m1', written_form='thing', language='en', form_type='canonical'),
+                   dict(meaning_id='m2', written_form='item', language='en', form_type='canonical'),
+                   dict(meaning_id='m2', written_form='thing', language='en', form_type='synonym')],
+            facts=facts(('ex:Thing1', 'rdfs:subClassOf', 'ex:B'))))
+        text = ontology.export_turtle(db)
+        self.assertNotIn('ex:Thing1', text)
+        self.assertIn('<https://example.org/id/T1> rdfs:subClassOf ex:B .', text)
+        self.assertEqual(text.count('skos:prefLabel'), 1)
+        self.assertIn('<https://example.org/id/T1> skos:prefLabel "thing"@en .', text)
+        self.assertIn('<https://example.org/id/T1> skos:altLabel "item"@en .', text)
+        self.assertNotIn('skos:altLabel "thing"', text)
+        self.assertNotIn('<https://example.org/id/T1> skos:definition', text)
+        self.assertEqual(text.count('kb:hasMeaning'), 2)
 
 
 class ShippedDatabaseTests(unittest.TestCase):

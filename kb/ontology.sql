@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS meaning(
   reference_locator TEXT,
   valid_from TEXT,
   valid_until TEXT,
+  definition_status TEXT NOT NULL DEFAULT 'defined' CHECK(definition_status IN ('defined','pointer')),
   CHECK(passage_id IS NOT NULL OR (reference_title IS NOT NULL AND reference_uri IS NOT NULL AND reference_edition IS NOT NULL AND reference_locator IS NOT NULL)));
 CREATE TABLE IF NOT EXISTS lexical_form(
   form_id TEXT PRIMARY KEY,
@@ -80,7 +81,7 @@ CREATE TABLE IF NOT EXISTS fact(
   run_id TEXT REFERENCES reasoning_run,
   valid_from TEXT,
   valid_until TEXT,
-  UNIQUE(subject,predicate,object,object_kind),
+  UNIQUE(subject,predicate,object,object_kind,datatype,language),
   CHECK((origin='asserted' AND passage_id IS NOT NULL AND run_id IS NULL) OR (origin='derived' AND run_id IS NOT NULL)));
 CREATE INDEX IF NOT EXISTS fact_predicate_object ON fact(predicate,object);
 CREATE INDEX IF NOT EXISTS fact_object ON fact(object);
@@ -128,6 +129,11 @@ CREATE TABLE IF NOT EXISTS edition_watch(
   method TEXT NOT NULL,
   last_checked TEXT,
   last_seen_edition_id TEXT REFERENCES document_edition);
+-- A recognition candidate that is no term of the KB. Its occurrences leave the closure check.
+CREATE TABLE IF NOT EXISTS form_decision(
+  form_id TEXT PRIMARY KEY REFERENCES lexical_form,
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
+  reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ontology_release(
   release_id TEXT PRIMARY KEY,
   rows_sha256 TEXT NOT NULL,
@@ -163,12 +169,15 @@ CREATE VIEW IF NOT EXISTS fact_source_passage AS
   UNION SELECT DISTINCT root_id,rule_passage_id FROM fact_explanation WHERE rule_passage_id IS NOT NULL;
 CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
   SELECT o.* FROM entity_occurrence o WHERE o.meaning_id IS NULL
-    AND NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id);
+    AND NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id)
+    AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.form_id=o.form_id);
 CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
   SELECT o.occurrence_id,o.passage_id,o.form_id,count(DISTINCT mf.meaning_id) AS meanings FROM entity_occurrence o
   JOIN meaning_form mf USING(form_id) WHERE o.meaning_id IS NULL GROUP BY o.occurrence_id HAVING count(DISTINCT mf.meaning_id)>1;
 CREATE VIEW IF NOT EXISTS entity_without_definition AS
   SELECT e.* FROM entity e WHERE NOT EXISTS(SELECT 1 FROM meaning m WHERE m.entity_id=e.entity_id);
+CREATE VIEW IF NOT EXISTS pointer_meaning AS
+  SELECT m.* FROM meaning m WHERE m.definition_status='pointer';
 CREATE VIEW IF NOT EXISTS meaning_without_label AS
   SELECT m.* FROM meaning m WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
@@ -176,3 +185,29 @@ CREATE VIEW IF NOT EXISTS fact_unknown_term AS
     UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
   WHERE NOT EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=t.term)
     AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb');
+-- Coverage: documents with passages and no recognition result; cited passages without own-word summary.
+CREATE VIEW IF NOT EXISTS document_without_recognition AS
+  SELECT e.document_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
+  JOIN document_edition e USING(edition_id) GROUP BY e.document_id
+  HAVING sum(EXISTS(SELECT 1 FROM entity_occurrence o WHERE o.passage_id=p.passage_id))=0;
+CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
+  SELECT p.passage_id FROM source_passage p WHERE (p.summary IS NULL OR trim(p.summary)='') AND (
+    EXISTS(SELECT 1 FROM meaning m WHERE m.passage_id=p.passage_id)
+    OR EXISTS(SELECT 1 FROM meaning_form f WHERE f.passage_id=p.passage_id)
+    OR EXISTS(SELECT 1 FROM fact f WHERE f.passage_id=p.passage_id)
+    OR EXISTS(SELECT 1 FROM inference_rule r WHERE r.passage_id=p.passage_id)
+    OR EXISTS(SELECT 1 FROM rule_exception x WHERE x.passage_id=p.passage_id));
+-- Structure: classes without an asserted superclass, entities with no asserted fact other than a type,
+-- object properties without domain or range.
+CREATE VIEW IF NOT EXISTS class_without_superclass AS
+  SELECT e.entity_id FROM entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
+    AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
+CREATE VIEW IF NOT EXISTS entity_without_relation AS
+  SELECT e.entity_id,e.kind FROM entity e WHERE NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
+    AND f.predicate<>'rdf:type' AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity')));
+CREATE VIEW IF NOT EXISTS property_without_domain AS
+  SELECT e.entity_id FROM entity e WHERE e.kind='object_property'
+    AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:domain');
+CREATE VIEW IF NOT EXISTS property_without_range AS
+  SELECT e.entity_id FROM entity e WHERE e.kind='object_property'
+    AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:range');

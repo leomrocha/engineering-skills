@@ -61920,7 +61920,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-Frequency",
    "meaning_id": "mng:oc.dcterms-Frequency",
-   "passage_id": "psg:S022:6.6.2"
+   "passage_id": "psg:S022:6.6.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61928,7 +61929,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-LinguisticSystem",
    "meaning_id": "mng:oc.dcterms-LinguisticSystem",
-   "passage_id": "psg:S022:6.4.9"
+   "passage_id": "psg:S022:6.4.9",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61936,7 +61938,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-Location",
    "meaning_id": "mng:oc.dcterms-Location",
-   "passage_id": "psg:S022:6.16"
+   "passage_id": "psg:S022:6.16",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61944,7 +61947,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-MediaType",
    "meaning_id": "mng:oc.dcterms-MediaType",
-   "passage_id": "psg:S022:6.8.16"
+   "passage_id": "psg:S022:6.8.16",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61952,7 +61956,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-MediaTypeOrExtent",
    "meaning_id": "mng:oc.dcterms-MediaTypeOrExtent",
-   "passage_id": "psg:S022:6.8.16"
+   "passage_id": "psg:S022:6.8.16",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61960,7 +61965,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-PeriodOfTime",
    "meaning_id": "mng:oc.dcterms-PeriodOfTime",
-   "passage_id": "psg:S022:5.3"
+   "passage_id": "psg:S022:5.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61968,7 +61974,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-RightsStatement",
    "meaning_id": "mng:oc.dcterms-RightsStatement",
-   "passage_id": "psg:S022:6.4.1"
+   "passage_id": "psg:S022:6.4.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61976,7 +61983,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-accrualPeriodicity",
    "meaning_id": "mng:oc.dcterms-accrualPeriodicity",
-   "passage_id": "psg:S022:5.3"
+   "passage_id": "psg:S022:5.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61984,7 +61992,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-dateAccepted",
    "meaning_id": "mng:oc.dcterms-dateAccepted",
-   "passage_id": "psg:S022:11.3"
+   "passage_id": "psg:S022:11.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -61992,7 +62001,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-dateCopyrighted",
    "meaning_id": "mng:oc.dcterms-dateCopyrighted",
-   "passage_id": "psg:S022:11.3"
+   "passage_id": "psg:S022:11.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62000,7 +62010,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-dateSubmitted",
    "meaning_id": "mng:oc.dcterms-dateSubmitted",
-   "passage_id": "psg:S022:11.3"
+   "passage_id": "psg:S022:11.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62008,7 +62019,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-hasFormat",
    "meaning_id": "mng:oc.dcterms-hasFormat",
-   "passage_id": "psg:S022:6.4.14"
+   "passage_id": "psg:S022:6.4.14",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62016,7 +62028,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-isFormatOf",
    "meaning_id": "mng:oc.dcterms-isFormatOf",
-   "passage_id": "psg:S022:6.4.14"
+   "passage_id": "psg:S022:6.4.14",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62024,7 +62037,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-isReferencedBy",
    "meaning_id": "mng:oc.dcterms-isReferencedBy",
-   "passage_id": "psg:S022:6.4.14"
+   "passage_id": "psg:S022:6.4.14",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62032,7 +62046,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-isRequiredBy",
    "meaning_id": "mng:oc.dcterms-isRequiredBy",
-   "passage_id": "psg:S022:6.4.14"
+   "passage_id": "psg:S022:6.4.14",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62040,7 +62055,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-spatial",
    "meaning_id": "mng:oc.dcterms-spatial",
-   "passage_id": "psg:S022:6.6.4"
+   "passage_id": "psg:S022:6.6.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62048,7 +62064,8 @@
    "domain_id": "dcat",
    "entity_id": "oc:dcterms-temporal",
    "meaning_id": "mng:oc.dcterms-temporal",
-   "passage_id": "psg:S022:6.6.6"
+   "passage_id": "psg:S022:6.6.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62056,7 +62073,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:decomp-constituent",
    "meaning_id": "mng:oc.decomp-constituent",
-   "passage_id": "psg:S015:constituent-object-property"
+   "passage_id": "psg:S015:constituent-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62064,7 +62082,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:decomp-correspondsTo",
    "meaning_id": "mng:oc.decomp-correspondsTo",
-   "passage_id": "psg:S015:corresponds-to-object-property"
+   "passage_id": "psg:S015:corresponds-to-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62072,7 +62091,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:decomp-subterm",
    "meaning_id": "mng:oc.decomp-subterm",
-   "passage_id": "psg:S015:subterm-object-property"
+   "passage_id": "psg:S015:subterm-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62080,7 +62100,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-ConceptualizationSet",
    "meaning_id": "mng:oc.lime-ConceptualizationSet",
-   "passage_id": "psg:S015:average-synonymy-datatype-property"
+   "passage_id": "psg:S015:average-synonymy-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62088,7 +62109,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-LexicalLinkset",
    "meaning_id": "mng:oc.lime-LexicalLinkset",
-   "passage_id": "psg:S015:7.6"
+   "passage_id": "psg:S015:7.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62096,7 +62118,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-avgAmbiguity",
    "meaning_id": "mng:oc.lime-avgAmbiguity",
-   "passage_id": "psg:S015:average-synonymy-datatype-property"
+   "passage_id": "psg:S015:average-synonymy-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62104,7 +62127,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-avgNumOfLexicalizations",
    "meaning_id": "mng:oc.lime-avgNumOfLexicalizations",
-   "passage_id": "psg:S015:average-number-of-lexicalizations-datatype-property"
+   "passage_id": "psg:S015:average-number-of-lexicalizations-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62112,7 +62136,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-avgSynonymy",
    "meaning_id": "mng:oc.lime-avgSynonymy",
-   "passage_id": "psg:S015:average-synonymy-datatype-property"
+   "passage_id": "psg:S015:average-synonymy-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62120,7 +62145,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-concepts",
    "meaning_id": "mng:oc.lime-concepts",
-   "passage_id": "psg:S015:average-synonymy-datatype-property"
+   "passage_id": "psg:S015:average-synonymy-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62128,7 +62154,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-conceptualDataset",
    "meaning_id": "mng:oc.lime-conceptualDataset",
-   "passage_id": "psg:S015:conceptualization-set-class"
+   "passage_id": "psg:S015:conceptualization-set-class",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62136,7 +62163,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-conceptualizations",
    "meaning_id": "mng:oc.lime-conceptualizations",
-   "passage_id": "psg:S015:average-synonymy-datatype-property"
+   "passage_id": "psg:S015:average-synonymy-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62144,7 +62172,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-lexicalEntries",
    "meaning_id": "mng:oc.lime-lexicalEntries",
-   "passage_id": "psg:S015:linguistic-catalog-object-property"
+   "passage_id": "psg:S015:linguistic-catalog-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62152,7 +62181,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-lexicalizationModel",
    "meaning_id": "mng:oc.lime-lexicalizationModel",
-   "passage_id": "psg:S015:references-datatype-property"
+   "passage_id": "psg:S015:references-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62160,7 +62190,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-lexicalizations",
    "meaning_id": "mng:oc.lime-lexicalizations",
-   "passage_id": "psg:S015:average-number-of-lexicalizations-datatype-property"
+   "passage_id": "psg:S015:average-number-of-lexicalizations-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62168,7 +62199,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-lexiconDataset",
    "meaning_id": "mng:oc.lime-lexiconDataset",
-   "passage_id": "psg:S015:references-datatype-property"
+   "passage_id": "psg:S015:references-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62176,7 +62208,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-linguisticCatalog",
    "meaning_id": "mng:oc.lime-linguisticCatalog",
-   "passage_id": "psg:S015:linguistic-catalog-object-property"
+   "passage_id": "psg:S015:linguistic-catalog-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62184,7 +62217,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-links",
    "meaning_id": "mng:oc.lime-links",
-   "passage_id": "psg:S015:7.6"
+   "passage_id": "psg:S015:7.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62192,7 +62226,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-partition",
    "meaning_id": "mng:oc.lime-partition",
-   "passage_id": "psg:S015:resource-type-object-property"
+   "passage_id": "psg:S015:resource-type-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62200,7 +62235,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-referenceDataset",
    "meaning_id": "mng:oc.lime-referenceDataset",
-   "passage_id": "psg:S015:references-datatype-property"
+   "passage_id": "psg:S015:references-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62208,7 +62244,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-references",
    "meaning_id": "mng:oc.lime-references",
-   "passage_id": "psg:S015:references-datatype-property"
+   "passage_id": "psg:S015:references-datatype-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62216,7 +62253,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:lime-resourceType",
    "meaning_id": "mng:oc.lime-resourceType",
-   "passage_id": "psg:S015:resource-type-object-property"
+   "passage_id": "psg:S015:resource-type-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62224,7 +62262,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-ActivityInfluence",
    "meaning_id": "mng:oc.prov-ActivityInfluence",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62232,7 +62271,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-AgentInfluence",
    "meaning_id": "mng:oc.prov-AgentInfluence",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62240,7 +62280,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Association",
    "meaning_id": "mng:oc.prov-Association",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62248,7 +62289,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Attribution",
    "meaning_id": "mng:oc.prov-Attribution",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62256,7 +62298,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Bundle",
    "meaning_id": "mng:oc.prov-Bundle",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62264,7 +62307,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Communication",
    "meaning_id": "mng:oc.prov-Communication",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62272,7 +62316,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Delegation",
    "meaning_id": "mng:oc.prov-Delegation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62280,7 +62325,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Derivation",
    "meaning_id": "mng:oc.prov-Derivation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62288,7 +62334,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-EmptyCollection",
    "meaning_id": "mng:oc.prov-EmptyCollection",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62296,7 +62343,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-End",
    "meaning_id": "mng:oc.prov-End",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62304,7 +62352,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-EntityInfluence",
    "meaning_id": "mng:oc.prov-EntityInfluence",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62312,7 +62361,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Generation",
    "meaning_id": "mng:oc.prov-Generation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62320,7 +62370,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Influence",
    "meaning_id": "mng:oc.prov-Influence",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62328,7 +62379,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-InstantaneousEvent",
    "meaning_id": "mng:oc.prov-InstantaneousEvent",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62336,7 +62388,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Invalidation",
    "meaning_id": "mng:oc.prov-Invalidation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62344,7 +62397,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Location",
    "meaning_id": "mng:oc.prov-Location",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62352,7 +62406,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-PrimarySource",
    "meaning_id": "mng:oc.prov-PrimarySource",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62360,7 +62415,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Quotation",
    "meaning_id": "mng:oc.prov-Quotation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62368,7 +62424,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Responsibility",
    "meaning_id": "mng:oc.prov-Responsibility",
-   "passage_id": "psg:S021:x70--------property--prov-qualifieddelegation-op------------"
+   "passage_id": "psg:S021:x70--------property--prov-qualifieddelegation-op------------",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62376,7 +62433,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Revision",
    "meaning_id": "mng:oc.prov-Revision",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62384,7 +62442,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Role",
    "meaning_id": "mng:oc.prov-Role",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62392,7 +62451,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Source",
    "meaning_id": "mng:oc.prov-Source",
-   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724"
+   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62400,7 +62460,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Start",
    "meaning_id": "mng:oc.prov-Start",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62408,7 +62469,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-Usage",
    "meaning_id": "mng:oc.prov-Usage",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62416,7 +62478,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-activityOfInfluence",
    "meaning_id": "mng:oc.prov-activityOfInfluence",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62424,7 +62487,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-agentOfInfluence",
    "meaning_id": "mng:oc.prov-agentOfInfluence",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62432,7 +62496,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-alternateOf",
    "meaning_id": "mng:oc.prov-alternateOf",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62440,7 +62505,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-asInBundle",
    "meaning_id": "mng:oc.prov-asInBundle",
-   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724"
+   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62448,7 +62514,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-atLocation",
    "meaning_id": "mng:oc.prov-atLocation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62456,7 +62523,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-atTime",
    "meaning_id": "mng:oc.prov-atTime",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62464,7 +62532,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-contributed",
    "meaning_id": "mng:oc.prov-contributed",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62472,7 +62541,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-ended",
    "meaning_id": "mng:oc.prov-ended",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62480,7 +62550,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-entityOfInfluence",
    "meaning_id": "mng:oc.prov-entityOfInfluence",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62488,7 +62559,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-generalizationOf",
    "meaning_id": "mng:oc.prov-generalizationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62496,7 +62568,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-generated",
    "meaning_id": "mng:oc.prov-generated",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62504,7 +62577,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-generatedAsDerivation",
    "meaning_id": "mng:oc.prov-generatedAsDerivation",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62512,7 +62586,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadActivity",
    "meaning_id": "mng:oc.prov-hadActivity",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62520,7 +62595,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadDelegate",
    "meaning_id": "mng:oc.prov-hadDelegate",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62528,7 +62604,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadDerivation",
    "meaning_id": "mng:oc.prov-hadDerivation",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62536,7 +62613,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadGeneration",
    "meaning_id": "mng:oc.prov-hadGeneration",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62544,7 +62622,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadInfluence",
    "meaning_id": "mng:oc.prov-hadInfluence",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62552,7 +62631,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadMember",
    "meaning_id": "mng:oc.prov-hadMember",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62560,7 +62640,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadOriginalSource",
    "meaning_id": "mng:oc.prov-hadOriginalSource",
-   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724"
+   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62568,7 +62649,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadRevision",
    "meaning_id": "mng:oc.prov-hadRevision",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62576,7 +62658,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-hadUsage",
    "meaning_id": "mng:oc.prov-hadUsage",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62584,7 +62667,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-influenced",
    "meaning_id": "mng:oc.prov-influenced",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62592,7 +62676,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-influencer",
    "meaning_id": "mng:oc.prov-influencer",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62600,7 +62685,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-informed",
    "meaning_id": "mng:oc.prov-informed",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62608,7 +62694,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-invalidated",
    "meaning_id": "mng:oc.prov-invalidated",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62616,7 +62703,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-invalidatedAtTime",
    "meaning_id": "mng:oc.prov-invalidatedAtTime",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62624,7 +62712,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-inverse",
    "meaning_id": "mng:oc.prov-inverse",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62632,7 +62721,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-label",
    "meaning_id": "mng:oc.prov-label",
-   "passage_id": "psg:S021:3.1"
+   "passage_id": "psg:S021:3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62640,7 +62730,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-locationOf",
    "meaning_id": "mng:oc.prov-locationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62648,7 +62739,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-mentionOf",
    "meaning_id": "mng:oc.prov-mentionOf",
-   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724"
+   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62656,7 +62748,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualified",
    "meaning_id": "mng:oc.prov-qualified",
-   "passage_id": "psg:S021:x80--------property--prov-hadrole-op-----------------back-to"
+   "passage_id": "psg:S021:x80--------property--prov-hadrole-op-----------------back-to",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62664,7 +62757,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedAssociationOf",
    "meaning_id": "mng:oc.prov-qualifiedAssociationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62672,7 +62766,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedAttribution",
    "meaning_id": "mng:oc.prov-qualifiedAttribution",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62680,7 +62775,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedAttributionOf",
    "meaning_id": "mng:oc.prov-qualifiedAttributionOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62688,7 +62784,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedCommunication",
    "meaning_id": "mng:oc.prov-qualifiedCommunication",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62696,7 +62793,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedCommunicationOf",
    "meaning_id": "mng:oc.prov-qualifiedCommunicationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62704,7 +62802,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedDelegation",
    "meaning_id": "mng:oc.prov-qualifiedDelegation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62712,7 +62811,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedDelegationOf",
    "meaning_id": "mng:oc.prov-qualifiedDelegationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62720,7 +62820,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedDerivation",
    "meaning_id": "mng:oc.prov-qualifiedDerivation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62728,7 +62829,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedDerivationOf",
    "meaning_id": "mng:oc.prov-qualifiedDerivationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62736,7 +62838,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedEnd",
    "meaning_id": "mng:oc.prov-qualifiedEnd",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62744,7 +62847,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedEndOf",
    "meaning_id": "mng:oc.prov-qualifiedEndOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62752,7 +62856,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedForm",
    "meaning_id": "mng:oc.prov-qualifiedForm",
-   "passage_id": "psg:S021:4"
+   "passage_id": "psg:S021:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62760,7 +62865,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedGeneration",
    "meaning_id": "mng:oc.prov-qualifiedGeneration",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62768,7 +62874,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedGenerationOf",
    "meaning_id": "mng:oc.prov-qualifiedGenerationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62776,7 +62883,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedInfluence",
    "meaning_id": "mng:oc.prov-qualifiedInfluence",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62784,7 +62892,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedInfluenceOf",
    "meaning_id": "mng:oc.prov-qualifiedInfluenceOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62792,7 +62901,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedInvalidation",
    "meaning_id": "mng:oc.prov-qualifiedInvalidation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62800,7 +62910,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedInvalidationOf",
    "meaning_id": "mng:oc.prov-qualifiedInvalidationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62808,7 +62919,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedPrimarySource",
    "meaning_id": "mng:oc.prov-qualifiedPrimarySource",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62816,7 +62928,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedQuotation",
    "meaning_id": "mng:oc.prov-qualifiedQuotation",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62824,7 +62937,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedQuotationOf",
    "meaning_id": "mng:oc.prov-qualifiedQuotationOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62832,7 +62946,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedResponsibility",
    "meaning_id": "mng:oc.prov-qualifiedResponsibility",
-   "passage_id": "psg:S021:x70--------property--prov-qualifieddelegation-op------------"
+   "passage_id": "psg:S021:x70--------property--prov-qualifieddelegation-op------------",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62840,7 +62955,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedRevision",
    "meaning_id": "mng:oc.prov-qualifiedRevision",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62848,7 +62964,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedSource",
    "meaning_id": "mng:oc.prov-qualifiedSource",
-   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724"
+   "passage_id": "psg:S021:C.-Changes-since-WD-prov-o-20120724",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62856,7 +62973,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedSourceOf",
    "meaning_id": "mng:oc.prov-qualifiedSourceOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62864,7 +62982,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedStart",
    "meaning_id": "mng:oc.prov-qualifiedStart",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62872,7 +62991,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedStartOf",
    "meaning_id": "mng:oc.prov-qualifiedStartOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62880,7 +63000,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedUsage",
    "meaning_id": "mng:oc.prov-qualifiedUsage",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62888,7 +63009,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-qualifiedUsingActivity",
    "meaning_id": "mng:oc.prov-qualifiedUsingActivity",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62896,7 +63018,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-quotedAs",
    "meaning_id": "mng:oc.prov-quotedAs",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62904,7 +63027,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-revisedEntity",
    "meaning_id": "mng:oc.prov-revisedEntity",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62912,7 +63036,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-specializationOf",
    "meaning_id": "mng:oc.prov-specializationOf",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62920,7 +63045,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-started",
    "meaning_id": "mng:oc.prov-started",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62928,7 +63054,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-type",
    "meaning_id": "mng:oc.prov-type",
-   "passage_id": "psg:S021:3.1"
+   "passage_id": "psg:S021:3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62936,7 +63063,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-unqualifiedForm",
    "meaning_id": "mng:oc.prov-unqualifiedForm",
-   "passage_id": "psg:S021:4"
+   "passage_id": "psg:S021:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62944,7 +63072,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-value",
    "meaning_id": "mng:oc.prov-value",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62952,7 +63081,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasActivityOfInfluence",
    "meaning_id": "mng:oc.prov-wasActivityOfInfluence",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62960,7 +63090,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasAssociateFor",
    "meaning_id": "mng:oc.prov-wasAssociateFor",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62968,7 +63099,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasEndedBy",
    "meaning_id": "mng:oc.prov-wasEndedBy",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62976,7 +63108,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasInfluencedBy",
    "meaning_id": "mng:oc.prov-wasInfluencedBy",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62984,7 +63117,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasMemberOf",
    "meaning_id": "mng:oc.prov-wasMemberOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -62992,7 +63126,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasPlanOf",
    "meaning_id": "mng:oc.prov-wasPlanOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63000,7 +63135,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasPrimarySourceOf",
    "meaning_id": "mng:oc.prov-wasPrimarySourceOf",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63008,7 +63144,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasRoleIn",
    "meaning_id": "mng:oc.prov-wasRoleIn",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63016,7 +63153,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasStartedBy",
    "meaning_id": "mng:oc.prov-wasStartedBy",
-   "passage_id": "psg:S021:2"
+   "passage_id": "psg:S021:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63024,7 +63162,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasUsedBy",
    "meaning_id": "mng:oc.prov-wasUsedBy",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63032,7 +63171,8 @@
    "domain_id": "prov",
    "entity_id": "oc:prov-wasUsedInDerivation",
    "meaning_id": "mng:oc.prov-wasUsedInDerivation",
-   "passage_id": "psg:S021:B.-Names-of-inverse-properties"
+   "passage_id": "psg:S021:B.-Names-of-inverse-properties",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63040,7 +63180,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-Alt",
    "meaning_id": "mng:oc.rdf-Alt",
-   "passage_id": "psg:S005:5.1.4"
+   "passage_id": "psg:S005:5.1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63048,7 +63189,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-Bag",
    "meaning_id": "mng:oc.rdf-Bag",
-   "passage_id": "psg:S005:5.1.2"
+   "passage_id": "psg:S005:5.1.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63056,7 +63198,8 @@
    "domain_id": "skos",
    "entity_id": "oc:rdf-Description",
    "meaning_id": "mng:oc.rdf-Description",
-   "passage_id": "psg:S014:secaboutexamples"
+   "passage_id": "psg:S014:secaboutexamples",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63064,7 +63207,8 @@
    "domain_id": "rules",
    "entity_id": "oc:rdf-ID",
    "meaning_id": "mng:oc.rdf-ID",
-   "passage_id": "psg:S020:6.1"
+   "passage_id": "psg:S020:6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63072,7 +63216,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-JSON",
    "meaning_id": "mng:oc.rdf-JSON",
-   "passage_id": "psg:S002:a-3-the-rdf-json-datatype"
+   "passage_id": "psg:S002:a-3-the-rdf-json-datatype",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63080,7 +63225,8 @@
    "domain_id": "owl",
    "entity_id": "oc:rdf-PlainLiteral",
    "meaning_id": "mng:oc.rdf-PlainLiteral",
-   "passage_id": "psg:S012:2.1"
+   "passage_id": "psg:S012:2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63088,7 +63234,8 @@
    "domain_id": "sparql",
    "entity_id": "oc:rdf-RDF",
    "meaning_id": "mng:oc.rdf-RDF",
-   "passage_id": "psg:S018:2.6"
+   "passage_id": "psg:S018:2.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63096,7 +63243,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-Seq",
    "meaning_id": "mng:oc.rdf-Seq",
-   "passage_id": "psg:S005:5.1.3"
+   "passage_id": "psg:S005:5.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63104,7 +63252,8 @@
    "domain_id": "skos",
    "entity_id": "oc:rdf-about",
    "meaning_id": "mng:oc.rdf-about",
-   "passage_id": "psg:S014:secaboutexamples"
+   "passage_id": "psg:S014:secaboutexamples",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63112,7 +63261,8 @@
    "domain_id": "owl",
    "entity_id": "oc:rdf-datatype",
    "meaning_id": "mng:oc.rdf-datatype",
-   "passage_id": "psg:S007:4.8"
+   "passage_id": "psg:S007:4.8",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63120,7 +63270,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-dirLangString",
    "meaning_id": "mng:oc.rdf-dirLangString",
-   "passage_id": "psg:S002:3.4.1"
+   "passage_id": "psg:S002:3.4.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63128,7 +63279,8 @@
    "domain_id": "owl",
    "entity_id": "oc:rdf-langPattern",
    "meaning_id": "mng:oc.rdf-langPattern",
-   "passage_id": "psg:S011:10.4"
+   "passage_id": "psg:S011:10.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63136,7 +63288,8 @@
    "domain_id": "owl",
    "entity_id": "oc:rdf-langRange",
    "meaning_id": "mng:oc.rdf-langRange",
-   "passage_id": "psg:S008:2.4"
+   "passage_id": "psg:S008:2.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63144,7 +63297,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-nil",
    "meaning_id": "mng:oc.rdf-nil",
-   "passage_id": "psg:S005:5.2.4"
+   "passage_id": "psg:S005:5.2.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63152,7 +63306,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-object",
    "meaning_id": "mng:oc.rdf-object",
-   "passage_id": "psg:S005:5.3.4"
+   "passage_id": "psg:S005:5.3.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63160,7 +63315,8 @@
    "domain_id": "rules",
    "entity_id": "oc:rdf-parseType",
    "meaning_id": "mng:oc.rdf-parseType",
-   "passage_id": "psg:S020:6.1"
+   "passage_id": "psg:S020:6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63168,7 +63324,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-predicate",
    "meaning_id": "mng:oc.rdf-predicate",
-   "passage_id": "psg:S005:5.3.3"
+   "passage_id": "psg:S005:5.3.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63176,7 +63333,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-reifies",
    "meaning_id": "mng:oc.rdf-reifies",
-   "passage_id": "psg:S002:1.5"
+   "passage_id": "psg:S002:1.5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63184,7 +63342,8 @@
    "domain_id": "skos",
    "entity_id": "oc:rdf-resource",
    "meaning_id": "mng:oc.rdf-resource",
-   "passage_id": "psg:S014:secaboutexamples"
+   "passage_id": "psg:S014:secaboutexamples",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63192,7 +63351,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-subject",
    "meaning_id": "mng:oc.rdf-subject",
-   "passage_id": "psg:S005:5.3.2"
+   "passage_id": "psg:S005:5.3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63200,7 +63360,8 @@
    "domain_id": "owl",
    "entity_id": "oc:rdf-text",
    "meaning_id": "mng:oc.rdf-text",
-   "passage_id": "psg:S009:7.4"
+   "passage_id": "psg:S009:7.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63208,7 +63369,8 @@
    "domain_id": "rdf",
    "entity_id": "oc:rdf-value",
    "meaning_id": "mng:oc.rdf-value",
-   "passage_id": "psg:S005:5.4.3"
+   "passage_id": "psg:S005:5.4.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63216,7 +63378,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-AbstractResult",
    "meaning_id": "mng:oc.sh-AbstractResult",
-   "passage_id": "psg:S016:3.6.2"
+   "passage_id": "psg:S016:3.6.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63224,7 +63387,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-AndConstraintComponent",
    "meaning_id": "mng:oc.sh-AndConstraintComponent",
-   "passage_id": "psg:S016:4.6.2"
+   "passage_id": "psg:S016:4.6.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63232,7 +63396,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-BlankNode",
    "meaning_id": "mng:oc.sh-BlankNode",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63240,7 +63405,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-BlankNodeOrIRI",
    "meaning_id": "mng:oc.sh-BlankNodeOrIRI",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63248,7 +63414,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-BlankNodeOrLiteral",
    "meaning_id": "mng:oc.sh-BlankNodeOrLiteral",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63256,7 +63423,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-ClassConstraintComponent",
    "meaning_id": "mng:oc.sh-ClassConstraintComponent",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63264,7 +63432,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-ClosedConstraintComponent",
    "meaning_id": "mng:oc.sh-ClosedConstraintComponent",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63272,7 +63441,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-ConstraintComponent",
    "meaning_id": "mng:oc.sh-ConstraintComponent",
-   "passage_id": "psg:S016:6.1"
+   "passage_id": "psg:S016:6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63280,7 +63450,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-DatatypeConstraintComponent",
    "meaning_id": "mng:oc.sh-DatatypeConstraintComponent",
-   "passage_id": "psg:S016:2.1.4"
+   "passage_id": "psg:S016:2.1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63288,7 +63459,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-DisjointConstraintComponent",
    "meaning_id": "mng:oc.sh-DisjointConstraintComponent",
-   "passage_id": "psg:S016:4.5.2"
+   "passage_id": "psg:S016:4.5.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63296,7 +63468,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-EqualsConstraintComponent",
    "meaning_id": "mng:oc.sh-EqualsConstraintComponent",
-   "passage_id": "psg:S016:4.5.1"
+   "passage_id": "psg:S016:4.5.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63304,7 +63477,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-ExpressionConstraintComponent",
    "meaning_id": "mng:oc.sh-ExpressionConstraintComponent",
-   "passage_id": "psg:S017:7"
+   "passage_id": "psg:S017:7",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63312,7 +63486,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-HasValueConstraintComponent",
    "meaning_id": "mng:oc.sh-HasValueConstraintComponent",
-   "passage_id": "psg:S016:4.8.2"
+   "passage_id": "psg:S016:4.8.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63320,7 +63495,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-IRI",
    "meaning_id": "mng:oc.sh-IRI",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63328,7 +63504,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-IRIOrLiteral",
    "meaning_id": "mng:oc.sh-IRIOrLiteral",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63336,7 +63513,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-InConstraintComponent",
    "meaning_id": "mng:oc.sh-InConstraintComponent",
-   "passage_id": "psg:S016:4.8.3"
+   "passage_id": "psg:S016:4.8.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63344,7 +63522,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-LanguageInConstraintComponent",
    "meaning_id": "mng:oc.sh-LanguageInConstraintComponent",
-   "passage_id": "psg:S016:4.4.4"
+   "passage_id": "psg:S016:4.4.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63352,7 +63531,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-LessThanConstraintComponent",
    "meaning_id": "mng:oc.sh-LessThanConstraintComponent",
-   "passage_id": "psg:S016:4.5.3"
+   "passage_id": "psg:S016:4.5.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63360,7 +63540,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-LessThanOrEqualsConstraintComponent",
    "meaning_id": "mng:oc.sh-LessThanOrEqualsConstraintComponent",
-   "passage_id": "psg:S016:4.5.4"
+   "passage_id": "psg:S016:4.5.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63368,7 +63549,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-Literal",
    "meaning_id": "mng:oc.sh-Literal",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63376,7 +63558,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MaxCountConstraintComponent",
    "meaning_id": "mng:oc.sh-MaxCountConstraintComponent",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63384,7 +63567,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MaxExclusiveConstraintComponent",
    "meaning_id": "mng:oc.sh-MaxExclusiveConstraintComponent",
-   "passage_id": "psg:S016:4.3.3"
+   "passage_id": "psg:S016:4.3.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63392,7 +63576,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MaxInclusiveConstraintComponent",
    "meaning_id": "mng:oc.sh-MaxInclusiveConstraintComponent",
-   "passage_id": "psg:S016:4.3.4"
+   "passage_id": "psg:S016:4.3.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63400,7 +63585,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MaxLengthConstraintComponent",
    "meaning_id": "mng:oc.sh-MaxLengthConstraintComponent",
-   "passage_id": "psg:S016:2.1.4"
+   "passage_id": "psg:S016:2.1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63408,7 +63594,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MinCountConstraintComponent",
    "meaning_id": "mng:oc.sh-MinCountConstraintComponent",
-   "passage_id": "psg:S016:2.1.1"
+   "passage_id": "psg:S016:2.1.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63416,7 +63603,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MinExclusiveConstraintComponent",
    "meaning_id": "mng:oc.sh-MinExclusiveConstraintComponent",
-   "passage_id": "psg:S016:4.3.1"
+   "passage_id": "psg:S016:4.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63424,7 +63612,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MinInclusiveConstraintComponent",
    "meaning_id": "mng:oc.sh-MinInclusiveConstraintComponent",
-   "passage_id": "psg:S016:4.3.2"
+   "passage_id": "psg:S016:4.3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63432,7 +63621,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-MinLengthConstraintComponent",
    "meaning_id": "mng:oc.sh-MinLengthConstraintComponent",
-   "passage_id": "psg:S016:4.4.1"
+   "passage_id": "psg:S016:4.4.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63440,7 +63630,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-NodeConstraintComponent",
    "meaning_id": "mng:oc.sh-NodeConstraintComponent",
-   "passage_id": "psg:S016:2.1.3"
+   "passage_id": "psg:S016:2.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63448,7 +63639,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-NodeKindConstraintComponent",
    "meaning_id": "mng:oc.sh-NodeKindConstraintComponent",
-   "passage_id": "psg:S016:4.1.3"
+   "passage_id": "psg:S016:4.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63456,7 +63648,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-NotConstraintComponent",
    "meaning_id": "mng:oc.sh-NotConstraintComponent",
-   "passage_id": "psg:S016:4.6.1"
+   "passage_id": "psg:S016:4.6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63464,7 +63657,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-OrConstraintComponent",
    "meaning_id": "mng:oc.sh-OrConstraintComponent",
-   "passage_id": "psg:S016:4.6.3"
+   "passage_id": "psg:S016:4.6.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63472,7 +63666,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-Parameter",
    "meaning_id": "mng:oc.sh-Parameter",
-   "passage_id": "psg:S016:6.2.1"
+   "passage_id": "psg:S016:6.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63480,7 +63675,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PatternConstraintComponent",
    "meaning_id": "mng:oc.sh-PatternConstraintComponent",
-   "passage_id": "psg:S016:2.1.1"
+   "passage_id": "psg:S016:2.1.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63488,7 +63684,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PersonShape",
    "meaning_id": "mng:oc.sh-PersonShape",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63496,7 +63693,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PrefixDeclaration",
    "meaning_id": "mng:oc.sh-PrefixDeclaration",
-   "passage_id": "psg:S016:5.2.1"
+   "passage_id": "psg:S016:5.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63504,7 +63702,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PropertyConstraintComponent",
    "meaning_id": "mng:oc.sh-PropertyConstraintComponent",
-   "passage_id": "psg:S016:d.-summary-of-shacl-core-validators"
+   "passage_id": "psg:S016:d.-summary-of-shacl-core-validators",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63512,7 +63711,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PropertyGroup",
    "meaning_id": "mng:oc.sh-PropertyGroup",
-   "passage_id": "psg:S016:2"
+   "passage_id": "psg:S016:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63520,7 +63720,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-PropertyShapeComponent",
    "meaning_id": "mng:oc.sh-PropertyShapeComponent",
-   "passage_id": "psg:S016:4.7.2"
+   "passage_id": "psg:S016:4.7.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63528,7 +63729,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-QualifiedMaxCountConstraintComponent",
    "meaning_id": "mng:oc.sh-QualifiedMaxCountConstraintComponent",
-   "passage_id": "psg:S016:4.7.3"
+   "passage_id": "psg:S016:4.7.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63536,7 +63738,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-QualifiedMinCountConstraintComponent",
    "meaning_id": "mng:oc.sh-QualifiedMinCountConstraintComponent",
-   "passage_id": "psg:S016:4.7.3"
+   "passage_id": "psg:S016:4.7.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63544,7 +63747,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-RegexConstraintComponent",
    "meaning_id": "mng:oc.sh-RegexConstraintComponent",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63552,7 +63756,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-Rules",
    "meaning_id": "mng:oc.sh-Rules",
-   "passage_id": "psg:S017:8.3"
+   "passage_id": "psg:S017:8.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63560,7 +63765,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLAskValidator",
    "meaning_id": "mng:oc.sh-SPARQLAskValidator",
-   "passage_id": "psg:S016:6.1"
+   "passage_id": "psg:S016:6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63568,7 +63774,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLConstraint",
    "meaning_id": "mng:oc.sh-SPARQLConstraint",
-   "passage_id": "psg:S016:5.1"
+   "passage_id": "psg:S016:5.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63576,7 +63783,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLConstraintComponent",
    "meaning_id": "mng:oc.sh-SPARQLConstraintComponent",
-   "passage_id": "psg:S016:5"
+   "passage_id": "psg:S016:5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63584,7 +63792,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLFunction",
    "meaning_id": "mng:oc.sh-SPARQLFunction",
-   "passage_id": "psg:S017:5.1"
+   "passage_id": "psg:S017:5.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63592,7 +63801,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLSelectValidator",
    "meaning_id": "mng:oc.sh-SPARQLSelectValidator",
-   "passage_id": "psg:S016:6.2.3.1"
+   "passage_id": "psg:S016:6.2.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63600,7 +63810,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLTarget",
    "meaning_id": "mng:oc.sh-SPARQLTarget",
-   "passage_id": "psg:S017:3.1"
+   "passage_id": "psg:S017:3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63608,7 +63819,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-SPARQLTargetType",
    "meaning_id": "mng:oc.sh-SPARQLTargetType",
-   "passage_id": "psg:S017:3.2"
+   "passage_id": "psg:S017:3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63616,7 +63828,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-TargetType",
    "meaning_id": "mng:oc.sh-TargetType",
-   "passage_id": "psg:S017:3.2"
+   "passage_id": "psg:S017:3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63624,7 +63837,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-UniqueLangConstraintComponent",
    "meaning_id": "mng:oc.sh-UniqueLangConstraintComponent",
-   "passage_id": "psg:S016:4.4.5"
+   "passage_id": "psg:S016:4.4.5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63632,7 +63846,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-XoneConstraintComponent",
    "meaning_id": "mng:oc.sh-XoneConstraintComponent",
-   "passage_id": "psg:S016:4.6.4"
+   "passage_id": "psg:S016:4.6.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63640,7 +63855,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-alternativePath",
    "meaning_id": "mng:oc.sh-alternativePath",
-   "passage_id": "psg:S016:2.3.1"
+   "passage_id": "psg:S016:2.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63648,7 +63864,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-annotationProperty",
    "meaning_id": "mng:oc.sh-annotationProperty",
-   "passage_id": "psg:S017:4"
+   "passage_id": "psg:S017:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63656,7 +63873,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-annotationValue",
    "meaning_id": "mng:oc.sh-annotationValue",
-   "passage_id": "psg:S017:4"
+   "passage_id": "psg:S017:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63664,7 +63882,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-annotationVarName",
    "meaning_id": "mng:oc.sh-annotationVarName",
-   "passage_id": "psg:S017:4"
+   "passage_id": "psg:S017:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63672,7 +63891,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-ask",
    "meaning_id": "mng:oc.sh-ask",
-   "passage_id": "psg:S016:6.2.3.2"
+   "passage_id": "psg:S016:6.2.3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63680,7 +63900,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-condition",
    "meaning_id": "mng:oc.sh-condition",
-   "passage_id": "psg:S017:8.2.1"
+   "passage_id": "psg:S017:8.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63688,7 +63909,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-construct",
    "meaning_id": "mng:oc.sh-construct",
-   "passage_id": "psg:S017:8.1"
+   "passage_id": "psg:S017:8.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63696,7 +63918,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-deactivated",
    "meaning_id": "mng:oc.sh-deactivated",
-   "passage_id": "psg:S016:2"
+   "passage_id": "psg:S016:2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63704,7 +63927,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-declare",
    "meaning_id": "mng:oc.sh-declare",
-   "passage_id": "psg:S016:5.2.1"
+   "passage_id": "psg:S016:5.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63712,7 +63936,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-defaultValue",
    "meaning_id": "mng:oc.sh-defaultValue",
-   "passage_id": "psg:S016:2.3.2.4"
+   "passage_id": "psg:S016:2.3.2.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63720,7 +63945,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-description",
    "meaning_id": "mng:oc.sh-description",
-   "passage_id": "psg:S016:2.3.2.1"
+   "passage_id": "psg:S016:2.3.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63728,7 +63954,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-detail",
    "meaning_id": "mng:oc.sh-detail",
-   "passage_id": "psg:S016:3.6.2.6"
+   "passage_id": "psg:S016:3.6.2.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63736,7 +63963,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-entailment",
    "meaning_id": "mng:oc.sh-entailment",
-   "passage_id": "psg:S016:1.5"
+   "passage_id": "psg:S016:1.5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63744,7 +63972,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-expression",
    "meaning_id": "mng:oc.sh-expression",
-   "passage_id": "psg:S017:7"
+   "passage_id": "psg:S017:7",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63752,7 +63981,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-filterShape",
    "meaning_id": "mng:oc.sh-filterShape",
-   "passage_id": "psg:S017:6"
+   "passage_id": "psg:S017:6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63760,7 +63990,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-flags",
    "meaning_id": "mng:oc.sh-flags",
-   "passage_id": "psg:S016:2.1.1"
+   "passage_id": "psg:S016:2.1.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63768,7 +63999,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-group",
    "meaning_id": "mng:oc.sh-group",
-   "passage_id": "psg:S016:2.3.2.3"
+   "passage_id": "psg:S016:2.3.2.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63776,7 +64008,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-intersection",
    "meaning_id": "mng:oc.sh-intersection",
-   "passage_id": "psg:S017:6.6"
+   "passage_id": "psg:S017:6.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63784,7 +64017,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-inversePath",
    "meaning_id": "mng:oc.sh-inversePath",
-   "passage_id": "psg:S016:2.3.1"
+   "passage_id": "psg:S016:2.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63792,7 +64026,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-labelTemplate",
    "meaning_id": "mng:oc.sh-labelTemplate",
-   "passage_id": "psg:S016:6.2.2"
+   "passage_id": "psg:S016:6.2.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63800,7 +64035,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-lessThanOrEquals",
    "meaning_id": "mng:oc.sh-lessThanOrEquals",
-   "passage_id": "psg:S016:4.5.4"
+   "passage_id": "psg:S016:4.5.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63808,7 +64044,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-maxExclusive",
    "meaning_id": "mng:oc.sh-maxExclusive",
-   "passage_id": "psg:S016:4.3.3"
+   "passage_id": "psg:S016:4.3.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63816,7 +64053,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-message",
    "meaning_id": "mng:oc.sh-message",
-   "passage_id": "psg:S016:2.1.5"
+   "passage_id": "psg:S016:2.1.5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63824,7 +64062,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-minExclusive",
    "meaning_id": "mng:oc.sh-minExclusive",
-   "passage_id": "psg:S016:4.3.1"
+   "passage_id": "psg:S016:4.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63832,7 +64071,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-name",
    "meaning_id": "mng:oc.sh-name",
-   "passage_id": "psg:S016:2.3.2.1"
+   "passage_id": "psg:S016:2.3.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63840,7 +64080,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-namespace",
    "meaning_id": "mng:oc.sh-namespace",
-   "passage_id": "psg:S016:5.2.1"
+   "passage_id": "psg:S016:5.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63848,7 +64089,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-nodeValidator",
    "meaning_id": "mng:oc.sh-nodeValidator",
-   "passage_id": "psg:S016:6.2.3"
+   "passage_id": "psg:S016:6.2.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63856,7 +64098,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-nodes",
    "meaning_id": "mng:oc.sh-nodes",
-   "passage_id": "psg:S017:6"
+   "passage_id": "psg:S017:6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63864,7 +64107,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-object",
    "meaning_id": "mng:oc.sh-object",
-   "passage_id": "psg:S017:8.1"
+   "passage_id": "psg:S017:8.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63872,7 +64116,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-oneOrMorePath",
    "meaning_id": "mng:oc.sh-oneOrMorePath",
-   "passage_id": "psg:S016:2.3.1.6"
+   "passage_id": "psg:S016:2.3.1.6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63880,7 +64125,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-optional",
    "meaning_id": "mng:oc.sh-optional",
-   "passage_id": "psg:S016:6.1"
+   "passage_id": "psg:S016:6.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63888,7 +64134,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-order",
    "meaning_id": "mng:oc.sh-order",
-   "passage_id": "psg:S016:2.3.2.2"
+   "passage_id": "psg:S016:2.3.2.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63896,7 +64143,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-parameter",
    "meaning_id": "mng:oc.sh-parameter",
-   "passage_id": "psg:S016:6.2.1"
+   "passage_id": "psg:S016:6.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63904,7 +64152,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-predicate",
    "meaning_id": "mng:oc.sh-predicate",
-   "passage_id": "psg:S017:8.1"
+   "passage_id": "psg:S017:8.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63912,7 +64161,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-prefix",
    "meaning_id": "mng:oc.sh-prefix",
-   "passage_id": "psg:S016:5.2.1"
+   "passage_id": "psg:S016:5.2.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63920,7 +64170,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-prefixes",
    "meaning_id": "mng:oc.sh-prefixes",
-   "passage_id": "psg:S016:5.1"
+   "passage_id": "psg:S016:5.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63928,7 +64179,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-propertyValidator",
    "meaning_id": "mng:oc.sh-propertyValidator",
-   "passage_id": "psg:S016:6.2.3"
+   "passage_id": "psg:S016:6.2.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63936,7 +64188,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-qualifiedMaxCount",
    "meaning_id": "mng:oc.sh-qualifiedMaxCount",
-   "passage_id": "psg:S016:4.7.3"
+   "passage_id": "psg:S016:4.7.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63944,7 +64197,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-qualifiedMinCount",
    "meaning_id": "mng:oc.sh-qualifiedMinCount",
-   "passage_id": "psg:S016:4.7.3"
+   "passage_id": "psg:S016:4.7.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63952,7 +64206,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-qualifiedValueShapesDisjoint",
    "meaning_id": "mng:oc.sh-qualifiedValueShapesDisjoint",
-   "passage_id": "psg:S016:4.7.3"
+   "passage_id": "psg:S016:4.7.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63960,7 +64215,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-regex",
    "meaning_id": "mng:oc.sh-regex",
-   "passage_id": "psg:S016:1.4"
+   "passage_id": "psg:S016:1.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63968,7 +64224,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-result",
    "meaning_id": "mng:oc.sh-result",
-   "passage_id": "psg:S016:3.6.1.2"
+   "passage_id": "psg:S016:3.6.1.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63976,7 +64233,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-resultAnnotation",
    "meaning_id": "mng:oc.sh-resultAnnotation",
-   "passage_id": "psg:S017:4"
+   "passage_id": "psg:S017:4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63984,7 +64242,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-resultMessage",
    "meaning_id": "mng:oc.sh-resultMessage",
-   "passage_id": "psg:S016:3.6.2.7"
+   "passage_id": "psg:S016:3.6.2.7",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -63992,7 +64251,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-resultPath",
    "meaning_id": "mng:oc.sh-resultPath",
-   "passage_id": "psg:S016:3.6.2.2"
+   "passage_id": "psg:S016:3.6.2.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64000,7 +64260,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-resultSeverity",
    "meaning_id": "mng:oc.sh-resultSeverity",
-   "passage_id": "psg:S016:3.6.2.8"
+   "passage_id": "psg:S016:3.6.2.8",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64008,7 +64269,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-returnType",
    "meaning_id": "mng:oc.sh-returnType",
-   "passage_id": "psg:S017:5.3"
+   "passage_id": "psg:S017:5.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64016,7 +64278,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-select",
    "meaning_id": "mng:oc.sh-select",
-   "passage_id": "psg:S016:6.2.3.1"
+   "passage_id": "psg:S016:6.2.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64024,7 +64287,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-shapesGraph",
    "meaning_id": "mng:oc.sh-shapesGraph",
-   "passage_id": "psg:S016:3.3"
+   "passage_id": "psg:S016:3.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64032,7 +64296,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-shapesGraphWellFormed",
    "meaning_id": "mng:oc.sh-shapesGraphWellFormed",
-   "passage_id": "psg:S016:3.6.1.3"
+   "passage_id": "psg:S016:3.6.1.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64040,7 +64305,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-sourceConstraint",
    "meaning_id": "mng:oc.sh-sourceConstraint",
-   "passage_id": "psg:S016:5.3.2"
+   "passage_id": "psg:S016:5.3.2",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64048,7 +64314,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-sourceConstraintComponent",
    "meaning_id": "mng:oc.sh-sourceConstraintComponent",
-   "passage_id": "psg:S016:3.6.2.5"
+   "passage_id": "psg:S016:3.6.2.5",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64056,7 +64323,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-sourceShape",
    "meaning_id": "mng:oc.sh-sourceShape",
-   "passage_id": "psg:S016:3.6.2.4"
+   "passage_id": "psg:S016:3.6.2.4",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64064,7 +64332,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-subject",
    "meaning_id": "mng:oc.sh-subject",
-   "passage_id": "psg:S017:8.1"
+   "passage_id": "psg:S017:8.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64072,7 +64341,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-this",
    "meaning_id": "mng:oc.sh-this",
-   "passage_id": "psg:S017:6"
+   "passage_id": "psg:S017:6",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64080,7 +64350,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-union",
    "meaning_id": "mng:oc.sh-union",
-   "passage_id": "psg:S017:6.7"
+   "passage_id": "psg:S017:6.7",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64088,7 +64359,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-validator",
    "meaning_id": "mng:oc.sh-validator",
-   "passage_id": "psg:S016:6.2.3"
+   "passage_id": "psg:S016:6.2.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64096,7 +64368,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-value",
    "meaning_id": "mng:oc.sh-value",
-   "passage_id": "psg:S016:3.6.2.3"
+   "passage_id": "psg:S016:3.6.2.3",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64104,7 +64377,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-zeroOrMorePath",
    "meaning_id": "mng:oc.sh-zeroOrMorePath",
-   "passage_id": "psg:S016:2.3.1"
+   "passage_id": "psg:S016:2.3.1",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64112,7 +64386,8 @@
    "domain_id": "shacl",
    "entity_id": "oc:sh-zeroOrOnePath",
    "meaning_id": "mng:oc.sh-zeroOrOnePath",
-   "passage_id": "psg:S016:2.3.1.7"
+   "passage_id": "psg:S016:2.3.1.7",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64120,7 +64395,8 @@
    "domain_id": "skos",
    "entity_id": "oc:skosxl-Labels",
    "meaning_id": "mng:oc.skosxl-Labels",
-   "passage_id": "psg:S013:L5981"
+   "passage_id": "psg:S013:L5981",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64128,7 +64404,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-isA",
    "meaning_id": "mng:oc.synsem-isA",
-   "passage_id": "psg:S015:denotes-object-property"
+   "passage_id": "psg:S015:denotes-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64136,7 +64413,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-marker",
    "meaning_id": "mng:oc.synsem-marker",
-   "passage_id": "psg:S015:marker-object-property"
+   "passage_id": "psg:S015:marker-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64144,7 +64422,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-objOfProp",
    "meaning_id": "mng:oc.synsem-objOfProp",
-   "passage_id": "psg:S015:object-of-property-object-property"
+   "passage_id": "psg:S015:object-of-property-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64152,7 +64431,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-ontoMapping",
    "meaning_id": "mng:oc.synsem-ontoMapping",
-   "passage_id": "psg:S015:object-of-property-object-property"
+   "passage_id": "psg:S015:object-of-property-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64160,7 +64440,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-optional",
    "meaning_id": "mng:oc.synsem-optional",
-   "passage_id": "psg:S015:submap-object-property"
+   "passage_id": "psg:S015:submap-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64168,7 +64449,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-propertyRange",
    "meaning_id": "mng:oc.synsem-propertyRange",
-   "passage_id": "psg:S015:condition-object-property"
+   "passage_id": "psg:S015:condition-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64176,7 +64458,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-semArg",
    "meaning_id": "mng:oc.synsem-semArg",
-   "passage_id": "psg:S015:condition-object-property"
+   "passage_id": "psg:S015:condition-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64184,7 +64467,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-subjOfProp",
    "meaning_id": "mng:oc.synsem-subjOfProp",
-   "passage_id": "psg:S015:object-of-property-object-property"
+   "passage_id": "psg:S015:object-of-property-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64192,7 +64476,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-submap",
    "meaning_id": "mng:oc.synsem-submap",
-   "passage_id": "psg:S015:submap-object-property"
+   "passage_id": "psg:S015:submap-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64200,7 +64485,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:synsem-synBehavior",
    "meaning_id": "mng:oc.synsem-synBehavior",
-   "passage_id": "psg:S015:syntactic-behavior-object-property"
+   "passage_id": "psg:S015:syntactic-behavior-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64208,7 +64494,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-TerminologicalRelation",
    "meaning_id": "mng:oc.vartrans-TerminologicalRelation",
-   "passage_id": "psg:S015:terminological-relation-class"
+   "passage_id": "psg:S015:terminological-relation-class",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64216,7 +64503,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-TranslationSet",
    "meaning_id": "mng:oc.vartrans-TranslationSet",
-   "passage_id": "psg:S015:trans-object-property"
+   "passage_id": "psg:S015:trans-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64224,7 +64512,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-category",
    "meaning_id": "mng:oc.vartrans-category",
-   "passage_id": "psg:S015:category-object-property"
+   "passage_id": "psg:S015:category-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64232,7 +64521,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-lexicalRel",
    "meaning_id": "mng:oc.vartrans-lexicalRel",
-   "passage_id": "psg:S015:senserel-object-property"
+   "passage_id": "psg:S015:senserel-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64240,7 +64530,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-senseRel",
    "meaning_id": "mng:oc.vartrans-senseRel",
-   "passage_id": "psg:S015:senserel-object-property"
+   "passage_id": "psg:S015:senserel-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64248,7 +64539,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-source",
    "meaning_id": "mng:oc.vartrans-source",
-   "passage_id": "psg:S015:category-object-property"
+   "passage_id": "psg:S015:category-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64256,7 +64548,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-target",
    "meaning_id": "mng:oc.vartrans-target",
-   "passage_id": "psg:S015:category-object-property"
+   "passage_id": "psg:S015:category-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64264,7 +64557,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-trans",
    "meaning_id": "mng:oc.vartrans-trans",
-   "passage_id": "psg:S015:trans-object-property"
+   "passage_id": "psg:S015:trans-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",
@@ -64272,7 +64566,8 @@
    "domain_id": "ontolex",
    "entity_id": "oc:vartrans-translatableAs",
    "meaning_id": "mng:oc.vartrans-translatableAs",
-   "passage_id": "psg:S015:translatableas-object-property"
+   "passage_id": "psg:S015:translatableas-object-property",
+   "definition_status": "pointer"
   },
   {
    "authority": "domain_passage",

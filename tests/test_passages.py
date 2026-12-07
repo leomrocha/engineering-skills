@@ -138,5 +138,84 @@ class Find(unittest.TestCase):
         self.assertEqual(out['occurrences'], [])
 
 
+GLOSSARY = """<html><body><h2 id="g">1 Glossary</h2>
+<p>A <dfn>default graph</dfn> is unnamed. The <dfn>lexical
+ space</dfn> of a datatype. <abbr title="Web Ontology Language">OWL</abbr>.</p>
+<dl><dt>focus node</dt><dd>A node under test.</dd></dl>
+<h2 id="t">2 Text</h2><p>First-order logic is used. A default graph exists.</p>
+<p>First-order logic again. A default graph again.</p><p>We use first-order logic.</p>
+</body></html>
+"""
+RDFXML = """<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+  xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <owl:Ontology rdf:about="https://example.org/onto"><rdfs:comment>An example.</rdfs:comment></owl:Ontology>
+  <owl:Class rdf:about="https://example.org/onto#Part">
+    <rdfs:label xml:lang="en">temporal part</rdfs:label><skos:definition>A part over time.</skos:definition></owl:Class>
+  <owl:Class rdf:about="https://example.org/onto#Whole"/>
+</rdf:RDF>
+"""
+
+
+class Terms(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, text):
+        path = Path(self.tmp.name) / name
+        path.write_text(text)
+        return path
+
+    def test_html_definition_markup_and_statistical_terms(self):
+        found = {(t['term'], t['method']) for t in passages.terms(self.write('g.html', GLOSSARY))}
+        self.assertTrue({('default graph', 'parser'), ('lexical space', 'parser'), ('focus node', 'parser'),
+                         ('Web Ontology Language', 'parser'), ('first-order logic', 'statistical')} <= found)
+        self.assertFalse(any(term == 'the' or term.startswith('a ') for term, _ in found))
+
+    def test_known_forms_are_left_out(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript("CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);"
+                         "INSERT INTO lexical_form VALUES('f','focus node','en');")
+        found = {t['term'] for t in passages.terms(self.write('g.html', GLOSSARY), db=db)}
+        self.assertNotIn('focus node', found)
+
+    def test_rdf_spans_and_labels(self):
+        path = self.write('o.owl', RDFXML)
+        text, items = passages.spans(path)
+        self.assertEqual([(s['locator'], s['anchor']) for s in items],
+                         [('https://example.org/onto', 'onto'), ('https://example.org/onto#Part', 'Part')])
+        found = {(t['term'], t['language'], t['method']) for t in passages.terms(path)}
+        self.assertIn(('temporal part', 'en', 'parser'), found)
+
+    def test_find_turns_candidate_terms_into_open_occurrences(self):
+        path = self.write('g.html', GLOSSARY)
+        out = passages.find(path, tree_db(), {'t': 'psg:t'}, domain='sub', candidate_terms=passages.terms(path))
+        got = {(o['written_form'], o['method']) for o in out['occurrences'] if 'meaning_id' not in o}
+        self.assertIn(('first-order logic', 'statistical'), got)
+        self.assertIn(('default graph', 'parser'), got)
+
+
+class Overlap(unittest.TestCase):
+    def test_a_copied_definition_is_listed_and_own_words_are_not(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript("""
+CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT);
+CREATE TABLE source_passage(passage_id TEXT, summary TEXT);
+CREATE TABLE inference_rule(rule_id TEXT, version INTEGER, condition TEXT, action TEXT, passage_id TEXT);
+CREATE TABLE rule_exception(rule_id TEXT, version INTEGER, position INTEGER, description TEXT, passage_id TEXT);
+INSERT INTO meaning VALUES('copied','First-order logic is used. A default graph exists.','psg:t'),
+                          ('own','A logic with quantifiers over individuals.','psg:t');
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'g.html'
+            path.write_text(GLOSSARY)
+            out = passages.overlap(path, db, {'t': 'psg:t'}, min_words=5)
+        self.assertEqual([(r['record'], r['words']) for r in out], [('copied', 8)])
+        self.assertEqual(passages.longest_run('a b c d'.split(), 'x b c d y'.split()), 3)
+
+
 if __name__ == '__main__':
     unittest.main()
