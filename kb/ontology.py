@@ -822,7 +822,7 @@ def closure(db):
 
 
 def coverage(db):
-    """Coverage check: documents with passages and no occurrence, cited passages without own-word summary."""
+    """Coverage check: documents with passages and no occurrence, cited passages without summary."""
     return _report(db, {
         'document_without_recognition': 'SELECT document_id,passages FROM document_without_recognition ORDER BY 1',
         'document_without_term_run': 'SELECT document_id,passages FROM document_without_term_run ORDER BY 1',

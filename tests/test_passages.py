@@ -198,23 +198,44 @@ class Terms(unittest.TestCase):
         self.assertIn(('default graph', 'parser'), got)
 
 
-class Overlap(unittest.TestCase):
-    def test_a_copied_definition_is_listed_and_own_words_are_not(self):
-        db = sqlite3.connect(':memory:')
-        db.executescript("""
-CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT);
-CREATE TABLE source_passage(passage_id TEXT, summary TEXT);
-CREATE TABLE inference_rule(rule_id TEXT, version INTEGER, condition TEXT, action TEXT, passage_id TEXT);
-CREATE TABLE rule_exception(rule_id TEXT, version INTEGER, position INTEGER, description TEXT, passage_id TEXT);
-INSERT INTO meaning VALUES('copied','First-order logic is used. A default graph exists.','psg:t'),
-                          ('own','A logic with quantifiers over individuals.','psg:t');
-""")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'g.html'
-            path.write_text(GLOSSARY)
-            out = passages.overlap(path, db, {'t': 'psg:t'}, min_words=5)
-        self.assertEqual([(r['record'], r['words']) for r in out], [('copied', 8)])
-        self.assertEqual(passages.longest_run('a b c d'.split(), 'x b c d y'.split()), 3)
+def quote_db(*rows):
+    db = sqlite3.connect(':memory:')
+    db.execute('CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT)')
+    db.executemany('INSERT INTO meaning VALUES(?,?,?,NULL)', rows)
+    return db
+
+
+class QuoteCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'g.html'
+        self.path.write_text(GLOSSARY)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, definition):
+        return passages.quote_check(self.path, quote_db(('m', definition, 'psg:t')), {'t': 'psg:t'})
+
+    def test_a_definition_equal_to_the_span_text_passes(self):
+        self.assertEqual(self.check('First-order logic is used. A default graph exists.'), [])
+
+    def test_a_changed_word_is_listed(self):
+        self.assertEqual(self.check('First-order logic is used. A named graph exists.'),
+                         [dict(meaning_id='m', passage_id='psg:t', key='t', spans=1)])
+
+    def test_white_space_and_case_differences_pass(self):
+        self.assertEqual(self.check('  FIRST-ORDER logic\n is   used.\tA Default Graph exists. '), [])
+
+    def test_an_empty_definition_is_skipped(self):
+        self.assertEqual(self.check(''), [])
+        self.assertEqual(self.check('   '), [])
+        self.assertEqual(self.check(None), [])
+
+    def test_a_closed_meaning_and_an_unmapped_passage_are_skipped(self):
+        db = quote_db(('other', 'Not in the text.', 'psg:none'))
+        db.execute("INSERT INTO meaning VALUES('old','Not in the text.','psg:t','2000-01-01')")
+        self.assertEqual(passages.quote_check(self.path, db, {'t': 'psg:t'}), [])
 
 
 DUPLICATE = """<html><body><h2>Example</h2><p>A class here.</p><h2>Example</h2><p>A class there.</p>
@@ -279,28 +300,6 @@ class Iteration2(unittest.TestCase):
         resolved = passages.find(path, tree_db(), mapping, resolutions={'class': 'm-class-method'})
         self.assertEqual({o.get('meaning_id') for o in resolved['occurrences'] if o['written_form'] == 'class'},
                          {'m-class-method'})
-
-    def test_overlap_masks_names_and_finds_six_word_runs(self):
-        db = sqlite3.connect(':memory:')
-        db.executescript("""
-CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
-CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT);
-CREATE TABLE source_passage(passage_id TEXT, summary TEXT);
-CREATE TABLE inference_rule(rule_id TEXT, version INTEGER, condition TEXT, action TEXT, passage_id TEXT);
-CREATE TABLE rule_exception(rule_id TEXT, version INTEGER, position INTEGER, description TEXT, passage_id TEXT);
-INSERT INTO lexical_form VALUES('f','the very long name of one thing','en');
-INSERT INTO meaning VALUES('named','The very long name of one thing is a kind of entity.','psg:t'),
-                          ('close','A default graph again and a logic.','psg:t');
-""")
-        source = GLOSSARY.replace('<p>We use', '<p>The very long name of one thing. We use')
-        path = self.write('g.html', source)
-        out = passages.overlap(path, db, {'t': 'psg:t'})
-        self.assertEqual([r['record'] for r in out], [])
-        db.execute("UPDATE meaning SET definition='First-order logic again. A default graph again here.' WHERE meaning_id='close'")
-        out = passages.overlap(path, db, {'t': 'psg:t'})
-        self.assertEqual([r['record'] for r in out], ['close'])
-        unmasked = passages.overlap(path, db, {'t': 'psg:t'}, mask_words=0)
-        self.assertIn('named', [r['record'] for r in unmasked])
 
     def test_support_lists_short_spans_and_spans_without_the_term(self):
         db = sqlite3.connect(':memory:')

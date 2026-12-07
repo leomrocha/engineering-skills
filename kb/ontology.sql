@@ -253,7 +253,7 @@ CREATE VIEW IF NOT EXISTS fact_unknown_term AS
     UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
   WHERE NOT EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=t.term)
     AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb');
--- Coverage: documents with passages and no recognition result; cited passages without own-word summary.
+-- Coverage: documents with passages and no recognition result; cited passages without summary.
 CREATE VIEW IF NOT EXISTS document_without_recognition AS
   SELECT e.document_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
   JOIN document_edition e USING(edition_id) GROUP BY e.document_id

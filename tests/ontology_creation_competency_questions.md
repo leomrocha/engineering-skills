@@ -1,6 +1,6 @@
 # Competency questions: ontology of ontology creation
 
-These questions define the acceptance tests for an ontology of ontology creation in the SQLite knowledge base. Each later SQL test cites a question ID. The expected answers are own words. They copy no source prose.
+These questions define the acceptance tests for an ontology of ontology creation in the SQLite knowledge base. Each later SQL test cites a question ID. The expected answers state the technical items as the sources state them.
 
 ## Sources
 
@@ -31,7 +31,7 @@ The source IDs are stable IDs of the local source register of the ontology work.
 1. **ID:** stable identifier `CQ-OC-NN`. Later phases cite it in SQL tests.
 2. **Level:** `L1` is a lookup of stored records. `L2` needs the answer of another question, a join over several records, a transitive closure or a rule. Grüninger and Fox ask for this stratification (S026, section 3).
 3. **Question:** the question that the ontology must answer.
-4. **Expected answer:** the answer in own words. It is the acceptance value for the SQL query.
+4. **Expected answer:** the answer as the source states it. It is the acceptance value for the SQL query.
 5. **Source:** source ID and section locator.
 
 ## Activities and life cycle

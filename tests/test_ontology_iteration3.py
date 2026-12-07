@@ -390,7 +390,7 @@ INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
         self.assertNotIn('m-good', out)
         self.assertLess(out['m-off']['content_share'], 0.3)
 
-    def test_overlap_compares_an_rdf_resource_with_the_meaning_of_its_entity(self):
+    def test_quote_check_reads_the_literal_values_of_an_rdf_resource(self):
         source = """<?xml version="1.0"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
   xmlns:owl="http://www.w3.org/2002/07/owl#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
@@ -400,19 +400,12 @@ INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
         path = self.write('o.owl', source)
         db = sqlite3.connect(':memory:')
         db.executescript("""
-CREATE TABLE namespace(prefix TEXT, iri TEXT);
-CREATE TABLE entity(entity_id TEXT, iri TEXT);
-CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
 CREATE TABLE meaning(meaning_id TEXT, entity_id TEXT, definition TEXT, passage_id TEXT);
-CREATE TABLE source_passage(passage_id TEXT, summary TEXT);
-CREATE TABLE inference_rule(rule_id TEXT, version INTEGER, condition TEXT, action TEXT, passage_id TEXT);
-CREATE TABLE rule_exception(rule_id TEXT, version INTEGER, position INTEGER, description TEXT, passage_id TEXT);
-INSERT INTO namespace VALUES('ex','https://example.org/onto#');
-INSERT INTO entity VALUES('ex:Part',NULL);
-INSERT INTO meaning VALUES('m1','ex:Part','An entity that is a portion of another entity at every time it exists.','psg:group');
+INSERT INTO meaning VALUES('m1','ex:Part','An entity that is a portion of another entity at every time it exists.','psg:part'),
+                          ('m2','ex:Part','An entity that is a part of another entity.','psg:part');
 """)
-        out = passages.overlap(path, db, {})
-        self.assertEqual([(r['record'], r['key']) for r in out], [('m1', 'Part')])
+        out = passages.quote_check(path, db, {'Part': 'psg:part'})
+        self.assertEqual([(r['meaning_id'], r['key']) for r in out], [('m2', 'Part')])
 
     def test_inspect_gives_the_digest_of_the_text_file(self):
         path = self.write('x.txt', '1 Intro\ntext\n')
