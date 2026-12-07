@@ -19,14 +19,12 @@ Commands (JSON output):
       Order: noise last, parser first, then by spans and count.
       With --document, the output is {"candidates": [...]} for `ontology.py load`, with document_id and, with
       --map, the passage_id of the span.
-  overlap FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--mask-words M]
-      Own-word check. For each record that cites a mapped passage (meaning definition, passage summary, rule
-      condition and action, exception description), give the longest run of words that the record shares with
-      the span. Runs of at least N words (default 6) are listed. Words are compared case-folded, without
-      punctuation. Before the comparison, the heading line of the span and each lexical form of DB with at least
-      M words (default 3) are masked in the record: a name or a heading is no copied prose. For an RDF source, each
-      resource is also compared with the meanings of the entity with the same IRI, whatever passage they cite.
-      The output holds record IDs, span keys and run lengths only.
+  quote-check FILE --db DB --map MAP [--format F] [--heading REGEX]
+      Source-text check. For each current meaning with a definition that cites a mapped passage, test that the
+      definition occurs in the text of a span of the passage. Both texts are compared after the normalization of the
+      span digest (white space runs collapse to one space) and case folding. A meaning with an empty definition is
+      skipped. Each meaning whose definition is not found is listed.
+      Fields: meaning_id, passage_id, key (first span of the passage), spans (number of spans compared).
   support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S]
       Citation check. For each meaning that cites a mapped passage, report the span when it holds fewer than N
       words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
@@ -521,93 +519,29 @@ def _words(text):
     return re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", text.casefold())
 
 
-def longest_run(a, b):
-    """Length of the longest common run of words of the word lists a and b."""
-    best, previous = 0, [0] * (len(b) + 1)
-    for x in a:
-        current = [0] * (len(b) + 1)
-        for j, y in enumerate(b, 1):
-            if x == y:
-                current[j] = previous[j - 1] + 1
-                best = max(best, current[j])
-        previous = current
-    return best
+def quote_check(path, db, mapping, fmt=None, heading=None):
+    """Current meanings whose definition is not found in the text of a span of their cited passage.
 
-
-RECORD_TEXTS = (
-    ("SELECT 'meaning',meaning_id,definition FROM meaning WHERE passage_id=?"),
-    ("SELECT 'passage',passage_id,summary FROM source_passage WHERE passage_id=? AND summary IS NOT NULL"),
-    ("SELECT 'rule',rule_id||' v'||version,condition||' '||action FROM inference_rule WHERE passage_id=?"),
-    ("SELECT 'exception',rule_id||' v'||version||' #'||position,description FROM rule_exception WHERE passage_id=?"),
-)
-
-
-def _names(db, mask_words):
-    """Word tuples of the lexical forms of db with at least mask_words words, longest first."""
-    if not mask_words or not db.execute("SELECT 1 FROM sqlite_schema WHERE name='lexical_form'").fetchone():
-        return []
-    names = {tuple(_words(w)) for w, in db.execute('SELECT written_form FROM lexical_form')}
-    return sorted((n for n in names if len(n) >= mask_words), key=len, reverse=True)
-
-
-def mask(words, names):
-    """Replace each run of words equal to one of names by distinct placeholders, which match no span word."""
-    out = list(words)
-    for name in names:
-        size = len(name)
-        for i in range(len(out) - size + 1):
-            if tuple(out[i:i + size]) == name:
-                out[i:i + size] = [f'\x00{i + k}' for k in range(size)]
-    return out
-
-
-def overlap(path, db, mapping, fmt=None, heading=None, min_words=6, mask_words=3):
-    """Records whose text shares a run of at least min_words words with the span of their passage.
-
-    The heading line of the span and the lexical forms of db with at least mask_words words are masked in the
-    record before the comparison (mask_words 0: no masking).
+    The definition and the span text are compared after normalize (white space runs collapse to one space, case
+    folded). A meaning with an empty definition is skipped. A passage that several span keys map to is found when one
+    of its spans holds the definition.
     """
     text, items = spans(path, fmt, heading)
-    names = _names(db, mask_words)
-    by_iri = _entities_by_iri(db) if file_format(path, fmt) == 'rdf' else {}
-    out, seen = [], set()
+    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    current = " AND (valid_until IS NULL OR valid_until>date('now'))" if 'valid_until' in columns else ''
+    by_passage = {}
     for item in items:
         passage = passage_of(mapping, item)
-        entities = by_iri.get(item['locator'], [])
-        if not passage and not entities:
-            continue
-        raw = text[item['start']:item['end']]
-        span = _words(raw)
-        local = names + ([tuple(_words(raw.split('\n', 1)[0]))] if mask_words else [])
-        local = sorted({n for n in local if n}, key=len, reverse=True)
-        grams = {tuple(span[i:i + min_words]) for i in range(len(span) - min_words + 1)}
-        texts = [row for sql in RECORD_TEXTS for row in db.execute(sql, (passage,))] if passage else []
-        for entity in entities:
-            texts += [('meaning', m, d) for m, d in db.execute('SELECT meaning_id,definition FROM meaning WHERE entity_id=?',
-                                                               (entity,))]
-        for kind, record, value in texts:
-            if (kind, record, item['key']) in seen:
-                continue
-            seen.add((kind, record, item['key']))
-            words = mask(_words(value or ''), local)
-            if any(tuple(words[i:i + min_words]) in grams for i in range(len(words) - min_words + 1)):
-                out.append(dict(kind=kind, record=record, passage_id=passage, key=item['key'], words=longest_run(words, span)))
-    return sorted(out, key=lambda r: (-r['words'], r['record']))
-
-
-def _entities_by_iri(db):
-    """Entity IDs by full IRI: the iri column, else the prefixed ID expanded through the namespace table. An RDF
-    resource of a source is then compared with the meanings of its entity, whatever passage they cite."""
-    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='entity'").fetchone():
-        return {}
-    prefixes = dict(db.execute('SELECT prefix,iri FROM namespace'))
-    out = {}
-    for entity, iri in db.execute('SELECT entity_id,iri FROM entity'):
-        prefix, _, local = entity.partition(':')
-        full = iri or (prefixes[prefix] + local if prefix in prefixes and local else None)
-        if full:
-            out.setdefault(full, []).append(entity)
-    return out
+        if passage:
+            by_passage.setdefault(passage, []).append((item['key'], normalize(text[item['start']:item['end']])))
+    out = []
+    for passage, texts in by_passage.items():
+        for meaning, definition in db.execute(f'SELECT meaning_id,definition FROM meaning WHERE passage_id=?{current} '
+                                              'ORDER BY 1', (passage,)).fetchall():
+            wanted = normalize(definition or '')
+            if wanted and not any(wanted in span for _, span in texts):
+                out.append(dict(meaning_id=meaning, passage_id=passage, key=texts[0][0], spans=len(texts)))
+    return sorted(out, key=lambda r: r['meaning_id'])
 
 
 CONTENT_STOP = frozenset("""a an and any are as at be been but by can do does each either for from has have if in into
@@ -822,7 +756,7 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='action', required=True)
-    for name in ('terms', 'cut', 'find', 'overlap', 'support', 'map', 'inspect'):
+    for name in ('terms', 'cut', 'find', 'quote-check', 'support', 'map', 'inspect'):
         command = sub.add_parser(name)
         command.add_argument('file', type=Path)
         command.add_argument('--format', choices=['html', 'markdown', 'text', 'rdf'])
@@ -833,11 +767,9 @@ def main():
             command.add_argument('--language', default='en')
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
-        if name == 'overlap':
+        if name == 'quote-check':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
-            command.add_argument('--min-words', type=int, default=6)
-            command.add_argument('--mask-words', type=int, default=3)
         if name == 'support':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
@@ -863,9 +795,9 @@ def main():
         result = {i['key']: a.prefix + re.sub(r'[^A-Za-z0-9.]+', '-', i['key']).strip('-') for i in spans(a.file, a.format, a.heading)[1]}
     elif a.action == 'inspect':
         result = inspect(a.file, a.format, a.heading)
-    elif a.action == 'overlap':
+    elif a.action == 'quote-check':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = overlap(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.mask_words)
+            result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading)
     elif a.action == 'support':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
             result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share)

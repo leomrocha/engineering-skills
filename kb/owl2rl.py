@@ -2,7 +2,7 @@
 
 Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendation 2012-12-11,
 https://www.w3.org/TR/owl2-profiles/, section 4.3, tables 4 to 9. The rule names are the names of the
-source tables. Conditions and actions are written in own words. A rule that the source marks as an
+source tables. Conditions and actions are structured fields taken from the source tables. A rule that the source marks as an
 inconsistency produces the fact (x, kb:violates, rule ID) in place of 'false'.
 
 Not implemented: eq-ref (one sameAs fact per term; the store compares terms by identity), cls-thing,
@@ -359,7 +359,7 @@ def records(passage_for_table):
 
 
 def source_seed():
-    """Statement-layer seed records that cite tables 4 to 9 of the source. Summaries are own words."""
+    """Statement-layer seed records that cite tables 4 to 9 of the source. Summaries are index texts that name the topic of each table."""
     evidence = []
     for number, topic in sorted(TABLES.items()):
         evidence.append(dict(id=f'W3C-OWL2-RL-T{number}', issuer='W3C', title=TITLE, revision=EDITION, type='standard',
