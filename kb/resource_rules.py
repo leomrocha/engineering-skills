@@ -1,6 +1,23 @@
-"""Resolve immutable rule-backed resource dependencies and replay their original rules."""
+"""Resolve immutable rule-backed resource dependencies and replay their original rules.
+
+With the ontology layer (ontology.sql), each replayed step also carries the source passage of its cited
+statement and the inference_rule record of the case rule. A withdrawn case rule cannot be replayed.
+"""
 from knowledge import infer
 from resource_store import require
+
+
+def ontology_layer(db):
+    return db.execute("SELECT 1 FROM sqlite_schema WHERE name='inference_rule'").fetchone() is not None
+
+
+def case_rule_record(db, rule_id, version):
+    """Rule record of the ontology layer for one case rule version, or None without the layer."""
+    if not ontology_layer(db):
+        return None
+    row = db.execute("""SELECT r.kind,r.status,r.valid_from,r.valid_until,r.passage_id FROM inference_rule r
+        WHERE r.rule_id=? AND r.version=?""", (rule_id, version)).fetchone()
+    return None if row is None else dict(zip(('kind', 'status', 'valid_from', 'valid_until', 'passage_id'), row))
 
 
 def contract(db, resource):
@@ -21,6 +38,8 @@ def contract(db, resource):
         """,(resource['id'],resource['rev'])).fetchall()
     rules=[]
     for node in nodes:
+        record=case_rule_record(db,node['rule_id'],node['version'])
+        require(record is None or record['status']=='active','withdrawn rule version: '+node['rule_id'])
         params=(node['rule_id'],node['version'])
         inputs=[r[0] for r in db.execute(
             'SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',params)]
@@ -62,6 +81,9 @@ def replay(db,resource,args):
         section=db.execute('SELECT section_id,edition_id,document_id FROM citation_path WHERE statement_id=?',
                            (node['citation'],)).fetchone()
         step['citation'].update(dict(section))
+        record=case_rule_record(db,node['id'],node['version'])
+        if record is not None:
+            step['citation']['passage_id']=record['passage_id']
     final=next(p for p in proof if p['rule']['id']==resource['rule']['id'])
     leaves={k:observations.get(k,[]) for k in graph['primitive_inputs']}
     return dict(final,derivation=proof,primitive_observations=leaves)

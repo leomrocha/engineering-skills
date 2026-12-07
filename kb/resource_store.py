@@ -49,11 +49,17 @@ BASE_TABLES=('source_document','document_edition','document_section','source_sta
              'statement_subject','edition_timing','edition_successor','statement_discipline')
 
 
+# Ontology layer (ontology.sql). The resource seal does not cover it; ontology_release seals it.
+ONTOLOGY_TABLES=('namespace','source_passage','domain','entity','meaning','lexical_form','meaning_form',
+                 'entity_occurrence','reasoning_run','fact','inference_rule','rule_exception','fact_trace',
+                 'fact_premise','edition_watch','ontology_release')
+
+
 def public_only(db):
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES)-derived,
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES)-derived,
             'expected a common knowledge database')
 
 

@@ -1,0 +1,178 @@
+-- Ontology layer. It extends the statement layer (schema.sql).
+-- A passage cites a document_section. Each record of this layer cites a passage or a dated general reference.
+-- The resource-layer seal (snapshot_export_seal) does not cover these tables. ontology_release seals them.
+CREATE TABLE IF NOT EXISTS namespace(prefix TEXT PRIMARY KEY,iri TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS source_passage(
+  passage_id TEXT PRIMARY KEY,
+  section_id TEXT NOT NULL REFERENCES document_section,
+  statement_id TEXT REFERENCES source_statement,
+  ordinal INTEGER NOT NULL DEFAULT 0,
+  locator TEXT NOT NULL,
+  summary TEXT,
+  span_sha256 TEXT CHECK(span_sha256 IS NULL OR length(span_sha256)=64),
+  UNIQUE(section_id,ordinal,locator));
+CREATE TABLE IF NOT EXISTS domain(
+  domain_id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  parent_domain_id TEXT REFERENCES domain,
+  subject_id TEXT REFERENCES subject);
+CREATE TABLE IF NOT EXISTS entity(
+  entity_id TEXT PRIMARY KEY,
+  iri TEXT UNIQUE,
+  kind TEXT NOT NULL CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deprecated')),
+  replaced_by TEXT REFERENCES entity,
+  valid_from TEXT,
+  valid_until TEXT);
+CREATE TABLE IF NOT EXISTS meaning(
+  meaning_id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL REFERENCES entity,
+  domain_id TEXT NOT NULL REFERENCES domain,
+  definition TEXT NOT NULL,
+  definition_kind TEXT NOT NULL DEFAULT 'textual' CHECK(definition_kind IN ('textual','logical')),
+  authority TEXT NOT NULL CHECK(authority IN ('domain_passage','domain_reference','general_reference')),
+  passage_id TEXT REFERENCES source_passage,
+  reference_title TEXT,
+  reference_uri TEXT,
+  reference_edition TEXT,
+  reference_locator TEXT,
+  valid_from TEXT,
+  valid_until TEXT,
+  CHECK(passage_id IS NOT NULL OR (reference_title IS NOT NULL AND reference_uri IS NOT NULL AND reference_edition IS NOT NULL AND reference_locator IS NOT NULL)));
+CREATE TABLE IF NOT EXISTS lexical_form(
+  form_id TEXT PRIMARY KEY,
+  written_form TEXT NOT NULL,
+  language TEXT NOT NULL,
+  normalized TEXT NOT NULL,
+  UNIQUE(written_form,language));
+CREATE TABLE IF NOT EXISTS meaning_form(
+  meaning_id TEXT NOT NULL REFERENCES meaning,
+  form_id TEXT NOT NULL REFERENCES lexical_form,
+  form_type TEXT NOT NULL CHECK(form_type IN ('canonical','synonym','abbreviation','acronym','inflection','variant','misspelling')),
+  passage_id TEXT REFERENCES source_passage,
+  PRIMARY KEY(meaning_id,form_id,form_type));
+CREATE TABLE IF NOT EXISTS entity_occurrence(
+  occurrence_id TEXT PRIMARY KEY,
+  passage_id TEXT NOT NULL REFERENCES source_passage,
+  form_id TEXT NOT NULL REFERENCES lexical_form,
+  meaning_id TEXT REFERENCES meaning,
+  start_offset INTEGER,
+  end_offset INTEGER,
+  method TEXT NOT NULL CHECK(method IN ('parser','pattern','statistical','language_model','manual')),
+  UNIQUE(passage_id,form_id,start_offset));
+CREATE TABLE IF NOT EXISTS reasoning_run(
+  run_id TEXT PRIMARY KEY,
+  as_of TEXT NOT NULL,
+  rule_digest TEXT NOT NULL,
+  rounds INTEGER NOT NULL DEFAULT 0,
+  derived INTEGER NOT NULL DEFAULT 0,
+  inconsistencies INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS fact(
+  fact_id TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  object TEXT NOT NULL,
+  object_kind TEXT NOT NULL DEFAULT 'entity' CHECK(object_kind IN ('entity','literal')),
+  datatype TEXT,
+  language TEXT,
+  origin TEXT NOT NULL CHECK(origin IN ('asserted','derived')),
+  passage_id TEXT REFERENCES source_passage,
+  run_id TEXT REFERENCES reasoning_run,
+  valid_from TEXT,
+  valid_until TEXT,
+  UNIQUE(subject,predicate,object,object_kind),
+  CHECK((origin='asserted' AND passage_id IS NOT NULL AND run_id IS NULL) OR (origin='derived' AND run_id IS NOT NULL)));
+CREATE INDEX IF NOT EXISTS fact_predicate_object ON fact(predicate,object);
+CREATE INDEX IF NOT EXISTS fact_object ON fact(object);
+CREATE TABLE IF NOT EXISTS inference_rule(
+  rule_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('owl2rl','kb','case')),
+  stratum INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 0,
+  condition TEXT NOT NULL,
+  action TEXT NOT NULL,
+  head_predicate TEXT,
+  body_pattern TEXT,
+  body_sql TEXT,
+  passage_id TEXT NOT NULL REFERENCES source_passage,
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),
+  valid_from TEXT,
+  valid_until TEXT,
+  PRIMARY KEY(rule_id,version),
+  CHECK((kind='case' AND body_sql IS NULL) OR (kind<>'case' AND body_sql IS NOT NULL)));
+CREATE TABLE IF NOT EXISTS rule_exception(
+  rule_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  negated_predicate TEXT NOT NULL,
+  description TEXT NOT NULL,
+  passage_id TEXT REFERENCES source_passage,
+  PRIMARY KEY(rule_id,version,position),
+  FOREIGN KEY(rule_id,version) REFERENCES inference_rule);
+CREATE TABLE IF NOT EXISTS fact_trace(
+  fact_id TEXT PRIMARY KEY REFERENCES fact,
+  rule_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  run_id TEXT NOT NULL REFERENCES reasoning_run,
+  round INTEGER NOT NULL,
+  FOREIGN KEY(rule_id,version) REFERENCES inference_rule);
+CREATE TABLE IF NOT EXISTS fact_premise(
+  fact_id TEXT NOT NULL REFERENCES fact_trace,
+  position INTEGER NOT NULL,
+  premise_fact_id TEXT NOT NULL REFERENCES fact,
+  PRIMARY KEY(fact_id,position));
+CREATE TABLE IF NOT EXISTS edition_watch(
+  document_id TEXT PRIMARY KEY REFERENCES source_document,
+  announcement_uri TEXT NOT NULL,
+  method TEXT NOT NULL,
+  last_checked TEXT,
+  last_seen_edition_id TEXT REFERENCES document_edition);
+CREATE TABLE IF NOT EXISTS ontology_release(
+  release_id TEXT PRIMARY KEY,
+  rows_sha256 TEXT NOT NULL,
+  author TEXT NOT NULL,
+  reviewer TEXT NOT NULL,
+  reviewed_at TEXT NOT NULL,
+  CHECK(author<>reviewer));
+-- Read interface for competency questions.
+CREATE VIEW IF NOT EXISTS passage_citation AS
+  SELECT p.passage_id,p.locator AS passage_locator,p.summary,p.statement_id,s.section_id,s.locator AS section_locator,
+         e.edition_id,e.revision,e.url,d.document_id,d.issuer,d.title
+  FROM source_passage p JOIN document_section s USING(section_id) JOIN document_edition e USING(edition_id) JOIN source_document d USING(document_id);
+CREATE VIEW IF NOT EXISTS entity_label AS
+  SELECT m.entity_id,m.meaning_id,m.domain_id,f.written_form AS label,f.language,mf.form_type
+  FROM meaning m JOIN meaning_form mf USING(meaning_id) JOIN lexical_form f USING(form_id);
+CREATE VIEW IF NOT EXISTS entity_definition AS
+  SELECT m.entity_id,e.kind,m.meaning_id,m.domain_id,m.definition,m.definition_kind,m.authority,
+         COALESCE(c.title,m.reference_title) AS source_title,COALESCE(c.url,m.reference_uri) AS source_uri,
+         COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator
+  FROM meaning m JOIN entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
+CREATE VIEW IF NOT EXISTS relation AS
+  SELECT f.* FROM fact f JOIN entity p ON p.entity_id=f.predicate WHERE p.kind IN ('object_property','datatype_property');
+CREATE VIEW IF NOT EXISTS fact_explanation AS
+  WITH RECURSIVE step(root_id,fact_id,depth) AS (
+    SELECT fact_id,fact_id,0 FROM fact
+    UNION
+    SELECT step.root_id,premise.premise_fact_id,step.depth+1 FROM step JOIN fact_premise premise USING(fact_id))
+  SELECT step.root_id,step.depth,f.fact_id,f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,
+         t.rule_id,t.version,r.passage_id AS rule_passage_id
+  FROM step JOIN fact f USING(fact_id) LEFT JOIN fact_trace t USING(fact_id) LEFT JOIN inference_rule r USING(rule_id,version);
+CREATE VIEW IF NOT EXISTS fact_source_passage AS
+  SELECT DISTINCT root_id AS fact_id,passage_id FROM fact_explanation WHERE passage_id IS NOT NULL
+  UNION SELECT DISTINCT root_id,rule_passage_id FROM fact_explanation WHERE rule_passage_id IS NOT NULL;
+CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
+  SELECT o.* FROM entity_occurrence o WHERE o.meaning_id IS NULL
+    AND NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id);
+CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
+  SELECT o.occurrence_id,o.passage_id,o.form_id,count(DISTINCT mf.meaning_id) AS meanings FROM entity_occurrence o
+  JOIN meaning_form mf USING(form_id) WHERE o.meaning_id IS NULL GROUP BY o.occurrence_id HAVING count(DISTINCT mf.meaning_id)>1;
+CREATE VIEW IF NOT EXISTS entity_without_definition AS
+  SELECT e.* FROM entity e WHERE NOT EXISTS(SELECT 1 FROM meaning m WHERE m.entity_id=e.entity_id);
+CREATE VIEW IF NOT EXISTS meaning_without_label AS
+  SELECT m.* FROM meaning m WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
+CREATE VIEW IF NOT EXISTS fact_unknown_term AS
+  SELECT f.fact_id,t.term FROM fact f JOIN (SELECT fact_id,subject AS term FROM fact UNION SELECT fact_id,predicate FROM fact
+    UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
+  WHERE NOT EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=t.term)
+    AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb');

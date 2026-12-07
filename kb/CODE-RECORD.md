@@ -9,6 +9,7 @@ Record of the `kb/` code and the `installers/` folder at branch `improve/ontolog
 3. **Source representation layer.** Schema `kb/source_representation.sql`. One row per acquired representation of an edition (URL, SHA-256, bytes, type, date).
 4. **Project run layer.** Schema `kb/project.sql`. Only in a new project-local file written by `knowledge.py infer --project-run`.
 5. **Private English layer.** Schema `kb/controlled_language.sql`. Only in private project snapshots written by `kb/controlled_language.py`.
+6. **Ontology layer.** Schema `kb/ontology.sql`. Writer `kb/ontology.py`. Engine `kb/reasoning.py`, rules `kb/owl2rl.py`. Passages, domains, entities, meanings, lexical forms, occurrences, facts, rules, derived facts with traces, edition watch and release seals. Added on branch `improve/ontology-creation`. Operator documentation: `kb/ONTOLOGY.md`.
 
 The shipped database `kb/engineering.sqlite3` holds layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
 
@@ -131,7 +132,23 @@ CLI and read interface of the resource layer. Commands: `build DEST INPUT REVIEW
 | `kb/seed.json`, `kb/example.json` | Seed evidence and rules for `build`; example case for `infer`. |
 | `kb/RELATIONAL.md`, `kb/RESOURCES.md` | Operator documentation of the statement layer and of the resource layer. |
 
-## Gaps for an ontology
+## kb/ontology.sql, kb/ontology.py, kb/reasoning.py, kb/owl2rl.py
+
+| File | Content |
+|---|---|
+| `kb/ontology.sql` | Tables `namespace`, `source_passage`, `domain`, `entity`, `meaning`, `lexical_form`, `meaning_form`, `entity_occurrence`, `reasoning_run`, `fact`, `inference_rule`, `rule_exception`, `fact_trace`, `fact_premise`, `edition_watch`, `ontology_release`. Views `passage_citation`, `entity_label`, `entity_definition`, `relation`, `fact_explanation`, `fact_source_passage`, and the closure views `unresolved_occurrence`, `ambiguous_occurrence`, `entity_without_definition`, `meaning_without_label`, `fact_unknown_term`. |
+| `kb/ontology.py` | Commands `init` (create and migrate), `load`, `load-owl2rl`, `reason`, `explain`, `query`, `cq`, `closure`, `compare-editions`, `export-owl`, `check-owl`, `seal`, `verify`. |
+| `kb/reasoning.py` | `compile_pattern` (triple patterns to SQL), `validate` (read-only rule body check), `check_stratification`, `reason` (fixed point per stratum, trace per derived fact), `explain`. |
+| `kb/owl2rl.py` | 56 OWL 2 RL/RDF rules of tables 4 to 9 of OWL 2 Profiles section 4.3, and the statement-layer seed that the rules cite. |
+| `kb/requirements-reasoning.txt` | Declared optional dependency `owlrl` and `rdflib` for `check-owl`. |
+
+`resource_store.ONTOLOGY_TABLES` lists the ontology tables; `public_only` accepts them. `distribution_digest` does not cover them. `resource_rules.contract` refuses a withdrawn case rule. `resource_rules.replay` adds `passage_id` to each step citation when the layer exists.
+
+The shipped database `kb/engineering.sqlite3` holds the migrated layer: 2,702 `source_passage`, 25 `domain`, 427 `entity`, 427 `meaning`, 616 `lexical_form`, 658 `meaning_form`, 44 `inference_rule` of kind `case`. It holds no fact, no OWL 2 RL rule and no release seal.
+
+## Gaps for an ontology (state at base commit 41bc16e)
+
+The ontology layer addresses gaps 1 to 7 below. Remaining limits are listed in `kb/ONTOLOGY.md`.
 
 1. No table holds an entity or concept separate from a statement. `subject` is a tree of topics, not a class hierarchy.
 2. No table separates a written form, a meaning (sense) and an entity. `term_alias` links a label straight to a statement.

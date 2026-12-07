@@ -1,0 +1,5 @@
+# Optional dependency of `kb/ontology.py check-owl`: OWL 2 RL closure and consistency check of a Turtle export.
+# Pure Python packages. Install them into the user's own environment: python3 -m pip install -r kb/requirements-reasoning.txt
+# All other kb/ commands use the Python standard library only.
+owlrl==7.6.2
+rdflib==7.6.0
