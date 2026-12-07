@@ -14,6 +14,14 @@ Choose the skills and AI agent in the installer.
 
 For project startup instructions and SQLite access, follow the [project setup guide](installers/multiclient/README.md). If you start with `npx skills add`, stage setup in the same project with `--adopt-installed` to verify and register the installed copies.
 
+`npx skills add` copies only the skill directories. Knowledge Curation and Knowledge Search call the `kb/` commands through the project helper `.engineering-skills/run.py`. To create that helper and its runtime without the full setup, run from the project root:
+
+```sh
+python3 -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --clone
+```
+
+Replace `.claude/skills` with the skill directory of the selected agent. Use `--runtime PACKAGE_ROOT` in place of `--clone` for a local checkout or extracted package. `--clone` requires `git`.
+
 ## License
 
 [MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
