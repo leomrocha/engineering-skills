@@ -162,6 +162,34 @@ class DecisionKeyTests(unittest.TestCase):
                                                         reason='r')]))
             self.assertNotIn('focus node', {t['term'] for t in passages.terms(path, db=self.db)})
 
+    def test_terms_applies_a_decision_with_a_document_to_that_document_only(self):
+        other = 'doc:other'
+        self.db.execute("INSERT INTO source_document VALUES (?,'issuer','title')", (other,))
+        ontology.load(self.db, dict(decisions=[
+            dict(document_id=other, written_form='Focus node', language='en', decision='not_a_term', reason='r'),
+            dict(written_form='Default graph', language='zxx', decision='not_a_term', reason='r')]))
+
+        def found(document=None):
+            return {t['term'].casefold() for t in passages.terms(path, db=self.db, document=document)}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'g.html'
+            path.write_text(GLOSSARY)
+            self.assertIn('focus node', found())
+            self.assertIn('focus node', found(self.document))
+            self.assertNotIn('focus node', found(other))
+            # A decision in another language leaves the term of language 'en'.
+            self.assertIn('default graph', found())
+
+    def test_untriaged_candidate_matches_the_language_of_the_decision(self):
+        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='zebra node', count=4)],
+                                    decisions=[dict(written_form='zebra node', language='zxx', decision='not_a_term',
+                                                    reason='r')]))
+        self.assertEqual(self.db.execute('SELECT normalized,language FROM untriaged_candidate').fetchall(),
+                         [('zebra node', 'en')])
+        ontology.load(self.db, dict(decisions=[dict(written_form='zebra node', language='en', decision='not_a_term',
+                                                    reason='r')]))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM untriaged_candidate').fetchone()[0], 0)
+
 
 class DecisionUpgradeTests(unittest.TestCase):
     def test_upgrade_moves_each_decision_and_leaves_the_forms_of_meanings(self):

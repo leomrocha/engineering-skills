@@ -8,6 +8,9 @@ Commands (JSON output):
       elements, and RDF/XML labels (rdfs:label, skos:prefLabel, skos:altLabel). Method 'statistical': word
       sequences of 1 to 4 words (one word only with a hyphen) that occur at least N times (default 3), with no
       stop word at either end. With --db, terms that are lexical forms of DB or excluded forms are left out.
+      With --db, a form decision of DB removes a term with the same normalized string and the same language, when
+      the decision names no document or names DOC. Without --document, only a decision that names no document
+      removes a term.
       Fields: term, language, method, count, spans (number of spans that hold the term), ordinal, locator,
       anchor and key of the span of the definition markup (parser) or of the span with the most occurrences
       (statistical; first such span on a tie),
@@ -393,8 +396,12 @@ def _is_excluded(term, digests):
     return bool(digests) and hashlib.sha256(normalize(term).encode()).hexdigest() in digests
 
 
-def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
-    """Candidate terms of a file (see the module documentation)."""
+def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None, document=None):
+    """Candidate terms of a file (see the module documentation).
+
+    A form decision of db removes a term with the same normalized string and the same language, when the decision
+    has document_id '' or document_id document. Without document, only a decision with document_id '' removes a term.
+    """
     import bisect
     fmt = file_format(path, fmt)
     source = Path(path).read_text(encoding='utf-8', errors='replace')
@@ -454,12 +461,14 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
             item['alone'] = alone.get(item['term'].casefold(), 0)
         item['noise'] = noise(item['term'], data['count'] if data else 0, data['adjacent'] if data else 0)
         item['listing'] = item['ordinal'] is not None and item['ordinal'] in listing
-    known, digests = set(), excluded_digests(db)
+    known, decided, digests = set(), set(), excluded_digests(db)
     if db is not None:
         known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM lexical_form')}
         if db.execute("SELECT 1 FROM pragma_table_info('form_decision') WHERE name='written_form'").fetchone():
-            known |= {(w.casefold()) for w, in db.execute('SELECT written_form FROM form_decision')}
-    out = [item for item in found.values() if item['term'].casefold() not in known and not _is_excluded(item['term'], digests)]
+            decided = set(db.execute("SELECT normalized,language FROM form_decision WHERE document_id IN ('',?)",
+                                     (document or '',)))
+    out = [item for item in found.values() if item['term'].casefold() not in known
+           and (normalize(item['term']), item['language']) not in decided and not _is_excluded(item['term'], digests)]
     return sorted(out, key=lambda t: (t['noise'] is not None, t['method'] != 'parser', -t['spans'], -t['count'],
                                       t['term'].casefold()))
 
@@ -806,7 +815,7 @@ def main():
     elif a.action == 'terms':
         if a.db:
             with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-                result = terms(a.file, a.format, a.min_count, db, a.language, a.heading)
+                result = terms(a.file, a.format, a.min_count, db, a.language, a.heading, a.document)
         else:
             result = terms(a.file, a.format, a.min_count, None, a.language, a.heading)
         if a.document:
