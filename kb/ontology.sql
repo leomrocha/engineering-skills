@@ -257,12 +257,13 @@ CREATE VIEW IF NOT EXISTS shared_canonical_label AS
   SELECT m.domain_id,f.normalized,f.language,count(DISTINCT m.entity_id) AS entities,group_concat(DISTINCT m.entity_id) AS entity_ids
   FROM current_meaning m JOIN meaning_form mf ON mf.meaning_id=m.meaning_id AND mf.form_type='canonical'
   JOIN lexical_form f ON f.form_id=mf.form_id GROUP BY m.domain_id,f.normalized,f.language HAVING count(DISTINCT m.entity_id)>1;
--- A candidate term without a meaning and without a form decision for its normalized form.
+-- A candidate term without a meaning and without a form decision for its normalized form and its language.
 -- A form decision with document_id '' decides the string in each document.
 CREATE VIEW IF NOT EXISTS untriaged_candidate AS
   SELECT c.* FROM term_candidate c WHERE NOT EXISTS(SELECT 1 FROM lexical_form f JOIN meaning_form mf USING(form_id)
       WHERE f.normalized=c.normalized)
-    AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.normalized=c.normalized AND d.document_id IN ('',c.document_id));
+    AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.normalized=c.normalized AND d.language=c.language
+      AND d.document_id IN ('',c.document_id));
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
   SELECT f.fact_id,t.term FROM fact f JOIN (SELECT fact_id,subject AS term FROM fact UNION SELECT fact_id,predicate FROM fact
     UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
