@@ -1,0 +1,10 @@
+{
+"(front matter)": "psg:S037:front-matter",
+"reasoning": "psg:S037:reasoning",
+"configuration": "psg:S037:configuration",
+"setting-up-everything": "psg:S037:setting-up-everything",
+"running-the-reasoner": "psg:S037:running-the-reasoner",
+"results-of-the-automatic-classification": "psg:S037:results-of-the-automatic-classification",
+"inconsistent-classes-and-ontologies": "psg:S037:inconsistent-classes-and-ontologies",
+"querying-inferred-classification": "psg:S037:querying-inferred-classification"
+}
