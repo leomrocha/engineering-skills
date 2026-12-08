@@ -130,10 +130,17 @@ CREATE TABLE IF NOT EXISTS edition_watch(
   last_checked TEXT,
   last_seen_edition_id TEXT REFERENCES document_edition);
 -- A recognition candidate that is no term of the KB. Its occurrences leave the closure check.
+-- The key uses the term_candidate columns document_id, normalized and language, and the written form.
+-- document_id '' gives the decision to the string in each document. lexical_form holds no row for a decision.
 CREATE TABLE IF NOT EXISTS form_decision(
-  form_id TEXT PRIMARY KEY REFERENCES lexical_form,
+  document_id TEXT NOT NULL DEFAULT '',
+  normalized TEXT NOT NULL,
+  language TEXT NOT NULL,
+  written_form TEXT NOT NULL,
   decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
-  reason TEXT NOT NULL);
+  reason TEXT NOT NULL,
+  PRIMARY KEY(document_id,normalized,language,written_form));
+CREATE INDEX IF NOT EXISTS form_decision_normalized ON form_decision(normalized,language);
 -- Candidate terms of one recognition run (kb/passages.py terms) per document. The closure check lists each
 -- candidate whose normalized form has no meaning and no form decision.
 CREATE TABLE IF NOT EXISTS term_candidate(
@@ -182,8 +189,13 @@ CREATE TABLE IF NOT EXISTS triage_rule(
   checked_on TEXT);
 -- A form decision that a triage rule gave. A form decision without this row was read one by one.
 CREATE TABLE IF NOT EXISTS triage_assignment(
-  form_id TEXT PRIMARY KEY REFERENCES form_decision,
-  triage_rule_id TEXT NOT NULL REFERENCES triage_rule);
+  document_id TEXT NOT NULL,
+  normalized TEXT NOT NULL,
+  language TEXT NOT NULL,
+  written_form TEXT NOT NULL,
+  triage_rule_id TEXT NOT NULL REFERENCES triage_rule,
+  PRIMARY KEY(document_id,normalized,language,written_form),
+  FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES form_decision);
 CREATE TABLE IF NOT EXISTS ontology_release(
   release_id TEXT PRIMARY KEY,
   rows_sha256 TEXT NOT NULL,
@@ -226,7 +238,9 @@ CREATE VIEW IF NOT EXISTS fact_source_passage AS
 CREATE VIEW IF NOT EXISTS unresolved_occurrence AS
   SELECT o.* FROM entity_occurrence o WHERE o.meaning_id IS NULL
     AND NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id)
-    AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.form_id=o.form_id);
+    AND NOT EXISTS(SELECT 1 FROM lexical_form f JOIN form_decision d ON d.normalized=f.normalized AND d.language=f.language
+      WHERE f.form_id=o.form_id AND (d.document_id='' OR d.document_id=(SELECT c.document_id FROM passage_citation c
+        WHERE c.passage_id=o.passage_id)));
 CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
   SELECT o.occurrence_id,o.passage_id,o.form_id,count(DISTINCT mf.meaning_id) AS meanings FROM entity_occurrence o
   JOIN meaning_form mf USING(form_id) JOIN current_meaning m ON m.meaning_id=mf.meaning_id
@@ -244,10 +258,11 @@ CREATE VIEW IF NOT EXISTS shared_canonical_label AS
   FROM current_meaning m JOIN meaning_form mf ON mf.meaning_id=m.meaning_id AND mf.form_type='canonical'
   JOIN lexical_form f ON f.form_id=mf.form_id GROUP BY m.domain_id,f.normalized,f.language HAVING count(DISTINCT m.entity_id)>1;
 -- A candidate term without a meaning and without a form decision for its normalized form.
+-- A form decision with document_id '' decides the string in each document.
 CREATE VIEW IF NOT EXISTS untriaged_candidate AS
-  SELECT c.* FROM term_candidate c WHERE NOT EXISTS(SELECT 1 FROM lexical_form f WHERE f.normalized=c.normalized AND (
-    EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=f.form_id)
-    OR EXISTS(SELECT 1 FROM form_decision d WHERE d.form_id=f.form_id)));
+  SELECT c.* FROM term_candidate c WHERE NOT EXISTS(SELECT 1 FROM lexical_form f JOIN meaning_form mf USING(form_id)
+      WHERE f.normalized=c.normalized)
+    AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.normalized=c.normalized AND d.document_id IN ('',c.document_id));
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
   SELECT f.fact_id,t.term FROM fact f JOIN (SELECT fact_id,subject AS term FROM fact UNION SELECT fact_id,predicate FROM fact
     UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
@@ -298,9 +313,9 @@ CREATE VIEW IF NOT EXISTS superseded_rule_open AS
 -- A bulk triage rule with decisions and without a valid sample: no sample, fewer strings read than
 -- min(decided strings, 100), or a sample that held a term of the KB subject.
 CREATE VIEW IF NOT EXISTS triage_rule_unchecked AS
-  SELECT r.triage_rule_id,r.sample_size,r.sample_terms,count(a.form_id) AS decided FROM triage_rule r
+  SELECT r.triage_rule_id,r.sample_size,r.sample_terms,count(a.normalized) AS decided FROM triage_rule r
   JOIN triage_assignment a USING(triage_rule_id) GROUP BY r.triage_rule_id
-  HAVING r.sample_size IS NULL OR r.sample_terms IS NULL OR r.sample_terms>0 OR r.sample_size<min(count(a.form_id),100);
+  HAVING r.sample_size IS NULL OR r.sample_terms IS NULL OR r.sample_terms>0 OR r.sample_size<min(count(a.normalized),100);
 -- A document whose passages carry span digests and whose edition has no extraction record.
 CREATE VIEW IF NOT EXISTS document_without_extraction AS
   SELECT e.document_id,e.edition_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
