@@ -457,6 +457,8 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None):
     known, digests = set(), excluded_digests(db)
     if db is not None:
         known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM lexical_form')}
+        if db.execute("SELECT 1 FROM pragma_table_info('form_decision') WHERE name='written_form'").fetchone():
+            known |= {(w.casefold()) for w, in db.execute('SELECT written_form FROM form_decision')}
     out = [item for item in found.values() if item['term'].casefold() not in known and not _is_excluded(item['term'], digests)]
     return sorted(out, key=lambda t: (t['noise'] is not None, t['method'] != 'parser', -t['spans'], -t['count'],
                                       t['term'].casefold()))

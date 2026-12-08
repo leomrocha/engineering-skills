@@ -66,16 +66,111 @@ def form_id(written, language):
     return identity('form', written, language)
 
 
+def decision_key(record):
+    """Key of the form decision of a load or withdraw record: document_id ('' when the record names no document),
+    normalized string, language and written form."""
+    return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
+
+
 def has_layer(db):
     return db.execute("SELECT 1 FROM sqlite_schema WHERE name='inference_rule'").fetchone() is not None
 
 
 VIEW_NAME = re.compile(r'CREATE VIEW IF NOT EXISTS (\w+)')
 OLD_FACT_KEY = 'UNIQUE(subject,predicate,object,object_kind),'
+# PRAGMA user_version of a database with the current ontology layer. Version 4 is the statement layer
+# (schema.sql) and the ontology layer with form_decision.form_id. Version 5 has the own key of form_decision.
+SCHEMA_VERSION = 5
+DECISION_KEY = ('document_id', 'normalized', 'language', 'written_form')
+MIGRATION_REASON = ('Occurrence of a string with a form decision and without meaning. The schema change of the '
+                    'form decision key removes the lexical form of the string.')
 
 
 def _columns(db, table):
     return [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+
+
+def _table_sql(script, table, name=None):
+    """The CREATE TABLE statement of one table of ontology.sql, with another table name when `name` is given."""
+    head = f'CREATE TABLE IF NOT EXISTS {table}('
+    sql = script[script.index(head):]
+    sql = sql[:sql.index(';')]
+    return sql.replace(head, f'CREATE TABLE {name}(', 1) if name else sql
+
+
+def decision_key_is_old(db):
+    """True when form_decision still has the key form_id (a layer before `init` of schema version 5)."""
+    return 'form_id' in _columns(db, 'form_decision')
+
+
+def upgrade_decisions(db, script, today=None):
+    """Move each form decision from the key form_id to its own key (DECISION_KEY). Runs once.
+
+    Each decision keeps its decision and reason and gets document_id '', and the normalized string, language and
+    written form of its lexical form. Each triage assignment moves to the same key. The lexical form of a decision
+    leaves lexical_form when no meaning uses it. `record_withdrawal` keeps each occurrence without meaning of such
+    a form, with the written form and the language. A lexical form stays when an occurrence with a meaning uses
+    it. The step stops when the count of decisions or of triage assignments changes.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='form_decision'").fetchone() or not decision_key_is_old(db):
+        return None
+    today = today or date.today().isoformat()
+    has_triage = db.execute("SELECT 1 FROM sqlite_schema WHERE name='triage_assignment'").fetchone() is not None
+    db.commit()
+    db.execute('PRAGMA foreign_keys=OFF')
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            before = db.execute('SELECT count(*) FROM form_decision').fetchone()[0]
+            forms_before = db.execute('SELECT count(*) FROM lexical_form').fetchone()[0]
+            if db.execute('SELECT 1 FROM form_decision d WHERE NOT EXISTS(SELECT 1 FROM lexical_form f '
+                          'WHERE f.form_id=d.form_id)').fetchone():
+                raise ValueError('form decision upgrade: a decision has no lexical form')
+            decided = {r[0] for r in db.execute(
+                'SELECT d.form_id FROM form_decision d WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf '
+                'WHERE mf.form_id=d.form_id)')}
+            db.execute(_table_sql(script, 'form_decision', 'form_decision_upgrade'))
+            db.execute("INSERT INTO form_decision_upgrade SELECT '',f.normalized,f.language,f.written_form,d.decision,d.reason "
+                       'FROM form_decision d JOIN lexical_form f USING(form_id)')
+            assignments = db.execute(
+                "SELECT '',f.normalized,f.language,f.written_form,a.triage_rule_id FROM triage_assignment a "
+                'JOIN lexical_form f USING(form_id)').fetchall() if has_triage else []
+            assigned = db.execute('SELECT count(*) FROM triage_assignment').fetchone()[0] if has_triage else 0
+            if has_triage:
+                db.execute('DROP TABLE triage_assignment')
+            db.execute('DROP TABLE form_decision')
+            db.execute('ALTER TABLE form_decision_upgrade RENAME TO form_decision')
+            db.execute(_table_sql(script, 'triage_assignment'))
+            db.executemany('INSERT INTO triage_assignment VALUES (?,?,?,?,?)', assignments)
+            db.execute(_table_sql(script, 'record_withdrawal'))
+            columns = _columns(db, 'entity_occurrence')
+            used, occurrences = set(), 0
+            for row in db.execute('SELECT o.*,f.written_form,f.language FROM entity_occurrence o JOIN lexical_form f '
+                                  'USING(form_id) WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id) '
+                                  'ORDER BY o.occurrence_id').fetchall():
+                record = dict(zip(columns + ['written_form', 'language'], row))
+                if record['meaning_id'] is not None or record['form_id'] not in decided:
+                    used.add(record['form_id'])
+                    continue
+                text = json.dumps(record, sort_keys=True, ensure_ascii=False)
+                insert(db, 'record_withdrawal', (identity('wd', 'entity_occurrence', text, today), 'entity_occurrence', text,
+                                                 MIGRATION_REASON, today))
+                db.execute('DELETE FROM entity_occurrence WHERE occurrence_id=?', (record['occurrence_id'],))
+                occurrences += 1
+            removed = [(fid,) for fid in sorted(decided - used)]
+            db.executemany('DELETE FROM lexical_form WHERE form_id=?', removed)
+            forms = len(removed)
+            after = db.execute('SELECT count(*) FROM form_decision').fetchone()[0]
+            if after != before or len(assignments) != assigned:
+                raise ValueError(f'form decision upgrade: {before} decisions and {assigned} triage assignments before, '
+                                 f'{after} and {len(assignments)} after')
+            if db.execute('PRAGMA foreign_key_check').fetchall():
+                raise ValueError('form decision upgrade breaks a foreign key')
+    finally:
+        db.execute('PRAGMA foreign_keys=ON')
+    return dict(form_decision_before=before, form_decision_after=after, triage_assignment=assigned,
+                lexical_form_before=forms_before, lexical_form_after=forms_before - forms,
+                lexical_form_removed=forms, entity_occurrence_withdrawn=occurrences)
 
 
 def upgrade(db):
@@ -85,10 +180,11 @@ def upgrade(db):
     2. fact identity with datatype and language: the table is rebuilt with the new unique key, and the ID of
        each fact with a datatype or a language is recomputed in fact, fact_trace and fact_premise.
     3. Every view of ontology.sql is created again.
+    4. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
-        return
+        return None
     for name in VIEW_NAME.findall(script):
         db.execute(f'DROP VIEW IF EXISTS {name}')
     if 'definition_status' not in _columns(db, 'meaning'):
@@ -119,15 +215,20 @@ def upgrade(db):
                     raise ValueError('fact upgrade breaks a foreign key')
         finally:
             db.execute('PRAGMA foreign_keys=ON')
+    return upgrade_decisions(db, script)
 
 
 def create(db):
-    upgrade(db)
+    """Create or upgrade the layer. Returns the row counts of the form decision upgrade when that step ran."""
+    upgraded = upgrade(db)
     db.executescript((ROOT / 'ontology.sql').read_text())
+    if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
+        db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
         for prefix, iri in NAMESPACES.items():
             insert(db, 'namespace', (prefix, iri))
         insert(db, 'domain', (GENERAL, 'General', None, None))
+    return upgraded
 
 
 def _form_type(label, used_canonical):
@@ -138,7 +239,7 @@ def _form_type(label, used_canonical):
 
 def migrate(db):
     """Copy the statement layer into the ontology layer. Repeated runs insert nothing."""
-    create(db)
+    upgraded = create(db)
     before = counts(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -176,7 +277,10 @@ def migrate(db):
             insert(db, 'inference_rule', (rule_id, version, 'case', 0, 0, 'All premises pass: ' + ', '.join(premises) + '.',
                                           'Conclude ' + conclusion + '.', conclusion, None, None, 'psg:' + cited, 'active', None, None))
     after = counts(db)
-    return dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}, counts=after)
+    result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}, counts=after)
+    if upgraded:
+        result['form_decision_upgrade'] = upgraded
+    return result
 
 
 # Table: (key columns, columns that load can set when they are null).
@@ -298,14 +402,16 @@ def load(db, data):
             insert_or_fill(db, 'triage_rule', (t['triage_rule_id'], t['test'], t['decision'], t.get('sample_seed'),
                                                t.get('sample_size'), t.get('sample_terms'), t.get('checked_on')))
         for d in data.get('decisions', []):
-            fid = form_id(d['written_form'], d['language'])
-            insert(db, 'lexical_form', (fid, d['written_form'], d['language'], normalize(d['written_form'])))
-            insert(db, 'form_decision', (fid, d['decision'], d['reason']))
+            key = decision_key(d)
+            if key[0] and not db.execute('SELECT 1 FROM source_document WHERE document_id=?', key[:1]).fetchone():
+                raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: no document {key[0]}")
+            insert(db, 'form_decision', key + (d['decision'], d['reason']))
             if d.get('triage_rule_id'):
                 rule = db.execute('SELECT decision FROM triage_rule WHERE triage_rule_id=?', (d['triage_rule_id'],)).fetchone()
                 if rule is None or rule[0] != d['decision']:
-                    raise ValueError(f"decision {fid}: triage rule {d['triage_rule_id']} is missing or gives another decision")
-                insert(db, 'triage_assignment', (fid, d['triage_rule_id']))
+                    raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: triage rule "
+                                     f"{d['triage_rule_id']} is missing or gives another decision")
+                insert(db, 'triage_assignment', key + (d['triage_rule_id'],))
         for w in data.get('edition_watch', []):
             insert(db, 'edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
@@ -325,19 +431,20 @@ def load(db, data):
 def load_exclusions(db, items):
     """Record excluded forms by digest and remove the candidates with that digest.
 
-    An item gives term_sha256 (see term-digest) or written_form; only the digest is stored. A lexical form with
-    the same normalized text must be withdrawn first (`withdraw` with "protected": true).
+    An item gives term_sha256 (see term-digest) or written_form; only the digest is stored. A lexical form or a
+    form decision with the same normalized text must be withdrawn first (`withdraw` with "protected": true).
     """
     if not items:
         return
-    forms = {hashlib.sha256(n.encode()).hexdigest() for n, in db.execute('SELECT DISTINCT normalized FROM lexical_form')}
+    forms = {hashlib.sha256(n.encode()).hexdigest() for n, in db.execute(
+        'SELECT normalized FROM lexical_form UNION SELECT normalized FROM form_decision')}
     candidates = {}
     for norm, in db.execute('SELECT DISTINCT normalized FROM term_candidate'):
         candidates.setdefault(hashlib.sha256(norm.encode()).hexdigest(), []).append(norm)
     for x in items:
         digest = x.get('term_sha256') or term_digest(x['written_form'])
         if digest in forms:
-            raise ValueError(f'excluded form {digest[:12]} is a lexical form; withdraw it first')
+            raise ValueError(f'excluded form {digest[:12]} is a lexical form or a form decision; withdraw it first')
         insert(db, 'excluded_form', (digest, x['decision'], x['reason']))
         for norm in candidates.pop(digest, []):
             db.execute('DELETE FROM term_candidate WHERE normalized=?', (norm,))
@@ -365,9 +472,10 @@ def withdraw(db, data):
              resolved through it; "all_occurrences": true removes every occurrence of the form;
              "protected": true stores only the digest of the string in record_withdrawal;
       occurrences: occurrence_id, or passage_id, written_form, language, start_offset;
-      decisions: written_form, language;
+      decisions: written_form, language, optional document_id (the decision of one document);
+                 "protected": true stores only the digest of the string in record_withdrawal;
       candidates: document_id (optional), term.
-    A lexical form without attachment, occurrence or decision is removed. Meanings, entities, facts and rules
+    A lexical form without attachment and without occurrence is removed. Meanings, entities, facts and rules
     are not removed: set their valid_until with `load`.
     """
     reason = data.get('reason')
@@ -409,10 +517,9 @@ def withdraw(db, data):
                 where, params = 'passage_id=? AND form_id=? AND start_offset IS ?', [o['passage_id'], fid, o.get('start_offset')]
             count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', where, params, reason, today, False))
         for d in data.get('decisions', []):
-            fid = form_id(d['written_form'], d['language'])
-            touched.add(fid)
-            count('triage_assignment', _withdraw_row(db, 'triage_assignment', 'form_id=?', [fid], reason, today, False))
-            count('form_decision', _withdraw_row(db, 'form_decision', 'form_id=?', [fid], reason, today, False))
+            where, params, mask = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d)), bool(d.get('protected'))
+            count('triage_assignment', _withdraw_row(db, 'triage_assignment', where, params, reason, today, mask))
+            count('form_decision', _withdraw_row(db, 'form_decision', where, params, reason, today, mask))
         for c in data.get('candidates', []):
             where, params = 'normalized=?', [normalize(c['term'])]
             if c.get('document_id'):
@@ -420,7 +527,7 @@ def withdraw(db, data):
             count('term_candidate', _withdraw_row(db, 'term_candidate', where, params, reason, today, False))
         for fid in sorted(touched):
             if not any(db.execute(f'SELECT 1 FROM {t} WHERE form_id=?', (fid,)).fetchone()
-                       for t in ('meaning_form', 'entity_occurrence', 'form_decision')):
+                       for t in ('meaning_form', 'entity_occurrence')):
                 count('lexical_form', _withdraw_row(db, 'lexical_form', 'form_id=?', [fid], reason, today, fid in masked))
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise ValueError('withdrawal breaks a foreign key')
@@ -854,11 +961,13 @@ def review_lists(db):
     """Lists for a reading by the author. They do not change the structure status.
 
     plural_canonical_label: an English canonical form whose last word has a plural ending, and whose singular is a
-      lexical form or a term candidate.
+      lexical form, a string with a form decision or a term candidate.
     phrase_form: a form of 2 or more words that starts or ends with a function word (for example 'kind of'). Pattern
       recognition then matches ordinary text; record such a form under --stop-forms of find.
     """
     known = {n for n, in db.execute('SELECT normalized FROM lexical_form')}
+    if 'normalized' in _columns(db, 'form_decision'):
+        known |= {n for n, in db.execute('SELECT normalized FROM form_decision')}
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='term_candidate'").fetchone():
         known |= {n for n, in db.execute('SELECT normalized FROM term_candidate')}
     plural = []
@@ -1023,8 +1132,11 @@ def export_records(db):
         out['rules'].append(record)
     out['extractions'] = table('SELECT * FROM extraction_record ORDER BY edition_id,tool,arguments')
     out['triage_rules'] = table('SELECT * FROM triage_rule ORDER BY triage_rule_id')
-    out['decisions'] = table('SELECT f.written_form,f.language,d.decision,d.reason,a.triage_rule_id FROM form_decision d '
-                             'JOIN lexical_form f USING(form_id) LEFT JOIN triage_assignment a USING(form_id) ORDER BY 1,2')
+    if decision_key_is_old(db):
+        raise ValueError('form_decision has the key form_id; run init first')
+    out['decisions'] = table("SELECT d.written_form,d.language,NULLIF(d.document_id,'') AS document_id,d.decision,d.reason,"
+                             'a.triage_rule_id FROM form_decision d LEFT JOIN triage_assignment a '
+                             'USING(document_id,normalized,language,written_form) ORDER BY 1,2,d.document_id')
     out['edition_watch'] = table('SELECT * FROM edition_watch ORDER BY document_id')
     out['exclusions'] = table('SELECT term_sha256,decision,reason FROM excluded_form ORDER BY term_sha256')
     names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM term_candidate '
@@ -1044,12 +1156,15 @@ def counts_report(db):
     return out
 
 
+# Key of a form decision in the screen output: the form ID of the written form and language, with the document.
+# The key holds no text of the decided string.
+DECISION_ID = "trim(form_id(written_form,language)||' '||document_id)"
 SCREEN_SQL = (
     ('lexical_form', 'form_id', 'written_form'), ('term_candidate', "document_id||' '||normalized", 'normalized'),
     ('meaning', 'meaning_id', 'definition'), ('source_passage', 'passage_id', 'summary'), ('entity', 'entity_id', 'entity_id'),
     ('entity', 'entity_id', 'iri'), ('fact', 'fact_id', 'object'), ('inference_rule', "rule_id||' v'||version",
                                                                     "condition||' '||action"),
-    ('form_decision', 'form_id', 'reason'), ('domain', 'domain_id', 'label'),
+    ('form_decision', DECISION_ID, 'written_form'), ('form_decision', DECISION_ID, 'reason'), ('domain', 'domain_id', 'label'),
     ('record_withdrawal', 'withdrawal_id', 'record'))
 
 
@@ -1074,9 +1189,14 @@ def screen(db, patterns, files=()):
     """
     compiled = [re.compile(p, re.I) for p in patterns]
     found = []
+    db.create_function('form_id', 2, form_id, deterministic=True)
     for table, key, column in SCREEN_SQL:
         if not db.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (table,)).fetchone():
             continue
+        if table == 'form_decision' and decision_key_is_old(db):
+            if column != 'reason':
+                continue
+            key = 'form_id'
         for k, value in db.execute(f'SELECT {key},{column} FROM {table} WHERE {column} IS NOT NULL'):
             for n, pattern in enumerate(compiled):
                 if pattern.search(str(value)):
@@ -1093,8 +1213,9 @@ def triage_sample(db, rule_id, size, seed):
     """A reproducible sample of the strings that one triage rule decided: the first `size` strings in the order
     of SHA-256(seed + normalized string). Read each string and record the count of terms of the KB subject in
     the triage rule (sample_size, sample_terms)."""
-    strings = [n for n, in db.execute('SELECT f.normalized FROM triage_assignment a JOIN lexical_form f USING(form_id) '
-                                      'WHERE a.triage_rule_id=?', (rule_id,))]
+    if 'form_id' in _columns(db, 'triage_assignment'):
+        raise ValueError('triage_assignment has the key form_id; run init first')
+    strings = [n for n, in db.execute('SELECT normalized FROM triage_assignment WHERE triage_rule_id=?', (rule_id,))]
     strings.sort(key=lambda n: hashlib.sha256((seed + n).encode()).hexdigest())
     return dict(triage_rule_id=rule_id, seed=seed, decided=len(strings), sample=strings[:size])
 
