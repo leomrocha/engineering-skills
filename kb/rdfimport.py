@@ -2,7 +2,7 @@
 
 Commands (JSON output):
   count FILE...                      print the counts of one or more files
-  write DB FILE SECTION [--domain D] [--base IRI]
+  write --db DB FILE SECTION [--domain D] [--base IRI] [--update]
                                      write the rows of FILE into the knowledge base DB; SECTION is the
                                      document_section row that each passage of FILE cites
 
@@ -476,12 +476,12 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
                 forms=forms, facts=facts)
 
 
-def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None):
+def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False):
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
 
     A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
-    a skipped meaning. The prefixes of kb_namespace name the IRIs (see compact)."""
-    db = sqlite3.connect(str(db_path))
+    a skipped meaning. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs (see compact)."""
+    db = ontology.open_db(db_path, 'update' if update else 'load')
     try:
         if not db.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
             raise ValueError(f'no document_section {section_id}: write the section row before the import')
@@ -509,7 +509,8 @@ def main(argv=None):
     c = sub.add_parser('count')
     c.add_argument('files', nargs='+')
     w = sub.add_parser('write')
-    w.add_argument('db')
+    w.add_argument('--db', required=True, help='database file made by kb/ontology.py init')
+    w.add_argument('--update', action='store_true', help='change existing rows; default: insert new rows only')
     w.add_argument('file')
     w.add_argument('section')
     w.add_argument('--domain', default=ontology.GENERAL)
@@ -518,7 +519,7 @@ def main(argv=None):
     if args.command == 'count':
         out = [count(f) for f in args.files]
     else:
-        out = write(args.db, args.file, args.section, args.domain, args.base)
+        out = write(args.db, args.file, args.section, args.domain, args.base, args.update)
     print(json.dumps(out, indent=1, ensure_ascii=False))
 
 

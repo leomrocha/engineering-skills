@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
+import ontology  # noqa: E402
 import rdfimport  # noqa: E402
 
 SOURCES = ROOT / '_local' / 'sources'
@@ -112,6 +113,7 @@ class WriteToDatabase(unittest.TestCase):
             db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
             db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample.ttl')")
             db.execute("INSERT INTO document_section VALUES('S1','E1','file')")
+            ontology.write_marker(db)
             db.commit()
             db.close()
             with self.assertRaises(ValueError):
@@ -184,7 +186,8 @@ def schema_db(directory, prefixes=()):
     db.execute("INSERT INTO document_section VALUES('S1','E1','file one')")
     db.execute("INSERT INTO document_section VALUES('S2','E1','file two')")
     db.commit()
-    rdfimport.ontology.create(db)
+    ontology.create(db)
+    ontology.write_marker(db)
     for prefix, iri in prefixes:
         db.execute('INSERT INTO kb_namespace VALUES(?,?)', (prefix, iri))
     db.commit()

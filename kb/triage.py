@@ -1,6 +1,6 @@
 """Bulk triage rules of the ontology layer: a rule engine and the rule file triage_rules.json.
 
-The rule file sits in the folder of the database file, next to checks.json. Git keeps its versions. The file holds
+The rule file is kb/triage_rules.json, next to kb/checks.json. Git keeps its versions. The file holds
 one JSON object with the key 'rules': a list of rule records. A rule record has these keys:
   triage_rule_id  text; a changed test or a changed reason needs a new ID
   test            JSON object with one or more conditions (TEST_KEYS); a candidate matches when each condition holds
@@ -23,7 +23,7 @@ import hashlib
 import json
 from pathlib import Path
 
-RULES_FILE = 'triage_rules.json'
+RULES_FILE = Path(__file__).resolve().parent / 'triage_rules.json'
 DECISIONS = ('not_a_term',)
 LIST_KEYS = ('noise', 'method', 'language', 'document_id', 'prefix', 'passage_prefix')
 TEST_KEYS = LIST_KEYS + ('max_occurrences',)
@@ -36,9 +36,9 @@ CANDIDATES = ('SELECT c.document_id,c.normalized,c.language,c.method,c.occurrenc
 CANDIDATE_COLUMNS = ('document_id', 'normalized', 'language', 'method', 'occurrences', 'passage_id', 'noise')
 
 
-def rules_path(db_path):
-    """The rule file in the folder of the database file."""
-    return Path(db_path).resolve().parent / RULES_FILE
+def rules_path(path=None):
+    """The rule file: path, else kb/triage_rules.json."""
+    return RULES_FILE if path is None else Path(path).resolve()
 
 
 def _check_rule(path, rule, seen):

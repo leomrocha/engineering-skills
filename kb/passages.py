@@ -85,16 +85,16 @@ The span digest is the SHA-256 of the UTF-8 bytes of the normalized span text. T
 with the same normalized span text have the same digest, so `ontology.py compare-editions` can compare them.
 
 As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
-(valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of checks.json in the folder of DB. --as-of DATE gives another
+(valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of kb/checks.json (option --checks gives another file). --as-of DATE gives another
 date. The command stops when table kb_meaning of DB has a validity column and no date is given.
 
-Options from checks.json: terms, quote-check and support read their option values from checks.json in the folder of
-DB. Keys: as_of (quote-check, support), terms.min_count (terms --min-count), support.min_words and
+Options from checks.json: terms, quote-check and support read their option values from kb/checks.json (option --checks gives another file).
+Keys: as_of (quote-check, support), terms.min_count (terms --min-count), support.min_words and
 support.min_share (support --min-words, --min-share). A file without the key of --min-count, --min-words or
 --min-share gives the value 3, 25 or 0.3. An option of the command line gives another value for one run.
 Each of the three commands prints the record 'options': status, checks_file, values (the values of the run) and
 nonstandard (each value of the run that differs from the value of checks.json, with both values). status is
-NONSTANDARD when one value differs or when the folder of DB holds no checks.json (terms without --db has no DB),
+NONSTANDARD when one value differs or when the checks file is absent,
 else STANDARD. quote-check and support print the record under the key 'options' of the output. terms prints it as
 one JSON line on stderr, because its output is a list or a load file.
 """
@@ -541,7 +541,13 @@ def _words(text):
     return re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", text.casefold())
 
 
-CHECKS_FILE = 'checks.json'
+CHECKS_FILE = Path(__file__).resolve().parent / 'checks.json'
+_checks_file = [CHECKS_FILE]
+
+
+def use_checks(path):
+    """Read checks.json from path in the later calls of this process. path None restores kb/checks.json."""
+    _checks_file[0] = CHECKS_FILE if path is None else Path(path).resolve()
 
 
 def valid_as_of(value):
@@ -555,8 +561,8 @@ def valid_as_of(value):
 
 
 def checks_as_of(db_path):
-    """The key as_of of checks.json in the folder of the database file, or None when that file is absent."""
-    path = Path(db_path).resolve().parent / CHECKS_FILE
+    """The key as_of of checks.json (kb/checks.json, or the file of use_checks), or None when that file is absent."""
+    path = _checks_file[0]
     if not path.exists():
         return None
     checks = json.loads(path.read_text())
@@ -575,11 +581,11 @@ STANDARD, NONSTANDARD = 'STANDARD', 'NONSTANDARD'
 
 
 def read_checks(db_path):
-    """checks.json in the folder of the database file: (path, content). (None, None) when db_path is None or the
+    """checks.json (kb/checks.json, or the file of use_checks): (path, content). (None, None) when db_path is None or the
     file is absent. ValueError when the file holds another value than a JSON object."""
     if db_path is None:
         return None, None
-    path = Path(db_path).resolve().parent / CHECKS_FILE
+    path = _checks_file[0]
     if not path.exists():
         return None, None
     checks = json.loads(path.read_text())
@@ -622,7 +628,7 @@ def checks_option(path, checks, name):
 
 
 def check_options(db_path, given):
-    """Option values of one check run and their comparison with checks.json in the folder of the database file.
+    """Option values of one check run and their comparison with checks.json (kb/checks.json, or the file of use_checks).
 
     given: option name (a key of OPTION_KEYS) -> the value of the command line, or None when the command line
     gives no value. Result: (values, record). values: option name -> the value of the run: the value of the command
@@ -661,7 +667,7 @@ def current_filter(db, as_of):
     if not {'valid_from', 'valid_until'} & set(meaning_columns):
         return '', ()
     if as_of is None:
-        raise ValueError('no as-of date: give --as-of DATE or the key as_of of checks.json in the folder of the database')
+        raise ValueError('no as-of date: give --as-of DATE or the key as_of of kb/checks.json (option --checks gives another file)')
     valid_as_of(as_of)
     conditions, dates = _dated(db, 'kb_meaning', 'm', as_of)
     entity, entity_dates = _dated(db, 'kb_entity', 'e', as_of)
@@ -975,6 +981,7 @@ CHECK_OPTIONS = {'terms': ('min_count',), 'quote-check': ('as_of',), 'support': 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--checks', type=Path, help='checks file; default: kb/checks.json')
     sub = parser.add_subparsers(dest='action', required=True)
     for name in ('terms', 'cut', 'find', 'quote-check', 'support', 'map', 'inspect'):
         command = sub.add_parser(name)
@@ -982,14 +989,14 @@ def main():
         command.add_argument('--format', choices=['html', 'markdown', 'text', 'rdf'])
         command.add_argument('--heading', help='regular expression for a heading line (text and markdown formats)')
         if name == 'terms':
-            command.add_argument('--min-count', type=int, help='default: key terms.min_count of checks.json beside '
-                                                               '--db, else 3')
+            command.add_argument('--min-count', type=int, help='default: key terms.min_count of kb/checks.json, '
+                                                               'else 3')
             command.add_argument('--db', type=Path)
             command.add_argument('--language', default='en')
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
         if name in ('quote-check', 'support', 'find'):
-            command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of checks.json beside --db')
+            command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of kb/checks.json')
         if name in ('quote-check', 'support'):
             command.add_argument('--document', help='document ID; default: each document of the passages of --map')
         if name == 'quote-check':
@@ -998,10 +1005,10 @@ def main():
         if name == 'support':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
-            command.add_argument('--min-words', type=int, help='default: key support.min_words of checks.json beside '
-                                                               '--db, else 25')
-            command.add_argument('--min-share', type=float, help='default: key support.min_share of checks.json '
-                                                                 'beside --db, else 0.3')
+            command.add_argument('--min-words', type=int, help='default: key support.min_words of kb/checks.json, '
+                                                               'else 25')
+            command.add_argument('--min-share', type=float, help='default: key support.min_share of kb/checks.json, '
+                                                                 'else 0.3')
         if name == 'map':
             command.add_argument('--prefix', required=True)
         if name == 'find':
@@ -1016,6 +1023,7 @@ def main():
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()
+    use_checks(a.checks)
     as_of = (a.as_of or checks_as_of(a.db)) if a.action == 'find' else None
     options = None
     if a.action in CHECK_OPTIONS:

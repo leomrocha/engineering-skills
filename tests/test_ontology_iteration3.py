@@ -99,7 +99,7 @@ class ExtractionAndTriageTests(unittest.TestCase):
         self.assertFalse(triage.matches(dict(max_occurrences=1), candidate))
         self.assertFalse(triage.matches(dict(method=['parser']), candidate))
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / triage.RULES_FILE
+            path = Path(tmp) / 'triage_rules.json'
             self.assertEqual(triage.read_rules(path), dict(file=None, sha256=None, rules=[]))
             rule = dict(triage_rule_id='tr:noise', test=dict(noise=['url']), decision='not_a_term', reason='URL part.')
             path.write_text(json.dumps(dict(rules=[rule])))
@@ -126,24 +126,26 @@ class ExtractionAndTriageTests(unittest.TestCase):
             path = Path(tmp) / 'c.sqlite3'
             db = sqlite3.connect(path)
             new_db().backup(db)
+            ontology.write_marker(db)
             document = db.execute('SELECT document_id FROM source_document ORDER BY 1').fetchone()[0]
             ontology.load(db, dict(candidates=[dict(document_id=document, term='www example', language='en',
                                                     method='statistical', noise='url')]))
             db.close()
             rule = dict(triage_rule_id='tr:noise', test=dict(noise=['url']), decision='not_a_term', reason='URL part.')
-            (Path(tmp) / triage.RULES_FILE).write_text(json.dumps(dict(rules=[rule])))
+            (Path(tmp) / 'triage_rules.json').write_text(json.dumps(dict(rules=[rule])))
             run = lambda *args: json.loads(subprocess.run(  # noqa: E731
-                [sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
+                [sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                 '--rules', str(Path(tmp) / 'triage_rules.json'), *args],
                 capture_output=True, text=True, check=True, cwd=tmp).stdout)
             self.assertEqual(run('triage-sample', 'tr:noise', '--seed', 's')['sample'], ['www example'])
             self.assertEqual(run('triage'), dict(inserted={}, skipped=['tr:noise']))
-            out = run('--as-of', AS_OF, 'closure')
+            out = run('--as-of', AS_OF, 'closure', '--defects', str(Path(tmp) / 'defects.json'))
             self.assertEqual(out['triage_rule_unchecked']['count'], 1)
-            self.assertEqual(out['triage_rules']['file'], str((Path(tmp) / triage.RULES_FILE).resolve()))
+            self.assertEqual(out['triage_rules']['file'], str((Path(tmp) / 'triage_rules.json').resolve()))
             rule['sample'] = dict(seed='s', size=1, terms=0, checked_on=AS_OF)
-            (Path(tmp) / triage.RULES_FILE).write_text(json.dumps(dict(rules=[rule])))
+            (Path(tmp) / 'triage_rules.json').write_text(json.dumps(dict(rules=[rule])))
             self.assertEqual(run('triage'), dict(inserted={'tr:noise': 1}, skipped=[]))
-            out = run('--as-of', AS_OF, 'closure')
+            out = run('--as-of', AS_OF, 'closure', '--defects', str(Path(tmp) / 'defects.json'))
             self.assertEqual((out['untriaged_candidate']['count'], out['decision_without_review']['count'],
                               out['triage_rule_unchecked']['count']), (0, 0, 0))
 
@@ -188,6 +190,7 @@ class RecordExportTests(unittest.TestCase):
             db = sqlite3.connect(path)
             relational_db = new_db()
             relational_db.backup(db)
+            ontology.write_marker(db)
             ontology.load(db, self.records(db))
             db.close()
             run = lambda *args: json.loads(subprocess.run(  # noqa: E731

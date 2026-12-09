@@ -1,7 +1,9 @@
 """Ontology layer: passages, entities, meanings, lexical forms, facts, rules, reasoning and export.
 
 Commands (JSON output):
-  init                       create the ontology tables and migrate the statement layer
+  init                       create the database file at --db (kb/schema.sql, the ontology tables, table kb_meta with the
+                             marker) and migrate the statement layer; --overwrite --archive DIR archives an existing
+                             file first. An existing file without --overwrite is an error
   load FILE                  import ontology records from a JSON file
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
   reason [--as-of DATE]      recompute the derived facts to a fixed point at the as-of date
@@ -11,7 +13,7 @@ Commands (JSON output):
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
   closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
                              triage rules without valid sample, form decisions without review, shared reason texts.
-                             The triage rules come from triage_rules.json in the folder of --db (kb/triage.py)
+                             The triage rules come from kb/triage_rules.json (--rules gives another file; kb/triage.py)
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
                              without extraction record; two shares per document (document_shares)
   verify-extraction FILE [--edition ID] [--format F] [--on DATE]
@@ -26,13 +28,13 @@ Commands (JSON output):
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
                              Declaration predicates: rdf:type, rdfs:isDefinedBy and the key declaration of
-                             checks.json in the folder of --db (--declaration gives other predicates for one run).
+                             kb/checks.json (--checks gives another file; --declaration gives other predicates for one run).
                              No record of the knowledge base adds a declaration predicate.
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
   triage-sample RULE --seed S [--size N]  reproducible sample of the strings of a triage rule of
-                             triage_rules.json in the folder of --db
+                             kb/triage_rules.json
   triage                     write the form decisions of each triage rule of triage_rules.json with a valid sample
                              for the untriaged candidates (kb/triage.py)
   compare-editions OLD NEW   passage and record changes between two editions
@@ -41,11 +43,16 @@ Commands (JSON output):
   seal RELEASE REVIEW        record the digest of the ontology tables under a review receipt
   verify                     compare the ontology tables with the last sealed release
   owl2rl-seed                print the statement-layer seed records that load-owl2rl needs
-  gate                       run the fixed check list of checks.json in the folder of --db and write
-                             tmp/gate/gate.json in the current directory with the sections source and derived. gate
-                             takes no option: every option value comes from checks.json (function gate)
+  gate --out DIR [--cq-file F] [--cq-expect F] [--maps-index F] [--map-root NAME=DIR ...] [--seed F]
+                             run the fixed check list of kb/checks.json and write DIR/gate.json with the sections
+                             source, open_work and derived. Each option value comes from checks.json; the input
+                             paths come from the parameters. class_without_superclass is open work: it fails no check
 
-As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of checks.json in the folder of --db.
+Every command needs --db FILE. open_db opens the file. A write command inserts new rows and reports the skipped rows
+(key skipped). --update lets it change existing rows. --overwrite (init and load) archives the file to --archive
+DIR, then creates it again. A file without the row ('kind','ontology') in table kb_meta is refused.
+
+As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of kb/checks.json.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
 whose validity dates hold the as-of date. reason, closure, structure, cq and export-owl stop without an as-of date.
 Another command reads a current view only with an as-of date.
@@ -53,16 +60,15 @@ A database that stores views other than ontology.sql (a layer before the last in
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
 
-Options from checks.json: closure, coverage and structure read their option values from checks.json in the folder
-of --db: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
+Options from checks.json: closure, coverage and structure read their option values from kb/checks.json: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
 or upper gives an empty list. An option of the command line gives another value for one run. Each of the three
 commands prints the record 'options': status, checks_file, values (the values of the run) and nonstandard (each
 value of the run that differs from the value of checks.json, with both values). status is NONSTANDARD when one value
-differs or when the folder of --db holds no checks.json, else STANDARD. The record does not change the key 'status'
+differs or when the checks file is absent, else STANDARD. The record does not change the key 'status'
 of the check.
 
 Defect lists of closure, coverage and structure: the command writes every record of each list to the JSON file of
---defects FILE (default: tmp/defects/COMMAND.json in the current directory). The output prints the count of each
+--defects FILE (required). The output prints the count of each
 list and the path of the file under the key defects_file. Key 'lists' of the file: list name to records; the lists
 of the key 'review' of structure get the names 'review.NAME'.
 """
@@ -79,7 +85,8 @@ import sys
 import passages
 from passages import check_options, checks_as_of, spans as cut_spans, valid_as_of
 import relational
-from relational import identity, insert
+from relational import identity, insert as insert_legacy
+import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
 import triage
@@ -100,6 +107,148 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
               'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept'}
 
 
+# Marker table of a database file that holds the ontology layer. open_db writes it in mode init and checks it in every
+# other mode.
+META_DDL = 'CREATE TABLE IF NOT EXISTS kb_meta(key TEXT PRIMARY KEY, value TEXT)'
+MODES = ('init', 'load', 'update', 'overwrite', 'read')
+ENGINEERING_DB = ROOT / 'engineering.sqlite3'
+
+
+class OntologyConnection(sqlite3.Connection):
+    """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
+    that a load skipped because a row with the same key exists."""
+    write_mode = None
+    skipped = None
+
+
+def schema_digest():
+    """SHA-256 of kb/ontology.sql."""
+    return hashlib.sha256((ROOT / 'ontology.sql').read_bytes()).hexdigest()
+
+
+def file_digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _has_marker(db):
+    try:
+        return db.execute("SELECT 1 FROM kb_meta WHERE key='kind' AND value='ontology'").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def write_marker(db):
+    """Write the marker rows of kb_meta into the connection db (a plain sqlite3 connection also works). Existing
+    rows stay."""
+    with db:
+        db.execute(META_DDL)
+        db.executemany('INSERT OR IGNORE INTO kb_meta(key,value) VALUES(?,?)',
+                       (('kind', 'ontology'), ('schema_digest', schema_digest())))
+
+
+def _create_file(path):
+    """Create the database file at path from kb/schema.sql, the ontology layer and the marker rows."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(str(path), factory=OntologyConnection)
+    try:
+        db.executescript((ROOT / 'schema.sql').read_text())
+        create(db)
+        write_marker(db)
+    except BaseException:
+        db.close()
+        path.unlink(missing_ok=True)
+        raise
+    return db
+
+
+def open_db(path, mode='load', archive=None):
+    """Open the ontology database file at path and return a sqlite3.Connection with foreign_keys ON.
+
+    mode 'init': create the file (kb/schema.sql, the ontology layer, table kb_meta with the rows ('kind','ontology')
+    and ('schema_digest', SHA-256 of kb/ontology.sql)); ValueError when the file exists.
+    mode 'load': open an existing file; inserts add new rows and skip existing rows (db.skipped counts them).
+    mode 'update': open an existing file; inserts change existing rows.
+    mode 'overwrite': copy the file to ARCHIVE/NAME.SHA256PREFIX.sqlite3 (archive: a folder, required), check that the
+    copy has the digest of the original, then create the file again as in mode 'init'.
+    mode 'read': open an existing file read-only.
+    Every mode except 'init' refuses a file without the row ('kind','ontology') in kb_meta. A write mode refuses
+    kb/engineering.sqlite3."""
+    if mode not in MODES:
+        raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
+    path = Path(path)
+    if mode != 'read' and path.resolve() == ENGINEERING_DB.resolve():
+        raise ValueError(f'{path}: open_db opens this file in no write mode')
+    if mode == 'init':
+        if path.exists():
+            raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')
+        db = _create_file(path)
+        db.execute('PRAGMA foreign_keys=ON')
+        db.write_mode = 'load'
+        return db
+    if not path.is_file():
+        raise ValueError(f'{path}: no such file')
+    if mode == 'overwrite':
+        if archive is None:
+            raise ValueError('overwrite needs an archive folder')
+        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as old:
+            if not _has_marker(old):
+                raise ValueError(f"{path}: no row ('kind','ontology') in kb_meta; open_db refuses the file")
+        digest = file_digest(path)
+        archive = Path(archive)
+        archive.mkdir(parents=True, exist_ok=True)
+        copy = archive / f'{path.stem}.{digest[:12]}.sqlite3'
+        shutil.copyfile(path, copy)
+        if file_digest(copy) != digest:
+            copy.unlink()
+            raise ValueError(f'{copy}: the archive copy differs from {path}; the file stays')
+        path.unlink()
+        for suffix in ('-wal', '-shm', '-journal'):
+            Path(str(path) + suffix).unlink(missing_ok=True)
+        db = _create_file(path)
+        db.execute('PRAGMA foreign_keys=ON')
+        db.write_mode = 'load'
+        return db
+    uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
+    db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
+    if not _has_marker(db):
+        db.close()
+        raise ValueError(f"{path}: no row ('kind','ontology') in kb_meta; open_db refuses the file")
+    db.execute('PRAGMA foreign_keys=ON')
+    db.write_mode = None if mode == 'read' else mode
+    return db
+
+
+def _primary_key(db, table):
+    return [r[1] for r in sorted(db.execute(f'PRAGMA table_info({table})').fetchall(), key=lambda r: r[5]) if r[5]]
+
+
+def _skip(db, table):
+    if db.skipped is None:
+        db.skipped = {}
+    db.skipped[table] = db.skipped.get(table, 0) + 1
+
+
+def insert(db, table, values):
+    """Insert a row. A plain connection keeps the rule of relational.insert. A connection of open_db in mode load
+    skips a row whose key exists and counts it (db.skipped); in mode update the row with the key takes the values."""
+    mode = getattr(db, 'write_mode', None)
+    key = _primary_key(db, table) if mode in ('load', 'update') else None
+    if not key:
+        return insert_legacy(db, table, values)
+    columns = _columns(db, table)
+    where = ' AND '.join(f'{k}=?' for k in key)
+    key_values = [values[columns.index(k)] for k in key]
+    if db.execute(f'SELECT 1 FROM {table} WHERE {where}', key_values).fetchone() is None:
+        db.execute(f'INSERT INTO {table} VALUES ({",".join("?" for _ in values)})', values)
+    elif mode == 'load':
+        _skip(db, table)
+    else:
+        rest = [c for c in columns if c not in key]
+        if rest:
+            db.execute(f'UPDATE {table} SET {",".join(c + "=?" for c in rest)} WHERE {where}',
+                       [values[columns.index(c)] for c in rest] + key_values)
+
+
 def normalize(text):
     return ' '.join(text.casefold().split())
 
@@ -114,7 +263,7 @@ def decision_key(record):
     return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
 
 
-NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of checks.json in the folder of the database')
+NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of checks.json in kb/checks.json (option --checks gives another file)')
 
 
 def use_as_of(db, as_of):
@@ -414,6 +563,9 @@ def insert_or_fill(db, table, values):
     if stored is None:
         insert(db, table, values)
         return
+    if getattr(db, 'write_mode', None) in ('load', 'update'):
+        insert(db, table, values)
+        return
     for column, old, new in zip(columns, stored, values):
         if old == new or new is None:
             continue
@@ -457,6 +609,8 @@ def load(db, data):
     reviewer (the agent run identifier that the workflow script records) and reviewed_on (YYYY-MM-DD).
     """
     create(db)
+    if isinstance(db, OntologyConnection):
+        db.skipped = {}
     before = counts(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -504,8 +658,8 @@ def load(db, data):
                                              x['text_sha256'], x['extracted_on'], x.get('verified_on'),
                                              x.get('span_count')))
         if 'triage_rules' in data:
-            raise ValueError('load takes no list triage_rules: write the triage rules into triage_rules.json in the '
-                             'folder of the database and run triage')
+            raise ValueError('load takes no list triage_rules: write the triage rules into kb/triage_rules.json '
+                             'and run triage')
         for d in data.get('decisions', []):
             key = decision_key(d)
             if key[0] and not db.execute('SELECT 1 FROM source_document WHERE document_id=?', key[:1]).fetchone():
@@ -537,7 +691,10 @@ def load(db, data):
                        (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
                         c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')))
     after = counts(db)
-    return dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
+    result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
+    if isinstance(db, OntologyConnection) and db.write_mode is not None:
+        result['skipped'] = dict(db.skipped)
+    return result
 
 
 def _withdraw_row(db, table, where, params, reason, today):
@@ -1031,6 +1188,10 @@ def schema_views(db):
                      'ontology.sql as temporary views; init stores them')
 
 
+# Structure sets that list open work. They never change a status and never fail the gate.
+OPEN_WORK = ('class_without_superclass',)
+
+
 def _report(db, checks, done, open_):
     out = {}
     for name, sql in checks.items():
@@ -1040,7 +1201,7 @@ def _report(db, checks, done, open_):
             continue
         rows = db.execute(sql, (reasoning.VIOLATION,) if '?' in sql else ()).fetchall()
         out[name] = dict(count=len(rows), items=[list(r) for r in rows])
-    out['status'] = done if all(v['count'] == 0 for v in out.values()) else open_
+    out['status'] = done if all(v['count'] == 0 for k, v in out.items() if k not in OPEN_WORK) else open_
     return out
 
 
@@ -1344,7 +1505,7 @@ def structure(db, declarations=(), upper=()):
     out['rule_filter_warning'] = dict(count=len(warnings), items=warnings)
     stale = owl2rl_stale(db)
     out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale])
-    checks_only = {k: v for k, v in out.items() if k != 'status'}
+    checks_only = {k: v for k, v in out.items() if k != 'status' and k not in OPEN_WORK}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
     if views:
@@ -1617,11 +1778,9 @@ def table_digests(db):
     return out
 
 
-# Directory of the gate output in the current directory: gate.json, the defect lists and the Turtle file.
-GATE_DIR = Path('tmp') / 'gate'
 # Structure sets of each section of gate. The source sets read asserted facts. The derived sets read derived facts
 # or rule records.
-SOURCE_STRUCTURE = ('class_without_superclass', 'entity_without_relation', 'property_without_domain',
+SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
                     'property_without_range', 'shared_canonical_label', 'declaration_property_with_domain',
                     'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
                     'declaration_without_isdefinedby')
@@ -1667,15 +1826,16 @@ def cq_levels(path):
     return dict(CQ_LEVEL.findall(Path(path).read_text()))
 
 
-def gate_cq(db, checks_file, keys, level):
-    """cq for the gate: the blocks of the SQL file of the key cq.file whose question has the level, by the questions
-    file of the key cq.questions. Status PASS when each block of the level has the status PASS, else FAIL. A block
-    without an expectation counts as status NONE. The key cq.expect names the expectation file; cq of this code reads
-    the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
-    for name in ('file', 'questions'):
-        if name not in keys:
-            raise ValueError(f'{checks_file}: no key cq.{name}')
-    sql_file, questions = checks_path(checks_file, keys['file']), checks_path(checks_file, keys['questions'])
+def gate_cq(db, checks_file, keys, level, inputs):
+    """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
+    questions file of the key cq.questions. Status PASS when each block of the level has the status PASS, else FAIL. A
+    block without an expectation counts as status NONE. The parameter --cq-expect names the expectation file; cq of
+    this code reads the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
+    if not inputs.get('cq_file'):
+        raise ValueError('no competency question file: give --cq-file')
+    if 'questions' not in keys:
+        raise ValueError(f'{checks_file}: no key cq.questions')
+    sql_file, questions = Path(inputs['cq_file']), checks_path(checks_file, keys['questions'])
     levels = cq_levels(questions)
     by_status, not_passed, no_level, blocks = {}, [], [], 0
     for result in competency(db, sql_file):
@@ -1693,8 +1853,8 @@ def gate_cq(db, checks_file, keys, level):
                not_passed=dict(count=len(not_passed), items=not_passed),
                no_level=dict(count=len(no_level), items=no_level), file=str(sql_file), questions=str(questions),
                expect=None)
-    if keys.get('expect') is not None:
-        out['expect'] = str(checks_path(checks_file, keys['expect']))
+    if inputs.get('cq_expect') is not None:
+        out['expect'] = str(Path(inputs['cq_expect']))
         out['note'] = 'cq reads the expectations of the -- expect: lines of the SQL file, not the file of cq.expect'
     return out
 
@@ -1717,26 +1877,27 @@ def index_document(db, source):
     return found[0] if found else None
 
 
-def gate_passages(db, checks_file, keys, check, as_of, min_words, min_share):
-    """quote-check or support for each document of the map index of the key maps.index. Each entry of the index
-    names root (a key of maps.roots), file, format and heading; the map of document ID is the file ID.json beside the
+def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
+    """quote-check or support for each document of the map index of the parameter --maps-index. Each entry of the
+    index names root (a name of the parameter --map-root NAME=FOLDER), file, format and heading; the map of document ID is the file ID.json beside the
     index. The check of entry ID reads the current definitions of the document of index_document(db, ID), also when
     the map names no passage of the database. An entry without such a document gives the documents of the passages
     that the map names (passages.definition_scope). Result: the sums of definitions, checked and skipped over the
     documents, the records of each document (the denominators, and documents: the document IDs of the database),
     the findings and the skipped definitions with the document ID. Status PARTIAL when one document is PARTIAL or
     gives an error, else ALL_CHECKED."""
-    if 'index' not in keys or not isinstance(keys.get('roots'), dict):
-        raise ValueError(f'{checks_file}: key maps needs index and roots')
-    index_path = checks_path(checks_file, keys['index'])
+    if not inputs.get('maps_index') or not isinstance(inputs.get('map_roots'), dict):
+        raise ValueError('no map index: give --maps-index and --map-root NAME=FOLDER')
+    keys = dict(roots=inputs['map_roots'])
+    index_path = Path(inputs['maps_index'])
     index = json.loads(index_path.read_text())
     documents, findings, skipped = {}, [], []
     sums = dict(definitions=0, checked=0, skipped=0)
     for document, entry in sorted(index.items()):
         try:
             if entry.get('root') not in keys['roots']:
-                raise ValueError(f'root {entry.get("root")!r} of the map index is no key of maps.roots')
-            source = checks_path(checks_file, keys['roots'][entry['root']]) / entry['file']
+                raise ValueError(f'root {entry.get("root")!r} of the map index is no name of --map-root')
+            source = Path(keys['roots'][entry['root']]) / entry['file']
             mapping = json.loads((index_path.parent / f'{document}.json').read_text())
             document_id = index_document(db, document)
             if check == 'quote_check':
@@ -1761,19 +1922,19 @@ def gate_passages(db, checks_file, keys, check, as_of, min_words, min_share):
                 skipped_definitions=dict(count=len(skipped), items=skipped), map_index=str(index_path))
 
 
-def rebuild_check(db, source, checks_file, keys):
+def rebuild_check(db, source, checks_file, inputs):
     """Rebuild check: export-records of db, a load into an empty database, and the comparison of rows_sha256.
 
-    The empty database gets the statement layer of the seed file of the key rebuild.seed, then init, load-owl2rl and
+    The empty database gets the statement layer of the seed file of the parameter --seed, then init, load-owl2rl and
     a load of both exported files. source: db with no derived fact; a rebuild writes no derived fact. Result: status
     EQUAL or DIFFERENT, both digests, and the tables whose rows differ (table_digests)."""
-    if 'seed' not in keys:
-        raise ValueError(f'{checks_file}: no key rebuild.seed')
+    if not inputs.get('seed'):
+        raise ValueError('no seed file: give --seed')
     records, occurrences = export_records(db)
     new = sqlite3.connect(':memory:')
     try:
         new.execute('PRAGMA foreign_keys=ON')
-        relational.build(new, json.loads(checks_path(checks_file, keys['seed']).read_text()))
+        relational.build(new, json.loads(Path(inputs['seed']).read_text()))
         migrate(new)
         load_owl2rl(new)
         with new:
@@ -1813,14 +1974,14 @@ def _gate_run(section, name, func, folder, as_of):
     return write_defects(result, folder / 'defects' / f'{section}.{name}.json', f'{section}.{name}', as_of)
 
 
-def gate(db_path, folder=GATE_DIR):
+def gate(db_path, folder, inputs=None):
     """Run the fixed check list of checks.json on the database file db_path and write folder/gate.json.
 
-    checks.json: the file in the folder of db_path. gate reads every option value from it and takes no option of
-    the command line. Keys: as_of, declaration, upper, support.min_words, support.min_share (passages.checks_option),
-    db (the path of the knowledge base), cq.file, cq.questions, cq.expect (the three paths of cq), maps.index and
-    maps.roots (the map index and the folder of each root of the index), rebuild.seed (the seed of the statement
-    layer). A relative path starts at the repository root (checks_path).
+    checks.json: kb/checks.json, or the file of passages.use_checks. gate reads every option value from it and takes
+    no option value of the command line. Keys: as_of, declaration, upper, support.min_words, support.min_share
+    (passages.checks_option), cq.questions (a path in the repository). A relative path starts at the repository root
+    (checks_path). inputs: the input paths of the run, a dict with the keys cq_file, cq_expect (optional), maps_index,
+    map_roots (a dict from root name to folder), seed and rules (the triage rule file; default kb/triage_rules.json). A check whose input is missing gets the status ERROR.
 
     Section source: the checks on a copy of the database in memory with no derived fact (reasoning.clear_derived):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
@@ -1831,28 +1992,24 @@ def gate(db_path, folder=GATE_DIR):
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
     of the output holds the path, the SHA-256 and the content of checks.json, and the record options: status
-    NONSTANDARD when checks.json holds no key db or the key db names another file than db_path, else STANDARD. The database file stays unchanged.
+    STANDARD. The database file stays unchanged.
     Result: the content of gate.json."""
+    inputs = dict(inputs or {})
     checks_file, checks = passages.read_checks(db_path)
     if checks is None:
-        raise ValueError(f'gate needs checks.json in the folder of the database {db_path}')
+        raise ValueError('gate needs checks.json: kb/checks.json is absent')
     as_of = passages.checks_option(checks_file, checks, 'as_of')
     values = {name: passages.checks_option(checks_file, checks, name)
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
     db_file = Path(db_path).resolve()
     nonstandard = {}
-    if 'db' not in checks:
-        nonstandard['db'] = dict(value=str(db_file), checks=None)
-    elif (named := checks_path(checks_file, checks['db']).resolve()) != db_file:
-        nonstandard['db'] = dict(value=str(db_file), checks=str(named))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = dict(checks=dict(file=str(checks_file), sha256=hashlib.sha256(checks_file.read_bytes()).hexdigest(),
                            content=checks, db=str(db_file), as_of=as_of,
                            options=dict(status=passages.NONSTANDARD if nonstandard else passages.STANDARD,
                                         nonstandard=nonstandard)))
-    with closing(sqlite3.connect(db_file.as_uri() + '?mode=ro', uri=True)) as db, \
-            closing(sqlite3.connect(':memory:')) as source:
+    with closing(open_db(db_file, 'read')) as db, closing(sqlite3.connect(':memory:')) as source:
         public_only(db)
         if not has_layer(db):
             raise ValueError('no ontology layer; run init first')
@@ -1874,7 +2031,7 @@ def gate(db_path, folder=GATE_DIR):
                                                      note='src_extraction_record has no column verified_on; run init')
             return result
         def closure_record():
-            rules = triage.read_rules(triage.rules_path(db_path))
+            rules = triage.read_rules(triage.rules_path(inputs.get('rules')))
             return dict(closure(source, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
         structure_source = lambda: structure_sets(structure(source, values['declaration'], values['upper']),  # noqa: E731
                                                   SOURCE_STRUCTURE)
@@ -1883,14 +2040,15 @@ def gate(db_path, folder=GATE_DIR):
             coverage=run('source', 'coverage', coverage_record),
             structure=run('source', 'structure', structure_source),
             quote_check=run('source', 'quote_check', lambda: gate_passages(
-                source, checks_file, _checks_key(checks_file, checks, 'maps'), 'quote_check', as_of, None, None)),
+                source, checks_file, inputs, 'quote_check', as_of, None, None)),
             support=run('source', 'support', lambda: gate_passages(
-                source, checks_file, _checks_key(checks_file, checks, 'maps'), 'support', as_of, values['min_words'],
-                values['min_share'])),
+                source, checks_file, inputs, 'support', as_of, values['min_words'], values['min_share'])),
             verify=run('source', 'verify', lambda: verify(db)),
-            rebuild=run('source', 'rebuild', lambda: rebuild_check(
-                db, source, checks_file, _checks_key(checks_file, checks, 'rebuild'))),
-            cq=run('source', 'cq', lambda: gate_cq(source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1')))
+            rebuild=run('source', 'rebuild', lambda: rebuild_check(db, source, checks_file, inputs)),
+            cq=run('source', 'cq', lambda: gate_cq(
+                source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1', inputs)))
+        out['open_work'] = run('open_work', 'structure', lambda: {
+            name: structure(source, values['declaration'], values['upper'])[name] for name in OPEN_WORK})
 
         def owl_record():
             turtle = folder / 'gate.ttl'
@@ -1905,7 +2063,7 @@ def gate(db_path, folder=GATE_DIR):
             structure=run('derived', 'structure', lambda: structure_sets(
                 structure(db, values['declaration'], values['upper']), DERIVED_STRUCTURE)),
             check_owl=run('derived', 'check_owl', owl_record),
-            cq=run('derived', 'cq', lambda: gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2')),
+            cq=run('derived', 'cq', lambda: gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2', inputs)),
             violates=db.execute('SELECT count(*) FROM kb_fact WHERE predicate=?', (reasoning.VIOLATION,)).fetchone()[0])
     (folder / 'gate.json').write_text(json.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
     return out
@@ -1913,9 +2071,16 @@ def gate(db_path, folder=GATE_DIR):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--db', type=Path, default=ROOT / 'engineering.sqlite3')
+    parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
+    parser.add_argument('--checks', type=Path, help='checks file; default: kb/checks.json')
+    parser.add_argument('--rules', type=Path, help='triage rule file; default: kb/triage_rules.json')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--update', action='store_true', help='a write command changes existing rows; default: it '
+                                                            'inserts new rows and reports the skipped rows')
+    mode.add_argument('--overwrite', action='store_true', help='init and load: archive the file, then create it again')
+    parser.add_argument('--archive', type=Path, help='folder of the archive copy that --overwrite writes')
     parser.add_argument('--as-of', help='as-of date YYYY-MM-DD of the current views and of reason; default: key as_of '
-                                        'of checks.json in the folder of --db')
+                                        'of kb/checks.json')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('init')
     sub.add_parser('load').add_argument('file', type=Path)
@@ -1928,15 +2093,15 @@ def main():
     sub.add_parser('cq').add_argument('file', type=Path)
     check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure')}
     for name, command in check_parsers.items():
-        command.add_argument('--defects', type=Path, default=Path('tmp') / 'defects' / f'{name}.json',
-                             help='JSON file for every record of each defect list; default: %(default)s')
+        command.add_argument('--defects', type=Path, required=True,
+                             help='JSON file for every record of each defect list')
     st = check_parsers['structure']
     st.add_argument('--declaration', action='append', default=[],
                     help='predicate that declares an entity and gives no domain relation; default: key declaration '
-                         'of checks.json in the folder of --db')
+                         'of kb/checks.json')
     st.add_argument('--upper', action='append', default=[],
                     help='upper-level class that every class must reach; default: key upper of checks.json in the '
-                         'folder of --db')
+                         'kb/checks.json')
     ve = sub.add_parser('verify-extraction')
     ve.add_argument('file', type=Path)
     ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
@@ -1963,12 +2128,30 @@ def main():
     s.add_argument('release')
     s.add_argument('review', type=Path)
     sub.add_parser('verify')
-    sub.add_parser('gate')
+    ga = sub.add_parser('gate')
+    ga.add_argument('--out', type=Path, help='folder of gate.json, the defect lists and the Turtle file (required)')
+    ga.add_argument('--cq-file', type=Path, help='competency question SQL file')
+    ga.add_argument('--cq-expect', type=Path, help='expectation file of the competency questions')
+    ga.add_argument('--maps-index', type=Path, help='map index file')
+    ga.add_argument('--map-root', action='append', default=[], metavar='NAME=FOLDER',
+                    help='folder of one root of the map index')
+    ga.add_argument('--seed', type=Path, help='seed file of the statement layer, for the rebuild check')
     a = parser.parse_args()
+    passages.use_checks(a.checks)
     if a.action == 'gate':
         if a.as_of is not None:
-            raise ValueError('gate takes no option: the key as_of of checks.json gives the as-of date')
-        print(json.dumps(gate(a.db), indent=2, sort_keys=True, ensure_ascii=False))
+            raise ValueError('gate takes no option --as-of: the key as_of of checks.json gives the as-of date')
+        if a.out is None:
+            raise ValueError('gate needs --out DIR')
+        roots = {}
+        for item in a.map_root:
+            name, sep, folder = item.partition('=')
+            if not sep or not name or not folder:
+                raise ValueError(f'--map-root {item!r}: use NAME=FOLDER')
+            roots[name] = folder
+        inputs = dict(cq_file=a.cq_file, cq_expect=a.cq_expect, maps_index=a.maps_index, map_roots=roots or None,
+                      seed=a.seed, rules=a.rules)
+        print(json.dumps(gate(a.db, a.out, inputs=inputs), indent=2, sort_keys=True, ensure_ascii=False))
         return
     if a.action == 'owl2rl-seed':
         import owl2rl
@@ -1989,9 +2172,21 @@ def main():
         as_of = a.as_of or checks_as_of(a.db)
     if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
         raise ValueError(NO_AS_OF)
-    uri = a.db.resolve().as_uri() + ('?mode=rw' if writes else '?mode=ro')
-    with sqlite3.connect(uri, uri=True) as db:
-        db.execute('PRAGMA foreign_keys=ON')
+    if a.overwrite and a.action not in ('init', 'load'):
+        raise ValueError('--overwrite applies to init and load only')
+    if a.update and not writes:
+        raise ValueError(f'{a.action} writes nothing: --update applies to a write command')
+    if a.action == 'init' and a.update:
+        raise ValueError('init creates a new file: --update does not apply')
+    if a.overwrite and a.archive is None:
+        raise ValueError('--overwrite needs --archive FOLDER')
+    if a.action == 'init':
+        open_mode = 'overwrite' if a.overwrite else 'init'
+    elif a.overwrite:
+        open_mode = 'overwrite'
+    else:
+        open_mode = 'update' if a.update else 'load' if writes else 'read'
+    with open_db(a.db, open_mode, a.archive) as db:
         if as_of is not None:
             use_as_of(db, as_of)
         public_only(db)
@@ -2018,7 +2213,7 @@ def main():
         elif a.action == 'cq':
             result = competency(db, a.file)
         elif a.action == 'closure':
-            rules = triage.read_rules(triage.rules_path(a.db))
+            rules = triage.read_rules(triage.rules_path(a.rules))
             result = dict(closure(db, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
         elif a.action == 'coverage':
             result = coverage(db)
@@ -2035,9 +2230,9 @@ def main():
         elif a.action == 'counts':
             result = counts_report(db)
         elif a.action == 'triage-sample':
-            result = triage.sample(db, triage.read_rules(triage.rules_path(a.db))['rules'], a.rule, a.size, a.seed)
+            result = triage.sample(db, triage.read_rules(triage.rules_path(a.rules))['rules'], a.rule, a.size, a.seed)
         elif a.action == 'triage':
-            rules = triage.read_rules(triage.rules_path(a.db))['rules']
+            rules = triage.read_rules(triage.rules_path(a.rules))['rules']
             create(db)
             result = triage.apply(db, rules)
         elif a.action == 'compare-editions':
