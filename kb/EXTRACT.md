@@ -67,4 +67,4 @@ Agents do the OCR of pages without a text layer and of figures. Code renders eac
 
 Another OCR program, library, model call, or the OCR and vision models of Docling can replace this step, on one condition: the same output. The output is DoclingDocument JSON with the page and the position of each item and the identity of the producer.
 
-Agents cost more time and money than other OCR programs. On these sources, agents gave better formatting and meaning than `tesseract`.
+Agents cost more time and money than other OCR programs.
