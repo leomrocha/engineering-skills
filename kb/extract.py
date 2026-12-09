@@ -1,6 +1,6 @@
 """Once-only extraction of the HTML and PDF sources to text and images.
 
-Reads every .html, .htm and .pdf file of _local/sources/ (sorted by name).
+Reads every .html, .htm, .md and .pdf file of _local/sources/ (sorted by name).
 Writes tmp/once/txt/<file name>.txt, tmp/once/img/<file name>/ and tmp/once/manifest.json.
 Programs: pdftotext, pdfinfo, pdfimages, pdftoppm (Poppler) and tesseract, in /opt/homebrew/bin.
 Usage: python3 kb/extract.py [source_dir] [out_dir]
@@ -143,7 +143,8 @@ def main(source_dir=None, out_dir=None):
     txt_dir = out_dir / "txt"
     txt_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in source_dir.iterdir()
-                   if p.is_file() and p.suffix.lower() in (".html", ".htm", ".pdf"))
+                   if p.is_file() and p.suffix.lower() in (".html", ".htm", ".md", ".pdf")
+                   and p.name != "REGISTER.md")
     entries = []
     for src in files:
         out = txt_dir / (src.name + ".txt")
@@ -166,6 +167,10 @@ def main(source_dir=None, out_dir=None):
             entry["image_count"] = kept
             entry["images_skipped_small"] = skipped
             entry["image_dir"] = rel(img_dir) if kept else None
+        elif src.suffix.lower() == ".md":
+            text = src.read_text(encoding="utf-8", errors="replace")
+            entry["tools"] = {"markdown_copy": "kb/extract.py, text copy"}
+            entry["arguments"] = {"markdown_copy": "UTF-8 text, no change"}
         else:
             text = html_to_text(src.read_text(encoding="utf-8", errors="replace"))
             entry["tools"] = {"html_to_text": "kb/extract.py, Python html.parser"}

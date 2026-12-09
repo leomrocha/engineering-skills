@@ -30,6 +30,17 @@ class ExtractTest(unittest.TestCase):
             self.assertNotIn("hidden()", text)
             self.assertEqual(entry["output_sha256"], extract.sha256_file(path))
 
+    def test_markdown_copy_and_register_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "S1.md").write_text("# Head\n\nBody text.\n", encoding="utf-8")
+            (src / "REGISTER.md").write_text("# Register\n", encoding="utf-8")
+            m = extract.main(src, Path(tmp) / "out")
+            self.assertEqual([e["file"] for e in m["files"]], ["S1.md"])
+            path = Path(tmp) / "out" / "txt" / "S1.md.txt"
+            self.assertEqual(path.read_text(encoding="utf-8"), "# Head\n\nBody text.\n")
+
     @unittest.skipUnless(HAVE_POPPLER and (FIX / "extract_fixture.pdf").exists(),
                          "poppler programs or the PDF fixture are missing")
     def test_pdf_and_determinism(self):
