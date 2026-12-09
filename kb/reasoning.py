@@ -21,7 +21,7 @@ READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCT
 VIOLATION = 'kb:violates'
 NEGATION = re.compile(r'\bNOT\s+EXISTS\b|\bNOT\s+IN\b|\bEXCEPT\b', re.IGNORECASE)
 # Tables that a rule body must read through active_fact only (validity dates apply there).
-FACT_TABLES = {'fact', 'fact_trace', 'fact_premise'}
+FACT_TABLES = {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'}
 
 
 def fact_id(subject, predicate, obj, kind='entity', datatype=None, language=None):
@@ -72,7 +72,7 @@ def validate(db, sql):
         raise ValueError('a rule body is one statement')
     temporary = db.execute("SELECT 1 FROM temp.sqlite_schema WHERE name='active_fact'").fetchone() is None
     if temporary:
-        db.execute('CREATE TEMP VIEW active_fact AS SELECT * FROM main.fact')
+        db.execute('CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact')
     try:
         cursor = db.cursor()
         db.set_authorizer(rule_only)
@@ -208,14 +208,14 @@ def active_rules(db, as_of, kinds=('owl2rl', 'kb')):
     valid = "status='active' AND (valid_from IS NULL OR valid_from<=:d) AND (valid_until IS NULL OR valid_until>:d)"
     names = {f'k{i}': kind for i, kind in enumerate(kinds)}
     marks = ','.join(':' + k for k in names)
-    return db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM inference_rule r
+    return db.execute(f"""SELECT rule_id,version,kind,stratum,priority,head_predicate,body_sql FROM kb_inference_rule r
         WHERE kind IN ({marks}) AND {valid}
-          AND version=(SELECT max(version) FROM inference_rule v WHERE v.rule_id=r.rule_id AND {valid.replace('status', 'v.status')})
+          AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND {valid.replace('status', 'v.status')})
         ORDER BY stratum,priority,rule_id""", dict(names, d=as_of)).fetchall()
 
 
 def exceptions(db, rule_id, version):
-    return [r[0] for r in db.execute('SELECT negated_predicate FROM rule_exception WHERE rule_id=? AND version=? '
+    return [r[0] for r in db.execute('SELECT negated_predicate FROM kb_rule_exception WHERE rule_id=? AND version=? '
                                      'ORDER BY position', (rule_id, version))]
 
 
@@ -223,7 +223,7 @@ def check_negation(body_sql, declared):
     """Refuse a rule body with a negation and no declared exception, or a declared predicate absent from the SQL."""
     if NEGATION.search(body_sql) and not declared:
         raise ValueError('a rule body with NOT EXISTS, NOT IN or EXCEPT must declare each negated predicate '
-                         'in rule_exception')
+                         'in kb_rule_exception')
     for predicate in declared:
         if _literal(predicate) not in body_sql:
             raise ValueError('declared exception predicate ' + predicate + ' does not occur in the rule body')
@@ -254,15 +254,15 @@ def rule_digest(db, rules):
 
 
 def clear_derived(db):
-    db.execute('DELETE FROM fact_premise')
-    db.execute('DELETE FROM fact_trace')
-    db.execute("DELETE FROM fact WHERE origin='derived'")
-    db.execute('DELETE FROM reasoning_run')
+    db.execute('DELETE FROM kb_fact_premise')
+    db.execute('DELETE FROM kb_fact_trace')
+    db.execute("DELETE FROM kb_fact WHERE origin='derived'")
+    db.execute('DELETE FROM kb_reasoning_run')
 
 
-ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.fact f WHERE origin='derived'
+ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f WHERE origin='derived'
     OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
-    OR fact_id IN (SELECT fact_id FROM main.fact_trace)"""
+    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace)"""
 
 
 def _rows(db, rule_id, head_predicate, body):
@@ -294,7 +294,7 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         clear_derived(db)
-        db.execute('INSERT INTO reasoning_run(run_id,as_of,rule_digest) VALUES (?,?,?)', (run_id, as_of, digest))
+        db.execute('INSERT INTO kb_reasoning_run(run_id,as_of,rule_digest) VALUES (?,?,?)', (run_id, as_of, digest))
         db.execute('DROP VIEW IF EXISTS temp.active_fact')
         db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
         total_rounds = 0
@@ -312,27 +312,27 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
                             continue
                         batch[fid] = (s, p, o, kind, datatype, language, json.loads(premises))
                     for fid, (s, p, o, kind, datatype, language, _) in batch.items():
-                        if not db.execute('SELECT 1 FROM fact WHERE fact_id=?', (fid,)).fetchone():
-                            db.execute("""INSERT INTO fact(fact_id,subject,predicate,object,object_kind,datatype,language,
+                        if not db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
+                            db.execute("""INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,datatype,language,
                                 origin,run_id) VALUES (?,?,?,?,?,?,?,'derived',?)""",
                                        (fid, s, p, o, kind, datatype, language, run_id))
                     for fid, (*_, premises) in batch.items():
-                        db.execute('INSERT INTO fact_trace VALUES (?,?,?,?,?)', (fid, rule_id, version, run_id, total_rounds))
-                        db.executemany('INSERT INTO fact_premise VALUES (?,?,?)',
+                        db.execute('INSERT INTO kb_fact_trace VALUES (?,?,?,?,?)', (fid, rule_id, version, run_id, total_rounds))
+                        db.executemany('INSERT INTO kb_fact_premise VALUES (?,?,?)',
                                        [(fid, i, premise) for i, premise in enumerate(premises)])
                     added += len(batch)
                 if not added:
                     break
         check_stable(db, rules, run_id)
-        missing = db.execute("""SELECT count(*) FROM fact_premise p WHERE NOT EXISTS
-            (SELECT 1 FROM fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
+        missing = db.execute("""SELECT count(*) FROM kb_fact_premise p WHERE NOT EXISTS
+            (SELECT 1 FROM kb_fact f WHERE f.fact_id=p.premise_fact_id)""").fetchone()[0]
         if missing:
             raise ValueError('a rule cites a premise that is not a fact')
-        derived = db.execute('SELECT count(*) FROM fact_trace WHERE run_id=?', (run_id,)).fetchone()[0]
+        derived = db.execute('SELECT count(*) FROM kb_fact_trace WHERE run_id=?', (run_id,)).fetchone()[0]
         violations = db.execute('SELECT count(*) FROM active_fact WHERE predicate=?', (VIOLATION,)).fetchone()[0]
-        db.execute('UPDATE reasoning_run SET rounds=?,derived=?,inconsistencies=? WHERE run_id=?',
+        db.execute('UPDATE kb_reasoning_run SET rounds=?,derived=?,inconsistencies=? WHERE run_id=?',
                    (total_rounds, derived, violations, run_id))
-        by_rule = dict(db.execute('SELECT rule_id,count(*) FROM fact_trace WHERE run_id=? GROUP BY rule_id ORDER BY 2 DESC,1',
+        by_rule = dict(db.execute('SELECT rule_id,count(*) FROM kb_fact_trace WHERE run_id=? GROUP BY rule_id ORDER BY 2 DESC,1',
                                   (run_id,)).fetchall())
         db.execute('DROP VIEW temp.active_fact')
     return dict(run_id=run_id, as_of=as_of, rules=len(rules), rounds=total_rounds, derived=derived,
@@ -345,7 +345,7 @@ def check_stable(db, rules, run_id):
         if not exceptions(db, rule_id, version):
             continue
         now = {row[0] for row in _rows(db, rule_id, head_predicate, body)}
-        lost = [fid for fid, in db.execute('SELECT fact_id FROM fact_trace WHERE run_id=? AND rule_id=? AND version=?',
+        lost = [fid for fid, in db.execute('SELECT fact_id FROM kb_fact_trace WHERE run_id=? AND rule_id=? AND version=?',
                                            (run_id, rule_id, version)) if fid not in now]
         if lost:
             raise ValueError(f'negation is not stratified: {rule_id} derived {len(lost)} facts whose negated '
@@ -355,17 +355,17 @@ def check_stable(db, rules, run_id):
 def explain(db, root):
     """Return the derivation tree of one fact: each step with rule, premises and source passages.
 
-    A breadth-first walk over fact_premise visits each fact once; depth is the length of the shortest path from
+    A breadth-first walk over kb_fact_premise visits each fact once; depth is the length of the shortest path from
     the root. The time grows with the number of distinct facts in the tree, not with the number of paths.
     """
-    if not db.execute('SELECT 1 FROM fact WHERE fact_id=?', (root,)).fetchone():
+    if not db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (root,)).fetchone():
         raise ValueError('unknown fact ' + root)
     depth, order, frontier = {root: 0}, [root], [root]
     premises_of = {}
     while frontier:
         following = []
         for fid in frontier:
-            premises = [r[0] for r in db.execute('SELECT premise_fact_id FROM fact_premise WHERE fact_id=? ORDER BY position',
+            premises = [r[0] for r in db.execute('SELECT premise_fact_id FROM kb_fact_premise WHERE fact_id=? ORDER BY position',
                                                  (fid,))]
             premises_of[fid] = premises
             for premise in premises:
@@ -378,7 +378,7 @@ def explain(db, root):
     for fid in sorted(order, key=lambda f: (depth[f], f)):
         s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_ = db.execute(
             """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round
-               FROM fact f LEFT JOIN fact_trace t USING(fact_id) LEFT JOIN inference_rule r USING(rule_id,version)
+               FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version)
                WHERE f.fact_id=?""", (fid,)).fetchone()
         steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, origin=origin,
                           passage_id=passage, rule=None if rule_id is None else dict(id=rule_id, version=version,

@@ -28,14 +28,14 @@ TEXT = "Preface\n1 Introduction\nA class.\n1.1 Scope\nThe domain.\n"
 def tree_db():
     db = sqlite3.connect(':memory:')
     db.executescript("""
-CREATE TABLE domain(domain_id TEXT PRIMARY KEY, parent_domain_id TEXT);
-CREATE TABLE lexical_form(form_id TEXT PRIMARY KEY, written_form TEXT, language TEXT);
-CREATE TABLE meaning(meaning_id TEXT PRIMARY KEY, domain_id TEXT);
-CREATE TABLE meaning_form(meaning_id TEXT, form_id TEXT);
-INSERT INTO domain VALUES('root',NULL),('lang','root'),('sub','lang'),('method','root');
-INSERT INTO lexical_form VALUES('f1','class','en'),('f2','property','en'),('f3','ex:Thing','zxx');
-INSERT INTO meaning VALUES('m-class-lang','lang'),('m-class-method','method'),('m-prop','method'),('m-thing','lang');
-INSERT INTO meaning_form VALUES('m-class-lang','f1'),('m-class-method','f1'),('m-prop','f2'),('m-thing','f3');
+CREATE TABLE kb_domain(domain_id TEXT PRIMARY KEY, parent_domain_id TEXT);
+CREATE TABLE kb_lexical_form(form_id TEXT PRIMARY KEY, written_form TEXT, language TEXT);
+CREATE TABLE kb_meaning(meaning_id TEXT PRIMARY KEY, domain_id TEXT);
+CREATE TABLE kb_meaning_form(meaning_id TEXT, form_id TEXT);
+INSERT INTO kb_domain VALUES('root',NULL),('lang','root'),('sub','lang'),('method','root');
+INSERT INTO kb_lexical_form VALUES('f1','class','en'),('f2','property','en'),('f3','ex:Thing','zxx');
+INSERT INTO kb_meaning VALUES('m-class-lang','lang'),('m-class-method','method'),('m-prop','method'),('m-thing','lang');
+INSERT INTO kb_meaning_form VALUES('m-class-lang','f1'),('m-class-method','f1'),('m-prop','f2'),('m-thing','f3');
 """)
     return db
 
@@ -179,8 +179,8 @@ class Terms(unittest.TestCase):
 
     def test_known_forms_are_left_out(self):
         db = sqlite3.connect(':memory:')
-        db.executescript("CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);"
-                         "INSERT INTO lexical_form VALUES('f','focus node','en');")
+        db.executescript("CREATE TABLE kb_lexical_form(form_id TEXT, written_form TEXT, language TEXT);"
+                         "INSERT INTO kb_lexical_form VALUES('f','focus node','en');")
         found = {t['term'] for t in passages.terms(self.write('g.html', GLOSSARY), db=db)}
         self.assertNotIn('focus node', found)
 
@@ -202,8 +202,8 @@ class Terms(unittest.TestCase):
 
 def quote_db(*rows):
     db = sqlite3.connect(':memory:')
-    db.execute('CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT)')
-    db.executemany('INSERT INTO meaning VALUES(?,?,?,NULL)', rows)
+    db.execute('CREATE TABLE kb_meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT)')
+    db.executemany('INSERT INTO kb_meaning VALUES(?,?,?,NULL)', rows)
     return db
 
 
@@ -238,7 +238,7 @@ class QuoteCheck(unittest.TestCase):
 
     def test_a_closed_meaning_and_a_passage_outside_the_map_enter_no_count(self):
         db = quote_db(('other', 'Not in the text.', 'psg:none'))
-        db.execute("INSERT INTO meaning VALUES('old','Not in the text.','psg:t','2000-01-01')")
+        db.execute("INSERT INTO kb_meaning VALUES('old','Not in the text.','psg:t','2000-01-01')")
         out = passages.quote_check(self.path, db, {'t': 'psg:t'}, as_of=AS_OF)
         self.assertEqual(out['findings'], [])
         self.assertEqual((out['definitions'], out['checked'], out['skipped'], out['documents']), (0, 0, 0, []))
@@ -301,12 +301,12 @@ class Iteration2(unittest.TestCase):
     def test_support_lists_short_spans_and_spans_without_the_term(self):
         db = sqlite3.connect(':memory:')
         db.executescript("""
-CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
-CREATE TABLE meaning(meaning_id TEXT, passage_id TEXT, valid_until TEXT);
-CREATE TABLE meaning_form(meaning_id TEXT, form_id TEXT);
-INSERT INTO lexical_form VALUES('f1','default graph','en'),('f2','focus node','en');
-INSERT INTO meaning VALUES('m1','psg:g',NULL),('m2','psg:t',NULL),('m3','psg:t','2000-01-01');
-INSERT INTO meaning_form VALUES('m1','f1'),('m2','f2'),('m3','f2');
+CREATE TABLE kb_lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE kb_meaning(meaning_id TEXT, passage_id TEXT, valid_until TEXT);
+CREATE TABLE kb_meaning_form(meaning_id TEXT, form_id TEXT);
+INSERT INTO kb_lexical_form VALUES('f1','default graph','en'),('f2','focus node','en');
+INSERT INTO kb_meaning VALUES('m1','psg:g',NULL),('m2','psg:t',NULL),('m3','psg:t','2000-01-01');
+INSERT INTO kb_meaning_form VALUES('m1','f1'),('m2','f2'),('m3','f2');
 """)
         out = passages.support(self.write('g.html', GLOSSARY), db, {'g': 'psg:g', 't': 'psg:t'}, min_words=5, as_of=AS_OF)
         self.assertEqual([(r['meaning_id'], r['form_found']) for r in out['findings']], [('m2', False)])

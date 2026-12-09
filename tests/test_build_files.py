@@ -107,7 +107,7 @@ class BuildFileTests(unittest.TestCase):
     def test_maps_cite_passages_of_the_database(self):
         db = sqlite3.connect(f'file:{OC / "ontology-creation.sqlite3"}?mode=ro', uri=True)
         try:
-            known = {row[0] for row in db.execute('SELECT passage_id FROM source_passage')}
+            known = {row[0] for row in db.execute('SELECT passage_id FROM src_source_passage')}
         finally:
             db.close()
         for n in range(1, 40):

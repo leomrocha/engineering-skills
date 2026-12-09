@@ -13,8 +13,8 @@ The conditions of a test:
   prefix: list of texts; the normalized string starts with one of them
   passage_prefix: list of texts; the passage_id of the candidate starts with one of them
   max_occurrences: integer 1 or more; the occurrences of the candidate are at most this value
-The strings of a rule: the distinct normalized strings of the candidates (term_candidate) that match the test and
-whose normalized string has no meaning. A form decision of a rule: one row of form_decision with the document of the
+The strings of a rule: the distinct normalized strings of the candidates (tmp_build_term_candidate) that match the test and
+whose normalized string has no meaning. A form decision of a rule: one row of tmp_build_form_decision with the document of the
 candidate, the normalized string as written form, the decision and the reason of the rule. The database holds no
 rule record. The code of this module computes the strings and the decisions of each rule from the rule file.
 """
@@ -31,7 +31,7 @@ SAMPLE_KEYS = ('seed', 'size', 'terms', 'checked_on')
 # A sample must hold min(strings of the rule, SAMPLE_MIN) strings.
 SAMPLE_MIN = 100
 CANDIDATES = ('SELECT c.document_id,c.normalized,c.language,c.method,c.occurrences,c.passage_id,c.noise '
-              'FROM term_candidate c WHERE NOT EXISTS(SELECT 1 FROM lexical_form f JOIN meaning_form mf USING(form_id) '
+              'FROM tmp_build_term_candidate c WHERE NOT EXISTS(SELECT 1 FROM kb_lexical_form f JOIN kb_meaning_form mf USING(form_id) '
               'WHERE f.normalized=c.normalized) ORDER BY 1,2,3')
 CANDIDATE_COLUMNS = ('document_id', 'normalized', 'language', 'method', 'occurrences', 'passage_id', 'noise')
 
@@ -197,6 +197,6 @@ def apply(db, rules):
         for key, (decision, reason, rule_id) in sorted(decisions(db, checked).items()):
             if key[:3] not in open_keys:
                 continue
-            db.execute('INSERT INTO form_decision VALUES (?,?,?,?,?,?)', key + (decision, reason))
+            db.execute('INSERT INTO tmp_build_form_decision VALUES (?,?,?,?,?,?)', key + (decision, reason))
             inserted[rule_id] = inserted.get(rule_id, 0) + 1
     return dict(inserted=inserted, skipped=skipped)

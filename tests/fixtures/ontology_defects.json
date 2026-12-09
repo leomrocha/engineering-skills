@@ -36,7 +36,7 @@
     ]
    },
    "close": {
-    "table": "fact",
+    "table": "kb_fact",
     "column": "subject",
     "value": "ex:defect-broader"
    },
@@ -109,7 +109,7 @@
     ]
    },
    "close": {
-    "table": "meaning",
+    "table": "kb_meaning",
     "column": "meaning_id",
     "value": "mng:defect-closed"
    },
@@ -156,7 +156,7 @@
     ]
    },
    "close": {
-    "table": "meaning",
+    "table": "kb_meaning",
     "column": "meaning_id",
     "value": "mng:defect-competency-question"
    },

@@ -86,7 +86,7 @@ with the same normalized span text have the same digest, so `ontology.py compare
 
 As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
 (valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of checks.json in the folder of DB. --as-of DATE gives another
-date. The command stops when table meaning of DB has a validity column and no date is given.
+date. The command stops when table kb_meaning of DB has a validity column and no date is given.
 
 Options from checks.json: terms, quote-check and support read their option values from checks.json in the folder of
 DB. Keys: as_of (quote-check, support), terms.min_count (terms --min-count), support.min_words and
@@ -474,9 +474,9 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None, doc
         item['listing'] = item['ordinal'] is not None and item['ordinal'] in listing
     known, decided = set(), set()
     if db is not None:
-        known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM lexical_form')}
-        if db.execute("SELECT 1 FROM pragma_table_info('form_decision') WHERE name='written_form'").fetchone():
-            decided = set(db.execute("SELECT normalized,language FROM form_decision WHERE document_id IN ('',?)",
+        known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM kb_lexical_form')}
+        if db.execute("SELECT 1 FROM pragma_table_info('tmp_build_form_decision') WHERE name='written_form'").fetchone():
+            decided = set(db.execute("SELECT normalized,language FROM tmp_build_form_decision WHERE document_id IN ('',?)",
                                      (document or '',)))
     out = [item for item in found.values() if item['term'].casefold() not in known
            and (normalize(item['term']), item['language']) not in decided]
@@ -655,18 +655,18 @@ def _dated(db, table, alias, as_of):
 def current_filter(db, as_of):
     """SQL condition and parameters for the meanings (alias m) that are current at the as-of date, as view
     current_meaning of ontology.sql: the date is inside the validity dates of the meaning and of its entity. A table
-    without validity columns gives no condition. ValueError when table meaning has a validity column and as_of is
+    without validity columns gives no condition. ValueError when table kb_meaning has a validity column and as_of is
     None."""
-    meaning_columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    meaning_columns = [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')]
     if not {'valid_from', 'valid_until'} & set(meaning_columns):
         return '', ()
     if as_of is None:
         raise ValueError('no as-of date: give --as-of DATE or the key as_of of checks.json in the folder of the database')
     valid_as_of(as_of)
-    conditions, dates = _dated(db, 'meaning', 'm', as_of)
-    entity, entity_dates = _dated(db, 'entity', 'e', as_of)
+    conditions, dates = _dated(db, 'kb_meaning', 'm', as_of)
+    entity, entity_dates = _dated(db, 'kb_entity', 'e', as_of)
     if entity and 'entity_id' in meaning_columns:
-        conditions.append('EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=m.entity_id AND ' + ' AND '.join(entity) + ')')
+        conditions.append('EXISTS(SELECT 1 FROM kb_entity e WHERE e.entity_id=m.entity_id AND ' + ' AND '.join(entity) + ')')
         dates += entity_dates
     return ' AND '.join(conditions), tuple(dates)
 
@@ -678,18 +678,18 @@ def definition_scope(db, mapping, document=None):
     """The documents of one check run and the passage IDs of these documents: (documents, passage IDs).
 
     document: a document ID. Without it, the documents are the documents of the passages that the map names.
-    The passage IDs of the map then count too. A database without the tables source_passage, document_section and
+    The passage IDs of the map then count too. A database without the tables src_source_passage, document_section and
     document_edition gives no document: the passage IDs are then the passage IDs of the map. ValueError for an unknown document, for a document ID on such
     a database, and when the map names no passage of the database and no document ID is given.
     """
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     mapped = {v for v in mapping.values() if isinstance(v, str)}
-    if not {'source_passage', 'document_section', 'document_edition'} <= tables:
+    if not {'src_source_passage', 'document_section', 'document_edition'} <= tables:
         if document:
-            raise ValueError('the database holds no document tables: --document needs source_passage, '
+            raise ValueError('the database holds no document tables: --document needs src_source_passage, '
                              'document_section and document_edition')
         return [], mapped
-    rows = db.execute('SELECT p.passage_id,e.document_id FROM source_passage p JOIN document_section s USING(section_id) '
+    rows = db.execute('SELECT p.passage_id,e.document_id FROM src_source_passage p JOIN document_section s USING(section_id) '
                       'JOIN document_edition e USING(edition_id)').fetchall()
     if document:
         documents = {document}
@@ -712,18 +712,18 @@ def _definitions(db, mapping, items, as_of, document, need_text):
     documents, scope = definition_scope(db, mapping, document)
     condition, dates = current_filter(db, as_of)
     current = f' AND {condition}' if condition else ''
-    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    columns = [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')]
     definition_column = 'm.definition' if 'definition' in columns else "''"
     by_passage = {}
     for item in items:
         passage = passage_of(mapping, item)
         if passage:
             by_passage.setdefault(passage, []).append(item)
-    passage_columns = [r[1] for r in db.execute('PRAGMA table_info(source_passage)')]
-    no_digest = ({p for p, in db.execute('SELECT passage_id FROM source_passage WHERE span_sha256 IS NULL')}
+    passage_columns = [r[1] for r in db.execute('PRAGMA table_info(src_source_passage)')]
+    no_digest = ({p for p, in db.execute('SELECT passage_id FROM src_source_passage WHERE span_sha256 IS NULL')}
                  if 'span_sha256' in passage_columns else set())
     meanings, skipped = {}, []
-    for meaning, definition, passage in db.execute(f'SELECT m.meaning_id,{definition_column},m.passage_id FROM meaning m '
+    for meaning, definition, passage in db.execute(f'SELECT m.meaning_id,{definition_column},m.passage_id FROM kb_meaning m '
                                                    f'WHERE m.passage_id IS NOT NULL{current} ORDER BY 1', dates):
         if passage not in scope or (need_text and not normalize(definition or '')):
             continue
@@ -808,7 +808,7 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
         haystack = ' ' + ' '.join(_words(raw)) + ' '
         listing = is_listing(raw, item['locator'])
         for meaning, definition in meanings[passage]:
-            forms = [w for w, in db.execute('SELECT f.written_form FROM meaning_form mf JOIN lexical_form f USING(form_id) '
+            forms = [w for w, in db.execute('SELECT f.written_form FROM kb_meaning_form mf JOIN kb_lexical_form f USING(form_id) '
                                             'WHERE mf.meaning_id=?', (meaning,))]
             found = any(' ' + ' '.join(_words(f)) + ' ' in haystack for f in forms if _words(f))
             share = content_share(definition, span_words)
@@ -850,7 +850,7 @@ def _forms(db, min_length, as_of=None):
     condition, dates = current_filter(db, as_of)
     current = f'WHERE {condition}' if condition else ''
     for written, language, meaning, domain in db.execute(f"""SELECT f.written_form,f.language,mf.meaning_id,m.domain_id
-            FROM lexical_form f JOIN meaning_form mf USING(form_id) JOIN meaning m USING(meaning_id) {current}
+            FROM kb_lexical_form f JOIN kb_meaning_form mf USING(form_id) JOIN kb_meaning m USING(meaning_id) {current}
             ORDER BY f.written_form,f.language,mf.meaning_id""", dates):
         if len(written) < min_length:
             continue
@@ -862,7 +862,7 @@ def _forms(db, min_length, as_of=None):
 
 
 def _ancestors(db, domain):
-    parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM domain'))
+    parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM kb_domain'))
     return _chain(parents, domain)
 
 
@@ -932,7 +932,7 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
         key = item['term'].casefold()
         if key not in index and len(item['term']) >= min_length:
             extra[key] = (item['term'], item.get('language') or language, item.get('method', 'parser'))
-    parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM domain'))
+    parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM kb_domain'))
     chain = _chain(parents, domain) if domain else []
     parts = [re.escape(f) for f in sorted(set(index) | set(extra), key=lambda f: (-len(f), f))]
     if candidates:

@@ -136,13 +136,13 @@ def as_of_of(db):
 
 
 def has_layer(db):
-    return db.execute("SELECT 1 FROM sqlite_schema WHERE name='inference_rule'").fetchone() is not None
+    return db.execute("SELECT 1 FROM sqlite_schema WHERE name='kb_inference_rule'").fetchone() is not None
 
 
 VIEW_NAME = re.compile(r'CREATE VIEW IF NOT EXISTS (\w+)')
 OLD_FACT_KEY = 'UNIQUE(subject,predicate,object,object_kind),'
 # PRAGMA user_version of a database with the current ontology layer. Version 4 is the statement layer
-# (schema.sql) and the ontology layer with form_decision.form_id. Version 5 has the own key of form_decision.
+# (schema.sql) and the ontology layer with tmp_build_form_decision.form_id. Version 5 has the own key of tmp_build_form_decision.
 SCHEMA_VERSION = 5
 DECISION_KEY = ('document_id', 'normalized', 'language', 'written_form')
 MIGRATION_REASON = ('Occurrence of a string with a form decision and without meaning. The schema change of the '
@@ -162,38 +162,38 @@ def _table_sql(script, table, name=None):
 
 
 def decision_key_is_old(db):
-    """True when form_decision still has the key form_id (a layer before `init` of schema version 5)."""
-    return 'form_id' in _columns(db, 'form_decision')
+    """True when tmp_build_form_decision still has the key form_id (a layer before `init` of schema version 5)."""
+    return 'form_id' in _columns(db, 'tmp_build_form_decision')
 
 
 EXTRACTION_CHECK_COLUMNS = ('verified_on', 'span_count')
 
 
 def upgrade_extractions(db, script):
-    """Add the columns verified_on and span_count to an extraction_record table without them.
+    """Add the columns verified_on and span_count to an src_extraction_record table without them.
 
     The column definitions come from ontology.sql. Each existing row gets null in both columns. Runs once.
     """
-    present = _columns(db, 'extraction_record')
+    present = _columns(db, 'src_extraction_record')
     if not present:
         return
-    lines = [line.strip().rstrip(',') for line in _table_sql(script, 'extraction_record').splitlines()]
+    lines = [line.strip().rstrip(',') for line in _table_sql(script, 'src_extraction_record').splitlines()]
     for column in EXTRACTION_CHECK_COLUMNS:
         if column not in present:
             definition = next(line for line in lines if line.split(' ', 1)[0] == column)
-            db.execute(f'ALTER TABLE extraction_record ADD COLUMN {definition}')
+            db.execute(f'ALTER TABLE src_extraction_record ADD COLUMN {definition}')
 
 
 def upgrade_decisions(db, script, today=None):
     """Move each form decision from the key form_id to its own key (DECISION_KEY). Runs once.
 
     Each decision keeps its decision and reason and gets document_id '', and the normalized string, language and
-    written form of its lexical form. The lexical form of a decision leaves lexical_form when no meaning uses it.
-    `record_withdrawal` keeps each occurrence without meaning of such a form, with the written form and the
+    written form of its lexical form. The lexical form of a decision leaves kb_lexical_form when no meaning uses it.
+    `hist_record_withdrawal` keeps each occurrence without meaning of such a form, with the written form and the
     language. A lexical form stays when an occurrence with a meaning uses it. The step stops when the count of
     decisions changes.
     """
-    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='form_decision'").fetchone() or not decision_key_is_old(db):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='tmp_build_form_decision'").fetchone() or not decision_key_is_old(db):
         return None
     today = today or date.today().isoformat()
     db.commit()
@@ -201,38 +201,38 @@ def upgrade_decisions(db, script, today=None):
     try:
         with db:
             db.execute('BEGIN IMMEDIATE')
-            before = db.execute('SELECT count(*) FROM form_decision').fetchone()[0]
-            forms_before = db.execute('SELECT count(*) FROM lexical_form').fetchone()[0]
-            if db.execute('SELECT 1 FROM form_decision d WHERE NOT EXISTS(SELECT 1 FROM lexical_form f '
+            before = db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0]
+            forms_before = db.execute('SELECT count(*) FROM kb_lexical_form').fetchone()[0]
+            if db.execute('SELECT 1 FROM tmp_build_form_decision d WHERE NOT EXISTS(SELECT 1 FROM kb_lexical_form f '
                           'WHERE f.form_id=d.form_id)').fetchone():
                 raise ValueError('form decision upgrade: a decision has no lexical form')
             decided = {r[0] for r in db.execute(
-                'SELECT d.form_id FROM form_decision d WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf '
+                'SELECT d.form_id FROM tmp_build_form_decision d WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf '
                 'WHERE mf.form_id=d.form_id)')}
-            db.execute(_table_sql(script, 'form_decision', 'form_decision_upgrade'))
+            db.execute(_table_sql(script, 'tmp_build_form_decision', 'form_decision_upgrade'))
             db.execute("INSERT INTO form_decision_upgrade SELECT '',f.normalized,f.language,f.written_form,d.decision,d.reason "
-                       'FROM form_decision d JOIN lexical_form f USING(form_id)')
-            db.execute('DROP TABLE form_decision')
-            db.execute('ALTER TABLE form_decision_upgrade RENAME TO form_decision')
-            db.execute(_table_sql(script, 'record_withdrawal'))
-            columns = _columns(db, 'entity_occurrence')
+                       'FROM tmp_build_form_decision d JOIN kb_lexical_form f USING(form_id)')
+            db.execute('DROP TABLE tmp_build_form_decision')
+            db.execute('ALTER TABLE form_decision_upgrade RENAME TO tmp_build_form_decision')
+            db.execute(_table_sql(script, 'hist_record_withdrawal'))
+            columns = _columns(db, 'src_entity_occurrence')
             used, occurrences = set(), 0
-            for row in db.execute('SELECT o.*,f.written_form,f.language FROM entity_occurrence o JOIN lexical_form f '
-                                  'USING(form_id) WHERE NOT EXISTS(SELECT 1 FROM meaning_form mf WHERE mf.form_id=o.form_id) '
+            for row in db.execute('SELECT o.*,f.written_form,f.language FROM src_entity_occurrence o JOIN kb_lexical_form f '
+                                  'USING(form_id) WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf WHERE mf.form_id=o.form_id) '
                                   'ORDER BY o.occurrence_id').fetchall():
                 record = dict(zip(columns + ['written_form', 'language'], row))
                 if record['meaning_id'] is not None or record['form_id'] not in decided:
                     used.add(record['form_id'])
                     continue
                 text = json.dumps(record, sort_keys=True, ensure_ascii=False)
-                insert(db, 'record_withdrawal', (identity('wd', 'entity_occurrence', text, today), 'entity_occurrence', text,
+                insert(db, 'hist_record_withdrawal', (identity('wd', 'src_entity_occurrence', text, today), 'src_entity_occurrence', text,
                                                  MIGRATION_REASON, today))
-                db.execute('DELETE FROM entity_occurrence WHERE occurrence_id=?', (record['occurrence_id'],))
+                db.execute('DELETE FROM src_entity_occurrence WHERE occurrence_id=?', (record['occurrence_id'],))
                 occurrences += 1
             removed = [(fid,) for fid in sorted(decided - used)]
-            db.executemany('DELETE FROM lexical_form WHERE form_id=?', removed)
+            db.executemany('DELETE FROM kb_lexical_form WHERE form_id=?', removed)
             forms = len(removed)
-            after = db.execute('SELECT count(*) FROM form_decision').fetchone()[0]
+            after = db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0]
             if after != before:
                 raise ValueError(f'form decision upgrade: {before} decisions before, {after} after')
             if db.execute('PRAGMA foreign_key_check').fetchall():
@@ -252,7 +252,7 @@ REMOVED_REASON = ('Row of a table that left the ontology layer: the triage rules
 
 
 def drop_removed_tables(db, script, today=None):
-    """Drop the views of REMOVED_VIEWS and the tables of REMOVED_TABLES. `record_withdrawal` keeps each row of a
+    """Drop the views of REMOVED_VIEWS and the tables of REMOVED_TABLES. `hist_record_withdrawal` keeps each row of a
     dropped table. The form decisions stay. Runs once. Result: table name to the count of kept rows."""
     for name in REMOVED_VIEWS:
         db.execute(f'DROP VIEW IF EXISTS main.{name}')
@@ -266,7 +266,7 @@ def drop_removed_tables(db, script, today=None):
     try:
         with db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute(_table_sql(script, 'record_withdrawal'))
+            db.execute(_table_sql(script, 'hist_record_withdrawal'))
             for table in present:
                 kept[table] = _withdraw_row(db, table, '1=1', [], REMOVED_REASON, today)
                 db.execute(f'DROP TABLE {table}')
@@ -280,41 +280,41 @@ def upgrade(db):
 
     1. meaning.definition_status (default 'defined').
     2. fact identity with datatype and language: the table is rebuilt with the new unique key, and the ID of
-       each fact with a datatype or a language is recomputed in fact, fact_trace and fact_premise.
+       each fact with a datatype or a language is recomputed in fact, kb_fact_trace and kb_fact_premise.
     3. Every view of ontology.sql is created again.
-    4. extraction_record.verified_on and span_count (null on each existing row).
+    4. src_extraction_record.verified_on and span_count (null on each existing row).
     5. The tables triage_rule and triage_assignment and the views triage_rule_unchecked and shared_reason leave
        the layer (drop_removed_tables).
-    6. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
+    6. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
         return None
     for name in VIEW_NAME.findall(script):
         db.execute(f'DROP VIEW IF EXISTS main.{name}')
-    if 'definition_status' not in _columns(db, 'meaning'):
-        db.execute("ALTER TABLE meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
+    if 'definition_status' not in _columns(db, 'kb_meaning'):
+        db.execute("ALTER TABLE kb_meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
                    "CHECK(definition_status IN ('defined','pointer'))")
-    sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='fact'").fetchone()[0]
+    sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='kb_fact'").fetchone()[0]
     if OLD_FACT_KEY in sql.replace(' ', ''):
-        table = script[script.index('CREATE TABLE IF NOT EXISTS fact('):]
-        table = table[:table.index(';')].replace('CREATE TABLE IF NOT EXISTS fact(', 'CREATE TABLE fact_upgrade(')
+        table = script[script.index('CREATE TABLE IF NOT EXISTS kb_fact('):]
+        table = table[:table.index(';')].replace('CREATE TABLE IF NOT EXISTS kb_fact(', 'CREATE TABLE fact_upgrade(')
         db.commit()
         db.execute('PRAGMA foreign_keys=OFF')
         try:
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 db.execute(table)
-                db.execute('INSERT INTO fact_upgrade SELECT * FROM fact')
-                db.execute('DROP TABLE fact')
-                db.execute('ALTER TABLE fact_upgrade RENAME TO fact')
+                db.execute('INSERT INTO fact_upgrade SELECT * FROM kb_fact')
+                db.execute('DROP TABLE kb_fact')
+                db.execute('ALTER TABLE fact_upgrade RENAME TO kb_fact')
                 reasoning.register(db)
-                changed = db.execute('SELECT fact_id,subject,predicate,object,object_kind,datatype,language FROM fact '
+                changed = db.execute('SELECT fact_id,subject,predicate,object,object_kind,datatype,language FROM kb_fact '
                                      'WHERE datatype IS NOT NULL OR language IS NOT NULL').fetchall()
                 for old, s, p, o, kind, datatype, language in changed:
                     new = reasoning.fact_id(s, p, o, kind, datatype, language)
-                    for table_name, column in (('fact', 'fact_id'), ('fact_trace', 'fact_id'), ('fact_premise', 'fact_id'),
-                                               ('fact_premise', 'premise_fact_id')):
+                    for table_name, column in (('kb_fact', 'fact_id'), ('kb_fact_trace', 'fact_id'), ('kb_fact_premise', 'fact_id'),
+                                               ('kb_fact_premise', 'premise_fact_id')):
                         db.execute(f'UPDATE {table_name} SET {column}=? WHERE {column}=?', (new, old))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('fact upgrade breaks a foreign key')
@@ -333,8 +333,8 @@ def create(db):
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
         for prefix, iri in NAMESPACES.items():
-            insert(db, 'namespace', (prefix, iri))
-        insert(db, 'domain', (GENERAL, 'General', None, None))
+            insert(db, 'kb_namespace', (prefix, iri))
+        insert(db, 'kb_domain', (GENERAL, 'General', None, None))
     return upgraded
 
 
@@ -356,32 +356,32 @@ def migrate(db):
                 'SELECT t.statement_id,t.section_id,s.locator,t.statement_text FROM source_statement t '
                 'JOIN document_section s USING(section_id) ORDER BY t.section_id,t.statement_id').fetchall():
             ordinal = sections.setdefault(section_id, [])
-            insert(db, 'source_passage', ('psg:' + statement_id, section_id, statement_id, len(ordinal), locator, text, None))
+            insert(db, 'src_source_passage', ('psg:' + statement_id, section_id, statement_id, len(ordinal), locator, text, None))
             ordinal.append(statement_id)
         for subject_id, name, parent in db.execute('SELECT subject_id,name,parent_subject_id FROM subject ORDER BY subject_id').fetchall():
-            insert(db, 'domain', (subject_id, name, parent, subject_id))
+            insert(db, 'kb_domain', (subject_id, name, parent, subject_id))
         defined = db.execute("""SELECT DISTINCT t.statement_id,t.statement_text,
               (SELECT min(subject_id) FROM statement_subject x WHERE x.statement_id=t.statement_id)
             FROM term_alias a JOIN source_statement t USING(statement_id) ORDER BY t.statement_id""").fetchall()
         for statement_id, text, subject_id in defined:
             entity = 'kb:' + statement_id
-            insert(db, 'entity', (entity, None, 'concept', 'active', None, None, None))
-            insert(db, 'meaning', ('mng:' + statement_id, entity, subject_id or GENERAL, text, 'textual', 'domain_passage',
+            insert(db, 'kb_entity', (entity, None, 'concept', 'active', None, None, None))
+            insert(db, 'kb_meaning', ('mng:' + statement_id, entity, subject_id or GENERAL, text, 'textual', 'domain_passage',
                                    'psg:' + statement_id, None, None, None, None, None, None, 'defined'))
             canonical_languages = set()
             for label, language in db.execute('SELECT label,language FROM term_alias WHERE statement_id=? ORDER BY language,rowid',
                                               (statement_id,)).fetchall():
                 fid = form_id(label, language)
-                insert(db, 'lexical_form', (fid, label, language, normalize(label)))
+                insert(db, 'kb_lexical_form', (fid, label, language, normalize(label)))
                 kind = _form_type(label, language in canonical_languages)
                 if kind == 'canonical':
                     canonical_languages.add(language)
-                insert(db, 'meaning_form', ('mng:' + statement_id, fid, kind, 'psg:' + statement_id))
+                insert(db, 'kb_meaning_form', ('mng:' + statement_id, fid, kind, 'psg:' + statement_id))
         for rule_id, version, conclusion, cited in db.execute(
                 'SELECT rule_id,version,conclusion_predicate,cited_statement_id FROM rule_version ORDER BY rule_id,version').fetchall():
             premises = [p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',
                                                (rule_id, version))]
-            insert(db, 'inference_rule', (rule_id, version, 'case', 0, 0, 'All premises pass: ' + ', '.join(premises) + '.',
+            insert(db, 'kb_inference_rule', (rule_id, version, 'case', 0, 0, 'All premises pass: ' + ', '.join(premises) + '.',
                                           'Conclude ' + conclusion + '.', conclusion, None, None, 'psg:' + cited, 'active', None, None))
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}, counts=after)
@@ -391,19 +391,19 @@ def migrate(db):
 
 
 # Table: (key columns, columns that load can set when they are null).
-FILLABLE = {'source_passage': (('passage_id',), ('summary', 'span_sha256')),
-            'entity_occurrence': (('occurrence_id',), ('meaning_id',)),
-            'meaning': (('meaning_id',), ('valid_until',)),
-            'entity': (('entity_id',), ('replaced_by', 'valid_until')),
-            'fact': (('fact_id',), ('valid_until',)),
-            'inference_rule': (('rule_id', 'version'), ('valid_until',))}
+FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
+            'src_entity_occurrence': (('occurrence_id',), ('meaning_id',)),
+            'kb_meaning': (('meaning_id',), ('valid_until',)),
+            'kb_entity': (('entity_id',), ('replaced_by', 'valid_until')),
+            'kb_fact': (('fact_id',), ('valid_until',)),
+            'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
 
 
 def insert_or_fill(db, table, values):
     """Insert a row. For an existing key, set the fillable columns that are null; refuse any other change.
 
-    Fillable columns: source_passage.summary and span_sha256, entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, fact.valid_until and inference_rule.valid_until. An entity status can change
+    Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
+    entity.replaced_by and valid_until, fact.valid_until and kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only.
     """
     keys, fillable = FILLABLE[table]
@@ -417,7 +417,7 @@ def insert_or_fill(db, table, values):
     for column, old, new in zip(columns, stored, values):
         if old == new or new is None:
             continue
-        if (column in fillable and old is None) or (table == 'entity' and column == 'status'
+        if (column in fillable and old is None) or (table == 'kb_entity' and column == 'status'
                                                     and (old, new) == ('active', 'deprecated')):
             db.execute(f'UPDATE {table} SET {column}=? WHERE {where}', [new] + key_values)
         else:
@@ -438,15 +438,15 @@ def load_rules(db, rules):
         if r.get('body_sql') is not None:
             reasoning.validate(db, r['body_sql'])
             reasoning.check_negation(r['body_sql'], [e['negated_predicate'] for e in r.get('exceptions', [])])
-        insert_or_fill(db, 'inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
+        insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
                                               r.get('priority', 0), r['condition'], r['action'], r.get('head_predicate'),
                                               r.get('body_pattern'), r.get('body_sql'), r['passage_id'],
                                               r.get('status', 'active'), r.get('valid_from'), r.get('valid_until')))
         if r.get('valid_from'):
-            db.execute('UPDATE inference_rule SET valid_until=? WHERE rule_id=? AND version<? AND valid_until IS NULL',
+            db.execute('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version<? AND valid_until IS NULL',
                        (r['valid_from'], r['rule_id'], r['version']))
         for i, e in enumerate(r.get('exceptions', [])):
-            insert(db, 'rule_exception', (r['rule_id'], r['version'], i, e['negated_predicate'], e['description'],
+            insert(db, 'kb_rule_exception', (r['rule_id'], r['version'], i, e['negated_predicate'], e['description'],
                                           e.get('passage_id')))
 
 
@@ -462,31 +462,31 @@ def load(db, data):
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         for prefix, iri in data.get('namespaces', {}).items():
-            insert(db, 'namespace', (prefix, iri))
+            insert(db, 'kb_namespace', (prefix, iri))
         for p in data.get('passages', []):
-            insert_or_fill(db, 'source_passage', (p['passage_id'], p['section_id'], p.get('statement_id'), p.get('ordinal', 0),
+            insert_or_fill(db, 'src_source_passage', (p['passage_id'], p['section_id'], p.get('statement_id'), p.get('ordinal', 0),
                                           p['locator'], p.get('summary'), p.get('span_sha256')))
         for d in data.get('domains', []):
-            insert(db, 'domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
+            insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
         for e in data.get('entities', []):
-            insert_or_fill(db, 'entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'), e.get('replaced_by'),
+            insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'), e.get('replaced_by'),
                                   e.get('valid_from'), e.get('valid_until')))
         for m in data.get('meanings', []):
-            insert_or_fill(db, 'meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], m['definition'],
+            insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], m['definition'],
                                    m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
                                    m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
                                    m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'),
                                    m.get('definition_status', 'defined')))
         for f in data.get('forms', []):
             fid = form_id(f['written_form'], f['language'])
-            insert(db, 'lexical_form', (fid, f['written_form'], f['language'], normalize(f['written_form'])))
-            insert(db, 'meaning_form', (f['meaning_id'], fid, f['form_type'], f.get('passage_id')))
+            insert(db, 'kb_lexical_form', (fid, f['written_form'], f['language'], normalize(f['written_form'])))
+            insert(db, 'kb_meaning_form', (f['meaning_id'], fid, f['form_type'], f.get('passage_id')))
         for o in data.get('occurrences', []):
             fid = form_id(o['written_form'], o['language'])
-            insert(db, 'lexical_form', (fid, o['written_form'], o['language'], normalize(o['written_form'])))
+            insert(db, 'kb_lexical_form', (fid, o['written_form'], o['language'], normalize(o['written_form'])))
             oid = o.get('occurrence_id') or identity('occ', o['passage_id'], fid, o.get('start_offset'))
             try:
-                insert_or_fill(db, 'entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'),
+                insert_or_fill(db, 'src_entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'),
                                                          o.get('start_offset'), o.get('end_offset'), o['method']))
             except ValueError as error:
                 raise ValueError(f"{error}. Occurrence of '{o['written_form']}' in {o['passage_id']} at "
@@ -495,12 +495,12 @@ def load(db, data):
         for f in data.get('facts', []):
             s, p, o = f['triple']
             kind = f.get('object_kind', 'entity')
-            insert_or_fill(db, 'fact', (reasoning.fact_id(s, p, o, kind, f.get('datatype'), f.get('language')), s, p, o, kind,
+            insert_or_fill(db, 'kb_fact', (reasoning.fact_id(s, p, o, kind, f.get('datatype'), f.get('language')), s, p, o, kind,
                                 f.get('datatype'), f.get('language'),
                                 'asserted', f['passage_id'], None, f.get('valid_from'), f.get('valid_until')))
         load_rules(db, data.get('rules', []))
         for x in data.get('extractions', []):
-            insert(db, 'extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
+            insert(db, 'src_extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
                                              x['text_sha256'], x['extracted_on'], x.get('verified_on'),
                                              x.get('span_count')))
         if 'triage_rules' in data:
@@ -513,11 +513,11 @@ def load(db, data):
             if 'triage_rule_id' in d:
                 raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: a decision takes no "
                                  'triage_rule_id; run triage to write the decisions of a triage rule')
-            insert(db, 'form_decision', key + (d['decision'], d['reason']))
+            insert(db, 'tmp_build_form_decision', key + (d['decision'], d['reason']))
         for r in data.get('decision_reviews', []):
             key = decision_key(r)
             name = (form_id(r['written_form'], r['language']) + ' ' + key[0]).strip()
-            if not db.execute('SELECT 1 FROM form_decision WHERE ' + ' AND '.join(f'{c}=?' for c in DECISION_KEY),
+            if not db.execute('SELECT 1 FROM tmp_build_form_decision WHERE ' + ' AND '.join(f'{c}=?' for c in DECISION_KEY),
                               key).fetchone():
                 raise ValueError(f'decision review {name}: no form decision with this key')
             reviewer, reviewed_on = r.get('reviewer'), r.get('reviewed_on')
@@ -527,13 +527,13 @@ def load(db, data):
                 valid_as_of(reviewed_on)
             except ValueError:
                 raise ValueError(f'decision review {name}: reviewed_on is no date YYYY-MM-DD') from None
-            insert(db, 'decision_review', key + (reviewer, reviewed_on))
+            insert(db, 'tmp_build_decision_review', key + (reviewer, reviewed_on))
         for w in data.get('edition_watch', []):
-            insert(db, 'edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
+            insert(db, 'src_edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
         for c in data.get('candidates', []):
             text = normalize(c.get('term') or c['normalized'])
-            db.execute('INSERT OR REPLACE INTO term_candidate VALUES (?,?,?,?,?,?,?)',
+            db.execute('INSERT OR REPLACE INTO tmp_build_term_candidate VALUES (?,?,?,?,?,?,?)',
                        (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
                         c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')))
     after = counts(db)
@@ -546,13 +546,13 @@ def _withdraw_row(db, table, where, params, reason, today):
     for row in rows:
         record = dict(zip(columns, row))
         text = json.dumps(record, sort_keys=True, ensure_ascii=False)
-        insert(db, 'record_withdrawal', (identity('wd', table, text, today), table, text, reason, today))
+        insert(db, 'hist_record_withdrawal', (identity('wd', table, text, today), table, text, reason, today))
     db.execute(f'DELETE FROM {table} WHERE {where}', params)
     return len(rows)
 
 
 def withdraw(db, data):
-    """Remove rows of curated tables before a release, and keep each removed row in record_withdrawal.
+    """Remove rows of curated tables before a release, and keep each removed row in hist_record_withdrawal.
 
     data: reason (required), optional date (default today), and the lists
       forms: meaning_id, written_form, language, optional form_type; removes the attachment and the occurrences
@@ -582,14 +582,14 @@ def withdraw(db, data):
             where, params = 'meaning_id=? AND form_id=?', [f['meaning_id'], fid]
             if f.get('form_type'):
                 where, params = where + ' AND form_type=?', params + [f['form_type']]
-            n = _withdraw_row(db, 'meaning_form', where, params, reason, today)
+            n = _withdraw_row(db, 'kb_meaning_form', where, params, reason, today)
             if not n:
                 raise ValueError(f"no form attachment {f['meaning_id']} / {f['language']}")
-            count('meaning_form', n)
+            count('kb_meaning_form', n)
             if f.get('all_occurrences'):
-                count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', 'form_id=?', [fid], reason, today))
-            elif not db.execute('SELECT 1 FROM meaning_form WHERE meaning_id=? AND form_id=?', (f['meaning_id'], fid)).fetchone():
-                count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', 'form_id=? AND meaning_id=?',
+                count('src_entity_occurrence', _withdraw_row(db, 'src_entity_occurrence', 'form_id=?', [fid], reason, today))
+            elif not db.execute('SELECT 1 FROM kb_meaning_form WHERE meaning_id=? AND form_id=?', (f['meaning_id'], fid)).fetchone():
+                count('src_entity_occurrence', _withdraw_row(db, 'src_entity_occurrence', 'form_id=? AND meaning_id=?',
                                                          [fid, f['meaning_id']], reason, today))
         for o in data.get('occurrences', []):
             if o.get('occurrence_id'):
@@ -598,22 +598,22 @@ def withdraw(db, data):
                 fid = form_id(o['written_form'], o['language'])
                 touched.add(fid)
                 where, params = 'passage_id=? AND form_id=? AND start_offset IS ?', [o['passage_id'], fid, o.get('start_offset')]
-            count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', where, params, reason, today))
+            count('src_entity_occurrence', _withdraw_row(db, 'src_entity_occurrence', where, params, reason, today))
         for d in data.get('decisions', []):
             where, params = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d))
-            reviews = _withdraw_row(db, 'decision_review', where, params, reason, today)
+            reviews = _withdraw_row(db, 'tmp_build_decision_review', where, params, reason, today)
             if reviews:
-                count('decision_review', reviews)
-            count('form_decision', _withdraw_row(db, 'form_decision', where, params, reason, today))
+                count('tmp_build_decision_review', reviews)
+            count('tmp_build_form_decision', _withdraw_row(db, 'tmp_build_form_decision', where, params, reason, today))
         for c in data.get('candidates', []):
             where, params = 'normalized=?', [normalize(c['term'])]
             if c.get('document_id'):
                 where, params = where + ' AND document_id=?', params + [c['document_id']]
-            count('term_candidate', _withdraw_row(db, 'term_candidate', where, params, reason, today))
+            count('tmp_build_term_candidate', _withdraw_row(db, 'tmp_build_term_candidate', where, params, reason, today))
         for fid in sorted(touched):
             if not any(db.execute(f'SELECT 1 FROM {t} WHERE form_id=?', (fid,)).fetchone()
-                       for t in ('meaning_form', 'entity_occurrence')):
-                count('lexical_form', _withdraw_row(db, 'lexical_form', 'form_id=?', [fid], reason, today))
+                       for t in ('kb_meaning_form', 'src_entity_occurrence')):
+                count('kb_lexical_form', _withdraw_row(db, 'kb_lexical_form', 'form_id=?', [fid], reason, today))
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise ValueError('withdrawal breaks a foreign key')
     return dict(removed={k: v for k, v in removed.items() if v}, date=today)
@@ -629,11 +629,11 @@ def owl2rl_passages(db):
                              'WHERE statement_id=?', (f'W3C-OWL2-RL-T{number}',)).fetchone()
             if row is None:
                 raise ValueError(f'statement W3C-OWL2-RL-T{number} is missing; import owl2rl.source_seed() first')
-            existing = db.execute('SELECT passage_id FROM source_passage WHERE statement_id=? ORDER BY passage_id',
+            existing = db.execute('SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id',
                                   (f'W3C-OWL2-RL-T{number}',)).fetchone()
             if existing is None:
                 existing = (f'psg:W3C-OWL2-RL-T{number}',)
-                insert(db, 'source_passage', (existing[0], row[0], f'W3C-OWL2-RL-T{number}', 0, row[1], None, None))
+                insert(db, 'src_source_passage', (existing[0], row[0], f'W3C-OWL2-RL-T{number}', 0, row[1], None, None))
             out[number] = existing[0]
     return out
 
@@ -644,7 +644,7 @@ def _owl2rl_changes(db, passages):
     out = []
     for record in owl2rl.records(passages):
         new = reasoning.rule_record(record)
-        last = db.execute('SELECT version,condition,action,head_predicate,body_sql FROM inference_rule WHERE rule_id=? '
+        last = db.execute('SELECT version,condition,action,head_predicate,body_sql FROM kb_inference_rule WHERE rule_id=? '
                           'ORDER BY version DESC LIMIT 1', (new['rule_id'],)).fetchone()
         if last and list(last[1:]) == [new['condition'], new['action'], new.get('head_predicate'), new['body_sql']]:
             continue
@@ -674,7 +674,7 @@ def owl2rl_stale(db):
     """IDs of the OWL 2 RL rules of the code that the database lacks or holds in an earlier form.
 
     Empty when the database holds no OWL 2 RL rule. A non-empty list means: run load-owl2rl, then reason."""
-    if not db.execute("SELECT 1 FROM inference_rule WHERE kind='owl2rl'").fetchone():
+    if not db.execute("SELECT 1 FROM kb_inference_rule WHERE kind='owl2rl'").fetchone():
         return []
     import owl2rl
     passages = {number: 'psg:unused' for number in owl2rl.TABLES}
@@ -718,9 +718,9 @@ def rule_warnings(db, as_of=None):
     """Lint the latest active version of each KB pattern rule (see lint_pattern). Default as_of: the as-of date of
     the connection (use_as_of)."""
     as_of = as_of or as_of_of(db)
-    rows = db.execute("""SELECT rule_id,version,body_pattern FROM inference_rule r WHERE kind='kb' AND status='active'
+    rows = db.execute("""SELECT rule_id,version,body_pattern FROM kb_inference_rule r WHERE kind='kb' AND status='active'
         AND body_pattern IS NOT NULL AND (valid_until IS NULL OR valid_until>?)
-        AND version=(SELECT max(version) FROM inference_rule v WHERE v.rule_id=r.rule_id AND v.status='active')
+        AND version=(SELECT max(version) FROM kb_inference_rule v WHERE v.rule_id=r.rule_id AND v.status='active')
         ORDER BY rule_id""", (as_of,)).fetchall()
     out = []
     for rule_id, version, pattern in rows:
@@ -892,11 +892,11 @@ def unanchored_terms(db, sql, terms, question):
     for q in quoted:
         if q in structure or (ID.fullmatch(q) and q.split(':', 1)[0] in BUILTIN) or _question_term(db, q, question):
             continue
-        if db.execute("SELECT 1 FROM fact WHERE object=? AND object_kind='literal'", (q,)).fetchone():
+        if db.execute("SELECT 1 FROM kb_fact WHERE object=? AND object_kind='literal'", (q,)).fetchone():
             out.add(q)
             continue
         if ID.fullmatch(q):
-            if db.execute('SELECT 1 FROM entity WHERE entity_id=?', (q,)).fetchone():
+            if db.execute('SELECT 1 FROM kb_entity WHERE entity_id=?', (q,)).fetchone():
                 out.add(q)
         elif db.execute('SELECT 1 FROM entity_label WHERE label=?', (q,)).fetchone():
             out.add(q)
@@ -1090,7 +1090,7 @@ def closure(db, rules=()):
     with the key, the decision and the reason that a rule gives (triage.decisions).
     triage_rule_unchecked: each rule with strings and without a valid sample (triage.unchecked): rule ID, sample
     size, sample terms and the count of strings of the rule.
-    decision_without_review: each form decision with no decision_review row, other than a rule decision.
+    decision_without_review: each form decision with no tmp_build_decision_review row, other than a rule decision.
     shared_reason: each reason text that 20 or more form decisions other than rule decisions share, with the count
     of these decisions.
     """
@@ -1108,7 +1108,7 @@ def closure(db, rules=()):
         'decision_without_review': 'SELECT document_id,normalized,language,written_form,decision,reason '
                                    'FROM decision_without_review ORDER BY 1,2,3,4',
     }, 'CLOSED', 'OPEN')
-    if 'normalized' not in _columns(db, 'form_decision') or 'noise' not in _columns(db, 'term_candidate'):
+    if 'normalized' not in _columns(db, 'tmp_build_form_decision') or 'noise' not in _columns(db, 'tmp_build_term_candidate'):
         out['triage_rule_unchecked'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
         out['shared_reason'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
     else:
@@ -1118,7 +1118,7 @@ def closure(db, rules=()):
             out['decision_without_review'] = _items([r for r in out['decision_without_review']['items']
                                                      if tuple(r) not in given])
         shared = {}
-        for row in db.execute('SELECT document_id,normalized,language,written_form,decision,reason FROM form_decision'):
+        for row in db.execute('SELECT document_id,normalized,language,written_form,decision,reason FROM tmp_build_form_decision'):
             if row not in given:
                 shared[row[5]] = shared.get(row[5], 0) + 1
         out['shared_reason'] = _items(sorted(([k, v] for k, v in shared.items() if v >= 20), key=lambda r: (-r[1], r[0])))
@@ -1155,16 +1155,16 @@ def document_shares(db):
     record with the last verified_on; null without a verified record). spans_with_passage: the count of distinct
     span_sha256 values of the passages of the edition. Two spans with the same text have one digest and count once.
     passage_without_occurrence_share: passages_without_occurrence / passages. passages_without_occurrence: the
-    passages of the edition with no entity_occurrence row.
+    passages of the edition with no src_entity_occurrence row.
     A share is null when its divisor is null or 0.
     """
-    verified = 'span_count' in _columns(db, 'extraction_record') and 'verified_on' in _columns(db, 'extraction_record')
+    verified = 'span_count' in _columns(db, 'src_extraction_record') and 'verified_on' in _columns(db, 'src_extraction_record')
     out = []
     for document, edition, passages, without, mapped in db.execute("""SELECT e.document_id,e.edition_id,count(*),
-            sum(NOT EXISTS(SELECT 1 FROM entity_occurrence o WHERE o.passage_id=p.passage_id)),count(DISTINCT p.span_sha256)
-            FROM source_passage p JOIN document_section s USING(section_id) JOIN document_edition e USING(edition_id)
+            sum(NOT EXISTS(SELECT 1 FROM src_entity_occurrence o WHERE o.passage_id=p.passage_id)),count(DISTINCT p.span_sha256)
+            FROM src_source_passage p JOIN document_section s USING(section_id) JOIN document_edition e USING(edition_id)
             GROUP BY e.document_id,e.edition_id ORDER BY 1,2""").fetchall():
-        record = (db.execute('SELECT span_count,verified_on FROM extraction_record WHERE edition_id=? AND verified_on '
+        record = (db.execute('SELECT span_count,verified_on FROM src_extraction_record WHERE edition_id=? AND verified_on '
                              'IS NOT NULL ORDER BY verified_on DESC,tool,arguments LIMIT 1', (edition,)).fetchone()
                   if verified else None)
         spans, verified_on = record or (None, None)
@@ -1195,14 +1195,14 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     The workflow script runs this command. A checker does not run it: the command writes to the knowledge base that
     the checker reads.
     """
-    if not {'verified_on', 'span_count'} <= set(_columns(db, 'extraction_record')):
-        raise ValueError('extraction_record has no column verified_on or span_count; run init first')
+    if not {'verified_on', 'span_count'} <= set(_columns(db, 'src_extraction_record')):
+        raise ValueError('src_extraction_record has no column verified_on or span_count; run init first')
     on = on or date.today().isoformat()
     if not isinstance(on, str) or not _is_date(on):
         raise ValueError(f'verified_on {on!r} is not a date YYYY-MM-DD')
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
     where, args = ('edition_id=?', (edition,)) if edition else ('1', ())
-    rows = db.execute(f'SELECT edition_id,tool,arguments,heading,text_sha256 FROM extraction_record WHERE {where} '
+    rows = db.execute(f'SELECT edition_id,tool,arguments,heading,text_sha256 FROM src_extraction_record WHERE {where} '
                       'ORDER BY 1,2,3', args).fetchall()
     matched = [r for r in rows if r[4] == digest]
     if not matched:
@@ -1220,7 +1220,7 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     out = []
     for edition_id, tool, arguments, heading, _ in matched:
         count = len(cut_spans(path, fmt, heading)[1])
-        db.execute('UPDATE extraction_record SET span_count=?,verified_on=? WHERE edition_id=? AND tool=? AND arguments=?',
+        db.execute('UPDATE src_extraction_record SET span_count=?,verified_on=? WHERE edition_id=? AND tool=? AND arguments=?',
                    (count, on, edition_id, tool, arguments))
         out.append(dict(edition_id=edition_id, tool=tool, arguments=arguments, heading=heading, span_count=count,
                         verified_on=on))
@@ -1254,21 +1254,21 @@ def review_lists(db):
     phrase_form: a form of 2 or more words that starts or ends with a function word (for example 'kind of'). Pattern
       recognition then matches ordinary text; record such a form under --stop-forms of find.
     """
-    known = {n for n, in db.execute('SELECT normalized FROM lexical_form')}
-    if 'normalized' in _columns(db, 'form_decision'):
-        known |= {n for n, in db.execute('SELECT normalized FROM form_decision')}
-    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='term_candidate'").fetchone():
-        known |= {n for n, in db.execute('SELECT normalized FROM term_candidate')}
+    known = {n for n, in db.execute('SELECT normalized FROM kb_lexical_form')}
+    if 'normalized' in _columns(db, 'tmp_build_form_decision'):
+        known |= {n for n, in db.execute('SELECT normalized FROM tmp_build_form_decision')}
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tmp_build_term_candidate'").fetchone():
+        known |= {n for n, in db.execute('SELECT normalized FROM tmp_build_term_candidate')}
     plural = []
     for entity, label in db.execute("""SELECT DISTINCT l.entity_id,f.normalized FROM entity_label l
-            JOIN lexical_form f ON f.written_form=l.label AND f.language=l.language
+            JOIN kb_lexical_form f ON f.written_form=l.label AND f.language=l.language
             WHERE l.form_type='canonical' AND l.language='en' ORDER BY 1"""):
         singular = _singular(label)
         if singular and any(w in known for w in singular):
             plural.append([entity, label])
     phrases = []
-    for written, language in db.execute("SELECT written_form,language FROM lexical_form WHERE language<>'zxx' "
-                                        'AND form_id IN (SELECT form_id FROM meaning_form) ORDER BY 1'):
+    for written, language in db.execute("SELECT written_form,language FROM kb_lexical_form WHERE language<>'zxx' "
+                                        'AND form_id IN (SELECT form_id FROM kb_meaning_form) ORDER BY 1'):
         words = normalize(written).split(' ')
         if len(words) >= 2 and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS):
             phrases.append([written, language])
@@ -1361,7 +1361,7 @@ def compare_editions(db, old, new):
     def passages(edition):
         out, seen = {}, {}
         for pid, loc, digest in db.execute(
-                'SELECT p.passage_id,p.locator,p.span_sha256 FROM source_passage p JOIN document_section s USING(section_id) '
+                'SELECT p.passage_id,p.locator,p.span_sha256 FROM src_source_passage p JOIN document_section s USING(section_id) '
                 'WHERE s.edition_id=? ORDER BY p.locator,p.ordinal,p.passage_id', (edition,)):
             seen[loc] = seen.get(loc, 0) + 1
             out[loc if seen[loc] == 1 else f'{loc} #{seen[loc]}'] = (pid, digest)
@@ -1374,8 +1374,8 @@ def compare_editions(db, old, new):
     changed = sorted(loc for loc in common if loc not in no_digest and a[loc][1] != b[loc][1])
     affected_ids = [a[loc][0] for loc in removed + changed]
     affected = {}
-    for table, column in (('meaning', 'meaning_id'), ('meaning_form', 'meaning_id'), ('fact', 'fact_id'),
-                          ('inference_rule', 'rule_id'), ('entity_occurrence', 'occurrence_id')):
+    for table, column in (('kb_meaning', 'meaning_id'), ('kb_meaning_form', 'meaning_id'), ('kb_fact', 'fact_id'),
+                          ('kb_inference_rule', 'rule_id'), ('src_entity_occurrence', 'occurrence_id')):
         rows = []
         for pid in affected_ids:
             rows += [r[0] for r in db.execute(f'SELECT {column} FROM {table} WHERE passage_id=?', (pid,))]
@@ -1403,56 +1403,56 @@ def export_records(db):
     def table(sql, params=(), skip_null=True):
         names, data = rows(sql, params)
         return [_record(names, r, skip_null) for r in data]
-    out = dict(namespaces=dict(db.execute(f"SELECT prefix,iri FROM namespace WHERE prefix NOT IN "
+    out = dict(namespaces=dict(db.execute(f"SELECT prefix,iri FROM kb_namespace WHERE prefix NOT IN "
                                           f"({','.join(repr(p) for p in NAMESPACES)}) ORDER BY prefix")))
-    out['passages'] = table('SELECT passage_id,section_id,statement_id,ordinal,locator,summary,span_sha256 FROM source_passage '
+    out['passages'] = table('SELECT passage_id,section_id,statement_id,ordinal,locator,summary,span_sha256 FROM src_source_passage '
                             "WHERE statement_id IS NULL OR passage_id<>'psg:'||statement_id ORDER BY passage_id")
-    out['domains'] = table('SELECT domain_id,label,parent_domain_id,subject_id FROM domain WHERE domain_id<>? '
+    out['domains'] = table('SELECT domain_id,label,parent_domain_id,subject_id FROM kb_domain WHERE domain_id<>? '
                            'AND (subject_id IS NULL OR subject_id<>domain_id) ORDER BY domain_id', (GENERAL,))
-    out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM entity "
+    out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM kb_entity "
                             "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
     out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definition_kind,authority,passage_id,reference_title,"
                             "reference_uri,reference_edition,reference_locator,valid_from,valid_until,definition_status "
-                            "FROM meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
+                            "FROM kb_meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
                             "ORDER BY meaning_id")
-    out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM meaning_form mf "
-                         "JOIN lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
+    out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
+                         "JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
                          "(SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
     names, data = rows("SELECT subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until "
-                       "FROM fact WHERE origin='asserted' ORDER BY subject,predicate,object,object_kind,datatype,language")
+                       "FROM kb_fact WHERE origin='asserted' ORDER BY subject,predicate,object,object_kind,datatype,language")
     out['facts'] = []
     for row in data:
         record = _record(names[3:], row[3:])
         out['facts'].append(dict(triple=list(row[:3]), **record))
     out['rules'] = []
     names, data = rows("SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
-                       "passage_id,status,valid_from,valid_until FROM inference_rule WHERE kind='kb' ORDER BY rule_id,version")
+                       "passage_id,status,valid_from,valid_until FROM kb_inference_rule WHERE kind='kb' ORDER BY rule_id,version")
     for row in data:
         record = _record(names, row)
         pattern = record.pop('body_pattern', None)
         if pattern:
             record.pop('body_sql', None)
             record.update(json.loads(pattern))
-        exceptions = table('SELECT negated_predicate,description,passage_id FROM rule_exception WHERE rule_id=? AND version=? '
+        exceptions = table('SELECT negated_predicate,description,passage_id FROM kb_rule_exception WHERE rule_id=? AND version=? '
                            'ORDER BY position', (record['rule_id'], record['version']))
         if exceptions:
             record['exceptions'] = exceptions
         out['rules'].append(record)
-    out['extractions'] = table('SELECT * FROM extraction_record ORDER BY edition_id,tool,arguments')
+    out['extractions'] = table('SELECT * FROM src_extraction_record ORDER BY edition_id,tool,arguments')
     if decision_key_is_old(db):
-        raise ValueError('form_decision has the key form_id; run init first')
+        raise ValueError('tmp_build_form_decision has the key form_id; run init first')
     out['decisions'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,decision,reason "
-                             'FROM form_decision ORDER BY 1,2,form_decision.document_id')
-    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='decision_review'").fetchone():
+                             'FROM tmp_build_form_decision ORDER BY 1,2,tmp_build_form_decision.document_id')
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tmp_build_decision_review'").fetchone():
         out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
-                                        'reviewed_on FROM decision_review ORDER BY 1,2,document_id,reviewer')
-    out['edition_watch'] = table('SELECT * FROM edition_watch ORDER BY document_id')
-    names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM term_candidate '
+                                        'reviewed_on FROM tmp_build_decision_review ORDER BY 1,2,document_id,reviewer')
+    out['edition_watch'] = table('SELECT * FROM src_edition_watch ORDER BY document_id')
+    names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM tmp_build_term_candidate '
                        'ORDER BY document_id,normalized,language')
     out['candidates'] = [dict(_record(['document_id', 'term', 'language', 'method', 'count', 'passage_id', 'noise'], r))
                          for r in data]
     occurrences = table('SELECT o.occurrence_id,o.passage_id,f.written_form,f.language,o.start_offset,o.end_offset,o.method,'
-                        'o.meaning_id FROM entity_occurrence o JOIN lexical_form f USING(form_id) ORDER BY o.occurrence_id')
+                        'o.meaning_id FROM src_entity_occurrence o JOIN kb_lexical_form f USING(form_id) ORDER BY o.occurrence_id')
     return {k: v for k, v in out.items() if v}, dict(occurrences=occurrences)
 
 
@@ -1460,7 +1460,7 @@ def counts_report(db):
     """Row counts of the ontology tables, with asserted and derived facts apart, for a rebuild comparison."""
     out = counts(db)
     for origin in ('asserted', 'derived'):
-        out['fact_' + origin] = db.execute('SELECT count(*) FROM fact WHERE origin=?', (origin,)).fetchone()[0]
+        out['fact_' + origin] = db.execute('SELECT count(*) FROM kb_fact WHERE origin=?', (origin,)).fetchone()[0]
     return out
 
 
@@ -1494,14 +1494,14 @@ def export_turtle(db, include_derived=False):
     meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
     with skos:definition and kb:inDomain.
     """
-    prefixes = dict(db.execute('SELECT prefix,iri FROM namespace'))
+    prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     lines = [f'@prefix {p}: <{i}> .' for p, i in sorted(prefixes.items())]
-    iris = dict(db.execute('SELECT entity_id,iri FROM entity WHERE iri IS NOT NULL'))
+    iris = dict(db.execute('SELECT entity_id,iri FROM kb_entity WHERE iri IS NOT NULL'))
 
     def node(term):
         return _iri(iris.get(term, term), prefixes)
     triples = []
-    for entity, kind in db.execute('SELECT entity_id,kind FROM entity ORDER BY entity_id'):
+    for entity, kind in db.execute('SELECT entity_id,kind FROM kb_entity ORDER BY entity_id'):
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
     for entity, meaning, label, language, form_type in db.execute(
@@ -1523,7 +1523,7 @@ def export_turtle(db, include_derived=False):
                     triples.append((node(entity), predicate, _lit(label, language=language)))
     meanings = {}
     for entity, meaning, domain, definition in db.execute(
-            'SELECT entity_id,meaning_id,domain_id,definition FROM meaning ORDER BY meaning_id'):
+            'SELECT entity_id,meaning_id,domain_id,definition FROM kb_meaning ORDER BY meaning_id'):
         meanings.setdefault(entity, []).append((meaning, domain, definition))
     for entity, items in meanings.items():
         if len(items) == 1:
@@ -1535,7 +1535,7 @@ def export_turtle(db, include_derived=False):
             triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
     origins = "('asserted','derived')" if include_derived else "('asserted')"
     for s, p, o, kind, datatype, language in db.execute(
-            f'SELECT subject,predicate,object,object_kind,datatype,language FROM fact WHERE origin IN {origins} '
+            f'SELECT subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
             'AND predicate<>? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
         obj = node(o) if kind == 'entity' else _lit(o, datatype, language, prefixes)
         triples.append((node(s), node(p), obj))
@@ -1560,13 +1560,13 @@ def check_owl(path):
 
 # Tables added after the first release. They enter the digest only when they hold rows,
 # so the digest of an earlier release stays valid.
-LATER_TABLES = ('form_decision', 'term_candidate', 'record_withdrawal', 'extraction_record', 'decision_review')
+LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review')
 
 
 def rows_digest(db):
     state = hashlib.sha256()
     for table in ONTOLOGY_TABLES:
-        if table == 'ontology_release':
+        if table == 'kb_ontology_release':
             continue
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
@@ -1586,13 +1586,13 @@ def seal(db, release_id, review):
         raise ValueError('independent reviewer required')
     date.fromisoformat(review['reviewed_at'][:10])
     with db:
-        db.execute('INSERT INTO ontology_release VALUES (?,?,?,?,?)',
+        db.execute('INSERT INTO kb_ontology_release VALUES (?,?,?,?,?)',
                    (release_id, rows_digest(db), review['author'], review['reviewer'], review['reviewed_at']))
     return dict(release=release_id, rows_sha256=rows_digest(db))
 
 
 def verify(db):
-    row = db.execute('SELECT release_id,rows_sha256 FROM ontology_release ORDER BY reviewed_at DESC,release_id DESC LIMIT 1').fetchone()
+    row = db.execute('SELECT release_id,rows_sha256 FROM kb_ontology_release ORDER BY reviewed_at DESC,release_id DESC LIMIT 1').fetchone()
     if row is None:
         return dict(status='UNSEALED', rows_sha256=rows_digest(db))
     current = rows_digest(db)
@@ -1604,7 +1604,7 @@ def table_digests(db):
     rows gives no entry, as in rows_digest."""
     out = {}
     for table in ONTOLOGY_TABLES:
-        if table == 'ontology_release':
+        if table == 'kb_ontology_release':
             continue
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
@@ -1705,11 +1705,11 @@ def index_document(db, source):
     prefix, or when the database holds no document tables. ValueError when the passages of the prefix belong to
     several documents."""
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not {'source_passage', 'document_section', 'document_edition'} <= tables:
+    if not {'src_source_passage', 'document_section', 'document_edition'} <= tables:
         return None
     prefix = f'psg:{source}:'
     found = [d for d, in db.execute(
-        'SELECT DISTINCT e.document_id FROM source_passage p JOIN document_section s USING(section_id) '
+        'SELECT DISTINCT e.document_id FROM src_source_passage p JOIN document_section s USING(section_id) '
         'JOIN document_edition e USING(edition_id) WHERE substr(p.passage_id,1,?)=? ORDER BY 1',
         (len(prefix), prefix))]
     if len(found) > 1:
@@ -1789,17 +1789,17 @@ def rebuild_check(db, source, checks_file, keys):
 
 
 def reasoning_record(db, as_of):
-    """The last row of reasoning_run with the count of derived facts per rule (derived_by_rule). Null when the table
+    """The last row of kb_reasoning_run with the count of derived facts per rule (derived_by_rule). Null when the table
     holds no row. as_of_equal: the as-of date of the run equals the key as_of of checks.json."""
-    row = db.execute('SELECT run_id,as_of,rule_digest,rounds,derived,inconsistencies FROM reasoning_run '
+    row = db.execute('SELECT run_id,as_of,rule_digest,rounds,derived,inconsistencies FROM kb_reasoning_run '
                      'ORDER BY rowid DESC LIMIT 1').fetchone()
     if row is None:
         return None
     run = dict(zip(('run_id', 'as_of', 'rule_digest', 'rounds', 'derived', 'inconsistencies'), row))
-    run['derived_by_rule'] = dict(db.execute('SELECT rule_id,count(*) FROM fact_trace WHERE run_id=? GROUP BY rule_id '
+    run['derived_by_rule'] = dict(db.execute('SELECT rule_id,count(*) FROM kb_fact_trace WHERE run_id=? GROUP BY rule_id '
                                              'ORDER BY 2 DESC,1', (run['run_id'],)).fetchall())
     run['as_of_equal'] = run['as_of'] == as_of
-    run['runs'] = db.execute('SELECT count(*) FROM reasoning_run').fetchone()[0]
+    run['runs'] = db.execute('SELECT count(*) FROM kb_reasoning_run').fetchone()[0]
     return run
 
 
@@ -1826,7 +1826,7 @@ def gate(db_path, folder=GATE_DIR):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
     quote_check and support for each document of the map index, the rebuild check, and cq with the blocking level
     L1. verify reads the database file, because the sealed digest holds the derived facts.
-    Section derived: the checks on the database file: reasoning_run (the identifier of the last run and
+    Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
@@ -1865,13 +1865,13 @@ def gate(db_path, folder=GATE_DIR):
 
         def coverage_record():
             result = coverage(source)
-            if set(EXTRACTION_CHECK_COLUMNS) <= set(_columns(source, 'extraction_record')):
+            if set(EXTRACTION_CHECK_COLUMNS) <= set(_columns(source, 'src_extraction_record')):
                 result['verified_extraction'] = dict(zip(('verified', 'editions'), source.execute(
-                    'SELECT (SELECT count(DISTINCT edition_id) FROM extraction_record WHERE verified_on IS NOT NULL),'
+                    'SELECT (SELECT count(DISTINCT edition_id) FROM src_extraction_record WHERE verified_on IS NOT NULL),'
                     '(SELECT count(*) FROM document_edition)').fetchone()))
             else:
                 result['verified_extraction'] = dict(verified=None, editions=None,
-                                                     note='extraction_record has no column verified_on; run init')
+                                                     note='src_extraction_record has no column verified_on; run init')
             return result
         def closure_record():
             rules = triage.read_rules(triage.rules_path(db_path))
@@ -1906,7 +1906,7 @@ def gate(db_path, folder=GATE_DIR):
                 structure(db, values['declaration'], values['upper']), DERIVED_STRUCTURE)),
             check_owl=run('derived', 'check_owl', owl_record),
             cq=run('derived', 'cq', lambda: gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2')),
-            violates=db.execute('SELECT count(*) FROM fact WHERE predicate=?', (reasoning.VIOLATION,)).fetchone()[0])
+            violates=db.execute('SELECT count(*) FROM kb_fact WHERE predicate=?', (reasoning.VIOLATION,)).fetchone()[0])
     (folder / 'gate.json').write_text(json.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
     return out
 
