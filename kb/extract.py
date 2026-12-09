@@ -839,8 +839,9 @@ def assemble(out_dir, source_id):
         node["meta"] = dict(item.get("meta") or {}, **{PRODUCER_META: producer})
         for key in ("captions", "references", "footnotes"):
             if key in node:
-                node[key] = [{"$ref": refs[(number, "texts", int(ref["$ref"].rsplit("/", 1)[1]))]}
-                             for ref in node[key] if (number, "texts", int(ref["$ref"].rsplit("/", 1)[1])) in refs]
+                targets = [(number, "texts", int((ref.get("$ref") or ref.get("cref")).rsplit("/", 1)[1]))
+                           for ref in node[key]]
+                node[key] = [{"$ref": refs[target]} for target in targets if target in refs]
         body[kind].append(node)
         body["body"]["children"].append({"$ref": node["self_ref"]})
     document = DoclingDocument.model_validate(body)
