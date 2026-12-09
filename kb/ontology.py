@@ -110,8 +110,6 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
 
 
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
-# The database file that the repository ships. open_db opens it in mode 'read' only.
-ENGINEERING_DB = ROOT / 'engineering.sqlite3'
 
 
 class OntologyConnection(sqlite3.Connection):
@@ -150,13 +148,10 @@ def open_db(path, mode='load', archive=None):
     mode 'overwrite': copy the file to ARCHIVE/NAME.SHA256PREFIX.sqlite3 (archive: a folder, required), check that the
     copy has the digest of the original, then create the file again as in mode 'init'.
     mode 'read': open an existing file read-only.
-    A write mode refuses kb/engineering.sqlite3 (ENGINEERING_DB).
     Mode 'overwrite' sets db.archive_copy to the path of the archive copy."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
-    if mode != 'read' and path.resolve() == ENGINEERING_DB.resolve():
-        raise ValueError(f'{path}: open_db opens this file in no write mode')
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')

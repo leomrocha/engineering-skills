@@ -30,7 +30,7 @@ class TermsHandoff(unittest.TestCase):
         results=find(term,edition=ed)
         self.assertEqual([r['id'] for r in results],['R-SEH-NTRS-TERM-B-223-08','R-SEH-NTRS-TERM-B-225-08'])
         self.assertEqual(find(term,edition=ed,publisher='ESA'),[])
-        statement_hits=self.cmd('kb/catalog.py','find',term,'--method','exact','--publisher','NASA','--edition',ed,'--kind','definition')
+        statement_hits=self.cmd('kb/catalog.py','--db',ROOT/'kb/engineering.sqlite3','find',term,'--method','exact','--publisher','NASA','--edition',ed,'--kind','definition')
         self.assertEqual([r['statement_id'] for r in statement_hits],[r['statement_id'] for r in results])
         for row,page,meaning in zip(statement_hits,['223','225'],['work of making','intended output']):
             self.assertIn('printed p. '+page,row['locator'])

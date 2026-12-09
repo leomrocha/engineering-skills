@@ -709,6 +709,8 @@ class PrivateEdition(unittest.TestCase):
                 "-B",
                 p.private.parent / "run.py",
                 "kb/knowledge.py",
+                "--db",
+                p.private.parent / "runtime/kb/engineering.sqlite3",
                 "search",
                 "NASA",
             ],
