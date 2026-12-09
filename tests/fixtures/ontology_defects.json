@@ -1,0 +1,333 @@
+{
+ "description": "Seeded defects of the ontology layer. Each record holds one defect class, the records that a test loads with `ontology.py load`, and the lists of the gate output that report the defect. The test tests.test_ontology_iteration4.SeededDefectTests loads each record into the test layer of tests/test_ontology.py and runs gate.",
+ "source": {
+  "id": "D",
+  "file": "ontology_defects.html",
+  "text": "<html><body><h2 id=\"c\">Contents</h2>\n<p>1 Scope 2 Terms and definitions 3 Competency question 4 Ontology requirements 5 References</p>\n</body></html>\n",
+  "map": {
+   "c": "psg:TEST-OD101-S4"
+  }
+ },
+ "records": [
+  {
+   "class": "wrong inverse",
+   "defect": "One owl:inverseOf fact links two entities of the kind individual.",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:defect-broader",
+      "kind": "individual"
+     },
+     {
+      "entity_id": "ex:defect-narrower",
+      "kind": "individual"
+     }
+    ],
+    "facts": [
+     {
+      "triple": [
+       "ex:defect-broader",
+       "owl:inverseOf",
+       "ex:defect-narrower"
+      ],
+      "object_kind": "entity",
+      "passage_id": "psg:TEST-OD101-S3"
+     }
+    ]
+   },
+   "close": {
+    "table": "fact",
+    "column": "subject",
+    "value": "ex:defect-broader"
+   },
+   "gate": [
+    {
+     "section": "source",
+     "check": "structure",
+     "list": "property_axiom_on_non_property",
+     "record": [
+      "ex:defect-broader",
+      "owl:inverseOf",
+      "ex:defect-narrower",
+      "ex:defect-broader",
+      "individual"
+     ]
+    },
+    {
+     "section": "source",
+     "check": "structure",
+     "list": "property_axiom_on_non_property",
+     "record": [
+      "ex:defect-broader",
+      "owl:inverseOf",
+      "ex:defect-narrower",
+      "ex:defect-narrower",
+      "individual"
+     ]
+    }
+   ]
+  },
+  {
+   "class": "one entity for two things",
+   "defect": "One entity holds the names ex:closed and ex:ignoredProperties of two parameters.",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:defect-closed",
+      "kind": "individual"
+     }
+    ],
+    "meanings": [
+     {
+      "meaning_id": "mng:defect-closed",
+      "entity_id": "ex:defect-closed",
+      "domain_id": "general",
+      "authority": "domain_passage",
+      "definition": "An iterative process builds an ontology in seven steps.",
+      "passage_id": "psg:TEST-OD101-S3"
+     }
+    ],
+    "forms": [
+     {
+      "meaning_id": "mng:defect-closed",
+      "written_form": "closed shape",
+      "language": "en",
+      "form_type": "canonical"
+     },
+     {
+      "meaning_id": "mng:defect-closed",
+      "written_form": "ex:closed",
+      "language": "zxx",
+      "form_type": "variant"
+     },
+     {
+      "meaning_id": "mng:defect-closed",
+      "written_form": "ex:ignoredProperties",
+      "language": "zxx",
+      "form_type": "synonym"
+     }
+    ]
+   },
+   "close": {
+    "table": "meaning",
+    "column": "meaning_id",
+    "value": "mng:defect-closed"
+   },
+   "gate": [
+    {
+     "section": "source",
+     "check": "structure",
+     "list": "entity_with_two_names",
+     "record": [
+      "ex:defect-closed",
+      2,
+      "ex:closed | ex:ignoredProperties"
+     ]
+    }
+   ]
+  },
+  {
+   "class": "citation to a listing span",
+   "defect": "One meaning cites the span Contents. The span lists the term and defines no term.",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:defect-CompetencyQuestion",
+      "kind": "class"
+     }
+    ],
+    "meanings": [
+     {
+      "meaning_id": "mng:defect-competency-question",
+      "entity_id": "ex:defect-CompetencyQuestion",
+      "domain_id": "general",
+      "authority": "domain_passage",
+      "definition": "Competency question",
+      "passage_id": "psg:TEST-OD101-S4"
+     }
+    ],
+    "forms": [
+     {
+      "meaning_id": "mng:defect-competency-question",
+      "written_form": "competency question",
+      "language": "en",
+      "form_type": "canonical"
+     }
+    ]
+   },
+   "close": {
+    "table": "meaning",
+    "column": "meaning_id",
+    "value": "mng:defect-competency-question"
+   },
+   "gate": [
+    {
+     "section": "source",
+     "check": "support",
+     "list": "findings",
+     "record": {
+      "meaning_id": "mng:defect-competency-question",
+      "passage_id": "psg:TEST-OD101-S4",
+      "key": "c",
+      "listing": true,
+      "form_found": true,
+      "document": "D"
+     }
+    }
+   ]
+  },
+  {
+   "class": "bulk decision on a gold term",
+   "defect": "Twenty form decisions share one reason text and have no triage rule and no review. One of the twenty strings is the term of the key gold_term.",
+   "gold_term": "ontology requirements specification",
+   "load": {
+    "decisions": [
+     {
+      "written_form": "Abstract",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Acknowledgements",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Appendix A",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Appendix B",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Change history",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Conformance",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Contents",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Document conventions",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Editors",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Foreword",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Introduction",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "List of figures",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "List of tables",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Normative references",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Previous version",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Scope",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Status of this document",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Table of contents",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "Terms and definitions",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     },
+     {
+      "written_form": "ontology requirements specification",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Label of a section heading."
+     }
+    ]
+   },
+   "gate": [
+    {
+     "section": "source",
+     "check": "closure",
+     "list": "shared_reason",
+     "record": [
+      "Label of a section heading.",
+      20
+     ]
+    },
+    {
+     "section": "source",
+     "check": "closure",
+     "list": "decision_without_review",
+     "record": [
+      "",
+      "ontology requirements specification",
+      "en",
+      "ontology requirements specification",
+      "not_a_term",
+      "Label of a section heading."
+     ]
+    }
+   ]
+  }
+ ]
+}

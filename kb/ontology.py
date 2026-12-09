@@ -1296,6 +1296,8 @@ def structure(db, declarations=(), upper=()):
     An entity with facts of the fixed and the further predicates only is unconnected.
     The set declaration_without_isdefinedby lists each of these predicates with no current fact
     'P rdfs:subPropertyOf rdfs:isDefinedBy'. The set changes the status.
+    The set entity_with_two_names lists each entity whose current meanings hold two or more names: forms of the
+    language zxx with a colon and different normalized strings. The set changes the status.
     upper: upper-level classes; each class must reach one of them through asserted rdfs:subClassOf facts.
     The output key 'review' holds lists for a reading (review_lists); they do not change the status.
     The check reads the entities and facts that are current at the as-of date of the connection (use_as_of). On a
@@ -1314,6 +1316,7 @@ def structure(db, declarations=(), upper=()):
         'declaration_property_with_domain': 'SELECT entity_id,predicate FROM declaration_property_with_domain ORDER BY 1,2',
         'property_axiom_on_non_property': 'SELECT subject,predicate,object,term,kind FROM property_axiom_on_non_property '
                                           'ORDER BY 1,2,3',
+        'entity_with_two_names': 'SELECT entity_id,names,written_forms FROM entity_with_two_names ORDER BY 1',
         'type_from_domain_only': 'SELECT entity_id,class,rule_id FROM type_from_domain_only ORDER BY 2,1',
         'violation': 'SELECT subject,object FROM current_fact WHERE predicate=? ORDER BY 1,2',
     }
@@ -1686,7 +1689,8 @@ GATE_DIR = Path('tmp') / 'gate'
 # or rule records.
 SOURCE_STRUCTURE = ('class_without_superclass', 'entity_without_relation', 'property_without_domain',
                     'property_without_range', 'shared_canonical_label', 'declaration_property_with_domain',
-                    'property_axiom_on_non_property', 'class_outside_upper', 'declaration_without_isdefinedby')
+                    'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
+                    'declaration_without_isdefinedby')
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
                      'owl2rl_stale')
 GATE_ERRORS = (OSError, ValueError, KeyError, TypeError, sqlite3.Error, re.error)
