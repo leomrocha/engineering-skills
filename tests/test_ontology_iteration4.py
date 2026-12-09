@@ -3,7 +3,7 @@ decision_review; current views at the as-of date; extraction_record.verified_on 
 decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
 a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support;
 verify-extraction and the two shares per document of coverage; option values from checks.json and the status
-NONSTANDARD."""
+NONSTANDARD; command gate with the sections source and derived."""
 from datetime import date
 import hashlib
 import json
@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import ontology  # noqa: E402
 import passages  # noqa: E402
-from test_ontology import AS_OF, P3, new_db  # noqa: E402
+import reasoning  # noqa: E402
+from test_ontology import AS_OF, P3, fixture_seed, new_db  # noqa: E402
 from test_passages import GLOSSARY  # noqa: E402
 
 # Tables of the layer before schema version 5 (kb/ontology.sql at commit 28837a5).
@@ -1374,6 +1375,195 @@ class CheckOptionTests(unittest.TestCase):
         loaded, stderr = self.passages('terms', '--document', 'doc-a')
         self.assertEqual(list(loaded), ['candidates'])
         self.assertIn('"status": "STANDARD"', stderr)
+
+
+GATE_CQ = """-- CQ: CQ-T-01
+-- expect: [[0]]
+SELECT count(*) FROM fact WHERE origin='derived'
+
+-- CQ: CQ-T-02
+-- expect: [[0]]
+SELECT count(*) FROM fact WHERE origin='derived'
+
+-- CQ: CQ-T-03
+-- expect: [[1]]
+SELECT 1
+"""
+GATE_QUESTIONS = """| ID | Level | Question |
+|---|---|---|
+| CQ-T-01 | L1 | Question one? |
+| CQ-T-02 | L2 | Question two? |
+"""
+
+
+class GateTests(unittest.TestCase):
+    """Point 6: command gate reads checks.json, runs the fixed check list and writes one JSON file with the sections
+    source and derived."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.db = self.folder / 'kb.sqlite3'
+        self.out = self.folder / 'out'
+        (self.folder / 'g.html').write_text(GLOSSARY)
+        (self.folder / 'maps').mkdir()
+        (self.folder / 'maps' / '_index.json').write_text(json.dumps(
+            {'G': dict(root='SOURCE_DIR', file='g.html', format=None, heading=None)}))
+        (self.folder / 'maps' / 'G.json').write_text(json.dumps({'g': P3}))
+        (self.folder / 'cq.sql').write_text(GATE_CQ)
+        (self.folder / 'questions.md').write_text(GATE_QUESTIONS)
+        (self.folder / 'seed.json').write_text(json.dumps(fixture_seed()))
+        layer = new_db()
+        ontology.load(layer, dict(
+            entities=[dict(entity_id='ex:Node', kind='class'), dict(entity_id='ex:Part', kind='class'),
+                      dict(entity_id='ex:n1', kind='individual')],
+            meanings=[dict(meaning_id='mN', entity_id='ex:Node', domain_id='general', authority='domain_passage',
+                           definition='A node under test.', passage_id=P3)],
+            forms=[dict(meaning_id='mN', written_form='focus node', language='en', form_type='canonical')],
+            facts=[dict(triple=['ex:Part', 'rdfs:subClassOf', 'ex:Node'], object_kind='entity', passage_id=P3),
+                   dict(triple=['ex:n1', 'rdf:type', 'ex:Part'], object_kind='entity', passage_id=P3)]))
+        layer.commit()
+        self.run_id = reasoning.reason(layer, AS_OF)['run_id']
+        target = sqlite3.connect(self.db)
+        layer.backup(target)
+        target.close()
+        self.write_checks()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_checks(self, **change):
+        keys = dict(as_of=AS_OF, db=str(self.db), declaration=['ex:declaredIn'], upper=[],
+                    support=dict(min_words=5, min_share=0.3),
+                    cq=dict(file=str(self.folder / 'cq.sql'), questions=str(self.folder / 'questions.md'), expect=None),
+                    maps=dict(index=str(self.folder / 'maps' / '_index.json'), roots=dict(SOURCE_DIR=str(self.folder))),
+                    rebuild=dict(seed=str(self.folder / 'seed.json')))
+        keys.update(change)
+        (self.folder / 'checks.json').write_text(json.dumps({k: v for k, v in keys.items() if v is not None}))
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db), 'gate',
+                               *args], capture_output=True, text=True, cwd=self.folder)
+
+    def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
+        before = hashlib.sha256(self.db.read_bytes()).hexdigest()
+        out = self.cli()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        written = json.loads((self.folder / 'tmp' / 'gate' / 'gate.json').read_text())
+        self.assertEqual(json.loads(out.stdout), written)
+        self.assertEqual(sorted(written), ['checks', 'derived', 'source'])
+        self.assertEqual(sorted(written['source']),
+                         ['closure', 'coverage', 'cq', 'quote_check', 'rebuild', 'structure', 'support', 'verify'])
+        self.assertEqual(sorted(written['derived']), ['check_owl', 'cq', 'reasoning_run', 'structure', 'violates'])
+        self.assertEqual(written['derived']['violates'], 0)
+        self.assertEqual(written['derived']['reasoning_run']['run_id'], self.run_id)
+        self.assertEqual(written['checks']['options'], dict(status='STANDARD', nonstandard={}))
+        self.assertEqual(written['checks']['as_of'], AS_OF)
+        self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(), before)
+        defects = json.loads((self.folder / 'tmp' / 'gate' / 'defects' / 'source.closure.json').read_text())
+        self.assertEqual(defects['check'], 'source.closure')
+
+    def test_the_source_section_reads_no_derived_fact(self):
+        out = ontology.gate(self.db, self.out)
+        self.assertGreater(out['derived']['reasoning_run']['derived'], 0)
+        self.assertEqual((out['source']['cq']['status'], out['source']['cq']['blocks']), ('PASS', 1))
+        self.assertEqual((out['derived']['cq']['status'], out['derived']['cq']['blocks']), ('FAIL', 1))
+        self.assertEqual(out['derived']['cq']['not_passed'], dict(count=1))
+        self.assertEqual(json.loads((self.out / 'defects' / 'derived.cq.json').read_text())['lists']['not_passed'],
+                         [['CQ-T-02', 'FAIL']])
+        self.assertEqual(out['source']['cq']['no_level'], dict(count=1))
+        db = sqlite3.connect(self.db)
+        self.assertGreater(db.execute("SELECT count(*) FROM fact WHERE origin='derived'").fetchone()[0], 0)
+        db.close()
+
+    def test_each_section_holds_its_own_structure_sets(self):
+        out = ontology.gate(self.db, self.out)
+        source, derived = out['source']['structure'], out['derived']['structure']
+        for name in ontology.SOURCE_STRUCTURE:
+            self.assertIn(name, source)
+            self.assertNotIn(name, derived)
+        for name in ontology.DERIVED_STRUCTURE:
+            self.assertIn(name, derived)
+            self.assertNotIn(name, source)
+        self.assertEqual(source['declaration_without_isdefinedby']['count'], 1)
+        self.assertIsNone(source['class_outside_upper']['count'])
+        self.assertEqual(source['status'], 'INCOMPLETE')
+        self.write_checks(declaration=[], upper=['ex:Node'])
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['source']['structure']['class_outside_upper']['count'], 0)
+        self.assertIsNone(out['source']['structure']['declaration_without_isdefinedby']['count'])
+
+    def test_quote_check_and_support_report_the_denominators_of_each_document(self):
+        out = ontology.gate(self.db, self.out)
+        for name in ('quote_check', 'support'):
+            check = out['source'][name]
+            self.assertEqual(check['documents']['G']['status'], 'ALL_CHECKED', name)
+            self.assertEqual((check['definitions'], check['checked'], check['skipped'], check['errors']), (1, 1, 0, 0))
+            self.assertEqual(check['skipped_definitions'], dict(count=0))
+        self.assertEqual(out['source']['quote_check']['findings'], dict(count=0))
+
+    def test_coverage_reports_the_shares_and_the_verified_extraction_records(self):
+        out = ontology.gate(self.db, self.out)
+        coverage = out['source']['coverage']
+        self.assertIn('document_shares', coverage)
+        self.assertIn('document_without_extraction', coverage)
+        db = sqlite3.connect(self.db)
+        editions = db.execute('SELECT count(*) FROM document_edition').fetchone()[0]
+        db.close()
+        self.assertEqual(coverage['verified_extraction'], dict(verified=0, editions=editions))
+
+    def test_the_rebuild_of_the_exported_records_gives_the_same_rows(self):
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
+        self.assertEqual(out['source']['rebuild']['tables_differ'], dict(count=0))
+        db = sqlite3.connect(self.db)
+        with db:
+            db.execute("UPDATE meaning SET definition='A node.' WHERE meaning_id='mN'")
+        db.close()
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
+        self.assertEqual(out['source']['quote_check']['findings'], dict(count=1))
+
+    def test_a_row_that_export_records_leaves_out_gives_a_different_rebuild(self):
+        db = sqlite3.connect(self.db)
+        with db:
+            db.execute("INSERT INTO record_withdrawal VALUES ('w1','entity_occurrence','{}','test','2026-12-01')")
+        db.close()
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['source']['rebuild']['status'], 'DIFFERENT')
+        self.assertNotEqual(out['source']['rebuild']['rows_sha256'], out['source']['rebuild']['rebuilt_rows_sha256'])
+        self.assertEqual(json.loads((self.out / 'defects' / 'source.rebuild.json').read_text())['lists'],
+                         dict(tables_differ=[['record_withdrawal']]))
+
+    def test_a_key_db_that_names_another_file_gives_nonstandard(self):
+        self.write_checks(db=str(self.folder / 'other.sqlite3'))
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['checks']['options']['status'], 'NONSTANDARD')
+        self.assertEqual(out['checks']['options']['nonstandard']['db']['checks'],
+                         str((self.folder / 'other.sqlite3').resolve()))
+
+    def test_an_error_of_one_check_leaves_the_other_checks(self):
+        self.write_checks(maps=None, rebuild=None)
+        out = ontology.gate(self.db, self.out)
+        for name in ('quote_check', 'support'):
+            self.assertEqual(out['source'][name]['status'], 'ERROR')
+            self.assertIn('no key maps', out['source'][name]['error'])
+        self.assertIn('no key rebuild', out['source']['rebuild']['error'])
+        self.assertIn(out['source']['closure']['status'], ('CLOSED', 'OPEN'))
+        self.assertIn('unresolved_occurrence', out['source']['closure'])
+
+    def test_gate_takes_no_option_and_needs_checks_json(self):
+        out = self.cli('--declaration', 'ex:p')
+        self.assertEqual(out.returncode, 2)
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db),
+                              '--as-of', AS_OF, 'gate'], capture_output=True, text=True, cwd=self.folder)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('gate takes no option', out.stderr)
+        (self.folder / 'checks.json').unlink()
+        out = self.cli()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('gate needs checks.json', out.stderr)
+        self.assertFalse((self.folder / 'tmp' / 'gate' / 'gate.json').exists())
 
 
 if __name__ == '__main__':

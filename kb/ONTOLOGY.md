@@ -47,6 +47,23 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 8. `closure`, `coverage`, `structure`, `quote-check` and `support` print the record under the key `options` of the output. `terms` prints the record as one JSON line `{"options": ...}` on stderr, because the output of `terms` is a list or a load file.
 9. The record `options` does not change the key `status` of the check and does not change the exit code.
 
+## Gate
+
+1. `python -B kb/ontology.py --db DB gate` runs the fixed check list on the database file `DB`. `gate` takes no option. `gate` reads every option value from `checks.json` in the folder of `DB`. `gate` stops with an error when that file is absent, and when the command line holds `--as-of`.
+2. Keys that `gate` reads: the keys of "Options of the checks" (`as_of`, `declaration`, `upper`, `support.min_words`, `support.min_share`), and `db` (the path of the knowledge base), `cq.file`, `cq.questions` and `cq.expect` (the three paths of `cq`), `maps.index` (the map index) and `maps.roots` (the folder of each root of the index), `rebuild.seed` (the seed file of the statement layer). A relative path starts at the repository root.
+3. Example: `{"as_of": "2026-12-09", "db": "kb/ontology-creation/ontology-creation.sqlite3", "declaration": ["oc:declaredIn", "oc:definedBy", "oc:describedIn"], "upper": [], "terms": {"min_count": 3}, "support": {"min_words": 25, "min_share": 0.3}, "cq": {"file": "kb/ontology-creation/competency.sql", "questions": "tests/ontology_creation_competency_questions.md", "expect": null}, "maps": {"index": "kb/ontology-creation/maps/_index.json", "roots": {"SOURCE_DIR": "_local/sources", "WORK_DIR": "tmp/build-it3"}}, "rebuild": {"seed": "kb/ontology-creation/seed.json"}}`.
+4. `gate` writes `tmp/gate/gate.json` in the current directory and prints the same JSON. The file holds three keys. `checks`: the path, the SHA-256 and the content of `checks.json`, the database path, the as-of date and the record `options`. `source`: the source-fact checks. `derived`: the derived-fact checks.
+5. Record `options` of `gate`: `status` is `NONSTANDARD` when the key `db` names another file than `DB`, else `STANDARD`. A copy of the knowledge base gets a copy of `checks.json` with the key `db` of the copy.
+6. Section `source`: `gate` copies the database into memory and deletes the derived facts of the copy (`reasoning.clear_derived`). The checks of the section read the copy: `closure` (with `decision_without_review` and `shared_reason`), `coverage` (with `document_shares` and `verified_extraction`: the editions with an extraction record with `verified_on`, and all editions), `structure` with the source sets, `quote_check` and `support` for each document of the map index, the rebuild check, and `cq` with the blocking level `L1`. `verify` reads the database file, because the sealed digest holds the derived facts.
+7. Source sets of `structure`: `class_without_superclass`, `entity_without_relation`, `property_without_domain`, `property_without_range`, `shared_canonical_label`, `declaration_property_with_domain`, `property_axiom_on_non_property`, `class_outside_upper`, `declaration_without_isdefinedby`. A set that `structure` does not compute (key `upper` or `declaration` empty) gets the count null and a note. The `status` of the section is `COMPLETE` when each set is empty, else `INCOMPLETE`.
+8. `quote_check` and `support`: each entry of the map index names `root`, `file`, `format` and `heading`. The map of entry `ID` is the file `ID.json` beside the index. The result holds the sums of `definitions`, `checked` and `skipped`, one record per document (`status`, `definitions`, `checked`, `skipped`, `skipped_by_cause`, `findings_count`), and the count of documents with an error (`errors`). `status` is `PARTIAL` when one document is `PARTIAL` or gives an error, else `ALL_CHECKED`.
+9. Rebuild check: `gate` runs `export-records` on the database, builds an empty database from the seed of `rebuild.seed`, runs `init` and `load-owl2rl`, and loads both exported files. `status` is `EQUAL` when `rows_sha256` of the rebuilt database equals `rows_sha256` of the copy with no derived fact, else `DIFFERENT`. The list `tables_differ` names each table whose rows differ.
+10. `cq` in `gate`: the questions file gives the level of each question, from each table row `| ID | LEVEL |`. `status` is `PASS` when each block of the blocking level has the status `PASS`, else `FAIL`. The list `not_passed` holds each other block of the level. The list `no_level` holds each block whose question the questions file lacks. `cq` of this code reads the expectations of the `-- expect:` lines; `gate` reports the path of `cq.expect` only.
+11. Section `derived`: the checks of the section read the database file. `reasoning_run`: the identifier of the last row of `reasoning_run` (`run_id`), its as-of date, `as_of_equal` (the as-of date of the run equals the key `as_of`), and `derived_by_rule`. `structure` with the derived sets `type_from_domain_only`, `violation`, `superseded_rule_open`, `rule_filter_warning`, `owl2rl_stale`. `check_owl`: `export-owl` with the derived facts to `tmp/gate/gate.ttl`, then `check-owl`. `cq` with the blocking level `L2`. `violates`: the count of facts with the predicate `kb:violates`.
+12. Each defect list goes to the file `tmp/gate/defects/SECTION.CHECK.json`. `gate.json` holds the counts.
+13. An error of one check gives that check the `status` `ERROR` and the message. The other checks run. The database file stays unchanged.
+14. The workflow script runs `gate`. No agent runs it.
+
 ## Migration of the statement layer
 
 `python -B kb/ontology.py init` creates the tables and copies the statement layer. A repeated run inserts nothing.
@@ -123,6 +140,7 @@ Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendatio
     python -B kb/ontology.py check-owl ontology.ttl
     python -B kb/ontology.py --db candidate.sqlite3 seal RELEASE_ID review.json
     python -B kb/ontology.py verify
+    python -B kb/ontology.py --db kb/ontology-creation/ontology-creation.sqlite3 gate
 
 Every command reads `kb/engineering.sqlite3` unless `--db` names another file.
 
