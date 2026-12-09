@@ -25,13 +25,14 @@ import reasoning  # noqa: E402
 from test_ontology import AS_OF, P3, fixture_seed, new_db  # noqa: E402
 from test_passages import GLOSSARY  # noqa: E402
 
-# Tables of the layer before schema version 5 (kb/ontology.sql at commit 28837a5).
+# Tables of the layer before schema version 5 (kb/ontology.sql at commit 28837a5, with the decision value
+# `not_a_term` only).
 OLD_TABLES = """
 DROP TABLE triage_assignment;
 DROP TABLE form_decision;
 CREATE TABLE form_decision(
   form_id TEXT PRIMARY KEY REFERENCES lexical_form,
-  decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
   reason TEXT NOT NULL);
 CREATE TABLE triage_assignment(
   form_id TEXT PRIMARY KEY REFERENCES form_decision,
@@ -68,7 +69,7 @@ def old_layer():
     db.executescript(OLD_TABLES)
     decisions = [('Test Suite', 'en', 'not_a_term', 'Label of a section heading.', 'tr:label'),
                  ('Test suite', 'en', 'not_a_term', 'Label of document metadata.', None),
-                 ('ISO 15836-1:2017', 'en', 'out_of_scope', 'Key of a cited document.', None),
+                 ('ISO 15836-1:2017', 'en', 'not_a_term', 'Key of a cited document.', None),
                  ('xsd:strings', 'zxx', 'not_a_term', 'Misspelled prefixed name.', None),
                  ('parameter declaration', 'en', 'not_a_term', 'Token of a grammar production.', None)]
     with db:
@@ -113,10 +114,10 @@ class DecisionKeyTests(unittest.TestCase):
         ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='graph pattern', count=9),
                                                 dict(document_id=other, term='graph pattern', count=3)]))
         ontology.load(self.db, dict(decisions=[dict(document_id=self.document, written_form='graph pattern', language='en',
-                                                    decision='out_of_scope', reason='Outside the scope.')]))
+                                                    decision='not_a_term', reason='A phrase.')]))
         self.assertEqual([r[0] for r in ontology.closure(self.db)['untriaged_candidate']['items']], [other])
-        ontology.load(self.db, dict(decisions=[dict(written_form='Graph pattern', language='en', decision='out_of_scope',
-                                                    reason='Outside the scope.')]))
+        ontology.load(self.db, dict(decisions=[dict(written_form='Graph pattern', language='en', decision='not_a_term',
+                                                    reason='A phrase.')]))
         self.assertEqual(ontology.closure(self.db)['untriaged_candidate']['count'], 0)
         with self.assertRaisesRegex(ValueError, 'no document'):
             ontology.load(self.db, dict(decisions=[dict(document_id='doc-absent', written_form='x y', language='en',
@@ -130,7 +131,7 @@ class DecisionKeyTests(unittest.TestCase):
                                                     reason='Misspelled prefixed name.')]))
         self.assertEqual(ontology.closure(self.db)['unresolved_occurrence']['count'], 0)
 
-    def test_export_withdraw_screen_and_exclusion_use_the_decision_key(self):
+    def test_export_and_withdraw_use_the_decision_key(self):
         records = dict(
             triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term')],
             decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.',
@@ -149,19 +150,13 @@ class DecisionKeyTests(unittest.TestCase):
         self.assertEqual(copy.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall(),
                          self.db.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall())
         self.assertEqual(ontology.triage_sample(self.db, 'tr:noise', 5, 's')['sample'], ['zebra node'])
-        report = ontology.screen(self.db, ['zebra'])
-        self.assertEqual(sorted({r[0] for r in report['items']}), ['form_decision'])
-        self.assertEqual(report['count'], 2)
-        self.assertNotIn('zebra', json.dumps(report).casefold())
-        with self.assertRaisesRegex(ValueError, 'form decision'):
-            ontology.load(self.db, dict(exclusions=[dict(written_form='zebra node', decision='protected', reason='r')]))
-        result = ontology.withdraw(self.db, dict(reason='Protected string.', date=AS_OF, decisions=[
-            dict(written_form='Zebra node', language='en', protected=True)]))
+        result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
+            dict(written_form='Zebra node', language='en')]))
         self.assertEqual(result['removed'], {'triage_assignment': 1, 'form_decision': 1})
         self.assertEqual(self.db.execute('SELECT document_id FROM form_decision').fetchall(), [(self.document,)])
-        stored = ' '.join(r[0] for r in self.db.execute("SELECT record FROM record_withdrawal"))
-        self.assertNotIn('zebra', stored.casefold())
-        self.assertIn('sha256:' + ontology.term_digest('zebra node'), stored)
+        stored = [json.loads(r[0]) for r in self.db.execute(
+            "SELECT record FROM record_withdrawal WHERE table_name='form_decision'")]
+        self.assertEqual([(r['written_form'], r['normalized']) for r in stored], [('Zebra node', 'zebra node')])
 
     def test_terms_leaves_out_a_string_with_a_decision(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,12 +285,8 @@ class DecisionReviewTests(unittest.TestCase):
         ontology.load(self.db, dict(decision_reviews=[
             self.review(), self.review(reviewer='run:reader-2'),
             self.review(written_form='zebra node', document_id=self.document)]))
-        self.assertEqual([r[:3] for r in ontology.screen(self.db, ['zebra'])['items'] if r[0] == 'decision_review'],
-                         [['decision_review', ontology.form_id(w, 'en') + d + ' ' + r, 'written_form']
-                          for w, d, r in (('Zebra node', '', 'run:reader-1'), ('Zebra node', '', 'run:reader-2'),
-                                          ('zebra node', ' ' + self.document, 'run:reader-1'))])
-        result = ontology.withdraw(self.db, dict(reason='Protected string.', date=AS_OF, decisions=[
-            dict(written_form='Zebra node', language='en', protected=True)]))
+        result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
+            dict(written_form='Zebra node', language='en')]))
         self.assertEqual(result['removed'], {'triage_assignment': 1, 'decision_review': 2, 'form_decision': 1})
         self.assertEqual(self.db.execute('SELECT document_id,reviewer FROM decision_review').fetchall(),
                          [(self.document, 'run:reader-1')])
@@ -303,7 +294,7 @@ class DecisionReviewTests(unittest.TestCase):
             "SELECT record FROM record_withdrawal WHERE table_name='decision_review' ORDER BY record")]
         self.assertEqual([(r['reviewer'], r['reviewed_on']) for r in stored],
                          [('run:reader-1', AS_OF), ('run:reader-2', AS_OF)])
-        self.assertNotIn('zebra', json.dumps(stored).casefold())
+        self.assertEqual({r['written_form'] for r in stored}, {'Zebra node'})
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     def test_init_adds_the_table_to_a_layer_without_it(self):
@@ -353,8 +344,6 @@ class DecisionUpgradeTests(unittest.TestCase):
             ontology.export_records(db)
         with self.assertRaisesRegex(ValueError, 'run init first'):
             ontology.triage_sample(db, 'tr:label', 5, 's')
-        self.assertEqual(ontology.screen(db, ['grammar production'])['items'],
-                         [['form_decision', ontology.form_id('parameter declaration', 'en'), 'reason', 0]])
         self.assertIsNotNone(ontology.create(db))
         rows = db.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall()
         withdrawals = db.execute('SELECT count(*) FROM record_withdrawal').fetchone()[0]

@@ -287,15 +287,6 @@ class Iteration2(unittest.TestCase):
         records = passages.candidates(ordered, 'doc-1', {'a': 'psg:a'})['candidates']
         self.assertTrue(all(r['document_id'] == 'doc-1' and r['passage_id'] == 'psg:a' for r in records))
 
-    def test_terms_leave_out_excluded_digests(self):
-        db = sqlite3.connect(':memory:')
-        digest = hashlib.sha256('focus node'.encode()).hexdigest()
-        db.executescript("CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);"
-                         f"CREATE TABLE excluded_form(term_sha256 TEXT); INSERT INTO excluded_form VALUES('{digest}');")
-        found = {t['term'] for t in passages.terms(self.write('g.html', GLOSSARY), db=db)}
-        self.assertNotIn('focus node', found)
-        self.assertIn('default graph', found)
-
     def test_stop_forms_and_source_resolution(self):
         path = self.write('d.html', DUPLICATE)
         mapping = {'Example': 'psg:one', 'Example #2': 'psg:two', 'end': 'psg:end'}

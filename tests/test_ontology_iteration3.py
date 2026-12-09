@@ -1,4 +1,4 @@
-"""Ontology layer, iteration 3 patch: extraction records, triage rules, record export, protected string guard, structure
+"""Ontology layer, iteration 3 patch: extraction records, triage rules, record export, structure
 checks, competency-question anchoring, explanation walk, and the term and citation checks of kb/passages.py."""
 import json
 from pathlib import Path
@@ -83,17 +83,8 @@ class ExtractionAndTriageTests(unittest.TestCase):
         self.assertEqual(result['removed']['triage_assignment'], 1)
         self.assertEqual(result['removed']['form_decision'], 1)
         with self.assertRaisesRegex(ValueError, 'triage rule'):
-            ontology.load(self.db, dict(decisions=[dict(written_form='x y', language='en', decision='out_of_scope',
-                                                        reason='r', triage_rule_id='tr:phrase')]))
-
-    def test_exclusions_are_checked_against_digest_sets(self):
-        ontology.load(self.db, dict(candidates=[dict(document_id=self.db.execute('SELECT document_id FROM source_document').fetchone()[0],
-                                                     term=f'term {n}', count=3) for n in range(300)]))
-        start = time.monotonic()
-        ontology.load(self.db, dict(exclusions=[dict(written_form=f'term {n}', decision='out_of_scope', reason='r')
-                                                for n in range(0, 300, 2)]))
-        self.assertLess(time.monotonic() - start, 5)
-        self.assertEqual(self.db.execute('SELECT count(*) FROM term_candidate').fetchone()[0], 150)
+            ontology.load(self.db, dict(decisions=[dict(written_form='x y', language='en', decision='not_a_term',
+                                                        reason='r', triage_rule_id='tr:absent')]))
 
 
 class RecordExportTests(unittest.TestCase):
@@ -119,7 +110,6 @@ class RecordExportTests(unittest.TestCase):
             decisions=[dict(written_form='www example', language='en', decision='not_a_term', reason='URL part.',
                             triage_rule_id='tr:noise'),
                        dict(written_form='the method', language='en', decision='not_a_term', reason='A phrase.')],
-            exclusions=[dict(term_sha256=ontology.term_digest('hidden example'), decision='out_of_scope', reason='r')],
             candidates=[dict(document_id=document, term='graph pattern', language='en', method='statistical', count=9,
                              passage_id=P3)])
 
@@ -128,7 +118,6 @@ class RecordExportTests(unittest.TestCase):
         ontology.load(first, self.records(first))
         records, occurrences = ontology.export_records(first)
         self.assertEqual(len(occurrences['occurrences']), 1)
-        self.assertNotIn('hidden example', json.dumps(records))
         second = new_db()
         ontology.load(second, records)
         ontology.load(second, occurrences)
@@ -150,24 +139,6 @@ class RecordExportTests(unittest.TestCase):
             self.assertEqual(out['occurrence_count'], 1)
             self.assertEqual(json.loads((Path(tmp) / 'records.json').read_text())['candidates'][0]['term'], 'graph pattern')
             self.assertEqual(run('counts')['fact_asserted'], 2)
-
-
-class ScreenTests(unittest.TestCase):
-    def test_a_protected_string_guard_finds_stored_strings_and_record_files_without_printing_them(self):
-        db = new_db()
-        ontology.load(db, dict(entities=[dict(entity_id='ex:Thing', kind='class', iri='https://other.example/ZZ_0001')],
-                               meanings=[meaning('mT', 'ex:Thing', 'A thing.')],
-                               forms=[dict(meaning_id='mT', written_form='zebra crossing', language='en', form_type='canonical')]))
-        report = ontology.screen(db, ['zebra', 'ZZ_\\d+'])
-        self.assertEqual(report['status'], 'MATCH')
-        self.assertEqual(sorted((r[0], r[3]) for r in report['items']), [('entity', 1), ('lexical_form', 0)])
-        self.assertNotIn('zebra', json.dumps(report))
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'records.json'
-            path.write_text(json.dumps(dict(decisions=[dict(written_form='Zebra node')])))
-            report = ontology.screen(db, ['zebra'], [path])
-        self.assertIn([str(path), '$.decisions[0].written_form', None, 0], report['items'])
-        self.assertEqual(ontology.screen(db, ['giraffe'])['status'], 'CLEAN')
 
 
 class StructureTests(unittest.TestCase):

@@ -741,24 +741,17 @@ class Iteration2Tests(unittest.TestCase):
         self.assertEqual(report['shared_canonical_label']['items'], [['general', 'step one', 'en', 'ex:A,ex:B']])
         self.assertEqual(report['status'], 'INCOMPLETE')
 
-    def test_candidates_need_a_meaning_or_a_decision_and_excluded_strings_stay_out(self):
+    def test_candidates_need_a_meaning_or_a_decision(self):
         self.assertIn(self.document, [r[0] for r in ontology.coverage(self.db)['document_without_term_run']['items']])
         ontology.load(self.db, dict(candidates=[
             dict(document_id=self.document, term='graph pattern', method='statistical', count=9),
-            dict(document_id=self.document, term='www example', method='statistical', count=4, noise='url'),
-            dict(document_id=self.document, term='Secret  Phrase', method='parser', count=1)]))
+            dict(document_id=self.document, term='www example', method='statistical', count=4, noise='url')]))
         self.assertNotIn(self.document, [r[0] for r in ontology.coverage(self.db)['document_without_term_run']['items']])
         report = ontology.closure(self.db)
-        self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern', 'secret phrase', 'www example'])
-        digest = ontology.term_digest('secret phrase')
+        self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern', 'www example'])
         ontology.load(self.db, dict(decisions=[dict(written_form='www example', language='en', decision='not_a_term',
-                                                    reason='A URL fragment.')],
-                                    exclusions=[dict(term_sha256=digest, decision='protected', reason='Protected example.')]))
+                                                    reason='A URL fragment.')]))
         self.assertEqual([r[1] for r in ontology.closure(self.db)['untriaged_candidate']['items']], ['graph pattern'])
-        self.assertEqual(self.db.execute("SELECT count(*) FROM term_candidate WHERE normalized LIKE '%secret%'").fetchone()[0], 0)
-        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='secret phrase', count=1)]))
-        self.assertEqual(self.db.execute("SELECT count(*) FROM term_candidate WHERE normalized LIKE '%secret%'").fetchone()[0], 0)
-        self.assertEqual(self.db.execute('SELECT term_sha256 FROM excluded_form').fetchall(), [(digest,)])
 
     def test_withdraw_removes_a_form_with_its_occurrences_and_keeps_the_record(self):
         ontology.load(self.db, dict(
@@ -771,16 +764,13 @@ class Iteration2Tests(unittest.TestCase):
                          dict(passage_id=P3, written_form='kind', language='en', start_offset=9, method='pattern', meaning_id='mK')]))
         with self.assertRaisesRegex(ValueError, 'reason'):
             ontology.withdraw(self.db, dict(forms=[dict(meaning_id='mK', written_form='type', language='en')]))
-        with self.assertRaisesRegex(ValueError, 'is a lexical form'):
-            ontology.load(self.db, dict(exclusions=[dict(written_form='Type', decision='out_of_scope', reason='r')]))
         result = ontology.withdraw(self.db, dict(reason='A common word gives false matches.', date='2026-12-07',
-                                                 forms=[dict(meaning_id='mK', written_form='type', language='en', protected=True)]))
+                                                 forms=[dict(meaning_id='mK', written_form='type', language='en')]))
         self.assertEqual(result['removed'], {'meaning_form': 1, 'entity_occurrence': 1, 'lexical_form': 1})
         self.assertEqual(self.db.execute("SELECT count(*) FROM lexical_form WHERE written_form='type'").fetchone()[0], 0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM entity_occurrence').fetchone()[0], 1)
         stored = [json.loads(r[0]) for r in self.db.execute("SELECT record FROM record_withdrawal WHERE table_name='lexical_form'")]
-        self.assertEqual(stored[0]['written_form'], 'sha256:' + ontology.term_digest('type'))
-        ontology.load(self.db, dict(exclusions=[dict(written_form='Type', decision='out_of_scope', reason='r')]))
+        self.assertEqual(stored[0]['written_form'], 'type')
         self.assertEqual(ontology.closure(self.db)['status'], 'CLOSED')
 
     def test_structure_checks_datatype_properties_declarations_and_rule_versions(self):
@@ -860,11 +850,6 @@ SELECT object FROM fact WHERE predicate='rdfs:subClassOf' AND subject=(SELECT en
 """)
             results = {r['id']: r['status'] for r in ontology.competency(self.db, path)}
         self.assertEqual(results, {'CQ-LABEL': 'LOOKUP', 'CQ-LIKE': 'LOOKUP', 'CQ-TERM': 'PASS', 'CQ-JOIN': 'PASS'})
-
-    def test_cli_term_digest(self):
-        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), 'term-digest', 'Secret  Phrase'],
-                             capture_output=True, text=True, check=True)
-        self.assertEqual(json.loads(out.stdout)['term_sha256'], ontology.term_digest('secret phrase'))
 
 if __name__ == '__main__':
     unittest.main()
