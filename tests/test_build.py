@@ -44,6 +44,7 @@ class BuildTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.listing = make_sources(self.tmp)
         self.db = self.tmp / 'kb.sqlite3'
+        (self.tmp / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
         self.out = self.tmp / 'out'
 
     def build(self):

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+PROFILE = ROOT / 'kb' / 'ontology-engineering' / 'example.json'
 sys.path.insert(0, str(ROOT / 'kb'))
 
 import benchmark  # noqa: E402
@@ -198,7 +199,7 @@ class ExampleProfileTests(Base):
     def example(self):
         params = dict(source_dir=str(self.dir), maps_index=str(self.dir / 'maps' / '_index.json'),
                       extract_out=str(self.dir / 'out_extract'))
-        return benchmark.load_profile(benchmark.BENCH_DIR / 'example.json', params, db=str(self.db), as_of=AS_OF)
+        return benchmark.load_profile(PROFILE, params, db=str(self.db), as_of=AS_OF)
 
     def test_locators_take_their_folder_from_the_parameters(self):
         write_docling(self.dir / 'out_extract', 'S', 'S.pdf', 'one')
@@ -238,13 +239,13 @@ class ExampleProfileTests(Base):
         self.assertTrue(profile['variants'])
 
     def test_profile_file_holds_no_local_path(self):
-        text = (benchmark.BENCH_DIR / 'example.json').read_text()
+        text = (PROFILE).read_text()
         self.assertNotIn('_local/', text)
         self.assertNotIn('tmp/', text)
 
     def test_missing_parameter_raises(self):
         with self.assertRaises(ValueError):
-            benchmark.load_profile(benchmark.BENCH_DIR / 'example.json', {})
+            benchmark.load_profile(PROFILE, {})
 
     def test_run_requires_db_and_out_on_the_command_line(self):
         for argv in (['run', '--out', str(self.dir)], ['run', '--db', str(self.db)]):

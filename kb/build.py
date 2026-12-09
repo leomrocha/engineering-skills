@@ -5,8 +5,9 @@ Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --m
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
---domain is the kb_domain row of the knowledge base (default `ontology-engineering`) and --domain-label its label;
-steps seed and rdfimport use them.
+--domain is the kb_domain row of the knowledge base and --domain-label its label; steps seed and rdfimport use them.
+Without --domain, the command takes the keys domain and domain_label of the file kb.json in the folder of --db (the
+KB folder, kb/load_sources.py kb_domain).
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -126,8 +127,7 @@ def import_structured(db, source_list, out, domain):
     return {'files': [entry['id'] for entry in entries]}
 
 
-def run_step(step, db, source_list, out, domain=load_sources.DEFAULT_DOMAIN, domain_label=None,
-             short_pdf_pages=extract.SHORT_PDF_PAGES):
+def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pages=extract.SHORT_PDF_PAGES):
     """Run one code step. Returns a small record of what it did."""
     if step == 'init':
         if not Path(db).exists():
@@ -203,7 +203,7 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
                        'max_ocr_agents': max_agents, 'domain': domain}}
 
 
-def build(db, source_list, out, max_ocr_agents, domain=load_sources.DEFAULT_DOMAIN, domain_label=None,
+def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, root=ROOT):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call, or when the prompt file of
@@ -213,6 +213,7 @@ def build(db, source_list, out, max_ocr_agents, domain=load_sources.DEFAULT_DOMA
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
+    domain = load_sources.kb_domain(db, domain, domain_label)[0]
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
     options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
@@ -269,8 +270,9 @@ def main(argv=None):
                         help='largest count of PDF agents that run at the same time')
     parser.add_argument('--short-pdf-pages', type=int, default=extract.SHORT_PDF_PAGES, metavar='N',
                         help='page count of a short PDF and maximum page count of a window')
-    parser.add_argument('--domain', default=load_sources.DEFAULT_DOMAIN, metavar='ID',
-                        help='kb_domain row of the knowledge base, for steps seed and rdfimport')
+    parser.add_argument('--domain', metavar='ID',
+                        help='kb_domain row of the knowledge base, for steps seed and rdfimport; default: the key '
+                             'domain of kb.json in the folder of --db')
     parser.add_argument('--domain-label', metavar='TEXT', help='label of the row of --domain')
     args = parser.parse_args(argv)
     try:
