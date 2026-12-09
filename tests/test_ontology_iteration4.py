@@ -1,5 +1,5 @@
 """Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
-decision_review; current views at the as-of date."""
+decision_review; current views at the as-of date; extraction_record.verified_on and span_count."""
 import json
 from pathlib import Path
 import sqlite3
@@ -560,6 +560,78 @@ INSERT INTO meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-06-0
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
             self.assertIn('no key as_of', run('structure').stderr)
+
+
+# Table extraction_record before the columns verified_on and span_count (kb/ontology.sql at commit 89645b6).
+OLD_EXTRACTION = """
+DROP TABLE extraction_record;
+CREATE TABLE extraction_record(
+  edition_id TEXT NOT NULL REFERENCES document_edition,
+  tool TEXT NOT NULL,
+  tool_version TEXT NOT NULL,
+  arguments TEXT NOT NULL,
+  heading TEXT,
+  text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
+  extracted_on TEXT NOT NULL,
+  PRIMARY KEY(edition_id,tool,arguments));
+"""
+EXTRACTION_COLUMNS = ['edition_id', 'tool', 'tool_version', 'arguments', 'heading', 'text_sha256', 'extracted_on',
+                      'verified_on', 'span_count']
+
+
+class ExtractionCheckColumnTests(unittest.TestCase):
+    """Point 15: extraction_record gets the column verified_on and the span count (span_count)."""
+
+    def setUp(self):
+        self.db = new_db()
+        self.edition = self.db.execute('SELECT s.edition_id FROM source_passage p JOIN document_section s '
+                                       'USING(section_id) WHERE p.passage_id=?', (P3,)).fetchone()[0]
+
+    def extraction(self, **fields):
+        return dict(dict(edition_id=self.edition, tool='pdftotext', tool_version='26.06.0', arguments='-layout',
+                         heading='^\\d+ ', text_sha256='a' * 64, extracted_on=AS_OF), **fields)
+
+    def test_extraction_record_holds_verified_on_and_span_count(self):
+        info = self.db.execute('PRAGMA table_info(extraction_record)').fetchall()
+        self.assertEqual([r[1] for r in info], EXTRACTION_COLUMNS)
+        self.assertEqual({r[1]: (r[2], r[3]) for r in info if r[1] in ontology.EXTRACTION_CHECK_COLUMNS},
+                         dict(verified_on=('TEXT', 0), span_count=('INTEGER', 0)))
+
+    def test_load_stores_verified_on_and_span_count_and_null_without_them(self):
+        records = dict(extractions=[self.extraction(), self.extraction(arguments='-raw', verified_on=AS_OF, span_count=42)])
+        self.assertEqual(ontology.load(self.db, records)['inserted'], {'extraction_record': 2})
+        self.assertEqual(self.db.execute('SELECT arguments,verified_on,span_count FROM extraction_record '
+                                         'ORDER BY arguments').fetchall(),
+                         [('-layout', None, None), ('-raw', AS_OF, 42)])
+        self.assertEqual(ontology.load(self.db, records)['inserted'], {})
+        self.assertEqual(ontology.export_records(self.db)[0]['extractions'],
+                         [{k: v for k, v in zip(EXTRACTION_COLUMNS, r) if v is not None} for r in
+                          self.db.execute('SELECT * FROM extraction_record ORDER BY edition_id,tool,arguments')])
+        self.assertEqual(ontology.export_records(self.db)[0]['extractions'][1]['span_count'], 42)
+
+    def test_load_refuses_a_verified_on_without_date_and_a_span_count_below_0_or_without_integer(self):
+        for fields in (dict(verified_on='2026-13-01'), dict(verified_on='9 December 2026'), dict(span_count=-1),
+                       dict(span_count=2.5), dict(span_count='twelve')):
+            with self.subTest(fields=fields), self.assertRaises(sqlite3.IntegrityError):
+                ontology.load(self.db, dict(extractions=[self.extraction(arguments='-x', **fields)]))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM extraction_record').fetchone()[0], 0)
+
+    def test_upgrade_adds_both_columns_and_keeps_each_row(self):
+        self.db.commit()
+        self.db.executescript(OLD_EXTRACTION)
+        self.db.execute('INSERT INTO extraction_record VALUES(?,?,?,?,?,?,?)',
+                        (self.edition, 'pdftotext', '26.06.0', '-layout', None, 'b' * 64, AS_OF))
+        self.db.commit()
+        self.assertNotIn('verified_on', [r[1] for r in self.db.execute('PRAGMA table_info(extraction_record)')])
+        ontology.create(self.db)
+        self.assertEqual([r[1] for r in self.db.execute('PRAGMA table_info(extraction_record)')], EXTRACTION_COLUMNS)
+        self.assertEqual(self.db.execute('SELECT * FROM extraction_record').fetchall(),
+                         [(self.edition, 'pdftotext', '26.06.0', '-layout', None, 'b' * 64, AS_OF, None, None)])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute('UPDATE extraction_record SET span_count=-1')
+        ontology.create(self.db)
+        self.assertEqual(len(self.db.execute('PRAGMA table_info(extraction_record)').fetchall()), len(EXTRACTION_COLUMNS))
+        self.assertEqual(ontology.coverage(self.db)['document_without_extraction']['count'], 0)
 
 
 if __name__ == '__main__':

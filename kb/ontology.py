@@ -133,6 +133,24 @@ def decision_key_is_old(db):
     return 'form_id' in _columns(db, 'form_decision')
 
 
+EXTRACTION_CHECK_COLUMNS = ('verified_on', 'span_count')
+
+
+def upgrade_extractions(db, script):
+    """Add the columns verified_on and span_count to an extraction_record table without them.
+
+    The column definitions come from ontology.sql. Each existing row gets null in both columns. Runs once.
+    """
+    present = _columns(db, 'extraction_record')
+    if not present:
+        return
+    lines = [line.strip().rstrip(',') for line in _table_sql(script, 'extraction_record').splitlines()]
+    for column in EXTRACTION_CHECK_COLUMNS:
+        if column not in present:
+            definition = next(line for line in lines if line.split(' ', 1)[0] == column)
+            db.execute(f'ALTER TABLE extraction_record ADD COLUMN {definition}')
+
+
 def upgrade_decisions(db, script, today=None):
     """Move each form decision from the key form_id to its own key (DECISION_KEY). Runs once.
 
@@ -210,7 +228,8 @@ def upgrade(db):
     2. fact identity with datatype and language: the table is rebuilt with the new unique key, and the ID of
        each fact with a datatype or a language is recomputed in fact, fact_trace and fact_premise.
     3. Every view of ontology.sql is created again.
-    4. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
+    4. extraction_record.verified_on and span_count (null on each existing row).
+    5. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
@@ -245,6 +264,7 @@ def upgrade(db):
                     raise ValueError('fact upgrade breaks a foreign key')
         finally:
             db.execute('PRAGMA foreign_keys=ON')
+    upgrade_extractions(db, script)
     return upgrade_decisions(db, script)
 
 
@@ -431,7 +451,8 @@ def load(db, data):
         load_rules(db, data.get('rules', []))
         for x in data.get('extractions', []):
             insert(db, 'extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
-                                             x['text_sha256'], x['extracted_on']))
+                                             x['text_sha256'], x['extracted_on'], x.get('verified_on'),
+                                             x.get('span_count')))
         for t in data.get('triage_rules', []):
             insert_or_fill(db, 'triage_rule', (t['triage_rule_id'], t['test'], t['decision'], t.get('sample_seed'),
                                                t.get('sample_size'), t.get('sample_terms'), t.get('checked_on')))
