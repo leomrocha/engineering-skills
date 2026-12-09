@@ -7,9 +7,11 @@ Commands (the first argument; the default is extract):
       .html, .htm, .md: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
       .pdf: no conversion. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
-        first, from pdfinfo), outline ([{title, level, page}] from PdfDocument.get_toc() of pypdfium2; level 1 is
-        the top level; page is None when the bookmark has no page) and info (each field that pdfinfo prints). The
-        step extracts no text. Agents read the PDF file (kb/EXTRACT.md); the function assemble writes the
+        first, from PdfDocument.get_page_size() of pypdfium2), outline ([{title, level, page}] from
+        PdfDocument.get_toc() of pypdfium2; level 1 is the top level; page is None when the bookmark has no page)
+        and info (PdfDocument.get_metadata_dict() of pypdfium2: the keys Title, Author, Subject, Keywords, Creator,
+        Producer, CreationDate and ModDate; an empty string for an absent value; the dates in the PDF form
+        D:YYYYMMDDHHmmSS). The step extracts no text. Agents read the PDF file (kb/EXTRACT.md); the function assemble writes the
         DoclingDocument file of the PDF.
       .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
         They are not converted.
@@ -17,7 +19,7 @@ Commands (the first argument; the default is extract):
       Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
       download_url, sha256), the DoclingDocument file and, for a PDF, the key "pdf".
       The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
-      metadata (pdfinfo), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
+      metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
   plan  --out DIR [--short-pdf-pages N]
       Reads OUT/manifest.json and writes OUT/pdf/<id>/plan.json for each PDF: {source_id, pdf, pages,
       short_pdf_pages, sequences: [{sequence, first_page, last_page}]}. A PDF with at most N pages (default
@@ -28,15 +30,12 @@ Commands (the first argument; the default is extract):
 Functions for kb/build.py: next_windows, check_output, record_result, failed_page_text, stitch, recovery_input,
 check_recovery and assemble (kb/EXTRACT.md describes the windows, the agent output format, the retry, the recovery
 and the assembly). State files: OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json.
-Programs: pdftotext and pdfinfo (Poppler) from PATH (shutil.which).
 Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
 import argparse
 import json
 import re
-import shutil
-import subprocess
 import sys
 from datetime import date
 from html.parser import HTMLParser
@@ -46,17 +45,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
 import settings  # noqa: E402
-
-PROGRAMS = ("pdftotext", "pdfinfo")
-
-
-def program(name):
-    """The path of the program name on PATH. FileNotFoundError when the program is absent."""
-    path = shutil.which(name)
-    if path is None:
-        raise FileNotFoundError(f"program {name} is not on PATH; install it")
-    return path
-
 
 DOCLING_DIR = "docling"
 PDF_DIR = "pdf"
@@ -78,34 +66,27 @@ def sha256_file(path):
     return acquire.sha256_file(path)
 
 
-def run(args, **kw):
-    return subprocess.run([str(a) for a in args], check=True, capture_output=True, **kw)
-
-
-def tool_version(name):
-    res = subprocess.run([program(name), "-v"], capture_output=True, text=True)
-    lines = (res.stdout + res.stderr).strip().splitlines()
-    return lines[0] if lines else ""
-
-
 def pdf_page_sizes(pdf):
-    """Page sizes of the PDF in points: list of (width, height), page 1 first (pdfinfo)."""
-    pages = int(re.search(r"^Pages:\s+(\d+)", run([program("pdfinfo"), pdf], text=True).stdout, re.M).group(1))
-    out = run([program("pdfinfo"), "-f", 1, "-l", pages, pdf], text=True).stdout
-    sizes = {int(n): (float(w), float(h)) for n, w, h in
-             re.findall(r"^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+) pts", out, re.M)}
-    return [sizes[n] for n in range(1, pages + 1)]
+    """Page sizes of the PDF in points: list of (width, height), page 1 first (PdfDocument.get_page_size() of
+    pypdfium2)."""
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        return [tuple(document.get_page_size(index)) for index in range(len(document))]
+    finally:
+        document.close()
 
 
 def pdf_info(pdf):
-    """Each field that pdfinfo prints for the PDF: {field name: value}, for example Title, Author, CreationDate,
-    ModDate, Producer, Pages, Page size, File size, PDF version."""
-    fields = {}
-    for line in run([program("pdfinfo"), pdf], text=True).stdout.splitlines():
-        key, sep, value = line.partition(":")
-        if sep and key.strip():
-            fields[key.strip()] = value.strip()
-    return fields
+    """The document information of the PDF from PdfDocument.get_metadata_dict() of pypdfium2: {key: value} with the
+    keys Title, Author, Subject, Keywords, Creator, Producer, CreationDate and ModDate. An absent value is an empty
+    string. The dates keep the PDF form D:YYYYMMDDHHmmSS."""
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        return document.get_metadata_dict(skip_empty=False)
+    finally:
+        document.close()
 
 
 def pdf_outline(pdf):
@@ -208,23 +189,24 @@ def html_metadata(raw):
 
 
 def pdf_metadata(pdf, errors=None):
-    """Title and publisher of the PDF information fields (pdfinfo of Poppler, found on PATH). The edition stays None:
-    pdfinfo gives no edition field, and the field Subject holds a topic. errors: a list that takes the message of a
-    pdfinfo error."""
+    """Title and publisher of the PDF document information (PdfDocument.get_metadata_dict() of pypdfium2). The
+    edition stays None: the document information holds no edition key, and the key Subject holds a topic. errors: a
+    list that takes the message of a pypdfium2 error."""
+    import pypdfium2
     out = blank_metadata()
     try:
-        info = run([program("pdfinfo"), pdf], text=True).stdout
-    except (OSError, subprocess.CalledProcessError) as error:
+        document = pypdfium2.PdfDocument(str(pdf))
+    except (OSError, pypdfium2.PdfiumError) as error:
         if errors is not None:
-            errors.append(f"pdfinfo: {error}")
+            errors.append(f"pypdfium2: {error}")
         return out
-    fields = {}
-    for line in info.splitlines():
-        key, _, value = line.partition(":")
-        if value.strip():
-            fields[key.strip().lower()] = value.strip()
-    out["title"] = fields.get("title")
-    out["publisher"] = fields.get("author") or fields.get("creator")
+    try:
+        fields = {key: value.strip() for key, value in document.get_metadata_dict(skip_empty=False).items()
+                  if value.strip()}
+    finally:
+        document.close()
+    out["title"] = fields.get("Title")
+    out["publisher"] = fields.get("Author") or fields.get("Creator")
     return out
 
 
@@ -352,7 +334,7 @@ def main(source_list, out_dir):
         elif kind == "unsupported":
             entry["tools"] = {}
         elif src.suffix.lower() == ".pdf":
-            entry["tools"] = {"pdfinfo": tool_version("pdfinfo"), "pypdfium2": version("pypdfium2")}
+            entry["tools"] = {"pypdfium2": version("pypdfium2")}
             entry["pdf"] = pdf_record(src)
         else:
             target = out_dir / DOCLING_DIR / f"{item['id']}.json"
@@ -626,18 +608,25 @@ def record_result(window, defects):
 
 
 def failed_page_text(out_dir, source_id):
-    """The text of each failed page of the PDF (pdftotext -f P -l P -layout), for the recovery only:
+    """The text of each failed page of the PDF (PdfTextPage.get_text_range() of pypdfium2), for the recovery only:
     [{sequence, page, defects, text}] in page order."""
     folder = pdf_folder(out_dir, source_id)
     plan_data = read_json(folder / "plan.json")
     progress = read_progress(folder, plan_data)
-    pages = []
-    for number, state in progress["sequences"].items():
-        for failed in state["failed_pages"]:
-            text = run([program("pdftotext"), "-f", failed["page"], "-l", failed["page"], "-layout", "-enc", "UTF-8",
-                        plan_data["pdf"], "-"], text=True).stdout
-            pages.append({"sequence": int(number), "page": failed["page"], "defects": failed["defects"],
-                          "text": text})
+    pages = [{"sequence": int(number), "page": failed["page"], "defects": failed["defects"]}
+             for number, state in progress["sequences"].items() for failed in state["failed_pages"]]
+    if pages:
+        import pypdfium2
+        document = pypdfium2.PdfDocument(str(plan_data["pdf"]))
+        try:
+            for failed in pages:
+                page = document.get_page(failed["page"] - 1)
+                textpage = page.get_textpage()
+                failed["text"] = textpage.get_text_range(index=0, count=-1, errors="ignore")
+                textpage.close()
+                page.close()
+        finally:
+            document.close()
     return sorted(pages, key=lambda failed: failed["page"])
 
 

@@ -1,6 +1,5 @@
 """Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, and with one PDF."""
 import json
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,6 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from test_extract import make_pdf  # noqa: E402
 
 FIXTURES = ROOT / 'tests' / 'fixtures'
-HAVE_POPPLER = all(shutil.which(n) for n in build.extract.PROGRAMS)
 PROMPTS = Path('skills') / 'knowledge-curation' / 'agents'
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
           '@prefix ex: <http://c.example/> .\n<http://c.example/onto> a owl:Ontology .\n'
@@ -94,7 +92,6 @@ class BuildTest(unittest.TestCase):
             (root / PROMPTS / name).write_text('prompt\n')
         return listing, root
 
-    @unittest.skipUnless(HAVE_POPPLER, 'Poppler programs are missing')
     def test_build_stops_at_pdf_with_the_windows_and_continues_after_valid_outputs(self):
         listing, root = self.pdf_sources()
         state = build.build(self.db, listing, self.out, 3, root=root)
@@ -131,7 +128,6 @@ class BuildTest(unittest.TestCase):
         spans = json.loads((self.out / 'spans' / 'p.json.spans.json').read_text())
         self.assertTrue(any(s['locator'].endswith('p.1') for s in spans['spans']))
 
-    @unittest.skipUnless(HAVE_POPPLER, 'Poppler programs are missing')
     def test_build_fails_when_a_prompt_file_is_missing(self):
         listing, root = self.pdf_sources(root_files=())
         with self.assertRaisesRegex(ValueError, 'pdf.md'):

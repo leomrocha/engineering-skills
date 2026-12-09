@@ -17,7 +17,6 @@ import acquire  # noqa: E402
 import extract  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures"
-HAVE_POPPLER = all(shutil.which(n) for n in extract.PROGRAMS)
 MARKDOWN = "---\ntitle: Doc B\npublisher: Org B\nedition: 2\n---\n# Head\n\nBody text.\n\n## Part\n\nMore text.\n"
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix dcterms: <http://purl.org/dc/terms/> .\n'
           '<http://c.example/onto> a owl:Ontology ; dcterms:title "Onto C" ; dcterms:publisher "Org C" ;\n'
@@ -174,7 +173,6 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no file"):
             extract.main(listing, out)
 
-    @unittest.skipUnless(HAVE_POPPLER, "Poppler programs are missing")
     def test_metadata_step_of_a_pdf(self):
         listing, out = make_sources(self.tmp)
         pdf = self.tmp / "src" / "p.pdf"
@@ -192,7 +190,7 @@ class ExtractTest(unittest.TestCase):
                                              {"title": "Part 1.1", "level": 2, "page": 2},
                                              {"title": "Chapter 2", "level": 1, "page": 3}])
         self.assertEqual(record["info"]["Title"], "Test PDF")
-        self.assertEqual(record["info"]["Pages"], "3")
+        self.assertEqual(record["info"]["Author"], "Org P")
         self.assertEqual(record["path"], str(pdf))
         self.assertIsNone(entry["docling"])
         self.assertNotIn("page_classes", entry)
@@ -320,7 +318,6 @@ class ExtractTest(unittest.TestCase):
         extract.record_result(following, extract.check_output(following))
         self.assertEqual(Path(extract.next_windows(out, 1)[0]["output"]).name, "1-2-1-3.json")
 
-    @unittest.skipUnless(HAVE_POPPLER, "Poppler programs are missing")
     def test_failed_page_text_stitch_recovery_and_assembly(self):
         out = self.tmp / "out"
         pdf = self.tmp / "p.pdf"
@@ -398,7 +395,6 @@ class ExtractTest(unittest.TestCase):
         recovery = extract.recovery_input(out, "p")
         self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": w1["output"], "after": w4["output"]}])
 
-    @unittest.skipUnless(HAVE_POPPLER, "Poppler programs are missing")
     def test_cli_extract_and_plan(self):
         listing, out = make_sources(self.tmp)
         base = [sys.executable, "-B", str(ROOT / "kb" / "extract.py")]
@@ -414,18 +410,10 @@ class ExtractTest(unittest.TestCase):
         self.assertIn("--source-list", done.stderr)
 
     def test_pdf_metadata_gives_no_edition(self):
-        tool = self.tmp / "bin" / "pdfinfo"
-        tool.parent.mkdir()
-        tool.write_text("#!/bin/sh\nprintf 'Title: T\\nSubject: Knowledge engineering\\nAuthor: Org\\n'\n")
-        tool.chmod(0o755)
-        with mock.patch.dict("os.environ", {"PATH": str(tool.parent)}):
-            meta = extract.pdf_metadata(self.tmp / "x.pdf")
-        self.assertEqual((meta["title"], meta["publisher"], meta["edition"]), ("T", "Org", None))
-
-    def test_program_comes_from_path(self):
-        with mock.patch.dict("os.environ", {"PATH": str(self.tmp)}):
-            with self.assertRaisesRegex(FileNotFoundError, "PATH"):
-                extract.program("pdfinfo")
+        pdf = self.tmp / "x.pdf"
+        make_pdf(pdf, [(612, 792, "Page")], title="T")
+        meta = extract.pdf_metadata(pdf)
+        self.assertEqual((meta["title"], meta["publisher"], meta["edition"]), ("T", "Org P", None))
 
     def test_owl_file_in_turtle_and_parse_error_record(self):
         src = self.tmp / "src"
@@ -447,7 +435,7 @@ class ExtractTest(unittest.TestCase):
     def test_source_holds_no_ocr_program_download_or_acquisition_record(self):
         source = (ROOT / "kb" / "extract.py").read_text()
         for text in ("tesseract", "pdftoppm", "acquisition_record", "use_bin", "--bin", ".acquisition.json", "urllib",
-                     "max-ocr-agents", "_local", "tmp/"):
+                     "max-ocr-agents", "_local", "tmp/", "pdfinfo", "pdftotext", "shutil.which"):
             self.assertNotIn(text, source, f"extract.py holds {text}")
         self.assertNotIn("write_source_list", source.replace("acquire.write_source_list", ""))
         acquire_source = (ROOT / "kb" / "acquire.py").read_text()
