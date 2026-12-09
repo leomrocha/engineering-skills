@@ -1,0 +1,47 @@
+{
+ "rules": [
+  {
+   "triage_rule_id": "url",
+   "test": {
+    "noise": [
+     "url"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "URL part."
+  },
+  {
+   "triage_rule_id": "ident",
+   "test": {
+    "noise": [
+     "identifier_part"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "Part of an identifier: a prefixed name, a URL or a path."
+  },
+  {
+   "triage_rule_id": "prefix",
+   "test": {
+    "prefix": [
+     "prefix "
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "Part of a prefix declaration of an example; the KB records namespaces in the table kb_namespace."
+  },
+  {
+   "triage_rule_id": "name",
+   "test": {
+    "prefix": [
+     "person ",
+     "creator ",
+     "contributor ",
+     "editor "
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "Name of a person, an organization, a document or a product; the KB cites sources through its source register."
+  }
+ ]
+}
