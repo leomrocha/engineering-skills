@@ -1,16 +1,10 @@
 {
- "as_of": "2026-12-09",
- "declaration": [],
- "upper": [],
  "terms": {
   "min_count": 3
  },
  "support": {
   "min_words": 25,
   "min_share": 0.3
- },
- "cq": {
-  "questions": "tests/ontology_creation_competency_questions.md"
  },
  "checks": [
   {

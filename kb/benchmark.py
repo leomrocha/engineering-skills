@@ -153,7 +153,7 @@ class Subject:
             source.backup(db)
             source.close()
             db.execute('PRAGMA foreign_keys=ON')
-            day = as_of or _as_of_of()
+            day = as_of or _as_of_of(path)
             ontology.use_as_of(db, day)
             self.dbs.append(db)
             text = ontology.export_turtle(db)
@@ -177,9 +177,10 @@ class Subject:
             db.close()
 
 
-def _as_of_of():
+def _as_of_of(db):
+    """The key as_of of the checks of the KB folder of the database file db (passages.kb_checks), else today."""
     try:
-        value = passages.checks_as_of()
+        value = passages.checks_as_of(passages.kb_checks(db))
     except (OSError, ValueError, KeyError):
         value = None
     return value or date.today().isoformat()
@@ -920,7 +921,7 @@ def run(profile, out_root=None, run_id=None):
     agents = profile['agents'] is not False
     map_entries = read_map_index(profile.get('maps'))
     db = profile.get('db')
-    as_of = profile.get('as_of') or (_as_of_of() if db else date.today().isoformat())
+    as_of = profile.get('as_of') or (_as_of_of(ROOT / db) if db else date.today().isoformat())
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
                log=log, run_dir=run_dir, map_entries=map_entries, questions=questions, question_population=population,
