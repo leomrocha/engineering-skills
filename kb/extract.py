@@ -20,18 +20,24 @@ Commands (the first argument; the default is extract):
       points from the top left of the page, image (path relative to OUT), docling (path of the target
       DoclingDocument file relative to OUT), width_px, height_px, dpi}]}. No code runs OCR.
   split  --out DIR --ocr-agents N
-      Reads OUT/ocr/images.json and writes OUT/ocr/group-1/group.json to OUT/ocr/group-N/group.json. The images go
-      round robin in document order and page order to the groups. A group file holds {"group": K, "images": [...]}.
-      N is the count that the caller chooses. The command holds no maximum.
+      Reads OUT/ocr/images.json and writes OUT/ocr/group-1/group.json to OUT/ocr/group-N/group.json with the images
+      that have no valid result file. The images go round robin in document order and page order to the groups. A
+      group file holds {"group": K, "images": [...]}. N is the count that the caller chooses. The command holds no
+      maximum.
   merge  --out DIR
-      Reads for each image of OUT/ocr/images.json the agent result next to the image: <image path without
-      .png>.ocr.json, {"producer": MODEL_ID, "items": [{"text", "label", "page", "bbox", "producer"}]}. bbox is
-      [left, top, right, bottom] in pixels of the image from its top left. label is a DocItemLabel value of Docling
-      (text, section_header, list_item, caption, footnote, formula, code, page_header, page_footer, title); another
-      label becomes text. page defaults to the page of the image. producer of an item defaults to the producer of
-      the file. The command writes each item into the target DoclingDocument file, with the page, the bounding box
-      in page points and the key ocr__producer and ocr__image in the item meta. It skips an image that the
-      DoclingDocument file already holds. It reports the images without a result file.
+      Reads for each image of OUT/ocr/images.json the agent result next to the image: the image path with the
+      suffix .ocr.json in place of .png (image x-p0003.png, result x-p0003.ocr.json; the name x-p0003.png.ocr.json
+      is no result file). Content: {"producer": MODEL_ID, "items": [{"text", "label", "page", "bbox",
+      "producer"}]}. The keys producer and items are required: another key name (for example producer_model_id)
+      is no producer. bbox is [left, top, right, bottom] in pixels of the image from its top left. label is a
+      DocItemLabel value of Docling (text, section_header, list_item, caption, footnote, formula, code,
+      page_header, page_footer, title); another label becomes text, and merge reads no other key of an item.
+      page defaults to the page of the image. producer of an item defaults to the producer of the file. The
+      command writes each item into the target DoclingDocument file, with the page, the bounding box in page
+      points and the key ocr__producer and ocr__image in the item meta, and writes the new SHA-256 of the file
+      into manifest.json. It skips an image that the DoclingDocument file already holds. It reports the images
+      without a result file (missing) and the images whose result file has a defect (invalid: no JSON object, no
+      items list, no producer, no item with text); it writes no item of a file with a defect.
 Programs: pdftotext, pdfinfo and pdftoppm (Poppler) from PATH (shutil.which).
 Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
        uv run python -B kb/extract.py split --out DIR --ocr-agents N
@@ -448,13 +454,53 @@ def read_images(out_dir):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def result_path(out_dir, image):
+    """Path of the agent result of an image: the image path with the suffix .ocr.json in place of .png."""
+    return (Path(out_dir) / image["image"]).with_suffix(".ocr.json")
+
+
+def result_problem(out_dir, image):
+    """The defect of the agent result file of an image, else None. Defects: no result file, a file that is not a
+    JSON object, no list under the key items, an item without the key producer in a file without the key producer,
+    no item with text."""
+    path = result_path(out_dir, image)
+    if not path.is_file():
+        return f"no result file {path.name}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return f"{path.name}: no JSON ({error})"
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return f"{path.name}: no list under the key items"
+    if any(not isinstance(item, dict) for item in data["items"]):
+        return f"{path.name}: an item is not a JSON object"
+    if not data.get("producer") and any(not item.get("producer") for item in data["items"]):
+        return f"{path.name}: no key producer in the file and in an item"
+    if not any((item.get("text") or "").strip() for item in data["items"]):
+        return f"{path.name}: no item with text"
+    return None
+
+
+def waiting_images(out_dir):
+    """The images of the image list whose result file has a defect (result_problem), in list order."""
+    return [image for image in read_images(out_dir)["images"] if result_problem(out_dir, image)]
+
+
+def read_groups(out_dir):
+    """The image lists of the files OUT/ocr/group-K/group.json, in the order of K. An empty list when no file exists."""
+    files = sorted((Path(out_dir) / OCR_DIR).glob("group-*/group.json"),
+                   key=lambda path: int(path.parent.name.split("-", 1)[1]))
+    return [json.loads(path.read_text(encoding="utf-8"))["images"] for path in files]
+
+
 def split(out_dir, agents):
-    """Write OUT/ocr/group-K/group.json for K in 1..agents: image i of the list (document order, page order) goes
-    to group i mod agents + 1. Returns the count of images per group."""
+    """Write OUT/ocr/group-K/group.json for K in 1..agents with the images that wait for a valid result file
+    (waiting_images): waiting image i (document order, page order) goes to group i mod agents + 1. The command
+    removes the earlier group folders first. Returns the count of images per group."""
     if agents < 1:
         raise ValueError("--ocr-agents must be 1 or more")
     out_dir = Path(out_dir)
-    listing = read_images(out_dir)["images"]
+    listing = waiting_images(out_dir)
     for old in (out_dir / OCR_DIR).glob("group-*"):
         if old.is_dir():
             shutil.rmtree(old)
@@ -469,23 +515,24 @@ def split(out_dir, agents):
     return [len(members) for members in groups]
 
 
-def result_path(out_dir, image):
-    """Path of the agent result of an image: the image path with the suffix .ocr.json."""
-    return (Path(out_dir) / image["image"]).with_suffix(".ocr.json")
-
-
 def merge(out_dir):
-    """Write the agent results into the DoclingDocument files. Returns {merged, items, already_merged, missing,
-    skipped_items}: counts, and the ids of the images without a result file."""
+    """Write the agent results into the DoclingDocument files and the new SHA-256 of each changed file into
+    manifest.json (key docling_sha256). Returns {merged, items, already_merged, missing, invalid, skipped_items}:
+    counts, the ids of the images without a result file, and {id, reason} for each image whose result file has
+    another defect (result_problem). merge writes no item of a file with a defect."""
     from docling_core.types.doc import (BaseMeta, BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument,
                                         ProvenanceItem)
     out_dir = Path(out_dir)
-    report = dict(merged=0, items=0, already_merged=0, missing=[], skipped_items=0)
+    report = dict(merged=0, items=0, already_merged=0, missing=[], invalid=[], skipped_items=0)
     documents = {}
     for image in read_images(out_dir)["images"]:
         result = result_path(out_dir, image)
         if not result.is_file():
             report["missing"].append(image["id"])
+            continue
+        problem = result_problem(out_dir, image)
+        if problem:
+            report["invalid"].append(dict(id=image["id"], reason=problem))
             continue
         target = out_dir / image["docling"]
         if image["docling"] not in documents:
@@ -520,8 +567,14 @@ def merge(out_dir):
             node.meta = BaseMeta.model_validate({"ocr__producer": producer, "ocr__image": image["id"]})
             report["items"] += 1
         report["merged"] += 1
+    manifest_path = out_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     for name, document in documents.items():
         document.save_as_json(out_dir / name)
+        for entry in manifest["files"]:
+            if entry.get("docling") == name:
+                entry["docling_sha256"] = sha256_file(out_dir / name)
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return report
 
 

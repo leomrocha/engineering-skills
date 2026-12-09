@@ -150,7 +150,8 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
           licence=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. The entry takes the values that the call gives; a value that the call omits
-    stays as in the existing entry of the same id."""
+    stays as in the existing entry of the same id. url takes download_url when the call and the existing entry give
+    no url."""
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
     if downloaded:
@@ -160,11 +161,12 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     if stored.startswith('..'):
         stored = str(destination)
     old = next((e for e in read_source_list(list_file) if e['id'] == entry_id), {})
-    given = dict(title=title, publisher=publisher, edition=edition, url=url or download_url,
-                 licence=licence)
+    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence)
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=sha256_file(destination))
     for key, value in given.items():
         entry[key] = value if value is not None else old.get(key)
+    if entry['url'] is None:
+        entry['url'] = download_url
     return dict(action=upsert_entry(list_file, entry), downloaded=downloaded, entry=entry)
 
 

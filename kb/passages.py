@@ -100,8 +100,7 @@ NONSTANDARD when one value differs or when the checks file is absent,
 else STANDARD. terms without --db reads the checks file in the same way. quote-check and support print the record under the key 'options' of the output. terms prints it as
 one JSON line on stderr, because its output is a list or a load file.
 
-A command with --db opens the file read-only with ontology.open_db: a file without the row ('kind','ontology') in
-table kb_meta is refused.
+A command with --db opens the file read-only with ontology.open_db.
 """
 import argparse
 from contextlib import closing
@@ -1034,8 +1033,8 @@ CHECK_OPTIONS = {'terms': ('min_count',), 'quote-check': ('as_of',), 'support': 
 
 
 def _open_read(path):
-    """The database file of --db, read-only, through ontology.open_db: a file without the marker row of kb_meta is
-    refused. ontology imports this module, so the import is here."""
+    """The database file of --db, read-only, through ontology.open_db. ontology imports this module, so the import is
+    here."""
     import ontology
     return closing(ontology.open_db(path, 'read'))
 

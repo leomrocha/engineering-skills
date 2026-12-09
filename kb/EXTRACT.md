@@ -25,13 +25,13 @@ The command writes `OUT/manifest.json` and the image list `OUT/ocr/images.json`.
 
 `uv run python -B kb/extract.py split --out DIR --ocr-agents N`
 
-The command writes `OUT/ocr/group-1/group.json` to `OUT/ocr/group-N/group.json`. The images go round robin in document order and page order. The caller sets `N`. The caller holds the maximum count of OCR agents (build command option `--max-ocr-agents`). The split command holds no maximum.
+The command writes `OUT/ocr/group-1/group.json` to `OUT/ocr/group-N/group.json` with the images that have no valid result file. The images go round robin in document order and page order. The command removes the earlier group folders first. The caller sets `N`. The caller holds the maximum count of OCR agents (build command option `--max-ocr-agents`). The split command holds no maximum.
 
 4. **Merging the OCR results**
 
 `uv run python -B kb/extract.py merge --out DIR`
 
-The command reads `<image path without .png>.ocr.json` for each image and writes the items into the DoclingDocument file of the image. It reports the images without a result file. It skips an image that the DoclingDocument file already holds.
+The command reads the result file of each image and writes the items into the DoclingDocument file of the image. It writes the new SHA-256 of each changed DoclingDocument file into `manifest.json` (key `docling_sha256`). It skips an image that the DoclingDocument file already holds. It reports the images without a result file under `missing` and the images whose result file has a defect under `invalid` (`id`, `reason`). It writes no item of a file with a defect. The build command stops at step `ocr` while `missing` or `invalid` holds an image.
 
 5. **Building the span maps**
 
@@ -47,14 +47,18 @@ Code renders a PNG for each PDF page without a text layer and for each figure on
 
 ## Agent result file
 
-One file per image: `<image path without .png>.ocr.json`.
+One file per image, next to the image: the image path with the suffix `.ocr.json` in place of `.png`. Example: image `ocr/images/S1/S1-p0003.png`, result file `ocr/images/S1/S1-p0003.ocr.json`. The merge reads no file `S1-p0003.png.ocr.json`.
 
 `{"producer": "MODEL_ID", "items": [{"text": "...", "label": "text", "page": 3, "bbox": [left, top, right, bottom]}]}`
 
+- The key `items` is required and holds a list. The key `producer` is required in the file or in each item. Another key name, for example `producer_model_id`, is no producer.
+- At least one item holds text. A file without an item with text is invalid.
+
 - `bbox` holds pixels of the image from its top left. The merge converts it to page points.
-- `label` is a Docling `DocItemLabel` value: `text`, `section_header`, `list_item`, `caption`, `footnote`, `formula`, `code`, `page_header`, `page_footer`, `title`. Another label becomes `text`.
+- `label` is a Docling `DocItemLabel` value: `text`, `section_header`, `list_item`, `caption`, `footnote`, `formula`, `code`, `page_header`, `page_footer`, `title`. Another label (for example `figure_description` or `table`) becomes `text`.
+- The merge reads the keys `text`, `label`, `level` (of a `section_header`), `page`, `bbox` and `producer` of an item. It drops every other key, for example `labels`, `relations` or `rows`.
 - `page` defaults to the page of the image.
-- `producer` of an item defaults to the producer of the file. An item without producer is skipped.
+- `producer` of an item defaults to the producer of the file. An item without text is skipped.
 - The merge stores the producer in the item meta as `ocr__producer` and the image id as `ocr__image`.
 
 ## OCR of pages without a text layer and of figures

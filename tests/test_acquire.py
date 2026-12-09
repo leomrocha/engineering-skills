@@ -117,6 +117,16 @@ class Acquire(unittest.TestCase):
         self.assertEqual([e['id'] for e in entries], ['S1', 'S2'])
         self.assertEqual((entries[0]['title'], entries[0]['edition']), ('Spec', '2'))
 
+    def test_update_without_url_keeps_the_stored_publication_url(self):
+        path = self.work / 'spec.pdf'
+        path.write_bytes(b'owner bytes')
+        listing = self.work / 'sources.jsonl'
+        page = 'https://publisher.example/spec-page.html'
+        acquire.fetch(self.URL, path, listing, 'S1', url=page)
+        acquire.fetch(self.URL, path, listing, 'S1', edition='2')
+        entry = acquire.read_source_list(listing)[0]
+        self.assertEqual((entry['url'], entry['download_url'], entry['edition']), (page, self.URL, '2'))
+
     def test_entry_needs_id_and_path_and_ids_are_unique(self):
         listing = self.work / 'sources.jsonl'
         listing.write_text('{"id": "S1"}\n')

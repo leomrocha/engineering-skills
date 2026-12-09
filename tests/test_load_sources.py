@@ -94,7 +94,7 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(rows['document_edition'], 3)
         self.assertEqual(rows['document_section'], 2)
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("SELECT * FROM kb_domain WHERE domain_id<>'general'").fetchall(),
+        self.assertEqual(db.execute('SELECT * FROM kb_domain').fetchall(),
                          [('ontology-engineering', 'Ontology engineering', None, None)])
         self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:a'").fetchone(),
                          ('Org A', 'First'))
@@ -113,7 +113,7 @@ class LoadSources(unittest.TestCase):
     def test_other_domain(self):
         self.run_all(domain='building-physics', domain_label='Building physics')
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("SELECT * FROM kb_domain WHERE domain_id<>'general'").fetchall(),
+        self.assertEqual(db.execute('SELECT * FROM kb_domain').fetchall(),
                          [('building-physics', 'Building physics', None, None)])
 
     def test_rerun_adds_nothing(self):
@@ -186,7 +186,7 @@ class LoadSources(unittest.TestCase):
 
     def domains(self):
         with sqlite3.connect(self.db) as db:
-            return [r[0] for r in db.execute("SELECT domain_id FROM kb_domain WHERE domain_id<>'general' ORDER BY 1")]
+            return [r[0] for r in db.execute('SELECT domain_id FROM kb_domain ORDER BY 1')]
 
     def test_a_second_domain_needs_add_domain(self):
         self.run_all()
@@ -205,6 +205,21 @@ class LoadSources(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM kb_namespace WHERE prefix=?', ('ex',)).fetchone()[0], 0)
             self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
+
+    def test_init_and_seed_write_one_domain_row(self):
+        self.run_all(('seed',))
+        self.assertEqual(self.domains(), ['ontology-engineering'])
+
+    def test_a_passage_id_with_another_span_stops_the_load(self):
+        self.run_all()
+        record_path = self.out / 'spans' / 'a.json.spans.json'
+        record = json.loads(record_path.read_text())
+        record['spans'][1]['span_sha256'] = '0' * 64
+        record_path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, 'another text'):
+            self.run_all(('load',), mode='load')
+        with self.assertRaisesRegex(ValueError, 'another text'):
+            self.run_all(('load',), mode='update')
 
     def test_fails_without_db(self):
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'load_sources.py'),

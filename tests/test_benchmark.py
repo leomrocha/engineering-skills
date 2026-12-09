@@ -39,6 +39,7 @@ def make_db(path):
     ontology.load_owl2rl(db)
     ontology.use_as_of(db, AS_OF)
     with db:
+        db.execute("INSERT OR IGNORE INTO kb_domain VALUES ('general','General',NULL,NULL)")
         ontology.load(db, dict(
             entities=[dict(entity_id='ex:Node', iri=NS + 'Node', kind='class'),
                       dict(entity_id='ex:Part', iri=NS + 'Part', kind='class')],
@@ -49,8 +50,20 @@ def make_db(path):
             forms=[dict(meaning_id='mN', written_form='node', language='en', form_type='canonical'),
                    dict(meaning_id='mP', written_form='part', language='en', form_type='canonical')],
             facts=[dict(triple=['ex:Part', 'rdfs:subClassOf', 'ex:Node'], object_kind='entity', passage_id=P3)]))
-    ontology.write_marker(db)
     db.close()
+
+
+def write_docling(out, source_id, file_name, text):
+    """Write OUT/docling/SOURCE_ID.json (a title and one paragraph) and OUT/manifest.json that lists it for
+    file_name. The normalized text holds 2 lines: the title and the paragraph."""
+    from docling_core.types.doc import DoclingDocument
+    document = DoclingDocument(name=source_id)
+    document.add_title('Title')
+    document.add_text(label='text', text=text)
+    (out / 'docling').mkdir(parents=True, exist_ok=True)
+    document.save_as_json(out / 'docling' / f'{source_id}.json')
+    (out / 'manifest.json').write_text(json.dumps(dict(files=[dict(
+        id=source_id, file=file_name, docling=f'docling/{source_id}.json')])))
 
 
 def question(n, state_id=None):
@@ -133,12 +146,6 @@ class RunTests(Base):
         self.assertEqual(measures['M11']['value'], 1)
         self.assertEqual(measures['M11']['input_tokens'], 5)
 
-    def test_a_database_file_without_the_marker_row_is_refused(self):
-        plain = self.dir / 'plain.sqlite3'
-        sqlite3.connect(plain).close()
-        with self.assertRaisesRegex(ValueError, 'kb_meta'):
-            self.run_it(db=str(plain))
-
     def test_the_controls_of_the_fixture_load_and_give_no_gate_defect(self):
         fixture = json.loads(benchmark.DEFECTS_FIXTURE.read_text())
         db = benchmark._defect_db(AS_OF)
@@ -173,13 +180,14 @@ class RunTests(Base):
             for local in ('_local/', 'tmp/'):
                 self.assertNotIn(local, text, f'{path.name} holds {local}')
 
-    def test_target_text_takes_the_text_folder_from_a_parameter(self):
+    def test_target_text_reads_the_docling_file_of_the_extract_folder(self):
         target = self.dir / 'a.html'
         target.write_text('<html><body><h1>T</h1><p>from the source</p></body></html>')
-        (self.dir / 'txt').mkdir()
-        (self.dir / 'txt' / 'a.html.txt').write_text('from the text folder\n')
+        out = self.dir / 'out_extract'
+        write_docling(out, 'A', 'a.html', 'from the DoclingDocument')
         self.assertIn('from the source', benchmark.target_text(target))
-        self.assertEqual(benchmark.target_text(target, str(self.dir / 'txt')), 'from the text folder\n')
+        self.assertIn('from the DoclingDocument', benchmark.target_text(target, str(out)))
+        self.assertNotIn('from the source', benchmark.target_text(target, str(out)))
 
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
@@ -193,13 +201,15 @@ class ExampleProfileTests(Base):
         return benchmark.load_profile(benchmark.BENCH_DIR / 'example.json', params, db=str(self.db), as_of=AS_OF)
 
     def test_locators_take_their_folder_from_the_parameters(self):
-        (self.dir / 'out_extract' / 'txt').mkdir(parents=True)
-        (self.dir / 'out_extract' / 'txt' / 'S.pdf.txt').write_text('one\ntwo\n')
+        write_docling(self.dir / 'out_extract', 'S', 'S.pdf', 'one')
         (self.dir / 'S.html').write_text('one\n')
         record = question(1)
-        record['locators'] = [dict(file='{extract_out}/txt/S.pdf.txt', line=2), dict(file='{source_dir}/S.html', line=1)]
+        record['locators'] = [dict(file='{extract_out}/docling/S.json', line=2), dict(file='{source_dir}/S.html', line=1)]
         params = self.example()['params']
         self.assertTrue(benchmark.validate_question(record, params))
+        record['locators'][0]['line'] = 4
+        self.assertFalse(benchmark.validate_question(record, params))
+        record['locators'][0]['line'] = 2
         self.assertFalse(benchmark.validate_question(record, {}))
         self.assertFalse(benchmark.validate_question(record, dict(params, extract_out=str(self.dir / 'absent'))))
 
@@ -208,7 +218,7 @@ class ExampleProfileTests(Base):
         files = {loc['file'] for q in expect for loc in q['locators']}
         self.assertTrue(files)
         for name in files:
-            self.assertTrue(name.startswith(('{extract_out}/txt/', '{source_dir}/')), name)
+            self.assertTrue(name.startswith(('{extract_out}/', '{source_dir}/')), name)
 
     def test_a_named_question_file_without_valid_question_stops_the_run(self):
         profile = self.example()

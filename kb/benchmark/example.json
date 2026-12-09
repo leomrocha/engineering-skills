@@ -7,7 +7,7 @@
  "questions": {
   "known": ["tests/ontology_creation_competency_expect.json"]
  },
- "text_dir": "{extract_out}/txt",
+ "extract_out": "{extract_out}",
  "maps": {"index": "{maps_index}", "source_dir": "{source_dir}"},
  "variants": [
   {"name": "skill_first", "kind": "skill", "targets": ["{source_dir}/first.html"], "gold": ["{source_dir}/reference.ttl"]},

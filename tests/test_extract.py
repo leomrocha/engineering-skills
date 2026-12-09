@@ -120,7 +120,20 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(texts[0]["meta"]["ocr__image"], "scan-p0002")
         box = texts[1]["prov"][0]["bbox"]
         self.assertEqual((box["l"], box["r"]), (10 * 425.0 / first["width_px"], 425 * 425.0 / first["width_px"]))
+        manifest = json.loads((out / "manifest.json").read_text())
+        entry = next(e for e in manifest["files"] if e["id"] == "scan")
+        self.assertEqual(entry["docling_sha256"], extract.sha256_file(out / "docling" / "scan.json"))
         self.assertEqual(extract.merge(out)["already_merged"], 1)
+        self.assertEqual(len(json.loads((out / "docling" / "scan.json").read_text())["texts"]), 3)
+        # split: only the images without a valid result file
+        self.assertEqual(extract.split(out, 2), [1, 1])
+        # merge: a result file without the key producer is invalid and adds no item
+        extract.result_path(out, listed["images"][0]).write_text(json.dumps(dict(
+            producer_model_id="agent-model-1", items=[dict(text="Page one")])))
+        report = extract.merge(out)
+        self.assertEqual([i["id"] for i in report["invalid"]], [listed["images"][0]["id"]])
+        self.assertIn("producer", report["invalid"][0]["reason"])
+        self.assertEqual(report["missing"], [listed["images"][2]["id"]])
         self.assertEqual(len(json.loads((out / "docling" / "scan.json").read_text())["texts"]), 3)
 
     @unittest.skipUnless(HAVE_POPPLER, "Poppler programs are missing")

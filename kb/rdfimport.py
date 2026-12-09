@@ -2,9 +2,10 @@
 
 Commands (JSON output):
   count FILE...                      print the counts of one or more files
-  write --db DB FILE SECTION [--domain D] [--base IRI] [--update]
+  write --db DB FILE SECTION --domain D [--base IRI] [--update]
                                      write the rows of FILE into the knowledge base DB; SECTION is the
-                                     document_section row that each passage of FILE cites
+                                     document_section row that each passage of FILE cites; D is the
+                                     kb_domain row of the meanings (kb/load_sources.py seed writes it)
 
 rdflib reads the file into triples. Own code rebuilds from the blank-node triples:
   restrictions: owl:someValuesFrom, owl:allValuesFrom, owl:hasValue, owl:hasSelf, owl:cardinality,
@@ -485,6 +486,9 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
     try:
         if not db.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
             raise ValueError(f'no document_section {section_id}: write the section row before the import')
+        if not db.execute('SELECT 1 FROM kb_domain WHERE domain_id=?', (domain_id,)).fetchone():
+            raise ValueError(f'no kb_domain {domain_id}: write the domain row before the import '
+                             '(kb/load_sources.py seed --domain)')
         ontology.create(db)
         parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base)
         data = records(parsed, section_id, domain_id)
@@ -513,7 +517,7 @@ def main(argv=None):
     w.add_argument('--update', action='store_true', help='change existing rows; default: insert new rows only')
     w.add_argument('file')
     w.add_argument('section')
-    w.add_argument('--domain', default=ontology.GENERAL)
+    w.add_argument('--domain', required=True, help='kb_domain row of the meanings')
     w.add_argument('--base', help='base IRI of a file without xml:base or @base (default file:///FILE)')
     args = parser.parse_args(argv)
     if args.command == 'count':

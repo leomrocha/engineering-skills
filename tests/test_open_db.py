@@ -217,6 +217,31 @@ class OpenDbTests(unittest.TestCase):
         self.assertEqual((options['status'], options['checks_file']),
                          ('STANDARD', str(ROOT / 'kb' / 'checks.json')))
 
+    def test_the_engineering_database_opens_in_no_write_mode(self):
+        for mode in ('load', 'update', 'overwrite', 'init'):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, 'no write mode'):
+                ontology.open_db(ontology.ENGINEERING_DB, mode, self.dir / 'archive')
+
+    def test_migrate_adds_the_general_domain_for_a_term_alias_without_subject(self):
+        import owl2rl
+        import relational
+        seed = owl2rl.source_seed()
+        seed['evidence'].append(dict(
+            id='TEST-ALIAS-S1', issuer='Org', title='Guide', revision='1', type='method guide',
+            url='https://org.example/guide', scope='test', limits='test fixture', status='active',
+            acquisition='local reading', statement_kind='recommendation', locator='Section 1',
+            claim='A term alias without a subject.'))
+        db = sqlite3.connect(':memory:')
+        db.execute('PRAGMA foreign_keys=ON')
+        relational.build(db, seed)
+        section = db.execute("SELECT section_id FROM source_statement WHERE statement_id='TEST-ALIAS-S1'").fetchone()[0]
+        with db:
+            db.execute('INSERT INTO term_alias VALUES (?,?,?,?)', ('alias', 'en', 'TEST-ALIAS-S1', section))
+        ontology.migrate(db)
+        self.assertEqual(db.execute("SELECT domain_id FROM kb_meaning WHERE meaning_id='mng:TEST-ALIAS-S1'").fetchone(),
+                         ('general',))
+        self.assertEqual(db.execute("SELECT count(*) FROM kb_domain WHERE domain_id='general'").fetchone()[0], 1)
+
     def test_init_refuses_an_existing_file(self):
         self.make()
         with self.assertRaises(ValueError):
