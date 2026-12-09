@@ -19,7 +19,7 @@ The command reads each file at the `path` of each entry. It never downloads and 
 - `.ttl`, `.owl`, `.rdf`: the manifest lists the file with class `structured` for `kb/rdfimport.py`. No conversion happens.
 - Other suffixes (`.java`, `.jsp`): the manifest lists the file with class `unsupported`.
 
-The command writes `OUT/manifest.json`. Poppler programs (`pdftotext`, `pdfinfo`) come from `PATH`.
+The command writes `OUT/manifest.json`.
 
 3. **Planning the PDF sequences**
 
@@ -49,9 +49,9 @@ Before any conversion, `kb/extract.py extract` writes for each PDF the key `pdf`
 - `path`: the absolute path of the PDF file.
 - `bytes`: the size of the file in bytes.
 - `pages`: the page count.
-- `page_sizes`: `[width, height]` in points for each page, page 1 first (`pdfinfo`).
+- `page_sizes`: `[width, height]` in points for each page, page 1 first (`PdfDocument.get_page_size()` of pypdfium2).
 - `outline`: the bookmarks `[{"title", "level", "page"}]` from `PdfDocument.get_toc()` of pypdfium2. `level` 1 is the top level. `page` is `null` when a bookmark has no page.
-- `info`: each field that `pdfinfo` prints, for example `Title`, `Author`, `CreationDate`, `ModDate`, `Producer`, `PDF version`.
+- `info`: the document information from `PdfDocument.get_metadata_dict()` of pypdfium2, with the keys `Title`, `Author`, `Subject`, `Keywords`, `Creator`, `Producer`, `CreationDate` and `ModDate`. An absent value is an empty string. The dates keep the PDF form `D:YYYYMMDDHHmmSS`.
 
 The step extracts no text.
 
@@ -99,7 +99,7 @@ The code checks each output file with `check_output`. A defect makes the window 
 
 After all sequences of one PDF end, the build step `pdf-stitch` runs `stitch`:
 
-1. **Text of the failed pages.** The code extracts the full text of each failed page with `pdftotext -f P -l P -layout`, for the recovery only. No extraction agent receives this text.
+1. **Text of the failed pages.** The code extracts the full text of each failed page with `PdfTextPage.get_text_range()` of pypdfium2, for the recovery only. No extraction agent receives this text.
 2. **Code stitch.** Where two outputs overlap (a pre-page retry), the code drops each item of the later output on the overlap pages whose page, kind and normalized text equal an item of the earlier output. The code records an overlap as unresolved in two cases. Case 1: both outputs hold items on the overlap pages, and no item of the later output matches. Case 2: a text item of the later output without a match comes before a matched text item. The order rule of case 2 applies only to items of `texts`. `OUT/pdf/<id>/stitch.json` holds the outputs, the dropped items, the overlaps and the failed pages with their text.
 3. **Recovery agent.** Only a PDF with failed pages or unresolved overlaps gets ONE recovery agent. The agent receives the values of `build-state.json` `next.inputs.recoveries`: the outputs on both sides of each gap or overlap, the code text of the failed pages, the code stitch (`stitch.json`), the output path `OUT/pdf/<id>/recovery.json` and the prompt file `skills/knowledge-curation/agents/pdf-recovery.md`.
 4. **Recovery output.** `{"producer", "source_id", "texts", "tables", "pictures", "not_found"}`. The items hold, for each page that the output names, all the items of that page. `not_found` lists each point where the agent could not find the content.

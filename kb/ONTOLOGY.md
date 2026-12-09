@@ -7,7 +7,6 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 1. Run `uv sync` once in the package root. `uv sync` reads `pyproject.toml` and `uv.lock` and creates the one environment of the package, with `docling` (`extract.py`, `passages.py` format `docling`), `rdflib` (`rdfimport.py`, `extract.py`) and `owlrl` (`check-owl`).
 2. Run every script and every test with `uv run`.
 3. Install no library and create no other environment. Report a missing library.
-4. `extract.py` finds the Poppler programs `pdftotext` and `pdfinfo` on `PATH`.
 
 ## Database file and modes
 
