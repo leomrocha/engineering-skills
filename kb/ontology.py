@@ -25,7 +25,8 @@ Commands (JSON output):
                              level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations,
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
-                             Without --declaration: the key declaration of checks.json in the folder of --db
+                             Without --declaration: the key declaration of checks.json in the folder of --db.
+                             Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
   screen GUARD [--records FILE]  stored strings that match a subject guard (regular expressions)
@@ -45,6 +46,14 @@ A database that stores views other than ontology.sql (a layer before the last in
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
 
+Options from checks.json: closure, coverage and structure read their option values from checks.json in the folder
+of --db: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
+or upper gives an empty list. An option of the command line gives another value for one run. Each of the three
+commands prints the record 'options': status, checks_file, values (the values of the run) and nonstandard (each
+value of the run that differs from the value of checks.json, with both values). status is NONSTANDARD when one value
+differs or when the folder of --db holds no checks.json, else STANDARD. The record does not change the key 'status'
+of the check.
+
 Defect lists of closure, coverage and structure: the command writes every record of each list to the JSON file of
 --defects FILE (default: tmp/defects/COMMAND.json in the current directory). The output prints the count of each
 list and the path of the file under the key defects_file. Key 'lists' of the file: list name to records; the lists
@@ -59,7 +68,7 @@ import re
 import sqlite3
 import sys
 
-from passages import CHECKS_FILE, checks_as_of, spans as cut_spans, valid_as_of
+from passages import check_options, checks_as_of, spans as cut_spans, valid_as_of
 from relational import identity, insert
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -113,18 +122,6 @@ def as_of_of(db):
         if 'as_of_date' in str(error):
             raise ValueError(NO_AS_OF) from error
         raise
-
-
-def checks_declarations(db_path):
-    """The key declaration of checks.json in the folder of the database file: a list of predicates. An empty list
-    when the file or the key is absent. ValueError when the key holds another value than a list of texts."""
-    path = Path(db_path).resolve().parent / CHECKS_FILE
-    if not path.exists():
-        return []
-    value = json.loads(path.read_text()).get('declaration', [])
-    if not isinstance(value, list) or not all(isinstance(p, str) and p.strip() for p in value):
-        raise ValueError(f'{path}: key declaration is not a list of predicates')
-    return value
 
 
 def has_layer(db):
@@ -1678,7 +1675,9 @@ def main():
     st.add_argument('--declaration', action='append', default=[],
                     help='predicate that declares an entity and gives no domain relation; default: key declaration '
                          'of checks.json in the folder of --db')
-    st.add_argument('--upper', action='append', default=[], help='upper-level class that every class must reach')
+    st.add_argument('--upper', action='append', default=[],
+                    help='upper-level class that every class must reach; default: key upper of checks.json in the '
+                         'folder of --db')
     ve = sub.add_parser('verify-extraction')
     ve.add_argument('file', type=Path)
     ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
@@ -1719,7 +1718,15 @@ def main():
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
     writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction')
-    as_of = a.as_of or checks_as_of(a.db)
+    options = None
+    if a.action in check_parsers:
+        given = dict(as_of=a.as_of)
+        if a.action == 'structure':
+            given.update(declaration=a.declaration or None, upper=a.upper or None)
+        values, options = check_options(a.db, given)
+        as_of = values['as_of']
+    else:
+        as_of = a.as_of or checks_as_of(a.db)
     if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
         raise ValueError(NO_AS_OF)
     uri = a.db.resolve().as_uri() + ('?mode=rw' if writes else '?mode=ro')
@@ -1755,7 +1762,7 @@ def main():
         elif a.action == 'coverage':
             result = coverage(db)
         elif a.action == 'structure':
-            result = structure(db, a.declaration or checks_declarations(a.db), a.upper)
+            result = structure(db, values['declaration'], values['upper'])
         elif a.action == 'verify-extraction':
             result = verify_extraction(db, a.file, a.format, a.edition, a.on)
         elif a.action == 'export-records':
@@ -1782,6 +1789,7 @@ def main():
             result = verify(db)
         if a.action in check_parsers:
             result = write_defects(result, a.defects, a.action, as_of)
+            result['options'] = options
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 
 

@@ -2,7 +2,8 @@
 decision_review; current views at the as-of date; extraction_record.verified_on and span_count; closure sets
 decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
 a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support;
-verify-extraction and the two shares per document of coverage."""
+verify-extraction and the two shares per document of coverage; option values from checks.json and the status
+NONSTANDARD."""
 from datetime import date
 import hashlib
 import json
@@ -997,7 +998,8 @@ class DefectFileTests(unittest.TestCase):
                 self.assertNotIn('"items"', out.stdout)
                 counts, lists = ontology.split_defects(expected)
                 self.assertEqual(written['lists'], json.loads(json.dumps(lists)))
-                self.assertEqual({k: v for k, v in printed.items() if k != 'defects_file'}, json.loads(json.dumps(counts)))
+                self.assertEqual({k: v for k, v in printed.items() if k not in ('defects_file', 'options')},
+                                 json.loads(json.dumps(counts)))
                 for name, records in written['lists'].items():
                     head, _, tail = name.partition('.')
                     entry = printed[head][tail] if tail else printed[head]
@@ -1133,6 +1135,203 @@ class SkippedDefinitionTests(unittest.TestCase):
             done = run(command, str(self.path), '--map', str(empty))
             self.assertEqual(done.returncode, 2, command)
             self.assertIn('give --document ID', json.loads(done.stderr)['error'])
+
+
+class CheckOptionTests(unittest.TestCase):
+    """Point 19: structure, closure, coverage, support, quote-check and terms read their option values from
+    checks.json; another value prints NONSTANDARD."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.db = self.folder / 'kb.sqlite3'
+        self.checks = self.folder / 'checks.json'
+        self.source = self.folder / 'g.html'
+        self.source.write_text(GLOSSARY)
+        self.map = self.folder / 'map.json'
+        self.map.write_text(json.dumps({'t': 'psg:t'}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def store(self, layer):
+        target = sqlite3.connect(self.db)
+        layer.backup(target)
+        target.close()
+
+    def write_checks(self, **keys):
+        self.checks.write_text(json.dumps(keys))
+
+    def ontology(self, *args):
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db), *args,
+                              '--defects', str(self.folder / 'defects.json')], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def passages(self, command, *args, db=True):
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), command, str(self.source),
+                              *(('--db', str(self.db)) if db else ()), *args], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout), out.stderr
+
+    def test_check_options_gives_the_values_of_checks_json(self):
+        self.write_checks(as_of='2026-06-01', declaration=['ex:b', 'ex:a'], upper=['ex:Top'],
+                          terms=dict(min_count=5), support=dict(min_words=40, min_share=0.5))
+        given = dict.fromkeys(passages.OPTION_KEYS)
+        values, record = passages.check_options(self.db, given)
+        self.assertEqual(values, dict(as_of='2026-06-01', declaration=['ex:a', 'ex:b'], upper=['ex:Top'], min_count=5,
+                                      min_words=40, min_share=0.5))
+        self.assertEqual(record, dict(status='STANDARD', checks_file=str(self.checks.resolve()), values=values,
+                                      nonstandard={}))
+
+    def test_a_checks_json_without_a_key_gives_the_default_value(self):
+        self.write_checks(as_of='2026-06-01')
+        values, record = passages.check_options(self.db, dict.fromkeys(passages.OPTION_KEYS))
+        self.assertEqual(values, dict(as_of='2026-06-01', declaration=[], upper=[], min_count=3, min_words=25,
+                                      min_share=0.3))
+        self.assertEqual(record['status'], 'STANDARD')
+        self.write_checks(upper=[])
+        with self.assertRaisesRegex(ValueError, 'no key as_of'):
+            passages.check_options(self.db, dict(as_of=None))
+        self.assertEqual(passages.check_options(self.db, dict(min_count=None))[1]['status'], 'STANDARD')
+
+    def test_an_equal_value_of_the_command_line_is_standard(self):
+        self.write_checks(as_of='2026-06-01', declaration=['ex:b', 'ex:a'], support=dict(min_share=0.5))
+        record = passages.check_options(self.db, dict(as_of='2026-06-01', declaration=['ex:a', 'ex:b', 'ex:a'],
+                                                      min_share=0.5, min_words=25))[1]
+        self.assertEqual((record['status'], record['nonstandard']), ('STANDARD', {}))
+
+    def test_another_value_is_nonstandard_with_both_values(self):
+        self.write_checks(as_of='2026-06-01', declaration=['ex:a'], terms=dict(min_count=5))
+        values, record = passages.check_options(self.db, dict(as_of='2026-05-31', declaration=['ex:a', 'ex:c'],
+                                                              upper=None, min_count=3))
+        self.assertEqual(values, dict(as_of='2026-05-31', declaration=['ex:a', 'ex:c'], upper=[], min_count=3))
+        self.assertEqual(record['status'], 'NONSTANDARD')
+        self.assertEqual(record['values'], values)
+        self.assertEqual(record['nonstandard'], dict(as_of=dict(value='2026-05-31', checks='2026-06-01'),
+                                                     declaration=dict(value=['ex:a', 'ex:c'], checks=['ex:a']),
+                                                     min_count=dict(value=3, checks=5)))
+
+    def test_a_folder_without_checks_json_is_nonstandard(self):
+        for path in (self.db, None):
+            values, record = passages.check_options(path, dict(as_of=None, declaration=None, min_words=None))
+            self.assertEqual(values, dict(as_of=None, declaration=[], min_words=25))
+            self.assertEqual(record, dict(status='NONSTANDARD', checks_file=None, values=values, nonstandard={}))
+
+    def test_a_value_of_another_type_stops_the_check(self):
+        for keys, text in ((dict(as_of='2026-6-1'), 'not a date'),
+                           (dict(as_of=AS_OF, declaration='ex:a'), 'key declaration is not a list of predicates'),
+                           (dict(as_of=AS_OF, upper=['']), 'key upper is not a list of classes'),
+                           (dict(as_of=AS_OF, terms=3), 'key terms is not a JSON object'),
+                           (dict(as_of=AS_OF, terms=dict(min_count='3')), 'key min_count is not an integer'),
+                           (dict(as_of=AS_OF, support=dict(min_words=True)), 'key min_words is not an integer'),
+                           (dict(as_of=AS_OF, support=dict(min_share=2)), 'key min_share is not a number from 0 to 1')):
+            self.write_checks(**keys)
+            with self.assertRaisesRegex(ValueError, text):
+                passages.check_options(self.db, dict.fromkeys(passages.OPTION_KEYS))
+        self.checks.write_text('[]')
+        with self.assertRaisesRegex(ValueError, 'not a JSON object'):
+            passages.check_options(self.db, dict(as_of=None))
+        self.write_checks(as_of=AS_OF)
+        with self.assertRaisesRegex(ValueError, 'option min_share is not a number from 0 to 1'):
+            passages.check_options(self.db, dict(min_share=1.5))
+
+    def test_closure_coverage_and_structure_print_the_options_record(self):
+        self.store(dated_layer())
+        self.write_checks(as_of='2026-06-01', declaration=['ex:p'], upper=['ex:B'])
+        for check in ('closure', 'coverage'):
+            standard = self.ontology(check)
+            self.assertEqual(standard['options'], dict(status='STANDARD', checks_file=str(self.checks.resolve()),
+                                                       values=dict(as_of='2026-06-01'), nonstandard={}))
+            other = self.ontology('--as-of', '2026-05-31', check)
+            self.assertEqual(other['options']['status'], 'NONSTANDARD')
+            self.assertEqual(other['options']['nonstandard'], dict(as_of=dict(value='2026-05-31', checks='2026-06-01')))
+        standard = self.ontology('structure')
+        self.assertEqual(standard['options']['status'], 'STANDARD')
+        self.assertEqual(standard['options']['values'], dict(as_of='2026-06-01', declaration=['ex:p'], upper=['ex:B']))
+        self.assertEqual(standard['class_outside_upper']['upper'], ['ex:B'])
+        self.assertEqual(standard['entity_without_relation']['declarations'], ['ex:p'])
+        self.assertEqual(self.ontology('structure', '--upper', 'ex:B', '--declaration', 'ex:p')['options']['status'],
+                         'STANDARD')
+        other = self.ontology('structure', '--upper', 'ex:A', '--declaration', 'ex:q')
+        self.assertEqual(other['options']['status'], 'NONSTANDARD')
+        self.assertEqual(other['options']['nonstandard'], dict(upper=dict(value=['ex:A'], checks=['ex:B']),
+                                                               declaration=dict(value=['ex:q'], checks=['ex:p'])))
+        self.assertEqual(other['class_outside_upper']['upper'], ['ex:A'])
+        self.assertEqual(other['entity_without_relation']['declarations'], ['ex:q'])
+
+    def test_the_options_record_does_not_change_the_status_of_the_check(self):
+        self.store(dated_layer())
+        self.write_checks(as_of='2026-06-01')
+        standard = self.ontology('structure')
+        other = self.ontology('--as-of', '2026-06-01', 'structure')
+        self.checks.unlink()
+        without_file = self.ontology('--as-of', '2026-06-01', 'structure')
+        self.assertEqual(without_file['options'], dict(status='NONSTANDARD', checks_file=None, nonstandard={},
+                                                       values=dict(as_of='2026-06-01', declaration=[], upper=[])))
+        self.assertEqual(other['options']['status'], 'STANDARD')
+        for result in (other, without_file):
+            self.assertEqual({k: v for k, v in result.items() if k != 'options'},
+                             {k: v for k, v in standard.items() if k != 'options'})
+
+    def test_quote_check_and_support_read_checks_json(self):
+        self.store(skip_layer())
+        self.write_checks(as_of=AS_OF, support=dict(min_words=5))
+        arguments = ('--map', str(self.map))
+        quote, _ = self.passages('quote-check', *arguments)
+        self.assertEqual(quote['options'], dict(status='STANDARD', checks_file=str(self.checks.resolve()),
+                                                values=dict(as_of=AS_OF), nonstandard={}))
+        self.assertEqual([r['meaning_id'] for r in quote['findings']], ['m-changed'])
+        early, _ = self.passages('quote-check', *arguments, '--as-of', '1999-12-31')
+        self.assertEqual(early['options']['status'], 'NONSTANDARD')
+        self.assertEqual(early['options']['nonstandard'], dict(as_of=dict(value='1999-12-31', checks=AS_OF)))
+        self.assertEqual(early['definitions'], quote['definitions'] + 1)
+        support, _ = self.passages('support', *arguments)
+        self.assertEqual(support['options']['status'], 'STANDARD')
+        self.assertEqual(support['options']['values'], dict(as_of=AS_OF, min_words=5, min_share=0.3))
+        self.assertEqual(support['findings'], [])
+        short, _ = self.passages('support', *arguments, '--min-words', '1000', '--min-share', '0.3')
+        self.assertEqual(short['options']['status'], 'NONSTANDARD')
+        self.assertEqual(short['options']['nonstandard'], dict(min_words=dict(value=1000, checks=5)))
+        self.assertEqual(short['findings_count'], 2)
+        self.write_checks(as_of=AS_OF)
+        default, _ = self.passages('support', *arguments)
+        self.assertEqual(default['options']['values'], dict(as_of=AS_OF, min_words=25, min_share=0.3))
+        self.assertEqual((default['options']['status'], default['findings_count']), ('STANDARD', 2))
+        self.checks.unlink()
+        without_file, _ = self.passages('support', *arguments, '--as-of', AS_OF)
+        self.assertEqual((without_file['options']['status'], without_file['options']['checks_file']),
+                         ('NONSTANDARD', None))
+
+    def test_terms_reads_checks_json_and_prints_the_record_on_stderr(self):
+        self.store(skip_layer())
+
+        def run(*args, db=True):
+            found, stderr = self.passages('terms', *args, db=db)
+            lines = [json.loads(line) for line in stderr.splitlines() if line.startswith('{"options"')]
+            self.assertEqual(len(lines), 1, stderr)
+            self.assertIsInstance(found, list)
+            return {t['term'] for t in found}, lines[0]['options']
+        self.write_checks(as_of=AS_OF)
+        found, options = run()
+        self.assertIn('first-order logic', found)
+        self.assertEqual(options, dict(status='STANDARD', checks_file=str(self.checks.resolve()),
+                                       values=dict(min_count=3), nonstandard={}))
+        self.write_checks(terms=dict(min_count=4))
+        found, options = run()
+        self.assertNotIn('first-order logic', found)
+        self.assertEqual((options['status'], options['values']), ('STANDARD', dict(min_count=4)))
+        found, options = run('--min-count', '3')
+        self.assertIn('first-order logic', found)
+        self.assertEqual((options['status'], options['nonstandard']),
+                         ('NONSTANDARD', dict(min_count=dict(value=3, checks=4))))
+        found, options = run(db=False)
+        self.assertIn('first-order logic', found)
+        self.assertEqual(options, dict(status='NONSTANDARD', checks_file=None, values=dict(min_count=3),
+                                       nonstandard={}))
+        loaded, stderr = self.passages('terms', '--document', 'doc-a')
+        self.assertEqual(list(loaded), ['candidates'])
+        self.assertIn('"status": "STANDARD"', stderr)
 
 
 if __name__ == '__main__':
