@@ -1,0 +1,21 @@
+{
+ "name": "iteration",
+ "domain": "ontology engineering",
+ "seed": "iteration",
+ "targets": ["_local/sources/OC-S*.html", "_local/sources/OC-S*.pdf"],
+ "gold": ["_local/sources/OC-S021-prov-o.owl", "_local/sources/OC-S022-dcat3.ttl"],
+ "questions": {
+  "known": ["kb/benchmark/known_questions.json"],
+  "bank": "_local/held-out/bank",
+  "draw": 20
+ },
+ "maps": {"index": "tmp/benchmark/maps/_index.json", "source_dir": "_local/sources"},
+ "arms": [
+  {"name": "skill_prov_o", "kind": "skill", "targets": ["_local/sources/OC-S021.html"], "gold": ["_local/sources/OC-S021-prov-o.owl"]},
+  {"name": "skill_dcat3", "kind": "skill", "targets": ["_local/sources/OC-S022.html"], "gold": ["_local/sources/OC-S022-dcat3.ttl"]}
+ ],
+ "repeat": 1,
+ "agents": true,
+ "sample_size": 30,
+ "agent_calls": {"answer": 1, "sample_checker": 1, "builder": 2, "seeded_checker": 1}
+}

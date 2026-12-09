@@ -1,0 +1,165 @@
+"""Benchmark code kb/benchmark.py: runs without a model. Agent calls go to a stub."""
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kb'))
+
+import benchmark  # noqa: E402
+import ontology  # noqa: E402
+import owl2rl  # noqa: E402
+import relational  # noqa: E402
+
+AS_OF = '2026-12-07'
+P3 = 'psg:TEST-OD101-S3'
+NS = 'http://example.org/onto#'
+GOLD = f"""@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<{NS}Node> a owl:Class ; rdfs:comment "A node under test in the graph." .
+<{NS}Part> a owl:Class ; rdfs:subClassOf <{NS}Node> ; rdfs:comment "A part of a node." .
+<{NS}Missing> a owl:Class .
+"""
+
+
+def make_db(path):
+    seed = owl2rl.source_seed()
+    seed['evidence'].append(dict(
+        id='TEST-OD101-S3', issuer='Stanford', title='Ontology Development 101', revision='2001', type='method guide',
+        url='https://protege.stanford.edu/publications/ontology_development/ontology101.pdf',
+        scope='ontology development', limits='test fixture paraphrase', status='active', acquisition='local reading',
+        statement_kind='recommendation', locator='Section 3', claim='An iterative process builds an ontology.'))
+    db = sqlite3.connect(path)
+    db.execute('PRAGMA foreign_keys=ON')
+    relational.build(db, seed)
+    ontology.migrate(db)
+    ontology.load_owl2rl(db)
+    ontology.use_as_of(db, AS_OF)
+    with db:
+        ontology.load(db, dict(
+            entities=[dict(entity_id='ex:Node', iri=NS + 'Node', kind='class'),
+                      dict(entity_id='ex:Part', iri=NS + 'Part', kind='class')],
+            meanings=[dict(meaning_id='mN', entity_id='ex:Node', domain_id='general', authority='domain_passage',
+                           definition='A node under test in the graph.', passage_id=P3),
+                      dict(meaning_id='mP', entity_id='ex:Part', domain_id='general', authority='domain_passage',
+                           definition='A part of a node.', passage_id=P3)],
+            forms=[dict(meaning_id='mN', written_form='node', language='en', form_type='canonical'),
+                   dict(meaning_id='mP', written_form='part', language='en', form_type='canonical')],
+            facts=[dict(triple=['ex:Part', 'rdfs:subClassOf', 'ex:Node'], object_kind='entity', passage_id=P3)]))
+    db.close()
+
+
+def question(n, state_id=None):
+    return dict(id=state_id or f'Q-{n:02d}', question=f'Question {n}?', level='L1', answer_kind='yes_no',
+                answer='yes', locators=[dict(file='kb/benchmark.py', line=1)])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.db = self.dir / 'kb.sqlite3'
+        make_db(self.db)
+        (self.dir / 'gold.ttl').write_text(GOLD)
+        self.saved = benchmark.ADAPTER
+
+    def tearDown(self):
+        benchmark.ADAPTER = self.saved
+        self.tmp.cleanup()
+
+    def profile(self, **change):
+        base = dict(name='t', db=str(self.db), as_of=AS_OF, agents=False, seed='s')
+        base.update(change)
+        return benchmark.load_profile(None, **base)
+
+    def run_it(self, **change):
+        return benchmark.run(self.profile(**change), self.dir / 'out')
+
+
+class RunTests(Base):
+    def test_run_without_gold_and_agents(self):
+        result = self.run_it()
+        measures = result['measures']
+        self.assertEqual(sorted(measures), sorted({'M1', 'M3', 'M10'} | ({'M4'} if benchmark.CATALOGUE.is_file() else set())))
+        self.assertEqual(measures['M10']['value'], 1.0)
+        self.assertEqual(measures['M3']['denominator'], measures['M3']['terms']['total'] + measures['M3']['passages']['total'])
+        for entry in measures.values():
+            for key in ('value', 'numerator', 'denominator', 'population', 'seed', 'model', 'digest'):
+                self.assertIn(key, entry)
+        run_dir = self.dir / 'out' / 't' / result['run']
+        self.assertEqual(json.loads((run_dir / 'result.json').read_text())['measures'].keys(), measures.keys())
+        history = (self.dir / 'out' / 't' / 'history.jsonl').read_text().splitlines()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(json.loads(history[0])['run'], result['run'])
+
+    def test_run_with_gold(self):
+        measures = self.run_it(gold=[str(self.dir / 'gold.ttl')])['measures']
+        gold = measures['M5']
+        self.assertEqual(gold['components']['terms']['gold'], 3)
+        self.assertEqual(gold['components']['terms']['recall'], round(2 / 3, 4))
+        self.assertEqual(gold['components']['terms']['precision'], 1.0)
+        self.assertEqual(gold['components']['subclass_pairs']['f1'], 1.0)
+        self.assertEqual(gold['components']['definitions']['matched'], 2)
+        self.assertNotIn('M6', measures)
+
+    def test_measures_without_inputs_have_no_entry(self):
+        result = benchmark.run(benchmark.load_profile(None, name='empty', agents=False), self.dir / 'out')
+        self.assertEqual(sorted(result['measures']), ['M10'])
+        text = (self.dir / 'out' / 'empty' / result['run'] / 'result.json').read_text()
+        self.assertNotIn('null', text)
+
+    def test_agent_measures_use_the_stub_and_the_cost_entry_counts_calls(self):
+        questions = [question(1), question(2)]
+        qfile = self.dir / 'q.json'
+        qfile.write_text(json.dumps(questions))
+        calls = []
+
+        def stub(role, packet):
+            calls.append(role)
+            self.assertIn('kb_turtle', packet)
+            return dict(result=dict(answers={'Q-01': 'Yes', 'Q-02': 'no'}), usage=dict(input_tokens=5, output_tokens=2),
+                        model='stub')
+        benchmark.ADAPTER = stub
+        profile = self.profile(agents=True)
+        profile['questions'] = dict(file=str(qfile))
+        measures = benchmark.run(profile, self.dir / 'out')['measures']
+        self.assertEqual(calls, ['answer'])
+        self.assertEqual(measures['M6']['numerator'], 1)
+        self.assertEqual(measures['M6']['model'], ['stub'])
+        self.assertEqual(measures['M11']['value'], 1)
+        self.assertEqual(measures['M11']['input_tokens'], 5)
+
+    def test_version_file_matches_the_measure_code(self):
+        stored = json.loads(benchmark.VERSION_FILE.read_text())
+        self.assertEqual(stored['measures'], benchmark.measure_digests())
+
+
+class DrawTests(unittest.TestCase):
+    def bank(self):
+        return [question(n) for n in range(1, 41)]
+
+    def test_draw_is_deterministic_and_has_20_questions(self):
+        first = benchmark.draw_questions(self.bank(), 20, 'iteration', {})
+        again = benchmark.draw_questions(list(reversed(self.bank())), 20, 'iteration', {})
+        self.assertEqual(len(first), 20)
+        self.assertEqual([q['id'] for q in first], [q['id'] for q in again])
+        other = benchmark.draw_questions(self.bank(), 20, 'other', {})
+        self.assertNotEqual([q['id'] for q in first], [q['id'] for q in other])
+
+    def test_draw_skips_known_and_retired_questions(self):
+        states = {f'Q-{n:02d}': 'known' for n in range(1, 11)} | {f'Q-{n:02d}': 'retired' for n in range(11, 21)}
+        drawn = benchmark.draw_questions(self.bank(), 20, 'iteration', states)
+        self.assertEqual(len(drawn), 20)
+        self.assertTrue(all(int(q['id'][2:]) > 20 for q in drawn))
+        self.assertEqual(len(benchmark.draw_questions(self.bank()[:5], 20, 'iteration', {})), 5)
+
+    def test_upper_bound_of_the_defect_share(self):
+        self.assertAlmostEqual(benchmark.clopper_pearson_upper(0, 30), 1 - 0.05 ** (1 / 30), places=3)
+        self.assertEqual(benchmark.clopper_pearson_upper(30, 30), 1.0)
+
+
+if __name__ == '__main__':
+    unittest.main()
