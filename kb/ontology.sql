@@ -196,6 +196,17 @@ CREATE TABLE IF NOT EXISTS triage_assignment(
   triage_rule_id TEXT NOT NULL REFERENCES triage_rule,
   PRIMARY KEY(document_id,normalized,language,written_form),
   FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES form_decision);
+-- One reader read one form decision. The first four columns are the key of form_decision. reviewer holds the
+-- agent run identifier that the workflow script records. reviewed_on holds the date YYYY-MM-DD of the reading.
+CREATE TABLE IF NOT EXISTS decision_review(
+  document_id TEXT NOT NULL,
+  normalized TEXT NOT NULL,
+  language TEXT NOT NULL,
+  written_form TEXT NOT NULL,
+  reviewer TEXT NOT NULL CHECK(trim(reviewer)<>''),
+  reviewed_on TEXT NOT NULL CHECK(reviewed_on IS date(reviewed_on)),
+  PRIMARY KEY(document_id,normalized,language,written_form,reviewer),
+  FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES form_decision);
 CREATE TABLE IF NOT EXISTS ontology_release(
   release_id TEXT PRIMARY KEY,
   rows_sha256 TEXT NOT NULL,
