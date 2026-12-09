@@ -118,7 +118,7 @@ class BuildTest(unittest.TestCase):
                       'charspan': [0, 9]}]}]
         Path(window['output']).write_text(json.dumps({
             'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'start_page': 1, 'end_page': 2, 'start': None,
-            'end': {'page': 2, 'text': 'Page two.'}, 'texts': texts, 'tables': [], 'pictures': [],
+            'end': {'page': 2, 'text': 'Page two.'}, 'sequence_end': True, 'texts': texts, 'tables': [], 'pictures': [],
             'empty_pages': [], 'not_found': []}))
         state = build.build(self.db, listing, self.out, 3, root=root)
         self.assertFalse(Path(window['window_file']).exists())

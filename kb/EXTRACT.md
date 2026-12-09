@@ -59,7 +59,7 @@ The step extracts no text.
 
 1. **Short PDF.** A PDF with at most `N` pages (`--short-pdf-pages N`, default 4) goes to one agent for the whole PDF: one window from page 1 to the last page.
 2. **Long PDF.** The top-level chapters are the outline entries of the lowest level number that carry a page. Each chapter is one sequence, from its first page to the page before the next chapter. The pages before the first chapter form one sequence. A PDF without an outline is one sequence. The sequences run in parallel. The windows of one sequence run one after another.
-3. **Window.** A window is a page range for one agent. It holds at most `N` pages. The first window of a sequence starts at the first page of the sequence with no cursor. The agent reads the window file from the start point, decides where it stops inside the window and returns its items and its end cursor. The next window of the sequence starts at the page of the end cursor, with that cursor. The sequence ends when a window reaches the last page of the sequence and its end cursor lies on that page.
+3. **Window.** A window is a page range for one agent. It holds at most `N` pages. The first window of a sequence starts at the first page of the sequence with no cursor. The agent reads the window file from the start point, decides where it stops inside the window and returns its items and its end cursor. The sequence ends only when the agent output states `sequence_end: true`. Otherwise, the next window of the sequence starts at the page of the end cursor, with that cursor.
 4. **Cursor.** A cursor is `{"page": P, "text": "..."}`: the page where the agent stopped and the last sentence that it extracted, word for word.
 5. **Agent inputs.** The coordinator gives each agent the values of one window of `build-state.json` `next.inputs.windows`: `window_file` (path of the window file), `source_id`, `sequence`, `start_page` and `end_page` (the pages of the original PDF), `start` (the start cursor or `null`), `output` (path of the output file) and `prompt` (`skills/knowledge-curation/agents/pdf.md`). The inputs hold no path of the original PDF. The code passes no extracted text to the agent. No task file and no group file exists.
 6. **Output file name.** `OUT/pdf/<id>/<sequence>-<start_page>-<attempt>.json`. When the sequence already used that name, the name gets the suffix `-2`, `-3`, and so on.
@@ -73,7 +73,7 @@ The step extracts no text.
 
 ```json
 {"producer": "MODEL_ID", "source_id": "ID", "sequence": 1, "start_page": 1, "end_page": 4,
- "start": null, "end": {"page": 3, "text": "Last sentence of the agent."},
+ "start": null, "end": {"page": 3, "text": "Last sentence of the agent."}, "sequence_end": false,
  "texts": [], "tables": [], "pictures": [], "empty_pages": [2], "not_found": [{"page": 3, "description": "..."}]}
 ```
 
@@ -82,6 +82,7 @@ The step extracts no text.
 - `start`: the start cursor of the window, unchanged, or `null` when the window has no start cursor.
 - Page numbers: each page number of the output counts in the window file (section "Plan and windows", rule "Page numbers").
 - `end`: the end cursor.
+- `sequence_end`: `true` when the agent reached the end of the last page of the sequence, else `false`.
 - `texts`, `tables`, `pictures`: `TextItem`, `TableItem` and `PictureItem` JSON in reading order. Each item has at least one `prov`. The code sets `self_ref` of each item to its position in its list (`#/texts/0`, `#/tables/0`, `#/pictures/0`). A caption (`{"$ref": "#/texts/N"}`) names an item of `texts` of the same file.
 - `empty_pages`: the pages of the window without content.
 - `not_found`: each point where the agent could not find the content: `page` and `description`.
@@ -90,13 +91,13 @@ The step extracts no text.
 
 The code checks each output file with `check_output`. A defect makes the window fail.
 
-1. **Schema.** The file holds each key of the format. `source_id`, `sequence`, `start_page` and `end_page` equal the values of the window. Each item validates with the docling_core pydantic model of its kind.
-2. **Continuity.** `start` repeats the start cursor of the window unchanged. The code then converts the page numbers to the pages of the PDF. The page of the end cursor lies inside the window. The text of the end cursor equals the end of the text of the last item of `texts`, after whitespace normalization. The end cursor differs from the start cursor.
-3. **Coverage.** Each page from the start page to the page of the end cursor has at least one item or is listed in `empty_pages`.
+1. **Schema.** The file holds each key of the format. `source_id`, `sequence`, `start_page` and `end_page` equal the values of the window. `sequence_end` is a boolean. Each item validates with the docling_core pydantic model of its kind.
+2. **Continuity.** `start` repeats the start cursor of the window unchanged. The code then converts the page numbers to the pages of the PDF. The page of the end cursor lies inside the window, on or after the page of the start cursor. The text of the end cursor equals the end of the text of the last item of `texts`, after whitespace normalization. The end cursor differs from the start cursor. An output with `sequence_end: true` fails when the last page of the sequence lies outside the window.
+3. **Coverage.** Each page from the start page to the page of the end cursor has at least one item or is listed in `empty_pages`. With `sequence_end: true`, the range runs to the last page of the window.
 
 ## Failure and retry
 
-1. **Retry.** A failed window gets ONE retry with a changed window from the same point: one page fewer, when the window has 2 or more pages. Else one page earlier as a pre-page and with no cursor, when the sequence holds the page before the window.
+1. **Retry.** A failed window gets ONE retry with a changed window from the same point: one page fewer, when the window has 2 or more pages. Else one page earlier as a pre-page and with the same cursor, when the sequence holds the page before the window. In a pre-page retry with a cursor, the window file starts one page before the page of the cursor, and the output starts at the cursor.
 2. **Failed page.** When the retry fails too, or when no changed window exists, the code marks only the first page of the window as failed, with the defects. The next window starts at the page after that page, with no cursor.
 3. **No loop.** The code runs no other rerun.
 
@@ -105,7 +106,7 @@ The code checks each output file with `check_output`. A defect makes the window 
 After all sequences of one PDF end, the build step `pdf-stitch` runs `stitch`:
 
 1. **Text of the failed pages.** The code extracts the full text of each failed page with `PdfTextPage.get_text_range()` of pypdfium2, for the recovery only. No extraction agent receives this text.
-2. **Code stitch.** Where two outputs overlap (a pre-page retry), the code drops each item of the later output on the overlap pages whose page, kind and normalized text equal an item of the earlier output. The code records an overlap as unresolved in two cases. Case 1: both outputs hold items on the overlap pages, and no item of the later output matches. Case 2: a text item of the later output without a match comes before a matched text item. The order rule of case 2 applies only to items of `texts`. `OUT/pdf/<id>/stitch.json` holds the outputs, the dropped items, the overlaps and the failed pages with their text.
+2. **Code stitch.** Where two outputs overlap (a pre-page retry with no cursor), the code drops each item of the later output on the overlap pages whose page, kind and normalized text equal an item of the earlier output. The code records an overlap as unresolved in two cases. Case 1: both outputs hold items on the overlap pages, and no item of the later output matches. Case 2: a text item of the later output without a match comes before a matched text item. The order rule of case 2 applies only to items of `texts`. `OUT/pdf/<id>/stitch.json` holds the outputs, the dropped items, the overlaps and the failed pages with their text.
 3. **Recovery agent.** Only a PDF with failed pages or unresolved overlaps gets ONE recovery agent. The agent receives the values of `build-state.json` `next.inputs.recoveries`: the outputs on both sides of each gap or overlap, the code text of the failed pages, the code stitch (`stitch.json`), the output path `OUT/pdf/<id>/recovery.json` and the prompt file `skills/knowledge-curation/agents/pdf-recovery.md`. The input holds no path of the original PDF.
 4. **Recovery window files.** At the recovery step no window file of the extraction exists. The code cuts one window file per gap or overlap (`open_recovery`), with the same cut, name rule and content check: the pages of the gap, the page before and the page after, inside the PDF. Each entry of `outputs` holds `window_file`, `start_page` and `end_page` of the window file and `window_pages` (the pages of the gap, counted in the window file). After a failed cut, `window_file` is `null` and `cut_defects` holds the defects; the key `recovery_cuts` of `progress.json` records the failed cut, and the code cuts that window file no second time.
 5. **Recovery output.** `{"producer", "source_id", "texts", "tables", "pictures", "not_found"}`. The items hold, for each page that the output names, all the items of that page. `not_found` lists each point where the agent could not find the content. Each item names its window file in the meta key `pdf__window_file`, and each `not_found` point in the key `window_file` (the path or the file name). Each page number counts in that window file. The code converts each page number with the `start_page` of that window file and removes the two keys (`recovery_to_original`).
