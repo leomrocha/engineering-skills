@@ -1,8 +1,8 @@
 """Ontology layer: passages, entities, meanings, lexical forms, facts, rules, reasoning and export.
 
 Commands (JSON output):
-  init                       create the database file at --db (kb/schema.sql, the ontology tables, table kb_meta with the
-                             marker) and migrate the statement layer; --overwrite --archive DIR archives an existing
+  init                       create the database file at --db (kb/schema.sql, the ontology tables)
+                             and migrate the statement layer; --overwrite --archive DIR archives an existing
                              file first. An existing file without --overwrite is an error
   load FILE                  import ontology records from a JSON file
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
@@ -52,9 +52,7 @@ Every command needs --db FILE. open_db opens the file. A write command inserts n
 existing rows; load fills the null fillable columns of an existing row (insert_or_fill). The command reports the
 rows without a change (key skipped). --update lets it change existing rows: a row takes each value that the record
 gives. --overwrite (init and load) archives the file to --archive DIR, then creates it again. load reads its file
-before that; when the load into the new file fails, load copies the archive copy back. A file without the row
-('kind','ontology') in table kb_meta is refused. open_db prints one JSON line (key schema_digest) on stderr when
-kb/ontology.sql differs from the layer that created the file.
+before that; when the load into the new file fails, load copies the archive copy back.
 
 As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of kb/checks.json.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
@@ -111,65 +109,29 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
               'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept'}
 
 
-# Marker table of a database file that holds the ontology layer. open_db writes it in mode init and checks it in every
-# other mode.
-META_DDL = 'CREATE TABLE IF NOT EXISTS kb_meta(key TEXT PRIMARY KEY, value TEXT)'
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
-ENGINEERING_DB = ROOT / 'engineering.sqlite3'
 
 
 class OntologyConnection(sqlite3.Connection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. archive_copy: the path of the archive copy that
-    mode 'overwrite' wrote, else None. schema_digest_differs: the stored digest and the digest of kb/ontology.sql
-    when they differ, else None."""
+    mode 'overwrite' wrote, else None."""
     write_mode = None
     skipped = None
     archive_copy = None
-    schema_digest_differs = None
-
-
-def schema_digest():
-    """SHA-256 of kb/ontology.sql."""
-    return hashlib.sha256((ROOT / 'ontology.sql').read_bytes()).hexdigest()
 
 
 def file_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _has_marker(db):
-    try:
-        return db.execute("SELECT 1 FROM kb_meta WHERE key='kind' AND value='ontology'").fetchone() is not None
-    except sqlite3.Error:
-        return False
-
-
-def _digest_difference(db):
-    """(stored, current) when the row schema_digest of kb_meta differs from the digest of kb/ontology.sql, else
-    None. A file without the row gives (None, current)."""
-    row = db.execute("SELECT value FROM kb_meta WHERE key='schema_digest'").fetchone()
-    stored, current = (row[0] if row else None), schema_digest()
-    return None if stored == current else (stored, current)
-
-
-def write_marker(db):
-    """Write the marker rows of kb_meta into the connection db (a plain sqlite3 connection also works). Existing
-    rows stay."""
-    with db:
-        db.execute(META_DDL)
-        db.executemany('INSERT OR IGNORE INTO kb_meta(key,value) VALUES(?,?)',
-                       (('kind', 'ontology'), ('schema_digest', schema_digest())))
-
-
 def _create_file(path):
-    """Create the database file at path from kb/schema.sql, the ontology layer and the marker rows."""
+    """Create the database file at path from kb/schema.sql, and the ontology layer."""
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), factory=OntologyConnection)
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
         create(db)
-        write_marker(db)
     except BaseException:
         db.close()
         path.unlink(missing_ok=True)
@@ -180,24 +142,16 @@ def _create_file(path):
 def open_db(path, mode='load', archive=None):
     """Open the ontology database file at path and return a sqlite3.Connection with foreign_keys ON.
 
-    mode 'init': create the file (kb/schema.sql, the ontology layer, table kb_meta with the rows ('kind','ontology')
-    and ('schema_digest', SHA-256 of kb/ontology.sql)); ValueError when the file exists.
+    mode 'init': create the file (kb/schema.sql, the ontology layer); ValueError when the file exists.
     mode 'load': open an existing file; inserts add new rows and skip existing rows (db.skipped counts them).
     mode 'update': open an existing file; inserts change existing rows.
     mode 'overwrite': copy the file to ARCHIVE/NAME.SHA256PREFIX.sqlite3 (archive: a folder, required), check that the
     copy has the digest of the original, then create the file again as in mode 'init'.
     mode 'read': open an existing file read-only.
-    Every mode except 'init' refuses a file without the row ('kind','ontology') in kb_meta. A write mode refuses
-    kb/engineering.sqlite3.
-    Modes 'load', 'update' and 'read' compare the row schema_digest with the SHA-256 of kb/ontology.sql. On a
-    difference open_db sets db.schema_digest_differs to (stored, current) and prints one JSON line with the key
-    schema_digest on stderr; the file opens, because init of a later layer changes the tables and keeps the row.
     Mode 'overwrite' sets db.archive_copy to the path of the archive copy."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
-    if mode != 'read' and path.resolve() == ENGINEERING_DB.resolve():
-        raise ValueError(f'{path}: open_db opens this file in no write mode')
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')
@@ -210,9 +164,6 @@ def open_db(path, mode='load', archive=None):
     if mode == 'overwrite':
         if archive is None:
             raise ValueError('overwrite needs an archive folder')
-        with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as old:
-            if not _has_marker(old):
-                raise ValueError(f"{path}: no row ('kind','ontology') in kb_meta; open_db refuses the file")
         digest = file_digest(path)
         archive = Path(archive)
         archive.mkdir(parents=True, exist_ok=True)
@@ -231,17 +182,8 @@ def open_db(path, mode='load', archive=None):
         return db
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
-    if not _has_marker(db):
-        db.close()
-        raise ValueError(f"{path}: no row ('kind','ontology') in kb_meta; open_db refuses the file")
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else mode
-    db.schema_digest_differs = _digest_difference(db)
-    if db.schema_digest_differs:
-        stored, current = db.schema_digest_differs
-        print(json.dumps(dict(schema_digest=dict(file=str(path), stored=stored, current=current,
-                                                 note='kb/ontology.sql differs from the layer that created the file'))),
-              file=sys.stderr)
     return db
 
 
@@ -512,7 +454,6 @@ def create(db):
     with db:
         for prefix, iri in NAMESPACES.items():
             insert(db, 'kb_namespace', (prefix, iri))
-        insert(db, 'kb_domain', (GENERAL, 'General', None, None))
     return upgraded
 
 
@@ -1615,8 +1556,8 @@ def export_records(db):
                                           f"({','.join(repr(p) for p in NAMESPACES)}) ORDER BY prefix")))
     out['passages'] = table('SELECT passage_id,section_id,statement_id,ordinal,locator,summary,span_sha256 FROM src_source_passage '
                             "WHERE statement_id IS NULL OR passage_id<>'psg:'||statement_id ORDER BY passage_id")
-    out['domains'] = table('SELECT domain_id,label,parent_domain_id,subject_id FROM kb_domain WHERE domain_id<>? '
-                           'AND (subject_id IS NULL OR subject_id<>domain_id) ORDER BY domain_id', (GENERAL,))
+    out['domains'] = table('SELECT domain_id,label,parent_domain_id,subject_id FROM kb_domain '
+                           'WHERE subject_id IS NULL OR subject_id<>domain_id ORDER BY domain_id')
     out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM kb_entity "
                             "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
     out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definition_kind,authority,passage_id,reference_title,"

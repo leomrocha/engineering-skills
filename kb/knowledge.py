@@ -1,8 +1,6 @@
 """Offline evidence search, append-only import and deterministic rule replay.
 
-A read command (search, navigate, infer) without --db reads engineering.sqlite3 in the folder of this file.
-A write command (build, migrate-03) needs --db FILE; build also needs --seed FILE. No write command has a default
-database file."""
+Every command needs --db FILE; build also needs --seed FILE. No command has a default database file."""
 from relational import build, migrate, records, save_run
 from resource_store import public_only, verify_common
 import argparse
@@ -91,7 +89,7 @@ def infer(db, case, *, pinned_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db', type=Path, help='database file; build and migrate-03 require it')
+    parser.add_argument('--db', type=Path, required=True, help='database file')
     sub = parser.add_subparsers(dest='action',required=True)
     sub.add_parser('build').add_argument('--seed',type=Path,required=True)
     sub.add_parser('search').add_argument('term')
@@ -101,10 +99,6 @@ def main():
     inference.add_argument('case',type=Path)
     inference.add_argument('--project-run',type=Path)
     args = parser.parse_args()
-    if args.db is None:
-        if args.action in ('build','migrate-03'):
-            parser.error(f'{args.action} writes a database: --db FILE is required')
-        args.db = ROOT/'engineering.sqlite3'
     uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
     with sqlite3.connect(uri,uri=True) as db:
         db.execute('PRAGMA foreign_keys=ON')

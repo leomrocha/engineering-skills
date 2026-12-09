@@ -1,4 +1,4 @@
-"""open_db of kb/ontology.py: modes, marker, load and update rows, overwrite archive, required --db."""
+"""open_db of kb/ontology.py: modes, load and update rows, overwrite archive, required --db."""
 import hashlib
 import json
 import sqlite3
@@ -44,6 +44,7 @@ class OpenDbTests(unittest.TestCase):
 
     def make(self):
         db = ontology.open_db(self.path, 'init')
+        db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
         seed_passage(db)
         db.close()
 
@@ -54,7 +55,7 @@ class OpenDbTests(unittest.TestCase):
 
     def test_every_command_without_db_fails(self):
         """Each command that needs --db stops without it and names --db on stderr. knowledge.py and catalog.py:
-        the write commands."""
+        every command."""
         kb = ROOT / 'kb'
         commands = [
             [kb / 'ontology.py', 'counts'],
@@ -70,6 +71,13 @@ class OpenDbTests(unittest.TestCase):
             [kb / 'knowledge.py', 'migrate-03', 'old.sqlite3'],
             [kb / 'catalog.py', 'restore', 'x.jsonl'],
             [kb / 'catalog.py', 'reindex'],
+            [kb / 'knowledge.py', 'search', 'x'],
+            [kb / 'knowledge.py', 'navigate', 'x'],
+            [kb / 'knowledge.py', 'infer', 'x.json'],
+            [kb / 'catalog.py', 'find', 'x'],
+            [kb / 'catalog.py', 'links', 'x'],
+            [kb / 'catalog.py', 'jsonl'],
+            [kb / 'catalog.py', 'triples'],
         ]
         for command in commands:
             with self.subTest(command=' '.join(str(c) for c in command[:2])):
@@ -194,32 +202,6 @@ class OpenDbTests(unittest.TestCase):
                              'http://ex.example/')
             self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
 
-    def test_open_db_reports_another_schema_digest(self):
-        self.make()
-        db = ontology.open_db(self.path, 'read')
-        self.assertIsNone(db.schema_digest_differs)
-        db.close()
-        with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE kb_meta SET value='old' WHERE key='schema_digest'")
-        done = subprocess.run([sys.executable, '-B', ONTOLOGY_PY, '--db', str(self.path), 'counts'],
-                              capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        line = json.loads(done.stderr.splitlines()[0])['schema_digest']
-        self.assertEqual((line['stored'], line['current']), ('old', digest(ROOT / 'kb' / 'ontology.sql')))
-
-    def test_passages_commands_refuse_a_file_without_the_marker(self):
-        plain = self.dir / 'plain.sqlite3'
-        sqlite3.connect(plain).close()
-        source, mapping = self.dir / 'x.html', self.dir / 'm.json'
-        source.write_text('<html><body><h1 id="a">A</h1><p>text</p></body></html>')
-        mapping.write_text('{}')
-        for command in ('quote-check', 'support'):
-            with self.subTest(command=command):
-                done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), command, str(source),
-                                       '--db', str(plain), '--map', str(mapping)], capture_output=True, text=True)
-                self.assertEqual(done.returncode, 2)
-                self.assertIn('kb_meta', done.stderr)
-
     def test_terms_without_db_reads_the_checks_file(self):
         source, checks = self.dir / 'x.html', self.dir / 'checks.json'
         source.write_text('<html><body><h1 id="a">A</h1><p>text</p></body></html>')
@@ -235,11 +217,8 @@ class OpenDbTests(unittest.TestCase):
         self.assertEqual((options['status'], options['checks_file']),
                          ('STANDARD', str(ROOT / 'kb' / 'checks.json')))
 
-    def test_init_writes_the_marker_and_refuses_an_existing_file(self):
+    def test_init_refuses_an_existing_file(self):
         self.make()
-        with sqlite3.connect(self.path) as db:
-            meta = dict(db.execute('SELECT key,value FROM kb_meta'))
-        self.assertEqual(meta, dict(kind='ontology', schema_digest=digest(ROOT / 'kb' / 'ontology.sql')))
         with self.assertRaises(ValueError):
             ontology.open_db(self.path, 'init')
 
@@ -250,20 +229,6 @@ class OpenDbTests(unittest.TestCase):
                 db = ontology.open_db(self.path, mode)
                 self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
                 db.close()
-
-    def test_an_empty_sqlite_file_without_the_marker_is_refused(self):
-        sqlite3.connect(self.path).close()
-        for mode in ('load', 'update', 'overwrite', 'read'):
-            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, 'kb_meta'):
-                ontology.open_db(self.path, mode, self.dir / 'archive')
-        self.assertEqual(self.path.stat().st_size, 0)
-
-    def test_a_file_with_another_marker_is_refused(self):
-        with sqlite3.connect(self.path) as db:
-            db.execute('CREATE TABLE kb_meta(key TEXT PRIMARY KEY, value TEXT)')
-            db.execute("INSERT INTO kb_meta VALUES('kind','other')")
-        with self.assertRaisesRegex(ValueError, 'kb_meta'):
-            ontology.open_db(self.path, 'load')
 
     def test_two_load_runs_give_the_same_rows(self):
         self.make()
@@ -321,7 +286,7 @@ class OpenDbTests(unittest.TestCase):
         self.assertEqual(copies[0].name, f'kb.{before[:12]}.sqlite3')
         self.assertNotEqual(digest(self.path), before)
         with sqlite3.connect(self.path) as db:
-            self.assertEqual(db.execute("SELECT value FROM kb_meta WHERE key='kind'").fetchone()[0], 'ontology')
+            self.assertEqual(db.execute('SELECT domain_id FROM kb_domain').fetchall(), [])
             self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
 
     def test_overwrite_needs_an_archive_folder(self):
@@ -330,11 +295,6 @@ class OpenDbTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ontology.open_db(self.path, 'overwrite')
         self.assertEqual(digest(self.path), before)
-
-    def test_the_engineering_database_opens_in_no_write_mode(self):
-        for mode in ('load', 'update', 'overwrite', 'init'):
-            with self.subTest(mode=mode), self.assertRaises(ValueError):
-                ontology.open_db(ontology.ENGINEERING_DB, mode, self.dir / 'archive')
 
     def test_the_init_command_creates_the_file_and_refuses_an_existing_one(self):
         base = [sys.executable, '-B', ONTOLOGY_PY, '--db', str(self.path)]
