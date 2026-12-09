@@ -385,7 +385,8 @@ INSERT INTO meaning VALUES('m-front','A graph pattern groups patterns.','psg:fro
 INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
 """)
         mapping = {'(front matter)': 'psg:front', '2 Graph patterns': 'psg:2'}
-        out = {r['meaning_id']: r for r in passages.support(path, db, mapping, heading=r'^(\d+)\s+[A-Z]', min_words=5)}
+        out = {r['meaning_id']: r for r in passages.support(path, db, mapping, heading=r'^(\d+)\s+[A-Z]', min_words=5,
+                                                               as_of=AS_OF)}
         self.assertTrue(out['m-front']['listing'])
         self.assertNotIn('m-good', out)
         self.assertLess(out['m-off']['content_share'], 0.3)

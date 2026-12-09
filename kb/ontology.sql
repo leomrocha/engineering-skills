@@ -203,10 +203,20 @@ CREATE TABLE IF NOT EXISTS ontology_release(
   reviewer TEXT NOT NULL,
   reviewed_at TEXT NOT NULL,
   CHECK(author<>reviewer));
--- A meaning is current when today is inside its validity dates. A replaced meaning gets valid_until.
+-- Current views. A record is current when the as-of date is inside its validity dates (valid_from, valid_until).
+-- A replaced record gets valid_until. as_of_date() is a function of the connection: ontology.py registers it with
+-- the key as_of of checks.json in the folder of the database, or with --as-of DATE. A connection without the
+-- function cannot read these views or the views that read them.
+CREATE VIEW IF NOT EXISTS current_entity AS
+  SELECT e.* FROM entity e WHERE (e.valid_from IS NULL OR e.valid_from<=as_of_date())
+    AND (e.valid_until IS NULL OR e.valid_until>as_of_date());
+CREATE VIEW IF NOT EXISTS current_fact AS
+  SELECT f.* FROM fact f WHERE (f.valid_from IS NULL OR f.valid_from<=as_of_date())
+    AND (f.valid_until IS NULL OR f.valid_until>as_of_date());
+-- A meaning is current when it and its entity are current.
 CREATE VIEW IF NOT EXISTS current_meaning AS
-  SELECT m.* FROM meaning m WHERE (m.valid_from IS NULL OR m.valid_from<=date('now'))
-    AND (m.valid_until IS NULL OR m.valid_until>date('now'));
+  SELECT m.* FROM meaning m JOIN current_entity e USING(entity_id)
+  WHERE (m.valid_from IS NULL OR m.valid_from<=as_of_date()) AND (m.valid_until IS NULL OR m.valid_until>as_of_date());
 -- Read interface for competency questions.
 CREATE VIEW IF NOT EXISTS passage_citation AS
   SELECT p.passage_id,p.locator AS passage_locator,p.summary,p.statement_id,s.section_id,s.locator AS section_locator,
@@ -221,7 +231,8 @@ CREATE VIEW IF NOT EXISTS entity_definition AS
          COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator
   FROM current_meaning m JOIN entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
 CREATE VIEW IF NOT EXISTS relation AS
-  SELECT f.* FROM fact f JOIN entity p ON p.entity_id=f.predicate WHERE p.kind IN ('object_property','datatype_property');
+  SELECT f.* FROM current_fact f JOIN current_entity p ON p.entity_id=f.predicate
+  WHERE p.kind IN ('object_property','datatype_property');
 -- Each fact of the derivation tree of a root fact, once. The recursion keeps no depth, so a fact reached through
 -- many paths is visited once. `ontology.py explain` gives the depth of each step.
 CREATE VIEW IF NOT EXISTS fact_explanation AS
@@ -246,7 +257,7 @@ CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
   JOIN meaning_form mf USING(form_id) JOIN current_meaning m ON m.meaning_id=mf.meaning_id
   WHERE o.meaning_id IS NULL GROUP BY o.occurrence_id HAVING count(DISTINCT mf.meaning_id)>1;
 CREATE VIEW IF NOT EXISTS entity_without_definition AS
-  SELECT e.* FROM entity e WHERE e.status='active' AND (e.valid_until IS NULL OR e.valid_until>date('now'))
+  SELECT e.* FROM current_entity e WHERE e.status='active'
     AND NOT EXISTS(SELECT 1 FROM current_meaning m WHERE m.entity_id=e.entity_id);
 CREATE VIEW IF NOT EXISTS pointer_meaning AS
   SELECT m.* FROM current_meaning m WHERE m.definition_status='pointer';
@@ -265,8 +276,8 @@ CREATE VIEW IF NOT EXISTS untriaged_candidate AS
     AND NOT EXISTS(SELECT 1 FROM form_decision d WHERE d.normalized=c.normalized AND d.language=c.language
       AND d.document_id IN ('',c.document_id));
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
-  SELECT f.fact_id,t.term FROM fact f JOIN (SELECT fact_id,subject AS term FROM fact UNION SELECT fact_id,predicate FROM fact
-    UNION SELECT fact_id,object FROM fact WHERE object_kind='entity') t USING(fact_id)
+  SELECT t.fact_id,t.term FROM (SELECT fact_id,subject AS term FROM current_fact UNION SELECT fact_id,predicate FROM current_fact
+    UNION SELECT fact_id,object FROM current_fact WHERE object_kind='entity') t
   WHERE NOT EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=t.term)
     AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb');
 -- Coverage: documents with passages and no recognition result; cited passages without summary.
@@ -286,26 +297,26 @@ CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
     OR EXISTS(SELECT 1 FROM inference_rule r WHERE r.passage_id=p.passage_id)
     OR EXISTS(SELECT 1 FROM rule_exception x WHERE x.passage_id=p.passage_id));
 -- Structure: classes without an asserted superclass, entities with no asserted fact other than a type,
--- object properties without domain or range.
+-- object properties without domain or range. The structure views read the current views.
 CREATE VIEW IF NOT EXISTS class_without_superclass AS
-  SELECT e.entity_id FROM entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
+  SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
     AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
 -- Predicates that declare or describe an entity and give no domain relation: rdf:type, rdfs:isDefinedBy,
 -- each annotation property, and each property with a fact 'rdfs:subPropertyOf rdfs:isDefinedBy'.
 CREATE VIEW IF NOT EXISTS declaration_predicate AS
   SELECT 'rdf:type' AS predicate UNION SELECT 'rdfs:isDefinedBy'
-  UNION SELECT entity_id FROM entity WHERE kind='annotation_property'
-  UNION SELECT subject FROM fact WHERE predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' AND object_kind='entity';
+  UNION SELECT entity_id FROM current_entity WHERE kind='annotation_property'
+  UNION SELECT subject FROM current_fact WHERE predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' AND object_kind='entity';
 CREATE VIEW IF NOT EXISTS entity_without_relation AS
-  SELECT e.entity_id,e.kind FROM entity e WHERE NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
+  SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
     AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
     AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity')));
 CREATE VIEW IF NOT EXISTS property_without_domain AS
-  SELECT e.entity_id,e.kind FROM entity e WHERE e.kind IN ('object_property','datatype_property')
-    AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:domain');
+  SELECT e.entity_id,e.kind FROM current_entity e WHERE e.kind IN ('object_property','datatype_property')
+    AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:domain');
 CREATE VIEW IF NOT EXISTS property_without_range AS
-  SELECT e.entity_id,e.kind FROM entity e WHERE e.kind IN ('object_property','datatype_property')
-    AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:range');
+  SELECT e.entity_id,e.kind FROM current_entity e WHERE e.kind IN ('object_property','datatype_property')
+    AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.subject=e.entity_id AND f.predicate='rdfs:range');
 -- An earlier version of a reasoning rule that stays active with no end date while a later version exists.
 -- Case rules keep their versions in the statement layer (rule_version) and are left out.
 CREATE VIEW IF NOT EXISTS superseded_rule_open AS
@@ -326,23 +337,23 @@ CREATE VIEW IF NOT EXISTS document_without_extraction AS
 -- A property that only states origin (a sub-property of rdfs:isDefinedBy) and has a domain or a range:
 -- rules prp-dom and prp-rng then type every subject and object of each declaration fact.
 CREATE VIEW IF NOT EXISTS declaration_property_with_domain AS
-  SELECT DISTINCT f.subject AS entity_id,f.predicate FROM fact f
-  WHERE f.predicate IN ('rdfs:domain','rdfs:range') AND f.origin='asserted' AND EXISTS(SELECT 1 FROM fact s
+  SELECT DISTINCT f.subject AS entity_id,f.predicate FROM current_fact f
+  WHERE f.predicate IN ('rdfs:domain','rdfs:range') AND f.origin='asserted' AND EXISTS(SELECT 1 FROM current_fact s
     WHERE s.subject=f.subject AND s.predicate='rdfs:subPropertyOf' AND s.object='rdfs:isDefinedBy' AND s.object_kind='entity');
 -- A property axiom whose subject (or object, for axioms between two properties) is an entity of a kind
 -- other than a property.
 CREATE VIEW IF NOT EXISTS property_axiom_on_non_property AS
-  SELECT f.fact_id,f.subject,f.predicate,f.object,e.entity_id AS term,e.kind FROM fact f
-  JOIN entity e ON e.entity_id=f.subject OR (e.entity_id=f.object AND f.object_kind='entity'
+  SELECT f.fact_id,f.subject,f.predicate,f.object,e.entity_id AS term,e.kind FROM current_fact f
+  JOIN current_entity e ON e.entity_id=f.subject OR (e.entity_id=f.object AND f.object_kind='entity'
     AND f.predicate IN ('owl:inverseOf','rdfs:subPropertyOf','owl:equivalentProperty','owl:propertyDisjointWith'))
   WHERE f.origin='asserted' AND f.predicate IN ('owl:inverseOf','rdfs:subPropertyOf','owl:equivalentProperty',
     'owl:propertyDisjointWith','rdfs:domain','rdfs:range')
     AND e.kind NOT IN ('object_property','datatype_property','annotation_property');
 -- A type that only rules prp-dom or prp-rng give: no asserted type of the entity is the class or a subclass of it.
 CREATE VIEW IF NOT EXISTS type_from_domain_only AS
-  SELECT f.subject AS entity_id,f.object AS class,t.rule_id FROM fact f JOIN fact_trace t USING(fact_id)
+  SELECT f.subject AS entity_id,f.object AS class,t.rule_id FROM current_fact f JOIN fact_trace t USING(fact_id)
   WHERE f.predicate='rdf:type' AND f.origin='derived' AND t.rule_id IN ('owl2rl:prp-dom','owl2rl:prp-rng')
     AND f.object NOT IN ('owl:Thing','rdfs:Resource')
-    AND NOT EXISTS(SELECT 1 FROM fact a WHERE a.subject=f.subject AND a.predicate='rdf:type' AND a.origin='asserted'
-      AND (a.object=f.object OR EXISTS(SELECT 1 FROM fact c WHERE c.subject=a.object AND c.predicate='rdfs:subClassOf'
+    AND NOT EXISTS(SELECT 1 FROM current_fact a WHERE a.subject=f.subject AND a.predicate='rdf:type' AND a.origin='asserted'
+      AND (a.object=f.object OR EXISTS(SELECT 1 FROM current_fact c WHERE c.subject=a.object AND c.predicate='rdfs:subClassOf'
         AND c.object=f.object)));

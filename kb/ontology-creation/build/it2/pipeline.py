@@ -31,7 +31,7 @@ for sid in sorted(reg):
     tf.write_text(json.dumps(terms))
     out = S / f'it2/occ/{sid}.json'
     call(['kb/passages.py', 'find'] + args + ['--db', db, '--map', S / f'it2/maps/{sid}.json', '--domain', DOMAIN[sid],
-          '--first', '--candidates', CAND, '--terms', tf], out)
+          '--first', '--candidates', CAND, '--terms', tf, '--as-of', AS_OF], out)
     n = len(json.loads(out.read_text())['occurrences'])
     total += n
     print(sid, n, flush=True)
@@ -44,8 +44,7 @@ for sid in sorted(reg):
 print(call(['kb/ontology.py', '--db', db, 'load', S / 'it2/occurrences_it2.json']))
 # Manual resolution of occurrences whose form has several meanings (skill step 6): the meaning whose domain is the
 # domain of the source, else the meaning whose domain is an ancestor of it.
-import sqlite3
-con = sqlite3.connect(db)
+con = connect(db)
 parents = dict(con.execute('SELECT domain_id,parent_domain_id FROM domain'))
 def chain(d):
     out = [d]
@@ -71,8 +70,8 @@ con.close()
 (S / 'it2/resolved_it2.json').write_text(json.dumps({'occurrences': resolved}))
 print('resolved', len(resolved), 'of', len(rows))
 print(call(['kb/ontology.py', '--db', db, 'load', S / 'it2/resolved_it2.json']))
-print(call(['kb/ontology.py', '--db', db, 'reason', '--as-of', '2026-12-07']))
+print(call(['kb/ontology.py', '--db', db, '--as-of', AS_OF, 'reason']))
 for c in ('closure', 'coverage', 'structure'):
-    call(['kb/ontology.py', '--db', db, c], S / f'it2/{c}.json')
+    call(['kb/ontology.py', '--db', db, '--as-of', AS_OF, c], S / f'it2/{c}.json')
     d = json.loads((S / f'it2/{c}.json').read_text())
     print(c, {k: (v['count'] if isinstance(v, dict) else v) for k, v in d.items()})

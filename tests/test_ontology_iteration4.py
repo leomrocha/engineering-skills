@@ -1,7 +1,9 @@
-"""Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id."""
+"""Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; current
+views at the as-of date."""
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -249,6 +251,201 @@ class DecisionUpgradeTests(unittest.TestCase):
         self.assertEqual((result['form_decision_after'], result['lexical_form_removed']), (5, 3))
         self.assertEqual(db.execute('SELECT count(*) FROM lexical_form WHERE form_id=?', (fid,)).fetchone()[0], 1)
         self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+
+
+def dated_layer():
+    """A layer with one fact, one entity and one meaning that end on 2026-06-01, and one fact that starts on
+    2026-06-01."""
+    db = new_db()
+    ontology.load(db, dict(
+        entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:B', kind='class'),
+                  dict(entity_id='ex:Old', kind='class', valid_until='2026-06-01'),
+                  dict(entity_id='ex:p', kind='object_property')],
+        meanings=[meaning('mA', 'ex:A'), dict(meaning('mA2', 'ex:A'), valid_until='2026-06-01'),
+                  meaning('mOld', 'ex:Old')],
+        forms=[dict(meaning_id='mA', written_form='alpha', language='en', form_type='canonical'),
+               dict(meaning_id='mA2', written_form='first alpha', language='en', form_type='canonical'),
+               dict(meaning_id='mOld', written_form='old class', language='en', form_type='canonical')],
+        facts=[dict(triple=['ex:A', 'rdfs:subClassOf', 'ex:B'], passage_id=P3, valid_until='2026-06-01'),
+               dict(triple=['ex:A', 'ex:p', 'ex:B'], passage_id=P3, valid_from='2026-06-01'),
+               dict(triple=['ex:p', 'rdfs:domain', 'ex:A'], passage_id=P3),
+               dict(triple=['ex:p', 'rdfs:range', 'ex:B'], passage_id=P3)]))
+    return db
+
+
+# Views of a layer before point 18 (kb/ontology.sql at commit 4259dc3): no current_entity and no current_fact, a
+# current_meaning with the clock, and a structure view that reads all facts.
+EARLIER_VIEWS = """
+DROP VIEW current_entity;
+DROP VIEW current_fact;
+DROP VIEW current_meaning;
+CREATE VIEW current_meaning AS
+  SELECT m.* FROM meaning m WHERE (m.valid_from IS NULL OR m.valid_from<=date('now'))
+    AND (m.valid_until IS NULL OR m.valid_until>date('now'));
+DROP VIEW class_without_superclass;
+CREATE VIEW class_without_superclass AS
+  SELECT e.entity_id FROM entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM fact f WHERE f.origin='asserted'
+    AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
+"""
+
+
+def ids(db, sql):
+    return sorted(r[0] for r in db.execute(sql))
+
+
+class AsOfTests(unittest.TestCase):
+    """Point 18: the current views select the records that are active at the as-of date of the connection."""
+
+    def test_current_fact_selects_the_facts_that_are_active_at_the_as_of_date(self):
+        db = dated_layer()
+        sql = "SELECT predicate FROM current_fact WHERE subject='ex:A'"
+        ontology.use_as_of(db, '2026-05-31')
+        self.assertEqual(ids(db, sql), ['rdfs:subClassOf'])
+        ontology.use_as_of(db, '2026-06-01')
+        self.assertEqual(ids(db, sql), ['ex:p'])
+        self.assertEqual(db.execute("SELECT count(*) FROM fact WHERE subject='ex:A'").fetchone()[0], 2)
+
+    def test_relation_and_current_meaning_read_the_current_views(self):
+        db = dated_layer()
+        ontology.use_as_of(db, '2026-05-31')
+        self.assertEqual(ids(db, 'SELECT predicate FROM relation'), [])
+        self.assertEqual(ids(db, "SELECT meaning_id FROM current_meaning WHERE entity_id IN ('ex:A','ex:Old')"),
+                         ['mA', 'mA2', 'mOld'])
+        ontology.use_as_of(db, '2026-06-01')
+        self.assertEqual(ids(db, 'SELECT predicate FROM relation'), ['ex:p'])
+        self.assertEqual(ids(db, "SELECT meaning_id FROM current_meaning WHERE entity_id IN ('ex:A','ex:Old')"), ['mA'])
+        self.assertEqual(ids(db, "SELECT label FROM entity_label WHERE entity_id IN ('ex:A','ex:Old')"), ['alpha'])
+
+    def test_structure_views_read_the_current_views(self):
+        db = dated_layer()
+        ontology.use_as_of(db, '2026-05-31')
+        shape = ontology.structure(db)
+        self.assertNotIn(['ex:A'], shape['class_without_superclass']['items'])
+        self.assertIn(['ex:Old'], shape['class_without_superclass']['items'])
+        ontology.use_as_of(db, '2026-06-01')
+        shape = ontology.structure(db)
+        self.assertIn(['ex:A'], shape['class_without_superclass']['items'])
+        self.assertNotIn(['ex:Old'], shape['class_without_superclass']['items'])
+        self.assertNotIn(['ex:Old'], ontology.closure(db)['entity_without_definition']['items'])
+
+    def test_a_check_without_an_as_of_date_stops(self):
+        db = dated_layer()
+        fresh = sqlite3.connect(':memory:')
+        db.backup(fresh)
+        with self.assertRaisesRegex(ValueError, 'no as-of date'):
+            ontology.closure(fresh)
+        with self.assertRaisesRegex(ValueError, 'no as-of date'):
+            ontology.structure(fresh)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'as_of_date'):
+            fresh.execute('SELECT count(*) FROM current_fact').fetchone()
+        with self.assertRaisesRegex(ValueError, 'not a date'):
+            ontology.use_as_of(fresh, '2026-6-1')
+
+    def test_the_schema_and_the_passage_checks_read_no_clock(self):
+        for path in (ROOT / 'kb' / 'ontology.sql', ROOT / 'kb' / 'passages.py'):
+            self.assertNotIn("date('now')", path.read_text())
+
+    def test_init_replaces_the_views_of_an_earlier_layer(self):
+        db = new_db()
+        db.executescript("DROP VIEW current_meaning; CREATE VIEW current_meaning AS SELECT m.* FROM meaning m "
+                         "WHERE m.valid_until IS NULL OR m.valid_until>date('now');")
+        ontology.create(db)
+        sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='current_meaning'").fetchone()[0]
+        self.assertIn('as_of_date()', sql)
+        self.assertNotIn("date('now')", sql)
+
+    def test_checks_read_the_views_of_ontology_sql_on_a_layer_with_earlier_views(self):
+        db = dated_layer()
+        db.executescript(EARLIER_VIEWS)
+        ontology.use_as_of(db, '2026-05-31')
+        shape = ontology.structure(db, ['ex:q'], ['ex:B'])
+        self.assertEqual(shape['class_outside_upper']['items'], [['ex:Old']])
+        self.assertEqual(shape['entity_without_relation']['declarations'], ['ex:q'])
+        self.assertIn(['ex:Old'], shape['class_without_superclass']['items'])
+        views = shape['schema_views']
+        self.assertEqual(views['missing'], ['current_entity', 'current_fact'])
+        self.assertEqual(views['stale'], ['current_meaning', 'class_without_superclass'])
+        self.assertIn('entity_without_definition', views['temporary'])
+        self.assertEqual(views['not_applied'], [])
+        self.assertEqual(ids(db, "SELECT meaning_id FROM current_meaning WHERE entity_id IN ('ex:A','ex:Old')"),
+                         ['mA', 'mA2', 'mOld'])
+        self.assertIn('schema_views', ontology.closure(db))
+        ontology.use_as_of(db, '2026-06-01')
+        shape = ontology.structure(db, upper=['ex:B'])
+        self.assertEqual(shape['class_outside_upper']['items'], [['ex:A']])
+        self.assertEqual(ids(db, "SELECT meaning_id FROM current_meaning WHERE entity_id IN ('ex:A','ex:Old')"), ['mA'])
+        stored = db.execute("SELECT sql FROM main.sqlite_schema WHERE name='current_meaning'").fetchone()[0]
+        self.assertIn("date('now')", stored)
+        ontology.create(db)
+        self.assertIsNone(ontology.schema_views(db))
+        stored = db.execute("SELECT sql FROM main.sqlite_schema WHERE name='current_meaning'").fetchone()[0]
+        self.assertIn('as_of_date()', stored)
+
+    def test_the_cli_reports_the_earlier_views_and_leaves_the_file_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.sqlite3'
+            target = sqlite3.connect(path)
+            dated_layer().backup(target)
+            target.executescript(EARLIER_VIEWS)
+            target.close()
+            before = path.read_bytes()
+
+            def run(*args):
+                return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                                       '--as-of', '2026-05-31', *args], capture_output=True, text=True)
+            out = run('structure', '--upper', 'ex:B', '--declaration', 'ex:q')
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(json.loads(out.stdout)['schema_views']['missing'], ['current_entity', 'current_fact'])
+            out = run('query', "SELECT meaning_id FROM current_meaning WHERE entity_id='ex:A' ORDER BY 1")
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(json.loads(out.stdout), [['mA'], ['mA2']])
+            self.assertIn('current_meaning', json.loads(out.stderr)['schema_views']['stale'])
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_passage_checks_read_the_as_of_date(self):
+        db = sqlite3.connect(':memory:')
+        db.executescript("""
+CREATE TABLE entity(entity_id TEXT, valid_from TEXT, valid_until TEXT);
+CREATE TABLE meaning(meaning_id TEXT, entity_id TEXT, definition TEXT, passage_id TEXT, valid_from TEXT, valid_until TEXT);
+INSERT INTO entity VALUES('ex:A',NULL,NULL),('ex:Old',NULL,'2026-06-01');
+INSERT INTO meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-06-01',NULL),
+                          ('m-ended','ex:A','Not in the text.','psg:t',NULL,'2026-06-01'),
+                          ('m-old-entity','ex:Old','Not in the text.','psg:t',NULL,NULL);
+""")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'g.html'
+            path.write_text(GLOSSARY)
+            listed = lambda as_of: [r['meaning_id'] for r in passages.quote_check(path, db, {'t': 'psg:t'}, as_of=as_of)]  # noqa: E731
+            self.assertEqual(listed('2026-05-31'), ['m-ended', 'm-old-entity'])
+            self.assertEqual(listed('2026-06-01'), ['m-late'])
+            with self.assertRaisesRegex(ValueError, 'no as-of date'):
+                passages.quote_check(path, db, {'t': 'psg:t'})
+
+    def test_the_cli_reads_the_key_as_of_of_checks_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.sqlite3'
+            target = sqlite3.connect(path)
+            dated_layer().backup(target)
+            target.close()
+
+            def run(*args):
+                return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
+                                      capture_output=True, text=True)
+            out = run('structure')
+            self.assertEqual(out.returncode, 2)
+            self.assertIn('no as-of date', out.stderr)
+            checks = Path(tmp) / 'checks.json'
+            for as_of, expected in (('2026-05-31', False), ('2026-06-01', True)):
+                checks.write_text(json.dumps(dict(as_of=as_of)))
+                items = json.loads(run('structure').stdout)['class_without_superclass']['items']
+                self.assertEqual(['ex:A'] in items, expected)
+            option = json.loads(run('--as-of', '2026-05-31', 'structure').stdout)['class_without_superclass']['items']
+            self.assertNotIn(['ex:A'], option)
+            self.assertEqual(json.loads(run('reason').stdout)['as_of'], '2026-06-01')
+            self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
+            checks.write_text(json.dumps(dict(upper=[])))
+            self.assertIn('no key as_of', run('structure').stderr)
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 import json, re, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from paths import REPO, SOURCE_DIR as SRC, WORK_DIR as S  # noqa: E402
+from paths import REPO, SOURCE_DIR as SRC, WORK_DIR as S, AS_OF, connect  # noqa: E402
 TEXT = S / 'text'
 
 def register():

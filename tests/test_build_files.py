@@ -15,8 +15,12 @@ BUILD = OC / 'build'
 MAPS = OC / 'maps'
 SOURCE_DIR_VALUE = '/Users/lrocha/projects/engineering-skills/_local/sources/'
 LOCAL_PATH = re.compile(r'/Users/|/home/|/private/|/var/folders/|[A-Za-z]:\\\\|_local/sources')
-SCRIPTS_WITH_PATHS = ['bin/build.py', 'bin/classify.py', 'bin/find.py', 'bin/merge.py', 'bin/triage.py',
-                      'bin/mkmaps.py', 'it3/mkmap.py', 'gen/common.py', 'it2/common.py']
+SCRIPTS_WITH_PATHS = ['bin/build.py', 'bin/classify.py', 'bin/find.py', 'bin/forms.py', 'bin/merge.py',
+                      'bin/triage.py', 'bin/mkmaps.py', 'it3/mkmap.py', 'gen/common.py', 'it2/common.py']
+# Scripts that read a current view of kb/ontology.sql or call a command that needs an as-of date (point 18).
+SCRIPTS_WITH_AS_OF = {'bin/forms.py': 'connect(', 'bin/build.py': 'connect(', 'it2/pipeline.py': 'connect(',
+                      'bin/find.py': "'--as-of',AS_OF", 'gen/build.py': "'--as-of', AS_OF",
+                      'bin/run.sh': 'reason --as-of "$AS_OF"'}
 SCRIPTS_WITH_COMMON = ['gen/build.py', 'gen/data_upper.py', 'gen/docs.py', 'it2/build.py', 'it2/maps.py',
                        'it2/pipeline.py']
 SHELL_SCRIPTS = ['bin/run.sh', 'extract/extract.sh']
@@ -112,6 +116,55 @@ class BuildFileTests(unittest.TestCase):
             for key, passage_id in mapping.items():
                 self.assertTrue(passage_id.startswith(f'psg:{sid}:'), (sid, key))
                 self.assertIn(passage_id, known, (sid, key))
+
+    def test_scripts_read_the_as_of_date_of_paths(self):
+        for rel, text in SCRIPTS_WITH_AS_OF.items():
+            self.assertIn(text, (BUILD / rel).read_text(), rel)
+        pipeline = (BUILD / 'it2' / 'pipeline.py').read_text()
+        self.assertEqual(pipeline.count("'--as-of', AS_OF"), 3)
+        self.assertNotIn('2026-12-07', pipeline + (BUILD / 'bin' / 'run.sh').read_text().replace('--valid-from 2026-12-07', ''))
+
+    def test_paths_reads_the_as_of_date(self):
+        code = 'import paths; print(paths.AS_OF)'
+        checks = OC / 'checks.json'
+        default = json.loads(checks.read_text())['as_of'] if checks.is_file() else '2026-12-07'
+        with tempfile.TemporaryDirectory() as src:
+            for value, expected in ((None, default), ('2026-06-01', '2026-06-01')):
+                env = env_without_source_dir()
+                env.pop('AS_OF', None)
+                env.update(SOURCE_DIR=src, **({'AS_OF': value} if value else {}))
+                result = subprocess.run([sys.executable, '-B', '-c', code], cwd=BUILD, capture_output=True,
+                                        text=True, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+            env.update(AS_OF='2026-6-1')
+            result = subprocess.run([sys.executable, '-B', '-c', code], cwd=BUILD, capture_output=True, text=True,
+                                    env=env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('not a date', result.stderr)
+
+    def test_forms_reads_current_meaning_of_a_layer_after_init(self):
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from test_ontology_iteration4 import dated_layer
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'layer.sqlite3'
+            target = sqlite3.connect(path)
+            dated_layer().backup(target)
+            target.close()
+            counts = {}
+            for as_of in ('2026-05-31', '2026-06-01'):
+                env = env_without_source_dir()
+                env.update(SOURCE_DIR=folder, AS_OF=as_of)
+                out = Path(folder) / f'forms-{as_of}.json'
+                result = subprocess.run([sys.executable, '-B', str(BUILD / 'bin' / 'forms.py'), str(path), str(out)],
+                                        capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                counts[as_of] = sorted(json.loads(out.read_text())['forms'])
+            self.assertIn('first alpha', counts['2026-05-31'])
+            self.assertIn('old class', counts['2026-05-31'])
+            self.assertIn('alpha', counts['2026-06-01'])
+            self.assertNotIn('first alpha', counts['2026-06-01'])
+            self.assertNotIn('old class', counts['2026-06-01'])
 
     def test_build_md_names_source_dir_and_tool_versions(self):
         text = (OC / 'BUILD.md').read_text()

@@ -42,6 +42,7 @@ def new_db():
     relational.build(db, fixture_seed())
     ontology.migrate(db)
     ontology.load_owl2rl(db)
+    ontology.use_as_of(db, AS_OF)
     return db
 
 
@@ -669,6 +670,7 @@ class ShippedDatabaseTests(unittest.TestCase):
 
     def test_migrated_layer_matches_the_statement_layer_and_the_seal_holds(self):
         db = dbopen(self.path)
+        ontology.use_as_of(db, AS_OF)
         verify_common(db)
         for left, right in (('source_passage', 'source_statement'), ("inference_rule WHERE kind='case'", 'rule_version'),
                             ('meaning', '(SELECT DISTINCT statement_id FROM term_alias)')):

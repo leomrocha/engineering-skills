@@ -3,7 +3,7 @@ import hashlib, json, os, re, sqlite3, subprocess, sys
 from pathlib import Path
 
 from common import (REPO, SOURCES, WORK_DIR, RETRIEVED, DOCS, ENTITIES, MEANINGS, FORMS, FACTS, RULES, PASSAGE_SUMMARY,
-                    MANUAL_PASSAGES, DOMAINS, identity, cutter, slug, span_keys)
+                    MANUAL_PASSAGES, DOMAINS, AS_OF, identity, cutter, slug, span_keys)
 import docs  # noqa: F401
 import data_methods  # noqa: F401
 import data_upper  # noqa: F401
@@ -12,7 +12,6 @@ import data_terms  # noqa: F401
 
 OUT = REPO / 'kb' / 'ontology-creation'
 DB = OUT / 'ontology-creation.sqlite3'
-AS_OF = '2026-12-07'
 sys.path.insert(0, str(REPO / 'kb'))
 import owl2rl  # noqa: E402
 
@@ -185,12 +184,12 @@ def main():
                 mapping.setdefault(r['_cutlocator'], r['passage_id'])
         (tmp / f'{sid}.map.json').write_text(json.dumps(mapping))
         occ = json.loads(run('kb/passages.py', 'find', str(SOURCES / d['file']), '--db', str(DB), '--map', str(tmp / f'{sid}.map.json'),
-                             '--domain', d['domain'], '--first', '--candidates', CANDIDATES))
+                             '--domain', d['domain'], '--first', '--candidates', CANDIDATES, '--as-of', AS_OF))
         allocc += occ['occurrences']
     (OUT / 'occurrences.json').write_text(json.dumps(dict(occurrences=allocc), ensure_ascii=False, sort_keys=True) + '\n')
     print(run('kb/ontology.py', '--db', str(DB), 'load', str(OUT / 'occurrences.json')))
     print(run('kb/ontology.py', '--db', str(DB), 'reason', '--as-of', AS_OF))
-    closure = json.loads(run('kb/ontology.py', '--db', str(DB), 'closure'))
+    closure = json.loads(run('kb/ontology.py', '--db', str(DB), '--as-of', AS_OF, 'closure'))
     print(json.dumps({k: (v['count'] if isinstance(v, dict) else v) for k, v in closure.items()}))
     db = sqlite3.connect(DB)
     db.execute('VACUUM')
