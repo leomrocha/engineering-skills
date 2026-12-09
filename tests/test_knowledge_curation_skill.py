@@ -1,11 +1,14 @@
 """Skill text of skills/knowledge-curation/SKILL.md: ontology build in the description, gate and checks.json in
-step 11, and the order of build step 1 and the derived-fact step (point 29)."""
+step 11, and the order of build step 1 and the derived-fact step (point 29). The package listing of the agent prompt
+files."""
+import json
 from pathlib import Path
 import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills' / 'knowledge-curation' / 'SKILL.md'
+AGENTS = ROOT / 'skills' / 'knowledge-curation' / 'agents'
 DESCRIPTION = ('description: Acquire approved publisher material, build the ontology layer of a knowledge base '
                'from sources, and test a proposed local knowledge snapshot.')
 
@@ -49,6 +52,12 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
 
     def test_skill_text_avoids_the_banned_word(self):
         self.assertNotIn('whether', SKILL.read_text(encoding='utf-8').lower())
+
+    def test_package_lists_every_file_of_the_agents_folder(self):
+        # The test passes when the folder skills/knowledge-curation/agents/ does not exist.
+        files = set(json.loads((ROOT / 'engineering-package.json').read_text(encoding='utf-8'))['files'])
+        present = sorted(path.relative_to(ROOT).as_posix() for path in AGENTS.rglob('*') if path.is_file())
+        self.assertEqual([path for path in present if path not in files], [])
 
 
 if __name__ == '__main__':

@@ -20,15 +20,12 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 window file). Then it lists the open windows and cuts the window file of each (open_windows). It
                 stops while a window is open: next.inputs holds the windows, max_ocr_agents and the prompt file.
                 Each window goes to one extraction agent, which reads the window file and writes the output file of
-                the window. The step fails with exit code 2 when the prompt file
-                skills/knowledge-curation/agents/pdf.md does not exist under the repository root.
+                the window.
   pdf-stitch    Code. For each PDF: the text of the failed pages and the code stitch (kb/extract.py stitch).
   pdf-recovery  Agent. For each PDF that needs a recovery (recovery_input): the command checks the recovery output
                 once when it exists (check_recovery) and records the result. It stops while a PDF needs a recovery
                 and its recovery output does not exist: next.inputs holds the recovery input of each such PDF, with
-                the window files around each gap (open_recovery). The
-                step fails with exit code 2 when the prompt file skills/knowledge-curation/agents/pdf-recovery.md
-                does not exist under the repository root.
+                the window files around each gap (open_recovery).
   pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
                 into manifest.json. The record of the step holds pdf_gaps of each PDF.
   spans         Code. kb/load_sources.py spans.
@@ -58,7 +55,6 @@ import subprocess
 import sys
 
 KB = Path(__file__).resolve().parent
-ROOT = KB.parent  # repository root: the prompt files of the PDF agents lie under it
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
 import extract  # noqa: E402
@@ -157,13 +153,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     return {}
 
 
-def prompt_check(root, prompt):
-    """ValueError when the prompt file does not exist under the repository root."""
-    if not (Path(root) / prompt).is_file():
-        raise ValueError(f'prompt file {prompt} does not exist under {root}')
-
-
-def pdf_stop(out, short_pdf_pages, max_agents, root):
+def pdf_stop(out, short_pdf_pages, max_agents):
     """The pdf agent step. First check each output file that exists for an open window and record the result. Then
     cut the window file of each open window that has none (open_windows) and describe the open windows. None when no
     window is open."""
@@ -173,12 +163,11 @@ def pdf_stop(out, short_pdf_pages, max_agents, root):
     windows = extract.open_windows(out, short_pdf_pages)
     if not windows:
         return None
-    prompt_check(root, extract.PDF_PROMPT)
     return {'step': 'pdf', 'description': 'Extraction of the PDF windows by agents (kb/EXTRACT.md).',
             'inputs': {'windows': windows, 'max_ocr_agents': max_agents, 'prompt': extract.PDF_PROMPT}}
 
 
-def recovery_stop(out, root):
+def recovery_stop(out):
     """The pdf-recovery agent step. For each PDF that needs a recovery: check its recovery output once when the file
     exists and the check is not recorded. Then describe the PDFs whose recovery output does not exist, with the
     window files around each gap (open_recovery). None when no PDF waits."""
@@ -193,7 +182,6 @@ def recovery_stop(out, root):
             waiting.append(extract.open_recovery(out, source_id))
     if not waiting:
         return None
-    prompt_check(root, extract.RECOVERY_PROMPT)
     return {'step': 'pdf-recovery', 'description': 'Recovery of the failed pages and overlaps of a PDF by one agent '
                                                    'per PDF (kb/EXTRACT.md).',
             'inputs': {'recoveries': waiting, 'prompt': extract.RECOVERY_PROMPT}}
@@ -207,10 +195,9 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
-          short_pdf_pages=extract.SHORT_PDF_PAGES, root=ROOT):
+          short_pdf_pages=extract.SHORT_PDF_PAGES):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
-    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call, or when the prompt file of
-    a waiting PDF agent step does not exist under root (the repository root)."""
+    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call."""
     if max_ocr_agents < 1:
         raise ValueError('--max-ocr-agents must be 1 or more')
     if short_pdf_pages < 1:
@@ -244,9 +231,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         if step in state['finished']:
             continue
         if step == 'pdf':
-            waiting = pdf_stop(out, short_pdf_pages, max_ocr_agents, root)
+            waiting = pdf_stop(out, short_pdf_pages, max_ocr_agents)
         elif step == 'pdf-recovery':
-            waiting = recovery_stop(out, root)
+            waiting = recovery_stop(out)
         else:
             finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages))
             continue

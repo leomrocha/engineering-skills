@@ -17,7 +17,6 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from test_extract import make_pdf  # noqa: E402
 
 FIXTURES = ROOT / 'tests' / 'fixtures'
-PROMPTS = Path('skills') / 'knowledge-curation' / 'agents'
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
           '@prefix ex: <http://c.example/> .\n<http://c.example/onto> a owl:Ontology .\n'
           'ex:Pump a owl:Class ; rdfs:label "pump" ; rdfs:comment "A machine that moves a fluid." .\nex:Valve a owl:Class ; rdfs:subClassOf ex:Pump .\n')
@@ -81,20 +80,16 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
 
-    def pdf_sources(self, root_files=('pdf.md',)):
-        """A source list with one PDF of two pages and a repository root with the prompt files root_files."""
+    def pdf_sources(self):
+        """A source list with one PDF of two pages."""
         make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])
         listing = self.tmp / 'pdf-sources.jsonl'
         acquire.write_source_list(listing, [dict(id='p', path='src/p.pdf')])
-        root = self.tmp / 'root'
-        (root / PROMPTS).mkdir(parents=True)
-        for name in root_files:
-            (root / PROMPTS / name).write_text('prompt\n')
-        return listing, root
+        return listing
 
     def test_build_stops_at_pdf_with_the_windows_and_continues_after_valid_outputs(self):
-        listing, root = self.pdf_sources()
-        state = build.build(self.db, listing, self.out, 3, root=root)
+        listing = self.pdf_sources()
+        state = build.build(self.db, listing, self.out, 3)
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed'])
         self.assertEqual(state['next']['step'], 'pdf')
         inputs = state['next']['inputs']
@@ -105,7 +100,7 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn('pdf', window)
         self.assertEqual(Path(window['window_file']).name, '000001-000002_p.pdf')
         self.assertTrue(Path(window['window_file']).is_file())
-        state = build.build(self.db, listing, self.out, 3, root=root)
+        state = build.build(self.db, listing, self.out, 3)
         self.assertEqual(state['next']['inputs']['windows'], [window])
         texts = [{'label': 'section_header', 'text': 'Scope', 'orig': 'Scope', 'level': 1, 'prov': [
                      {'page_no': 1, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
@@ -120,7 +115,7 @@ class BuildTest(unittest.TestCase):
             'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'start_page': 1, 'end_page': 2, 'start': None,
             'end': {'page': 2, 'text': 'Page two.'}, 'sequence_end': True, 'texts': texts, 'tables': [], 'pictures': [],
             'empty_pages': [], 'not_found': []}))
-        state = build.build(self.db, listing, self.out, 3, root=root)
+        state = build.build(self.db, listing, self.out, 3)
         self.assertFalse(Path(window['window_file']).exists())
         self.assertEqual(state['next']['step'], 'terms')
         self.assertTrue({'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load'} <= set(state['finished']))
@@ -131,21 +126,6 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entry['docling_sha256'], acquire.sha256_file(self.out / 'docling' / 'p.json'))
         spans = json.loads((self.out / 'spans' / 'p.json.spans.json').read_text())
         self.assertTrue(any(s['locator'].endswith('p.1') for s in spans['spans']))
-
-    def test_build_fails_when_a_prompt_file_is_missing(self):
-        listing, root = self.pdf_sources(root_files=())
-        with self.assertRaisesRegex(ValueError, 'pdf.md'):
-            build.build(self.db, listing, self.out, 3, root=root)
-        self.assertNotIn('pdf', json.loads((self.out / 'build-state.json').read_text())['finished'])
-        (root / PROMPTS / 'pdf.md').write_text('prompt\n')
-        with self.assertRaisesRegex(ValueError, 'pdf-recovery.md'):
-            for _ in range(10):
-                state = build.build(self.db, listing, self.out, 3, root=root)
-                for window in state['next']['inputs']['windows']:
-                    Path(window['output']).write_text('{}')
-        finished = json.loads((self.out / 'build-state.json').read_text())['finished']
-        self.assertIn('pdf-stitch', finished)
-        self.assertNotIn('pdf-recovery', finished)
 
     def test_second_run_with_another_db_stops(self):
         self.build()
