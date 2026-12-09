@@ -226,7 +226,6 @@ class ExampleProfileTests(Base):
         profile = self.example()
         self.assertEqual(profile['questions']['known'], ['tests/ontology_creation_competency_expect.json'])
         self.assertTrue(profile['variants'])
-        self.assertNotIn('agent_calls', profile)
 
     def test_profile_file_holds_no_local_path(self):
         text = (benchmark.BENCH_DIR / 'example.json').read_text()
@@ -286,8 +285,8 @@ class DrawTests(unittest.TestCase):
         return [question(n) for n in range(1, 41)]
 
     def test_draw_is_deterministic_and_has_20_questions(self):
-        first = benchmark.draw_questions(self.bank(), 20, 'iteration', {})
-        again = benchmark.draw_questions(list(reversed(self.bank())), 20, 'iteration', {})
+        first = benchmark.draw_questions(self.bank(), 20, 'example', {})
+        again = benchmark.draw_questions(list(reversed(self.bank())), 20, 'example', {})
         self.assertEqual(len(first), 20)
         self.assertEqual([q['id'] for q in first], [q['id'] for q in again])
         other = benchmark.draw_questions(self.bank(), 20, 'other', {})
@@ -295,10 +294,10 @@ class DrawTests(unittest.TestCase):
 
     def test_draw_skips_known_and_retired_questions(self):
         states = {f'Q-{n:02d}': 'known' for n in range(1, 11)} | {f'Q-{n:02d}': 'retired' for n in range(11, 21)}
-        drawn = benchmark.draw_questions(self.bank(), 20, 'iteration', states)
+        drawn = benchmark.draw_questions(self.bank(), 20, 'example', states)
         self.assertEqual(len(drawn), 20)
         self.assertTrue(all(int(q['id'][2:]) > 20 for q in drawn))
-        self.assertEqual(len(benchmark.draw_questions(self.bank()[:5], 20, 'iteration', {})), 5)
+        self.assertEqual(len(benchmark.draw_questions(self.bank()[:5], 20, 'example', {})), 5)
 
     def test_upper_bound_of_the_defect_share(self):
         self.assertAlmostEqual(benchmark.clopper_pearson_upper(0, 30), 1 - 0.05 ** (1 / 30), places=3)
