@@ -235,7 +235,7 @@
     "current_fact",
     "entity_label"
    ],
-   "sql": "SELECT a.subject,a.object FROM current_fact a WHERE a.predicate='owl:equivalentClass' AND a.origin='asserted' AND substr(a.subject,1,instr(a.subject||':',':'))=substr(a.object,1,instr(a.object||':',':')) AND a.subject<>a.object",
+   "sql": "SELECT a.subject,a.object FROM current_fact a WHERE a.predicate='owl:equivalentClass' AND a.origin='asserted' AND instr(a.subject,'://')=0 AND instr(a.object,'://')=0 AND substr(a.subject,1,instr(a.subject||':',':'))=substr(a.object,1,instr(a.object||':',':')) AND a.subject<>a.object",
    "pass_when": "the query returns no row (P22: no row per kind)"
   },
   {
@@ -361,7 +361,7 @@
     "current_fact",
     "entity_label"
    ],
-   "sql": "SELECT kind,count(DISTINCT conv) AS conventions FROM (SELECT kind,CASE WHEN local GLOB '*_*' THEN 'underscore' WHEN local GLOB '*-*' THEN 'hyphen' WHEN local GLOB '*[a-z][A-Z]*' THEN 'camel' WHEN local GLOB '*[A-Z]*' THEN 'upper' ELSE 'lower' END AS conv FROM (SELECT kind,substr(entity_id,instr(entity_id,':')+1) AS local FROM current_entity WHERE instr(entity_id,':')>0)) GROUP BY kind HAVING count(DISTINCT conv)>1",
+   "sql": "SELECT kind,count(DISTINCT conv) AS conventions FROM (SELECT kind,CASE WHEN local GLOB '*_*' THEN 'underscore' WHEN local GLOB '*-*' THEN 'hyphen' WHEN local GLOB '*[a-z][A-Z]*' THEN 'camel' WHEN local GLOB '*[A-Z]*' THEN 'upper' ELSE 'lower' END AS conv FROM (SELECT kind,substr(entity_id,instr(entity_id,':')+1) AS local FROM current_entity WHERE instr(entity_id,':')>0 AND instr(entity_id,'://')=0)) GROUP BY kind HAVING count(DISTINCT conv)>1",
    "pass_when": "the query returns no row (P22: no row per kind)"
   },
   {
