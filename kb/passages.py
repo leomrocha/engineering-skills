@@ -87,17 +87,19 @@ The span digest is the SHA-256 of the UTF-8 bytes of the normalized span text. T
 with the same normalized span text have the same digest, so `ontology.py compare-editions` can compare them.
 
 As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
-(valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of kb/checks.json (option --checks gives another file). --as-of DATE gives another
+(valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of the checks.json of the KB folder (the folder of --db; option --checks gives another file). --as-of DATE gives another
 date. The command stops when table kb_meaning of DB has a validity column and no date is given.
 
-Options from checks.json: terms, quote-check and support read their option values from kb/checks.json (option --checks gives another file).
+Options from checks.json: terms, quote-check and support read their option values from the generic file kb/checks.json,
+then from the checks.json of the KB folder (the folder of --db; option --checks gives another file). A key of the KB file
+replaces the same key of the generic file.
 Keys: as_of (quote-check, support), terms.min_count (terms --min-count), support.min_words and
 support.min_share (support --min-words, --min-share). A file without the key of --min-count, --min-words or
 --min-share gives the value 3, 25 or 0.3. An option of the command line gives another value for one run.
 Each of the three commands prints the record 'options': status, checks_file, values (the values of the run) and
 nonstandard (each value of the run that differs from the value of checks.json, with both values). status is
-NONSTANDARD when one value differs or when the checks file is absent,
-else STANDARD. terms without --db reads the checks file in the same way. quote-check and support print the record under the key 'options' of the output. terms prints it as
+NONSTANDARD when one value differs, when no checks file exists, or when the checks hold no as_of for a command that
+reads as_of, else STANDARD. terms without --db reads the generic file and the file of --checks. quote-check and support print the record under the key 'options' of the output. terms prints it as
 one JSON line on stderr, because its output is a list or a load file.
 
 A command with --db opens the file read-only with ontology.open_db.
@@ -594,17 +596,24 @@ def _words(text):
 
 
 CHECKS_FILE = settings.path('CHECKS_FILE', 'kb/checks.json')
-_checks_file = [CHECKS_FILE]
+_checks_file = [None]
+
+
+def kb_checks(db):
+    """The checks.json of the KB folder of the database file db: the file checks.json in the folder of db. None when
+    db is None."""
+    return None if db is None else Path(db).resolve().parent / 'checks.json'
 
 
 def checks_file():
-    """The path of checks.json that the later calls read: kb/checks.json, or the file of use_checks."""
+    """The path of the checks.json of the KB folder that the later calls read (the file of use_checks), or None."""
     return _checks_file[0]
 
 
 def use_checks(path):
-    """Read checks.json from path in the later calls of this process. path None restores kb/checks.json."""
-    _checks_file[0] = CHECKS_FILE if path is None else Path(path).resolve()
+    """Read the checks.json of the KB folder from path in the later calls of this process. path None: the later calls
+    read the generic file kb/checks.json only."""
+    _checks_file[0] = None if path is None else Path(path).resolve()
 
 
 def valid_as_of(value):
@@ -617,15 +626,13 @@ def valid_as_of(value):
     raise ValueError(f'as-of date {value!r} is not a date YYYY-MM-DD')
 
 
-def checks_as_of():
-    """The key as_of of checks.json (kb/checks.json, or the file of use_checks), or None when that file is absent."""
-    path = _checks_file[0]
-    if not path.exists():
+def checks_as_of(kb=None):
+    """The key as_of of the checks of read_checks(kb). None when no checks file exists, or when the KB file is absent
+    and the generic file holds no key as_of. ValueError when the KB file exists and the checks hold no key as_of."""
+    path, checks = read_checks(kb)
+    if checks is None or not _has_as_of(path, checks):
         return None
-    checks = json.loads(path.read_text())
-    if 'as_of' not in checks:
-        raise ValueError(f'{path}: no key as_of')
-    return valid_as_of(checks['as_of'])
+    return checks_option(path, checks, 'as_of')
 
 
 # Options of the checks: option name -> key path in checks.json.
@@ -637,16 +644,30 @@ OPTION_DEFAULTS = {'declaration': [], 'upper': [], 'min_count': 3, 'min_words': 
 STANDARD, NONSTANDARD = 'STANDARD', 'NONSTANDARD'
 
 
-def read_checks():
-    """checks.json (kb/checks.json, or the file of use_checks): (path, content). (None, None) when the file is
-    absent. ValueError when the file holds another value than a JSON object."""
-    path = _checks_file[0]
-    if not path.exists():
-        return None, None
+def _read_object(path):
     checks = json.loads(path.read_text())
     if not isinstance(checks, dict):
         raise ValueError(f'{path}: not a JSON object')
+    return checks
+
+
+def read_checks(kb=None):
+    """The checks of a run: (path, content). The code reads the generic file kb/checks.json (CHECKS_FILE), then the
+    checks.json of the KB folder (kb, else the file of use_checks). A key of the KB file replaces the same key of the
+    generic file. path: the KB file when it exists, else the generic file. (None, None) when neither file exists.
+    ValueError when a file holds another value than a JSON object."""
+    kb = _checks_file[0] if kb is None else Path(kb).resolve()
+    path = checks = None
+    for file in (CHECKS_FILE, kb):
+        if file is not None and file.exists():
+            path, checks = file, {**(checks or {}), **_read_object(file)}
     return path, checks
+
+
+def _has_as_of(path, checks):
+    """False when the checks hold no key as_of and path is the generic file: the run has no KB file. The key as_of
+    belongs to the KB file."""
+    return 'as_of' in checks or path != CHECKS_FILE
 
 
 def _option_value(name, value, where):
@@ -683,23 +704,27 @@ def checks_option(path, checks, name):
 
 
 def check_options(given):
-    """Option values of one check run and their comparison with checks.json (kb/checks.json, or the file of use_checks).
+    """Option values of one check run and their comparison with the checks of read_checks (the generic file
+    kb/checks.json, then the checks.json of the KB folder of use_checks).
 
     given: option name (a key of OPTION_KEYS) -> the value of the command line, or None when the command line
     gives no value. Result: (values, record). values: option name -> the value of the run: the value of the command
-    line, else the value of checks.json (checks_option), else the value of OPTION_DEFAULTS (as_of: None).
-    record: status (NONSTANDARD when no checks.json exists or one value of the run differs from the value of
-    checks.json, else STANDARD), checks_file (the path, or None), values, and nonstandard (option name -> value of
-    the run and value of checks.json, for each value that differs). Two lists are equal when they hold the same
+    line, else the value of the checks (checks_option), else the value of OPTION_DEFAULTS (as_of: None).
+    record: status (NONSTANDARD when no checks file exists, when the checks give no as_of for an option as_of of the
+    run (_has_as_of), or when one value of the run differs from the value of the checks, else STANDARD), checks_file
+    (the KB file when it exists, else the generic file, else None), values, and nonstandard (option name -> value of
+    the run and value of the checks, for each value that differs). Two lists are equal when they hold the same
     members."""
     path, checks = read_checks()
-    values, differ = {}, {}
+    values, differ, absent = {}, {}, checks is None
     for name, value in given.items():
-        standard = checks_option(path, checks, name) if checks is not None else OPTION_DEFAULTS.get(name)
+        known = checks is not None and (name != 'as_of' or _has_as_of(path, checks))
+        standard = checks_option(path, checks, name) if known else OPTION_DEFAULTS.get(name)
         values[name] = standard if value is None else _option_value(name, value, 'option ')
-        if checks is not None and values[name] != standard:
+        if known and values[name] != standard:
             differ[name] = dict(value=values[name], checks=standard)
-    status = NONSTANDARD if checks is None or differ else STANDARD
+        absent = absent or not known
+    status = NONSTANDARD if absent or differ else STANDARD
     return values, dict(status=status, checks_file=None if path is None else str(path), values=dict(values),
                         nonstandard=differ)
 
@@ -722,7 +747,7 @@ def current_filter(db, as_of):
     if not {'valid_from', 'valid_until'} & set(meaning_columns):
         return '', ()
     if as_of is None:
-        raise ValueError('no as-of date: give --as-of DATE or the key as_of of kb/checks.json (option --checks gives another file)')
+        raise ValueError('no as-of date: give --as-of DATE or the key as_of of the checks.json of the KB folder (option --checks gives another file)')
     valid_as_of(as_of)
     conditions, dates = _dated(db, 'kb_meaning', 'm', as_of)
     entity, entity_dates = _dated(db, 'kb_entity', 'e', as_of)
@@ -1043,7 +1068,8 @@ def _open_read(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--checks', type=Path, help='checks file; default: kb/checks.json')
+    parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
+                                                     'of --db. The code reads kb/checks.json first')
     sub = parser.add_subparsers(dest='action', required=True)
     for name in ('terms', 'cut', 'find', 'quote-check', 'support', 'map', 'inspect'):
         command = sub.add_parser(name)
@@ -1058,7 +1084,8 @@ def main():
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
         if name in ('quote-check', 'support', 'find'):
-            command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of kb/checks.json')
+            command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of the checks.json of '
+                                                  'the KB folder')
         if name in ('quote-check', 'support'):
             command.add_argument('--document', help='document ID; default: each document of the passages of --map')
         if name == 'quote-check':
@@ -1085,7 +1112,7 @@ def main():
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()
-    use_checks(a.checks)
+    use_checks(a.checks or kb_checks(getattr(a, 'db', None)))
     as_of = (a.as_of or checks_as_of()) if a.action == 'find' else None
     options = None
     if a.action in CHECK_OPTIONS:

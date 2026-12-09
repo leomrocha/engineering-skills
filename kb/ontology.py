@@ -28,7 +28,7 @@ Commands (JSON output):
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
                              Declaration predicates: rdf:type, rdfs:isDefinedBy and the key declaration of
-                             kb/checks.json (--checks gives another file; --declaration gives other predicates for one run).
+                             the checks.json of the KB folder (--checks gives another file; --declaration gives other predicates for one run).
                              No record of the knowledge base adds a declaration predicate.
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
@@ -44,7 +44,8 @@ Commands (JSON output):
   verify                     compare the ontology tables with the last sealed release
   owl2rl-seed                print the statement-layer seed records that load-owl2rl needs
   gate --out DIR [--cq-file F] [--cq-expect F] [--maps-index F] [--map-root NAME=DIR ...] [--seed F]
-                             run the fixed check list of kb/checks.json and write DIR/gate.json with the sections
+                             run the fixed check list of kb/checks.json and the checks.json of the KB folder and
+                             write DIR/gate.json with the sections
                              source, open_work and derived. Each option value comes from checks.json; the input
                              paths come from the parameters. class_without_superclass is open work: it fails no check
 
@@ -54,7 +55,9 @@ rows without a change (key skipped). --update lets it change existing rows: a ro
 gives. --overwrite (init and load) archives the file to --archive DIR, then creates it again. load reads its file
 before that; when the load into the new file fails, load copies the archive copy back.
 
-As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of kb/checks.json.
+As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of the checks.json of the KB folder.
+The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
+file kb/checks.json first; a key of the KB file replaces the same key of the generic file.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
 whose validity dates hold the as-of date. reason, closure, structure, cq and export-owl stop without an as-of date.
 Another command reads a current view only with an as-of date.
@@ -62,11 +65,12 @@ A database that stores views other than ontology.sql (a layer before the last in
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
 
-Options from checks.json: closure, coverage and structure read their option values from kb/checks.json: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
+Options from checks.json: closure, coverage and structure read their option values from kb/checks.json and the checks.json of the KB folder: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
 or upper gives an empty list. An option of the command line gives another value for one run. Each of the three
 commands prints the record 'options': status, checks_file, values (the values of the run) and nonstandard (each
 value of the run that differs from the value of checks.json, with both values). status is NONSTANDARD when one value
-differs or when the checks file is absent, else STANDARD. The record does not change the key 'status'
+differs, when no checks file exists or when the checks hold no key as_of, else STANDARD. The record does not
+change the key 'status'
 of the check.
 
 Defect lists of closure, coverage and structure: the command writes every record of each list to the JSON file of
@@ -234,7 +238,7 @@ def decision_key(record):
     return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
 
 
-NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of checks.json in kb/checks.json (option --checks gives another file)')
+NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of the checks.json of the KB folder (the folder of --db; option --checks gives another file)')
 
 
 def use_as_of(db, as_of):
@@ -1968,9 +1972,11 @@ def _gate_run(section, name, func, folder, as_of):
 def gate(db_path, folder, inputs=None):
     """Run the fixed check list of checks.json on the database file db_path and write folder/gate.json.
 
-    checks.json: kb/checks.json, or the file of passages.use_checks. gate reads every option value from it and takes
-    no option value of the command line. Keys: as_of, declaration, upper, support.min_words, support.min_share
-    (passages.checks_option), cq.questions (a path in the repository). A relative path starts at the repository root
+    checks: the generic file kb/checks.json (passages.CHECKS_FILE), then the checks.json of the KB folder: the file of
+    passages.use_checks, else checks.json in the folder of db_path (passages.kb_checks). A key of the KB file replaces
+    the same key of the generic file (passages.read_checks). gate stops when the KB file is absent. gate reads every
+    option value from the checks and takes no option value of the command line. Keys: as_of, declaration, upper,
+    support.min_words, support.min_share (passages.checks_option), cq.questions (a path in the repository). A relative path starts at the repository root
     (checks_path). inputs: the input paths of the run, a dict with the keys cq_file, cq_expect (optional), maps_index,
     map_roots (a dict from root name to folder), seed and rules (the triage rule file; default kb/triage_rules.json). A check whose input is missing gets the status ERROR.
 
@@ -1982,32 +1988,40 @@ def gate(db_path, folder, inputs=None):
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
-    of the output holds the path, the SHA-256 and the content of checks.json, and the record options: checks_file,
-    rules_file, nonstandard and status. status is NONSTANDARD when the checks file differs from kb/checks.json
-    (passages.CHECKS_FILE) or the triage rule file differs from kb/triage_rules.json (triage.RULES_FILE); nonstandard
+    of the output holds the path and the SHA-256 of the KB file (file, sha256) and of the generic file (generic_file,
+    generic_sha256), the content of the checks after the override, and the record options: checks_file, generic_file,
+    rules_file, nonstandard and status. status is NONSTANDARD when the KB file differs from the checks.json in the
+    folder of db_path or the triage rule file differs from kb/triage_rules.json (triage.RULES_FILE); nonstandard
     then holds the file of the run and the standard file. Else status is STANDARD. The database file stays unchanged.
     Result: the content of gate.json."""
     inputs = dict(inputs or {})
-    checks_file, checks = passages.read_checks()
-    if checks is None:
-        raise ValueError(f'gate needs checks.json: {passages.checks_file()} is absent')
+    db_file = Path(db_path).resolve()
+    standard_file = passages.kb_checks(db_file)
+    kb_file = passages.checks_file() or standard_file
+    if not kb_file.exists():
+        raise ValueError(f'gate needs checks.json: {kb_file} is absent')
+    checks_file, checks = passages.read_checks(kb_file)
     as_of = passages.checks_option(checks_file, checks, 'as_of')
     values = {name: passages.checks_option(checks_file, checks, name)
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
-    db_file = Path(db_path).resolve()
+    generic_file = passages.CHECKS_FILE if passages.CHECKS_FILE.exists() else None
     rules_file = triage.rules_path(inputs.get('rules'))
     nonstandard = {}
-    if checks_file != passages.CHECKS_FILE:
-        nonstandard['checks_file'] = dict(value=str(checks_file), standard=str(passages.CHECKS_FILE))
+    if checks_file != standard_file:
+        nonstandard['checks_file'] = dict(value=str(checks_file), standard=str(standard_file))
     if rules_file != triage.RULES_FILE:
         nonstandard['rules_file'] = dict(value=str(rules_file), standard=str(triage.RULES_FILE))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = dict(checks=dict(file=str(checks_file), sha256=hashlib.sha256(checks_file.read_bytes()).hexdigest(),
+                           generic_file=None if generic_file is None else str(generic_file),
+                           generic_sha256=None if generic_file is None
+                           else hashlib.sha256(generic_file.read_bytes()).hexdigest(),
                            content=checks, db=str(db_file), as_of=as_of,
                            options=dict(status=passages.NONSTANDARD if nonstandard else passages.STANDARD,
-                                        checks_file=str(checks_file), rules_file=str(rules_file),
-                                        nonstandard=nonstandard)))
+                                        checks_file=str(checks_file),
+                                        generic_file=None if generic_file is None else str(generic_file),
+                                        rules_file=str(rules_file), nonstandard=nonstandard)))
     with closing(open_db(db_file, 'read')) as db, closing(sqlite3.connect(':memory:')) as source:
         public_only(db)
         if not has_layer(db):
@@ -2071,7 +2085,8 @@ def gate(db_path, folder, inputs=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
-    parser.add_argument('--checks', type=Path, help='checks file; default: kb/checks.json')
+    parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
+                                                     'of --db. The code reads kb/checks.json first')
     parser.add_argument('--rules', type=Path, help='triage rule file; default: kb/triage_rules.json')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--update', action='store_true', help='a write command changes existing rows; default: it '
@@ -2079,7 +2094,7 @@ def main():
     mode.add_argument('--overwrite', action='store_true', help='init and load: archive the file, then create it again')
     parser.add_argument('--archive', type=Path, help='folder of the archive copy that --overwrite writes')
     parser.add_argument('--as-of', help='as-of date YYYY-MM-DD of the current views and of reason; default: key as_of '
-                                        'of kb/checks.json')
+                                        'of the checks.json of the KB folder')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('init')
     sub.add_parser('load').add_argument('file', type=Path)
@@ -2097,10 +2112,10 @@ def main():
     st = check_parsers['structure']
     st.add_argument('--declaration', action='append', default=[],
                     help='predicate that declares an entity and gives no domain relation; default: key declaration '
-                         'of kb/checks.json')
+                         'of the checks.json of the KB folder')
     st.add_argument('--upper', action='append', default=[],
-                    help='upper-level class that every class must reach; default: key upper of checks.json in the '
-                         'kb/checks.json')
+                    help='upper-level class that every class must reach; default: key upper of the checks.json of '
+                         'the KB folder')
     ve = sub.add_parser('verify-extraction')
     ve.add_argument('file', type=Path)
     ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
@@ -2136,7 +2151,7 @@ def main():
                     help='folder of one root of the map index')
     ga.add_argument('--seed', type=Path, help='seed file of the statement layer, for the rebuild check')
     a = parser.parse_args()
-    passages.use_checks(a.checks)
+    passages.use_checks(a.checks or passages.kb_checks(a.db))
     if a.action == 'gate':
         if a.as_of is not None:
             raise ValueError('gate takes no option --as-of: the key as_of of checks.json gives the as-of date')

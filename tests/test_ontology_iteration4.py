@@ -1268,7 +1268,8 @@ class CheckOptionTests(unittest.TestCase):
     def test_a_folder_without_checks_json_is_nonstandard(self):
         values, record = passages.check_options(dict(as_of=None, declaration=None, min_words=None))
         self.assertEqual(values, dict(as_of=None, declaration=[], min_words=25))
-        self.assertEqual(record, dict(status='NONSTANDARD', checks_file=None, values=values, nonstandard={}))
+        self.assertEqual(record, dict(status='NONSTANDARD', checks_file=str(passages.CHECKS_FILE), values=values,
+                                      nonstandard={}))
 
     def test_a_value_of_another_type_stops_the_check(self):
         for keys, text in ((dict(as_of='2026-6-1'), 'not a date'),
@@ -1319,7 +1320,8 @@ class CheckOptionTests(unittest.TestCase):
         other = self.ontology('--as-of', '2026-06-01', 'structure')
         self.checks.unlink()
         without_file = self.ontology('--as-of', '2026-06-01', 'structure')
-        self.assertEqual(without_file['options'], dict(status='NONSTANDARD', checks_file=None, nonstandard={},
+        self.assertEqual(without_file['options'], dict(status='NONSTANDARD', checks_file=str(passages.CHECKS_FILE),
+                                                       nonstandard={},
                                                        values=dict(as_of='2026-06-01', declaration=[], upper=[])))
         self.assertEqual(other['options']['status'], 'STANDARD')
         for result in (other, without_file):
@@ -1353,7 +1355,7 @@ class CheckOptionTests(unittest.TestCase):
         self.checks.unlink()
         without_file, _ = self.passages('support', *arguments, '--as-of', AS_OF)
         self.assertEqual((without_file['options']['status'], without_file['options']['checks_file']),
-                         ('NONSTANDARD', None))
+                         ('NONSTANDARD', str(passages.CHECKS_FILE)))
 
     def test_terms_reads_checks_json_and_prints_the_record_on_stderr(self):
         self.store(skip_layer())
@@ -1473,11 +1475,12 @@ class GateTests(GateFixture, unittest.TestCase):
                          dict(value=str(rules.resolve()), standard=str(ROOT / 'kb' / 'triage_rules.json')))
 
     def test_the_standard_files_give_the_status_standard(self):
-        (self.folder / 'checks.json').write_text((ROOT / 'kb' / 'checks.json').read_text())
+        (self.folder / 'checks.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'checks.json').read_text())
         passages.use_checks(None)
         options = ontology.gate(self.db, self.out, self.inputs)['checks']['options']
         self.assertEqual((options['status'], options['nonstandard']), ('STANDARD', {}))
-        self.assertEqual(options['checks_file'], str(ROOT / 'kb' / 'checks.json'))
+        self.assertEqual(options['checks_file'], str((self.folder / 'checks.json').resolve()))
+        self.assertEqual(options['generic_file'], str(ROOT / 'kb' / 'checks.json'))
 
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
@@ -1494,8 +1497,8 @@ class GateTests(GateFixture, unittest.TestCase):
         checks_file = str((self.folder / 'checks.json').resolve())
         rules_file = str(ROOT / 'kb' / 'triage_rules.json')
         self.assertEqual(written['checks']['options'], dict(
-            status='NONSTANDARD', checks_file=checks_file, rules_file=rules_file,
-            nonstandard=dict(checks_file=dict(value=checks_file, standard=str(ROOT / 'kb' / 'checks.json')))))
+            status='STANDARD', checks_file=checks_file, generic_file=str(ROOT / 'kb' / 'checks.json'),
+            rules_file=rules_file, nonstandard={}))
         self.assertEqual(written['checks']['as_of'], AS_OF)
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(), before)
         defects = json.loads((self.out / 'defects' / 'source.closure.json').read_text())
