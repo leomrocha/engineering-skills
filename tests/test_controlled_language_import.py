@@ -296,7 +296,7 @@ class Project:
         home = self.private.parent
         runtime = home / "runtime"
         kb = runtime / "kb"
-        kb.mkdir(parents=True)
+        (kb / "engineering").mkdir(parents=True)
         for f in ("controlled_language.py", "controlled_language.sql"):
             shutil.copy(ROOT / "kb" / f, kb / f)
         shutil.copy(ROOT / "installers/multiclient/adapter/run.py", home / "run.py")
