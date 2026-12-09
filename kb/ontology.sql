@@ -167,6 +167,8 @@ CREATE TABLE IF NOT EXISTS record_withdrawal(
   withdrawn_on TEXT NOT NULL);
 -- The text extraction of one edition: tool, version, arguments, heading expression and digest of the text.
 -- A later extraction with the same tool and arguments must give the same text_sha256.
+-- verified_on: the date of the check that computed text_sha256 and span_count from the extracted file.
+-- span_count: the count of spans in the extracted file. Both stay null until that check runs.
 CREATE TABLE IF NOT EXISTS extraction_record(
   edition_id TEXT NOT NULL REFERENCES document_edition,
   tool TEXT NOT NULL,
@@ -175,6 +177,8 @@ CREATE TABLE IF NOT EXISTS extraction_record(
   heading TEXT,
   text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
   extracted_on TEXT NOT NULL,
+  verified_on TEXT CHECK(verified_on IS date(verified_on)),
+  span_count INTEGER CHECK(span_count IS NULL OR (typeof(span_count)='integer' AND span_count>=0)),
   PRIMARY KEY(edition_id,tool,arguments));
 -- A bulk triage rule: one test that gives the same form decision to many candidates. The rule is valid only
 -- after a sample of its decided strings was read: sample_size strings, sample_terms of them terms of the KB subject.
