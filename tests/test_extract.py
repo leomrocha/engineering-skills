@@ -108,12 +108,12 @@ def text_item(text, page, label="text", top=100):
     return {"label": label, "text": text, "orig": text, "prov": prov(page, top)}
 
 
-def write_output(window, texts, end, tables=(), pictures=(), empty_pages=(), start="window"):
+def write_output(window, texts, end, tables=(), pictures=(), empty_pages=(), start="window", sequence_end=False):
     """Write the agent output file of the window. texts, tables, pictures, end and empty_pages hold pages of the
     original PDF; the function writes them as pages of the window file, as an agent writes them."""
     data = {"producer": "model-x", "source_id": window["source_id"], "sequence": window["sequence"],
             "start_page": window["start_page"], "end_page": window["end_page"], "start": None, "end": end,
-            "texts": list(texts), "tables": list(tables), "pictures": list(pictures),
+            "sequence_end": sequence_end, "texts": list(texts), "tables": list(tables), "pictures": list(pictures),
             "empty_pages": list(empty_pages), "not_found": []}
     data = extract.to_original(data, 1 - window["start_page"])
     data["start"] = window["start"] if start == "window" else start
@@ -305,7 +305,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual((first["start_page"], first["end_page"]), (1, 1))
         state = extract.record_result(first, ["defect"])
         self.assertEqual([f["page"] for f in state["failed_pages"]], [1])
-        # a one-page window with a page before it: retry with the pre-page and no cursor
+        # a one-page window with a page before it: retry with the pre-page and the same cursor (none)
         second = extract.next_windows(out, 1)[0]
         self.assertEqual((second["start_page"], second["end_page"]), (2, 2))
         extract.record_result(second, ["defect"])
@@ -322,6 +322,71 @@ class ExtractTest(unittest.TestCase):
         write_output(following, [text_item("Two more.", 2)], {"page": 2, "text": "Two more."})
         extract.record_result(following, extract.check_output(following))
         self.assertEqual(Path(extract.next_windows(out, 1)[0]["output"]).name, "1-2-1-3.json")
+
+    def test_one_page_window_and_its_retry_fail_the_page_and_the_next_window_starts_at_the_next_page(self):
+        out = self.tmp / "out"
+        write_pdf_state(out, self.tmp / "p.pdf", 3, 1)
+        extract.record_result(extract.next_windows(out, 1)[0], ["defect 0"])
+        window = extract.next_windows(out, 1)[0]
+        self.assertEqual((window["attempt"], window["start_page"], window["end_page"]), (1, 2, 2))
+        extract.record_result(window, ["defect 1"])
+        retry = extract.next_windows(out, 1)[0]
+        self.assertEqual((retry["attempt"], retry["start_page"], retry["end_page"]), (2, 1, 2))
+        state = extract.record_result(retry, ["defect 2"])
+        self.assertEqual(state["failed_pages"][-1], {"page": 2, "defects": ["defect 1", "defect 2"]})
+        following = extract.next_windows(out, 1)[0]
+        self.assertEqual((following["attempt"], following["start_page"], following["end_page"],
+                          following["start"]), (1, 3, 3, None))
+
+    def test_sequence_ends_only_when_the_agent_output_states_sequence_end(self):
+        out = self.tmp / "out"
+        write_pdf_state(out, self.tmp / "p.pdf", 3, 2)
+        w1 = extract.next_windows(out, 2)[0]
+        # sequence_end true in a window without the last page of the sequence: a defect
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."}, sequence_end=True)
+        self.assertTrue(any(d.startswith("sequence_end is true") for d in extract.check_output(w1)))
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."}, sequence_end="yes")
+        self.assertIn("sequence_end: no boolean", extract.check_output(w1))
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."})
+        extract.record_result(w1, extract.check_output(w1))
+        # the end cursor lies on the last page of the sequence, sequence_end false: the next window starts at the cursor
+        w2 = extract.next_windows(out, 2)[0]
+        write_output(w2, [text_item("B2.", 2, top=200), text_item("C.", 3)], {"page": 3, "text": "C."})
+        state = extract.record_result(w2, extract.check_output(w2))
+        self.assertFalse(state["ended"])
+        w3 = extract.next_windows(out, 2)[0]
+        self.assertEqual((w3["start_page"], w3["end_page"], w3["start"]), (3, 3, {"page": 1, "text": "C."}))
+        write_output(w3, [text_item("D.", 3, top=200)], {"page": 3, "text": "D."}, sequence_end=True)
+        state = extract.record_result(w3, extract.check_output(w3))
+        self.assertTrue(state["ended"])
+        self.assertEqual(extract.next_windows(out, 2), [])
+
+    def test_pre_page_retry_keeps_the_cursor(self):
+        out = self.tmp / "out"
+        write_pdf_state(out, self.tmp / "p.pdf", 3, 2)
+        w1 = extract.next_windows(out, 2)[0]
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."})
+        extract.record_result(w1, extract.check_output(w1))
+        w2 = extract.next_windows(out, 2)[0]
+        write_output(w2, [text_item("B2.", 2, top=200), text_item("C.", 3)], {"page": 3, "text": "C."})
+        extract.record_result(w2, extract.check_output(w2))
+        w3 = extract.next_windows(out, 2)[0]
+        extract.record_result(w3, ["defect"])
+        # the window file starts one page before the cursor page: the cursor page counts 2 in the window file
+        retry = extract.next_windows(out, 2)[0]
+        self.assertEqual((retry["attempt"], retry["start_page"], retry["end_page"], retry["start"]),
+                         (2, 2, 3, {"page": 2, "text": "C."}))
+        # an end cursor on the pre-page lies before the start cursor page
+        write_output(retry, [text_item("B.", 2)], {"page": 2, "text": "B."})
+        self.assertTrue(any("before the start cursor page" in d for d in extract.check_output(retry)))
+        # the output of the retry starts at the cursor: the stitch finds no overlap
+        write_output(retry, [text_item("D.", 3, top=200)], {"page": 3, "text": "D."}, sequence_end=True)
+        self.assertEqual(extract.check_output(retry), [])
+        state = extract.record_result(retry, [])
+        self.assertTrue(state["ended"])
+        self.assertEqual(state["accepted"][-1]["start"], {"page": 3, "text": "C."})
+        with mock.patch.object(extract, "failed_page_text", return_value=[]):
+            self.assertEqual(extract.stitch(out, "p")["overlaps"], [])
 
     def test_failed_page_text_stitch_recovery_and_assembly(self):
         out = self.tmp / "out"
@@ -344,7 +409,7 @@ class ExtractTest(unittest.TestCase):
         w4 = extract.next_windows(out, 2)[0]
         self.assertEqual((w4["attempt"], w4["start_page"], w4["end_page"], w4["start"]), (2, 2, 3, None))
         write_output(w4, [text_item("B.", 2), text_item("C.", 2, top=200), text_item("D.", 3)],
-                     {"page": 3, "text": "D."})
+                     {"page": 3, "text": "D."}, sequence_end=True)
         extract.record_result(w4, extract.check_output(w4))
         self.assertEqual(extract.next_windows(out, 2), [])
         failed = extract.failed_page_text(out, "p")
@@ -397,7 +462,7 @@ class ExtractTest(unittest.TestCase):
         extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
         extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
         w4 = extract.next_windows(out, 2)[0]
-        write_output(w4, [text_item("X.", 2), text_item("D.", 3)], {"page": 3, "text": "D."})
+        write_output(w4, [text_item("X.", 2), text_item("D.", 3)], {"page": 3, "text": "D."}, sequence_end=True)
         extract.record_result(w4, [])
         with mock.patch.object(extract, "failed_page_text", return_value=[]):
             result = extract.stitch(out, "p")
@@ -464,7 +529,7 @@ class ExtractTest(unittest.TestCase):
         window = extract.next_windows(out, 4)[1]
         self.assertEqual((window["start_page"], window["end_page"]), (21, 24))
         data = {"producer": "model-x", "source_id": "p", "sequence": 2, "start_page": 21, "end_page": 24,
-                "start": None, "end": {"page": 2, "text": "Two."},
+                "start": None, "end": {"page": 2, "text": "Two."}, "sequence_end": False,
                 "texts": [text_item("One.", 1), text_item("Two.", 2)],
                 "tables": [], "pictures": [], "empty_pages": [], "not_found": [{"page": 2, "description": "x"}]}
         Path(window["output"]).write_text(json.dumps(data))

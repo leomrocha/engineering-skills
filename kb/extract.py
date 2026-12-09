@@ -59,8 +59,8 @@ SHORT_PDF_PAGES = 4  # default of --short-pdf-pages: page count of a short PDF a
 PDF_PROMPT = settings.value("PDF_PROMPT", "skills/knowledge-curation/agents/pdf.md")  # prompt file of the extraction agent
 RECOVERY_PROMPT = settings.value("RECOVERY_PROMPT", "skills/knowledge-curation/agents/pdf-recovery.md")  # prompt file of the recovery agent
 # Keys of the output file of an extraction agent and of the recovery agent (kb/EXTRACT.md).
-OUTPUT_KEYS = ("producer", "source_id", "sequence", "start_page", "end_page", "start", "end", "texts", "tables",
-               "pictures", "empty_pages", "not_found")
+OUTPUT_KEYS = ("producer", "source_id", "sequence", "start_page", "end_page", "start", "end", "sequence_end",
+               "texts", "tables", "pictures", "empty_pages", "not_found")
 RECOVERY_KEYS = ("producer", "source_id", "texts", "tables", "pictures", "not_found")
 ITEM_LISTS = ("texts", "tables", "pictures")
 PRODUCER_META = "pdf__producer"  # item meta key of the assembled DoclingDocument: the producer of the item
@@ -672,10 +672,12 @@ def item_pages(item):
 def check_output(window):
     """Defects of the agent output file of the window (kb/EXTRACT.md). An empty list means the output is valid.
     (a) schema: the keys OUTPUT_KEYS, the values of source_id, sequence, start_page and end_page of the window, a
-    producer, and items that validate with check_items. (b) continuity: start repeats the start cursor of the
-    window; the end cursor page lies inside the window; its text equals the end of the text of the last item of
-    texts after whitespace normalization; the end cursor differs from the start cursor. (c) coverage: each page from
-    the start page to the end cursor page has an item or is listed in empty_pages. The page numbers of the output
+    producer, a boolean sequence_end, and items that validate with check_items. (b) continuity: start repeats the
+    start cursor of the window; the end cursor page lies inside the window and on or after the start cursor page;
+    its text equals the end of the text of the last item of texts after whitespace normalization; the end cursor
+    differs from the start cursor; sequence_end is true only when the window holds the last page of the sequence.
+    (c) coverage: each page from the start page to the end cursor page (to the last page of the window when
+    sequence_end is true) has an item or is listed in empty_pages. The page numbers of the output
     count in the window file; code converts them to the pages of the original PDF (to_original) after the check of
     start and before the checks of the pages."""
     path = Path(window["output"])
@@ -699,6 +701,8 @@ def check_output(window):
         defects.append("empty_pages: no list of page numbers")
     if not isinstance(data["not_found"], list):
         defects.append("not_found: no list")
+    if not isinstance(data["sequence_end"], bool):
+        defects.append("sequence_end: no boolean")
     if defects:
         return defects
     if data["start"] != window["start"]:
@@ -709,6 +713,12 @@ def check_output(window):
         return defects + ["end: no cursor {page, text}"]
     if not window["start_page"] <= end["page"] <= window["end_page"]:
         defects.append(f"end page {end['page']} lies outside the window")
+    elif start and end["page"] < start["page"]:
+        defects.append(f"end page {end['page']} lies before the start cursor page {start['page']}")
+    plan_data = read_json(Path(window["output"]).parent / "plan.json")
+    last_page = next(p["end_page"] for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
+    if data["sequence_end"] and window["end_page"] < last_page:
+        defects.append(f"sequence_end is true, and the last page {last_page} of the sequence lies outside the window")
     last = data["texts"][-1]["text"] if data["texts"] else None
     if last is None or not normalize(end["text"]) or not normalize(last).endswith(normalize(end["text"])):
         defects.append("end text differs from the end of the text of the last text item")
@@ -719,7 +729,7 @@ def check_output(window):
         for item in data[kind]:
             covered |= item_pages(item)
     first = start["page"] if start else window["start_page"]
-    for page in range(first, end["page"] + 1):
+    for page in range(first, (window["end_page"] if data["sequence_end"] else end["page"]) + 1):
         if page not in covered:
             defects.append(f"page {page} has no item and is not listed in empty_pages")
     return defects
@@ -727,12 +737,12 @@ def check_output(window):
 
 def record_result(window, defects):
     """Record the check result of the open window into OUT/pdf/<id>/progress.json. Valid output: the window is
-    accepted, and the next window starts at the end cursor page with the end cursor; the sequence ends when the
-    window and the end cursor reach the last page of the sequence. Defects at attempt 1: one retry (attempt 2) from
-    the same point with one page fewer (2 or more pages), else with one page earlier as a pre-page and no cursor
-    (when the sequence holds that page). Defects at attempt 2, or no changed window: the first page of the window
-    fails with the defects, and the next window starts at the page after it with no cursor. Code then deletes the
-    window file of the window. Returns the state of the sequence."""
+    accepted; the sequence ends when the output states sequence_end true, else the next window starts at the end
+    cursor page with the end cursor. Defects at attempt 1: one retry (attempt 2) from the same point with one page
+    fewer (2 or more pages), else with one page earlier as a pre-page and the same cursor (when the sequence holds
+    that page). Defects at attempt 2, or no changed window: the first page of the window fails with the defects,
+    and the next window starts at the page after it with no cursor. Code then deletes the window file of the
+    window. Returns the state of the sequence."""
     folder, progress, part, state = window_state(window)
     following = state["next"]
     state["outputs"].append(window["output"])
@@ -745,10 +755,11 @@ def record_result(window, defects):
             state["next"] = {"start_page": page + 1, "start": None, "attempt": 1}
 
     if not defects:
-        end = read_output(window)["end"]
+        data = read_output(window)
+        end = data["end"]
         state["accepted"].append({key: window[key] for key in ("output", "attempt", "start_page", "end_page")}
                                  | {"start": following["start"], "end": end})
-        if end["page"] >= part["end_page"] and window["end_page"] >= part["end_page"]:
+        if data["sequence_end"]:
             state.update(next=None, ended=True)
         else:
             state["next"] = {"start_page": end["page"], "start": end, "attempt": 1}
@@ -759,8 +770,8 @@ def record_result(window, defects):
             state["next"] = {"start_page": first, "end_page": last - 1, "start": following["start"], "attempt": 2,
                              "failed": failed}
         elif first - 1 >= part["start_page"]:
-            state["next"] = {"start_page": first - 1, "end_page": last, "start": None, "attempt": 2,
-                             "failed": failed}
+            state["next"] = {"start_page": first - 1, "end_page": last, "start": following["start"],
+                             "attempt": 2, "failed": failed}
         else:
             fail(first, list(defects))
     else:
@@ -851,9 +862,10 @@ def cursor_page(window):
 def stitch(out_dir, source_id):
     """The code stitch of one PDF after all its sequences end. Reads the failed page text (failed_page_text). Where
     an output without a start cursor starts on or before the end cursor page of the output before it (a pre-page
-    retry), code drops each item of the later output on the overlap pages whose page, kind and normalized text equal
-    an item of the earlier output. The overlap stays unresolved when no item of the later output matches while both
-    outputs hold items on the overlap pages, or when an unmatched text item comes before a matched text item.
+    retry with no cursor; the output of a pre-page retry with a cursor starts at the cursor), code drops each item
+    of the later output on the overlap pages whose page, kind and normalized text equal an item of the earlier
+    output. The overlap stays unresolved when no item of the later output matches while both outputs hold items on
+    the overlap pages, or when an unmatched text item comes before a matched text item.
     Writes OUT/pdf/<id>/stitch.json: source_id, pdf, outputs, dropped ({output: {kind: [index]}}), overlaps
     ({before, after, pages, dropped, resolved}) and failed_pages. Returns the file content."""
     folder = pdf_folder(out_dir, source_id)
