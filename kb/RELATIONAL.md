@@ -5,19 +5,19 @@ Use Python 3.9+ with SQLite. Commands run from the package root. The public data
     uv run python -B kb/knowledge.py --db migrated.sqlite3 migrate-03 old-engineering.sqlite3
     uv run python -B kb/knowledge.py --db migrated.sqlite3 build
     uv run python -B kb/knowledge.py --db fresh.sqlite3 build
-    uv run python -B kb/knowledge.py navigate NASA-VR
-    uv run python -B kb/knowledge.py infer kb/example.json --project-run project-review.sqlite3
-    uv run python -B kb/catalog.py find 'Ingénierie des systèmes' --method exact
-    uv run python -B kb/catalog.py find verification --method keyword
-    uv run python -B kb/catalog.py find 'verification report' --method phrase
-    uv run python -B kb/catalog.py find --subject verification --publisher NASA --latest
-    uv run python -B kb/catalog.py find --subject verification --publisher NASA --as-of 2010-01-01
-    uv run python -B kb/catalog.py find --discipline 'software engineering'
-    uv run python -B kb/catalog.py links DBP-SE
-    uv run python -B kb/catalog.py find 'verification method' --method vector
-    uv run python -B kb/catalog.py jsonl > catalogue.jsonl
+    uv run python -B kb/knowledge.py --db kb/engineering.sqlite3 navigate NASA-VR
+    uv run python -B kb/knowledge.py --db kb/engineering.sqlite3 infer kb/example.json --project-run project-review.sqlite3
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find 'Ingénierie des systèmes' --method exact
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find verification --method keyword
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find 'verification report' --method phrase
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find --subject verification --publisher NASA --latest
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find --subject verification --publisher NASA --as-of 2010-01-01
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find --discipline 'software engineering'
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 links DBP-SE
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 find 'verification method' --method vector
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 jsonl > catalogue.jsonl
     uv run python -B kb/catalog.py --db restored.sqlite3 restore catalogue.jsonl
-    uv run python -B kb/catalog.py triples > catalogue.nt
+    uv run python -B kb/catalog.py --db kb/engineering.sqlite3 triples > catalogue.nt
 
 Exact mode requires a stored ID or label. Keyword and phrase search require SQLite FTS5. Both use corpus-wide BM25 with equal column weights. Lower scores rank first, with statement ID breaking ties. Space-separated keyword groups must all match. Punctuation inside a group separates adjacent tokens. Phrase mode matches consecutive tokens in one indexed field. Quotes and operators are literal input. A blank query lists filtered records by ID. Build and restore refresh the entire index in the write transaction. To upgrade a copy of an older database run `uv run python -B kb/catalog.py --db COPY reindex`. The index derives from statement text, title, scope, locator and issuer. JSON Lines contains only canonical rows. For the complete packaged corpus restore kb/corpus.jsonl into a fresh database. kb/seed.json is the earlier pilot fixture. Filters accept exact values including source document ID and edition ID. Latest means no recorded successor. As-of retains records of uncertain date with a null publication_date. A dated publication does not itself establish applicability. Use --scope and --applicability with reviewed validity intervals where known. Subject filters include descendants. Links currently follow one explicit statement relationship at a time. The lexical vector adapter v1 computes TF-IDF cosine over the filtered corpus; unseen synonyms can score zero and scores change with filters. A future encoder adapter can return statement_id and score, recording model, version, dimension and distance metric. Retrieval scores are never premises.
 
