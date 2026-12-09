@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER = Path(os.environ.get('CAD_MODELS_ROOT', ROOT.parent / 'cad-models')).resolve()
+PROVIDER_ENTRY = PROVIDER / json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())['entry']
 
 
 def invoke(root, cwd, *args, error=None):
@@ -44,7 +45,7 @@ class PackageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.work = Path(temp.name)
+        self.work = Path(temp.name).resolve()
         self.install = self.work / 'installed'
         self.archive = self.work / 'release.zip'
         invoke(ROOT, self.work, 'build', self.archive)
@@ -77,6 +78,7 @@ class PackageTests(unittest.TestCase):
             resolved = invoke(self.install, self.work, '--config', config, 'location', group, 'demo')
             self.assertEqual(Path(resolved['path']), location)
 
+    @unittest.skipUnless(PROVIDER_ENTRY.is_file(), 'catalogue-lookup provider entry file not found')
     def test_lookup_in_relocated_provider(self):
         sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
         op = json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())

@@ -32,7 +32,7 @@ class LogbookTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.base=Path(self.tmp.name)
+        self.base=Path(self.tmp.name).resolve()
         self.root=self.base/'log'
         self.reader=self.base/'reader.json'
         self.reader.write_text(json.dumps(CONFIG))
@@ -199,6 +199,7 @@ class LogbookTests(unittest.TestCase):
             self.assertLessEqual(len(receipt['errors']),14)
             self.assertIn('expanded beyond',str(receipt))
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'source_resolution needs /proc/self/fd (Linux)')
     def test_summary_signals_knowledge_pin_prior_and_resolution_gate(self):
         groups=[
             [self.event(kind='decision',subject='units',units='mm',conditions='nominal',versions=['v1'])],
@@ -266,6 +267,7 @@ print(m.worker(sys.argv[2],'1'))"""
         self.assertEqual(self.cli('worker',1)['state'],'success')
         self.assertEqual(self.cli('status')['settings']['jobs']['1']['attempts'],1)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'logbook cleanup needs Linux file leases (F_SETLEASE)')
     def test_cleanup_protected_refs_stale_open_damage_and_relocation(self):
         job=self.batch()
         self.close_result(job)
@@ -323,6 +325,7 @@ print(m.worker(sys.argv[2],'1'))"""
         self.assertIn('legacy 0.4.4',self.cli('append',data=self.event(),error=True)['error'])
         self.assertEqual(state.read_bytes(),saved)
 
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'logbook cleanup needs Linux file leases (F_SETLEASE)')
     def test_unreadable_archive_retention_retry_and_payload_guard(self):
         groups=[[self.event(text='nested '*1000)]]+[[self.event()]]*9
         self.batch(groups,dispatch=False)
