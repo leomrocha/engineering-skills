@@ -3,6 +3,7 @@ name = "engineering-skills"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "docling>=2.157.0",
     "owlrl==7.6.2",
     "rdflib>=7.6.0",
 ]
