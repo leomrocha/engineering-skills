@@ -9,6 +9,8 @@ import sqlite3
 import sys
 import tempfile
 
+import settings
+
 from resource_rules import contract, replay
 from resource_model import evaluate
 from resource_private import run as private_run
@@ -148,7 +150,7 @@ def build(source,dest,input_path,review_path,source_seed=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,default=ROOT/'engineering'/'engineering.sqlite3')
+    parser.add_argument('--db',type=Path,default=settings.path('DATABASE','kb/engineering/engineering.sqlite3'))
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build')
     for name in ('destination','input','review'):make.add_argument(name,type=Path)

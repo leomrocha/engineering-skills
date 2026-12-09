@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from resource_store import dbopen,get,verify_common
+import settings
 
 def compare(db,pins):
     records=[]
@@ -19,7 +20,7 @@ def compare(db,pins):
                 interpretation='One document can have several editions or representations. Establish shared lineage or independent origins before interpreting agreement across separate documents.')
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',default=Path(__file__).resolve().parents[1]/'engineering'/'engineering.sqlite3',type=Path)
+    parser.add_argument('--db',default=settings.path('DATABASE','kb/engineering/engineering.sqlite3'),type=Path)
     args=parser.parse_args()
     with dbopen(args.db) as conn:
         verify_common(conn)
