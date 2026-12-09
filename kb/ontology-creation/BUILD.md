@@ -100,6 +100,25 @@ Rebuild of the database from the committed records (`kb/ONTOLOGY.md`, section "C
     python3 -B kb/ontology.py --db candidate.sqlite3 load kb/ontology-creation/occurrences.json
     python3 -B kb/ontology.py --db candidate.sqlite3 reason --as-of DATE
 
+`DATE` is the value of `AS_OF`.
+
+
+## Checks after a build
+
+The workflow script runs these two commands. No agent runs them. Both commands use the Python version of the section "Tools".
+
+Verification of each text extract (point 15). The command reads one extract file of `WORK_DIR/txt/` or one source file of `SOURCE_DIR`:
+
+    python3 -B kb/ontology.py --db kb/ontology-creation/ontology-creation.sqlite3 verify-extraction FILE [--edition ID] [--on DATE]
+
+The command computes `text_sha256` of the file bytes and the span count of the file. It sets `span_count` and `verified_on` of each extraction record with that digest. `--edition` limits the records to one edition. `--on` gives the date of `verified_on`; the default is the date of today. The command stops with an error when no extraction record holds the digest of the file. On 2026-12-09 the committed database held 0 extraction records. The load of the extraction records comes before this command. `kb/ONTOLOGY.md`, section "Records", item 16, gives the options.
+
+Check list of the knowledge base (point 6):
+
+    python3 -B kb/ontology.py --db kb/ontology-creation/ontology-creation.sqlite3 gate
+
+`gate` reads `kb/ontology-creation/checks.json` and stops with an error when that file is absent. `gate` writes `tmp/gate/gate.json` in the current directory. The rebuild check of `gate` runs `export-records` on the database. Then it runs `knowledge.py build` with the seed of the key `rebuild.seed`, `init`, `load-owl2rl` and `load` of both exported files, and compares `rows_sha256` of both databases. `kb/ONTOLOGY.md`, section "Gate", gives the keys of `checks.json` and the fields of the output.
+
 
 ## Work inputs
 
