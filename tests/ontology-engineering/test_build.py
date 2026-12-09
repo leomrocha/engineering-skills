@@ -100,7 +100,7 @@ class BuildTest(unittest.TestCase):
         inputs = state['next']['inputs']
         self.assertEqual((inputs['max_ocr_agents'], inputs['prompt']), (3, 'skills/knowledge-curation/agents/pdf.md'))
         [window] = inputs['windows']
-        self.assertEqual((window['source_id'], window['first_page'], window['last_page'], window['start']),
+        self.assertEqual((window['source_id'], window['start_page'], window['end_page'], window['start']),
                          ('p', 1, 2, None))
         state = build.build(self.db, listing, self.out, 3, root=root)
         self.assertEqual(state['next']['inputs']['windows'], [window])
@@ -114,7 +114,7 @@ class BuildTest(unittest.TestCase):
                      {'page_no': 2, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
                       'charspan': [0, 9]}]}]
         Path(window['output']).write_text(json.dumps({
-            'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'first_page': 1, 'last_page': 2, 'start': None,
+            'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'start_page': 1, 'end_page': 2, 'start': None,
             'end': {'page': 2, 'text': 'Page two.'}, 'texts': texts, 'tables': [], 'pictures': [],
             'empty_pages': [], 'not_found': []}))
         state = build.build(self.db, listing, self.out, 3, root=root)

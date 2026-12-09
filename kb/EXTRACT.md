@@ -25,7 +25,7 @@ The command writes `OUT/manifest.json`.
 
 `uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]`
 
-The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `source_id`, `pdf` (path of the PDF file), `pages`, `short_pdf_pages` and `sequences` (`sequence`, `first_page`, `last_page`). `N` defaults to 4. `plan.json` is code state. It is no task file for an agent.
+The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `source_id`, `pdf` (path of the PDF file), `pages`, `short_pdf_pages` and `sequences` (`sequence`, `start_page`, `end_page`). `N` defaults to 4. `plan.json` is code state. It is no task file for an agent.
 
 4. **Building the span maps**
 
@@ -61,20 +61,20 @@ The step extracts no text.
 2. **Long PDF.** The top-level chapters are the outline entries of the lowest level number that carry a page. Each chapter is one sequence, from its first page to the page before the next chapter. The pages before the first chapter form one sequence. A PDF without an outline is one sequence. The sequences run in parallel. The windows of one sequence run one after another.
 3. **Window.** A window is a page range for one agent. It holds at most `N` pages. The first window of a sequence starts at the first page of the sequence with no cursor. The agent reads the PDF file from the start point, decides where it stops inside the window and returns its items and its end cursor. The next window of the sequence starts at the page of the end cursor, with that cursor. The sequence ends when a window reaches the last page of the sequence and its end cursor lies on that page.
 4. **Cursor.** A cursor is `{"page": P, "text": "..."}`: the page where the agent stopped and the last sentence that it extracted, word for word.
-5. **Agent inputs.** The coordinator gives each agent the values of one window of `build-state.json` `next.inputs.windows`: `pdf` (path of the PDF file), `first_page`, `last_page`, `start` (the start cursor or `null`), `output` (path of the output file) and `prompt` (`skills/knowledge-curation/agents/pdf.md`). The code passes no extracted text to the agent. No task file and no group file exists.
-6. **Output file name.** `OUT/pdf/<id>/<sequence>-<first_page>-<attempt>.json`. When the sequence already used that name, the name gets the suffix `-2`, `-3`, and so on.
+5. **Agent inputs.** The coordinator gives each agent the values of one window of `build-state.json` `next.inputs.windows`: `pdf` (path of the PDF file), `start_page`, `end_page`, `start` (the start cursor or `null`), `output` (path of the output file) and `prompt` (`skills/knowledge-curation/agents/pdf.md`). The code passes no extracted text to the agent. No task file and no group file exists.
+6. **Output file name.** `OUT/pdf/<id>/<sequence>-<start_page>-<attempt>.json`. When the sequence already used that name, the name gets the suffix `-2`, `-3`, and so on.
 7. **State files.** `OUT/pdf/<id>/progress.json` holds for each sequence the next window start, the accepted windows with their end cursor, the failed pages with their defects, the output files that the code read and the end of the sequence.
 
 ## Agent output format
 
 ```json
-{"producer": "MODEL_ID", "source_id": "ID", "sequence": 1, "first_page": 1, "last_page": 4,
+{"producer": "MODEL_ID", "source_id": "ID", "sequence": 1, "start_page": 1, "end_page": 4,
  "start": null, "end": {"page": 3, "text": "Last sentence of the agent."},
  "texts": [], "tables": [], "pictures": [], "empty_pages": [2], "not_found": [{"page": 3, "description": "..."}]}
 ```
 
 - `producer`: the model ID of the agent.
-- `source_id`, `sequence`, `first_page`, `last_page`: the values of the window.
+- `source_id`, `sequence`, `start_page`, `end_page`: the values of the window.
 - `start`: the start cursor of the window, unchanged, or `null` when the window has no start cursor.
 - `end`: the end cursor.
 - `texts`, `tables`, `pictures`: `TextItem`, `TableItem` and `PictureItem` JSON in reading order. Each item has at least one `prov`. The code sets `self_ref` of each item to its position in its list (`#/texts/0`, `#/tables/0`, `#/pictures/0`). A caption (`{"$ref": "#/texts/N"}`) names an item of `texts` of the same file.
@@ -85,7 +85,7 @@ The step extracts no text.
 
 The code checks each output file with `check_output`. A defect makes the window fail.
 
-1. **Schema.** The file holds each key of the format. `source_id`, `sequence`, `first_page` and `last_page` equal the values of the window. Each item validates with the docling_core pydantic model of its kind.
+1. **Schema.** The file holds each key of the format. `source_id`, `sequence`, `start_page` and `end_page` equal the values of the window. Each item validates with the docling_core pydantic model of its kind.
 2. **Continuity.** `start` repeats the start cursor of the window unchanged. The page of the end cursor lies inside the window. The text of the end cursor equals the end of the text of the last item of `texts`, after whitespace normalization. The end cursor differs from the start cursor.
 3. **Coverage.** Each page from the start page to the page of the end cursor has at least one item or is listed in `empty_pages`.
 
