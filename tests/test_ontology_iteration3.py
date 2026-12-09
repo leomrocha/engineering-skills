@@ -386,7 +386,7 @@ INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
 """)
         mapping = {'(front matter)': 'psg:front', '2 Graph patterns': 'psg:2'}
         out = {r['meaning_id']: r for r in passages.support(path, db, mapping, heading=r'^(\d+)\s+[A-Z]', min_words=5,
-                                                               as_of=AS_OF)}
+                                                               as_of=AS_OF)['findings']}
         self.assertTrue(out['m-front']['listing'])
         self.assertNotIn('m-good', out)
         self.assertLess(out['m-off']['content_share'], 0.3)
@@ -405,7 +405,7 @@ CREATE TABLE meaning(meaning_id TEXT, entity_id TEXT, definition TEXT, passage_i
 INSERT INTO meaning VALUES('m1','ex:Part','An entity that is a portion of another entity at every time it exists.','psg:part'),
                           ('m2','ex:Part','An entity that is a part of another entity.','psg:part');
 """)
-        out = passages.quote_check(path, db, {'Part': 'psg:part'})
+        out = passages.quote_check(path, db, {'Part': 'psg:part'})['findings']
         self.assertEqual([(r['meaning_id'], r['key']) for r in out], [('m2', 'Part')])
 
     def test_inspect_gives_the_digest_of_the_text_file(self):

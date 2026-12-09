@@ -1,7 +1,7 @@
 """Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
 decision_review; current views at the as-of date; extraction_record.verified_on and span_count; closure sets
 decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
-a file."""
+a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support."""
 import json
 from pathlib import Path
 import sqlite3
@@ -532,7 +532,7 @@ INSERT INTO meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-06-0
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'g.html'
             path.write_text(GLOSSARY)
-            listed = lambda as_of: [r['meaning_id'] for r in passages.quote_check(path, db, {'t': 'psg:t'}, as_of=as_of)]  # noqa: E731
+            listed = lambda as_of: [r['meaning_id'] for r in passages.quote_check(path, db, {'t': 'psg:t'}, as_of=as_of)['findings']]  # noqa: E731
             self.assertEqual(listed('2026-05-31'), ['m-ended', 'm-old-entity'])
             self.assertEqual(listed('2026-06-01'), ['m-late'])
             with self.assertRaisesRegex(ValueError, 'no as-of date'):
@@ -849,6 +849,135 @@ class DefectFileTests(unittest.TestCase):
                     self.assertEqual(entry['count'], len(records), name)
             self.assertEqual(len(json.loads((Path(tmp) / 'out' / 'closure.json').read_text())['lists']
                                  ['decision_without_review']), 60)
+
+
+SKIP_LAYER = """
+CREATE TABLE document_edition(edition_id TEXT, document_id TEXT);
+CREATE TABLE document_section(section_id TEXT, edition_id TEXT);
+CREATE TABLE source_passage(passage_id TEXT, section_id TEXT, span_sha256 TEXT);
+CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE meaning_form(meaning_id TEXT, form_id TEXT);
+CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT);
+INSERT INTO document_edition VALUES('ed-a','doc-a'),('ed-b','doc-b');
+INSERT INTO document_section VALUES('sec-a','ed-a'),('sec-b','ed-b');
+INSERT INTO source_passage VALUES('psg:g','sec-a','aa'),('psg:t','sec-a','bb'),('psg:x','sec-a',NULL),
+  ('psg:y','sec-a',NULL),('psg:other','sec-b',NULL);
+INSERT INTO meaning VALUES('m-found','First-order logic is used.','psg:t',NULL),
+  ('m-changed','Second-order logic is used.','psg:t',NULL),
+  ('m-unmapped','A default graph is unnamed.','psg:g',NULL),
+  ('m-no-digest','A node under test.','psg:x',NULL),
+  ('m-no-digest-2','Another node.','psg:y',NULL),
+  ('m-empty','','psg:x',NULL),
+  ('m-closed','A node under test.','psg:x','2000-01-01'),
+  ('m-other-document','Not in the text.','psg:other',NULL),
+  ('m-reference','A general reference.',NULL,NULL);
+"""
+
+
+def skip_layer():
+    db = sqlite3.connect(':memory:')
+    db.executescript(SKIP_LAYER)
+    return db
+
+
+class SkippedDefinitionTests(unittest.TestCase):
+    """quote-check and support count the definitions of the document, the checked and the skipped definitions."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'g.html'
+        self.path.write_text(GLOSSARY)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_quote_check_counts_the_skipped_definitions_with_their_cause(self):
+        out = passages.quote_check(self.path, skip_layer(), {'t': 'psg:t'}, as_of=AS_OF)
+        self.assertEqual(out['status'], 'PARTIAL')
+        self.assertEqual(out['documents'], ['doc-a'])
+        self.assertEqual((out['definitions'], out['checked'], out['skipped']), (5, 2, 3))
+        self.assertEqual(out['skipped_by_cause'], dict(no_map_entry=1, no_digest=2))
+        self.assertEqual(out['skipped_definitions'],
+                         [dict(meaning_id='m-no-digest', passage_id='psg:x', cause='no_digest'),
+                          dict(meaning_id='m-no-digest-2', passage_id='psg:y', cause='no_digest'),
+                          dict(meaning_id='m-unmapped', passage_id='psg:g', cause='no_map_entry')])
+        self.assertEqual((out['findings_count'], [r['meaning_id'] for r in out['findings']]), (1, ['m-changed']))
+
+    def test_support_counts_each_current_meaning_of_the_document(self):
+        out = passages.support(self.path, skip_layer(), {'t': 'psg:t'}, min_words=5, as_of=AS_OF)
+        self.assertEqual(out['status'], 'PARTIAL')
+        self.assertEqual((out['definitions'], out['checked'], out['skipped']), (6, 2, 4))
+        self.assertEqual(out['skipped_by_cause'], dict(no_map_entry=1, no_digest=3))
+        self.assertIn(dict(meaning_id='m-empty', passage_id='psg:x', cause='no_digest'), out['skipped_definitions'])
+        self.assertEqual(out['findings'], [])
+        short = passages.support(self.path, skip_layer(), {'t': 'psg:t'}, min_words=1000, as_of=AS_OF)
+        self.assertEqual((short['findings_count'], [r['meaning_id'] for r in short['findings']]),
+                         (2, ['m-changed', 'm-found']))
+        self.assertEqual((short['checked'], short['skipped']), (2, 4))
+
+    def test_a_map_with_a_span_for_each_cited_passage_gives_no_skip(self):
+        db = skip_layer()
+        db.execute("DELETE FROM meaning WHERE passage_id IN ('psg:x','psg:y')")
+        for check in (passages.quote_check, passages.support):
+            out = check(self.path, db, {'t': 'psg:t', 'g': 'psg:g'}, as_of=AS_OF)
+            self.assertEqual((out['status'], out['definitions'], out['checked'], out['skipped']),
+                             ('ALL_CHECKED', 3, 3, 0), check.__name__)
+            self.assertEqual(out['skipped_by_cause'], dict(no_map_entry=0, no_digest=0))
+            self.assertEqual(out['skipped_definitions'], [])
+
+    def test_a_map_key_that_is_no_span_key_of_the_file_checks_no_definition(self):
+        out = passages.quote_check(self.path, skip_layer(), {'t': 'psg:t', 'absent': 'psg:g'}, as_of=AS_OF)
+        self.assertEqual((out['checked'], out['skipped_by_cause']), (2, dict(no_map_entry=1, no_digest=2)))
+
+    def test_the_document_option_names_the_document_of_an_empty_map(self):
+        with self.assertRaisesRegex(ValueError, 'give --document ID'):
+            passages.quote_check(self.path, skip_layer(), {}, as_of=AS_OF)
+        for check, definitions in ((passages.quote_check, 5), (passages.support, 6)):
+            out = check(self.path, skip_layer(), {}, as_of=AS_OF, document='doc-a')
+            self.assertEqual((out['status'], out['documents'], out['definitions'], out['checked'], out['skipped']),
+                             ('PARTIAL', ['doc-a'], definitions, 0, definitions), check.__name__)
+        out = passages.quote_check(self.path, skip_layer(), {'t': 'psg:t'}, as_of=AS_OF, document='doc-b')
+        self.assertEqual((out['definitions'], out['checked'], out['skipped_by_cause']),
+                         (1, 0, dict(no_map_entry=0, no_digest=1)))
+        with self.assertRaisesRegex(ValueError, "document 'doc-none' has no edition"):
+            passages.quote_check(self.path, skip_layer(), {'t': 'psg:t'}, as_of=AS_OF, document='doc-none')
+
+    def test_a_database_without_document_tables_takes_no_document_option(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT)')
+        db.execute("INSERT INTO meaning VALUES('m','Not in the text.','psg:g',NULL)")
+        out = passages.quote_check(self.path, db, {'absent': 'psg:g'}, as_of=AS_OF)
+        self.assertEqual((out['status'], out['documents'], out['skipped_by_cause']),
+                         ('PARTIAL', [], dict(no_map_entry=1, no_digest=0)))
+        with self.assertRaisesRegex(ValueError, 'no document tables'):
+            passages.quote_check(self.path, db, {'t': 'psg:t'}, as_of=AS_OF, document='doc-a')
+
+    def test_the_cli_prints_the_counts_and_the_status(self):
+        path = Path(self.tmp.name) / 'kb.sqlite3'
+        target = sqlite3.connect(path)
+        skip_layer().backup(target)
+        target.close()
+        mapping = Path(self.tmp.name) / 'map.json'
+        mapping.write_text(json.dumps({'t': 'psg:t'}))
+        empty = Path(self.tmp.name) / 'empty.json'
+        empty.write_text('{}')
+        run = lambda *args: subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), *args,  # noqa: E731
+                                            '--db', str(path), '--as-of', AS_OF], capture_output=True, text=True)
+        for command, counts in (('quote-check', (5, 2, 3)), ('support', (6, 2, 4))):
+            done = run(command, str(self.path), '--map', str(mapping))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out = json.loads(done.stdout)
+            self.assertEqual(out['status'], 'PARTIAL', command)
+            self.assertEqual((out['definitions'], out['checked'], out['skipped']), counts, command)
+            self.assertEqual(sum(out['skipped_by_cause'].values()), out['skipped'], command)
+            self.assertEqual(sorted(out['skipped_by_cause']), ['no_digest', 'no_map_entry'], command)
+            done = run(command, str(self.path), '--map', str(empty), '--document', 'doc-a')
+            self.assertEqual(done.returncode, 0, done.stderr)
+            out = json.loads(done.stdout)
+            self.assertEqual((out['status'], out['checked'], out['skipped']), ('PARTIAL', 0, counts[0]), command)
+            done = run(command, str(self.path), '--map', str(empty))
+            self.assertEqual(done.returncode, 2, command)
+            self.assertIn('give --document ID', json.loads(done.stderr)['error'])
 
 
 if __name__ == '__main__':

@@ -22,17 +22,23 @@ Commands (JSON output):
       Order: noise last, parser first, then by spans and count.
       With --document, the output is {"candidates": [...]} for `ontology.py load`, with document_id and, with
       --map, the passage_id of the span.
-  quote-check FILE --db DB --map MAP [--format F] [--heading REGEX] [--as-of DATE]
+  quote-check FILE --db DB --map MAP [--format F] [--heading REGEX] [--as-of DATE] [--document ID]
       Source-text check. For each current meaning with a definition that cites a mapped passage, test that the
       definition occurs in the text of a span of the passage. Both texts are compared after the normalization of the
-      span digest (white space runs collapse to one space) and case folding. A meaning with an empty definition is
-      skipped. Each meaning whose definition is not found is listed.
+      span digest (white space runs collapse to one space) and case folding. A meaning with an empty definition
+      enters no count. Key findings lists each meaning whose definition is not found.
       Fields: meaning_id, passage_id, key (first span of the passage), spans (number of spans compared).
   support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S] [--as-of DATE]
+          [--document ID]
       Citation check. For each current meaning that cites a mapped passage, report the span when it holds fewer than N
       words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
       references), when it holds none of the forms of the meaning, or when it holds less than the share S
-      (default 0.3) of the content words of the definition.
+      (default 0.3) of the content words of the definition. Key findings lists these records.
+  Counts of quote-check and support: definitions (current meanings that cite a passage of the document), checked
+      and skipped, and skipped_by_cause. A definition is checked when a span of FILE maps to its passage. Each other
+      definition is skipped: cause no_digest when its passage has a null span_sha256, else cause no_map_entry.
+      Key skipped_definitions lists each skipped definition with its cause. Status: PARTIAL when skipped is above 0,
+      else ALL_CHECKED. The document is --document ID, else each document of the passages that MAP names.
       Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
   cut FILE [--format F] [--heading REGEX]
       List the spans of FILE. A span starts at a heading and ends before the next heading.
@@ -587,29 +593,100 @@ def current_filter(db, as_of):
     return ' AND '.join(conditions), tuple(dates)
 
 
-def quote_check(path, db, mapping, fmt=None, heading=None, as_of=None):
-    """Current meanings whose definition is not found in the text of a span of their cited passage.
+SKIP_CAUSES = ('no_map_entry', 'no_digest')
 
-    The definition and the span text are compared after normalize (white space runs collapse to one space, case
-    folded). A meaning with an empty definition is skipped. A passage that several span keys map to is found when one
-    of its spans holds the definition. as_of: the date of current_filter.
+
+def definition_scope(db, mapping, document=None):
+    """The documents of one check run and the passage IDs of these documents: (documents, passage IDs).
+
+    document: a document ID. Without it, the documents are the documents of the passages that the map names.
+    The passage IDs of the map then count too. A database without the tables source_passage, document_section and
+    document_edition gives no document: the passage IDs are then the passage IDs of the map. ValueError for an unknown document, for a document ID on such
+    a database, and when the map names no passage of the database and no document ID is given.
     """
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    mapped = {v for v in mapping.values() if isinstance(v, str)}
+    if not {'source_passage', 'document_section', 'document_edition'} <= tables:
+        if document:
+            raise ValueError('the database holds no document tables: --document needs source_passage, '
+                             'document_section and document_edition')
+        return [], mapped
+    rows = db.execute('SELECT p.passage_id,e.document_id FROM source_passage p JOIN document_section s USING(section_id) '
+                      'JOIN document_edition e USING(edition_id)').fetchall()
+    if document:
+        documents = {document}
+        if not db.execute('SELECT 1 FROM document_edition WHERE document_id=?', (document,)).fetchone():
+            raise ValueError(f'document {document!r} has no edition in the database')
+    else:
+        documents = {d for passage, d in rows if passage in mapped}
+        if not documents:
+            raise ValueError('the map names no passage of the database: give --document ID')
+    return sorted(documents), {passage for passage, d in rows if d in documents} | (set() if document else mapped)
+
+
+def _definitions(db, mapping, items, as_of, document, need_text):
+    """The current meanings of the documents of a check run, split into checked and skipped.
+
+    Returns (documents, spans by passage, meanings by passage, skipped records). A meaning is checked when a span of
+    the file maps to its passage. Each other meaning is skipped: cause no_digest when its passage has a null
+    span_sha256, else cause no_map_entry. need_text: leave out each meaning with an empty definition.
+    """
+    documents, scope = definition_scope(db, mapping, document)
     condition, dates = current_filter(db, as_of)
     current = f' AND {condition}' if condition else ''
-    text, items = spans(path, fmt, heading)
+    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    definition_column = 'm.definition' if 'definition' in columns else "''"
     by_passage = {}
     for item in items:
         passage = passage_of(mapping, item)
         if passage:
-            by_passage.setdefault(passage, []).append((item['key'], normalize(text[item['start']:item['end']])))
+            by_passage.setdefault(passage, []).append(item)
+    passage_columns = [r[1] for r in db.execute('PRAGMA table_info(source_passage)')]
+    no_digest = ({p for p, in db.execute('SELECT passage_id FROM source_passage WHERE span_sha256 IS NULL')}
+                 if 'span_sha256' in passage_columns else set())
+    meanings, skipped = {}, []
+    for meaning, definition, passage in db.execute(f'SELECT m.meaning_id,{definition_column},m.passage_id FROM meaning m '
+                                                   f'WHERE m.passage_id IS NOT NULL{current} ORDER BY 1', dates):
+        if passage not in scope or (need_text and not normalize(definition or '')):
+            continue
+        if passage in by_passage:
+            meanings.setdefault(passage, []).append((meaning, definition))
+        else:
+            skipped.append(dict(meaning_id=meaning, passage_id=passage,
+                                cause='no_digest' if passage in no_digest else 'no_map_entry'))
+    return documents, by_passage, meanings, skipped
+
+
+def _check_result(documents, meanings, skipped, findings):
+    """Result of quote_check and support: the counts, the status and the records."""
+    checked = sum(len(v) for v in meanings.values())
+    return dict(status='PARTIAL' if skipped else 'ALL_CHECKED', documents=documents,
+                definitions=checked + len(skipped), checked=checked, skipped=len(skipped),
+                skipped_by_cause={c: sum(r['cause'] == c for r in skipped) for c in SKIP_CAUSES},
+                findings_count=len(findings), findings=findings, skipped_definitions=skipped)
+
+
+def quote_check(path, db, mapping, fmt=None, heading=None, as_of=None, document=None):
+    """Current meanings whose definition is not found in the text of a span of their cited passage.
+
+    The definition and the span text are compared after normalize (white space runs collapse to one space, case
+    folded). A meaning with an empty definition is no definition: it enters no count. A passage that several span
+    keys map to is found when one of its spans holds the definition. as_of: the date of current_filter.
+
+    Result: status, documents, definitions (the count of definitions of the documents of definition_scope), checked,
+    skipped, skipped_by_cause (no_map_entry, no_digest), findings_count, findings (one record per definition that
+    is not found) and skipped_definitions (one record per skipped definition, with its cause). Status PARTIAL when
+    skipped is above 0, else ALL_CHECKED.
+    """
+    text, items = spans(path, fmt, heading)
+    documents, by_passage, meanings, skipped = _definitions(db, mapping, items, as_of, document, True)
     out = []
-    for passage, texts in by_passage.items():
-        for meaning, definition in db.execute(f'SELECT m.meaning_id,m.definition FROM meaning m WHERE m.passage_id=?{current} '
-                                              'ORDER BY 1', (passage,) + dates).fetchall():
-            wanted = normalize(definition or '')
-            if wanted and not any(wanted in span for _, span in texts):
+    for passage, rows in meanings.items():
+        texts = [(item['key'], normalize(text[item['start']:item['end']])) for item in by_passage[passage]]
+        for meaning, definition in rows:
+            if not any(normalize(definition) in span for _, span in texts):
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=texts[0][0], spans=len(texts)))
-    return sorted(out, key=lambda r: r['meaning_id'])
+    return _check_result(documents, meanings, skipped, sorted(out, key=lambda r: r['meaning_id']))
 
 
 CONTENT_STOP = frozenset("""a an and any are as at be been but by can do does each either for from has have if in into
@@ -627,7 +704,7 @@ def content_share(definition, span_words):
     return round(sum(w in span_words or w[:5] in stems for w in words) / len(words), 2)
 
 
-def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0.3, as_of=None):
+def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0.3, as_of=None, document=None):
     """Meanings whose cited span cannot support the definition: a short span (a title, a heading or a navigation
     block), a listing span (front matter, table of contents, index, references), a span without a form of the
     meaning, or a span that holds less than min_share of the content words of the definition.
@@ -635,16 +712,16 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
     A listed meaning needs a passage that states its claim, or a check by hand that the span holds it. The share is
     a word test: a span can name every word and still not state the claim, so the check finds only a part of the
     unsupported citations. Only current meanings count; as_of: the date of current_filter.
+
+    Result: the keys of quote_check. definitions counts each current meaning of the documents of definition_scope.
+    findings holds one record per meaning and span that fails a test.
     """
-    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
-    definition_column = 'definition' if 'definition' in columns else "''"
-    condition, dates = current_filter(db, as_of)
-    current = f' AND {condition}' if condition else ''
     text, items = spans(path, fmt, heading)
+    documents, by_passage, meanings, skipped = _definitions(db, mapping, items, as_of, document, False)
     out = []
     for item in items:
         passage = passage_of(mapping, item)
-        if not passage:
+        if passage not in meanings:
             continue
         raw = text[item['start']:item['end']]
         body = raw.split('\n', 1)[1] if '\n' in raw else ''
@@ -652,8 +729,7 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
         span_words = set(_words(raw))
         haystack = ' ' + ' '.join(_words(raw)) + ' '
         listing = is_listing(raw, item['locator'])
-        for meaning, definition in db.execute(f'SELECT m.meaning_id,{definition_column} FROM meaning m WHERE m.passage_id=?{current} '
-                                              'ORDER BY 1', (passage,) + dates).fetchall():
+        for meaning, definition in meanings[passage]:
             forms = [w for w, in db.execute('SELECT f.written_form FROM meaning_form mf JOIN lexical_form f USING(form_id) '
                                             'WHERE mf.meaning_id=?', (meaning,))]
             found = any(' ' + ' '.join(_words(f)) + ' ' in haystack for f in forms if _words(f))
@@ -661,7 +737,7 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
             if words < min_words or listing or (forms and not found) or share < min_share:
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=item['key'], words=words, form_found=found,
                                 listing=listing, content_share=share))
-    return out
+    return _check_result(documents, meanings, skipped, out)
 
 
 def inspect(path, fmt=None, heading=None):
@@ -834,6 +910,8 @@ def main():
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
         if name in ('quote-check', 'support', 'find'):
             command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of checks.json beside --db')
+        if name in ('quote-check', 'support'):
+            command.add_argument('--document', help='document ID; default: each document of the passages of --map')
         if name == 'quote-check':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
@@ -865,11 +943,11 @@ def main():
         result = inspect(a.file, a.format, a.heading)
     elif a.action == 'quote-check':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, as_of)
+            result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, as_of, a.document)
     elif a.action == 'support':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
             result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share,
-                             as_of)
+                             as_of, a.document)
     elif a.action == 'terms':
         if a.db:
             with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:

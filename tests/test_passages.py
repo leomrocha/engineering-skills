@@ -217,7 +217,7 @@ class QuoteCheck(unittest.TestCase):
         self.tmp.cleanup()
 
     def check(self, definition):
-        return passages.quote_check(self.path, quote_db(('m', definition, 'psg:t')), {'t': 'psg:t'}, as_of=AS_OF)
+        return passages.quote_check(self.path, quote_db(('m', definition, 'psg:t')), {'t': 'psg:t'}, as_of=AS_OF)['findings']
 
     def test_a_definition_equal_to_the_span_text_passes(self):
         self.assertEqual(self.check('First-order logic is used. A default graph exists.'), [])
@@ -229,15 +229,19 @@ class QuoteCheck(unittest.TestCase):
     def test_white_space_and_case_differences_pass(self):
         self.assertEqual(self.check('  FIRST-ORDER logic\n is   used.\tA Default Graph exists. '), [])
 
-    def test_an_empty_definition_is_skipped(self):
+    def test_an_empty_definition_enters_no_count(self):
         self.assertEqual(self.check(''), [])
         self.assertEqual(self.check('   '), [])
         self.assertEqual(self.check(None), [])
+        out = passages.quote_check(self.path, quote_db(('m', ' ', 'psg:t')), {'t': 'psg:t'}, as_of=AS_OF)
+        self.assertEqual((out['definitions'], out['checked'], out['skipped'], out['status']), (0, 0, 0, 'ALL_CHECKED'))
 
-    def test_a_closed_meaning_and_an_unmapped_passage_are_skipped(self):
+    def test_a_closed_meaning_and_a_passage_outside_the_map_enter_no_count(self):
         db = quote_db(('other', 'Not in the text.', 'psg:none'))
         db.execute("INSERT INTO meaning VALUES('old','Not in the text.','psg:t','2000-01-01')")
-        self.assertEqual(passages.quote_check(self.path, db, {'t': 'psg:t'}, as_of=AS_OF), [])
+        out = passages.quote_check(self.path, db, {'t': 'psg:t'}, as_of=AS_OF)
+        self.assertEqual(out['findings'], [])
+        self.assertEqual((out['definitions'], out['checked'], out['skipped'], out['documents']), (0, 0, 0, []))
 
 
 DUPLICATE = """<html><body><h2>Example</h2><p>A class here.</p><h2>Example</h2><p>A class there.</p>
@@ -314,7 +318,8 @@ INSERT INTO meaning VALUES('m1','psg:g',NULL),('m2','psg:t',NULL),('m3','psg:t',
 INSERT INTO meaning_form VALUES('m1','f1'),('m2','f2'),('m3','f2');
 """)
         out = passages.support(self.write('g.html', GLOSSARY), db, {'g': 'psg:g', 't': 'psg:t'}, min_words=5, as_of=AS_OF)
-        self.assertEqual([(r['meaning_id'], r['form_found']) for r in out], [('m2', False)])
+        self.assertEqual([(r['meaning_id'], r['form_found']) for r in out['findings']], [('m2', False)])
+        self.assertEqual((out['status'], out['definitions'], out['checked'], out['skipped']), ('ALL_CHECKED', 2, 2, 0))
 
     def test_inspect_reports_duplicates_order_and_line_quality(self):
         path = self.write('x.txt', "1 Intro\ntext-\n2 Next\na\n1.5 Back\nmore \u2022\u2022 text\n2 Next\nend\n")
