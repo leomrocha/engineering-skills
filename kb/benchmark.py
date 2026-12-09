@@ -14,10 +14,14 @@ Commands:
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, arms, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
-agent_calls (planned calls, for the cost entry). Key questions: file (a question list), or known (files) with bank
-(folder of the held-out bank) and draw (count), or generate (true: one agent writes the questions from the targets).
+agent_calls (planned calls, for the cost entry), text_dir (the folder txt of the --out folder of kb/extract.py; the
+question writer reads the text NAME.txt of a target from it). Key questions: file (a question list), or known
+(files) with bank (folder of the held-out bank) and draw (count), or generate (true: one agent writes the questions
+from the targets). A question file that the profile names and that gives no valid question stops the run.
 Key maps: index (JSON: document ID to file, format, heading; the map of a document is DOCUMENT.json beside the index)
 and source_dir.
+A locator of a question names a file relative to the repository root, or with a parameter: {source_dir}/NAME or
+{extract_out}/txt/NAME.txt. A locator with a parameter that the run does not give makes the question invalid.
 
 Measures:
   M1 gate defects            closure, coverage and structure checks of kb/ontology.py on the built KB
@@ -32,8 +36,13 @@ Measures:
   M10 seeded defects         checks on tests/fixtures/ontology_defects.json
   M11 cost                   agent calls, tokens and seconds from the run log
 
-M10: one seeded_checker agent call when agents run; the entry also keeps the code gate result (code_value).
-A profile string may hold {source_dir} or {maps_index}; run takes them from --source-dir and --maps-index.
+M10: one seeded_checker agent call when agents run; the entry also keeps the code gate result (code_value). The
+packet holds the records with a defect and the records of the key controls of the fixture (no defect), in an order
+that the seed gives, with identifiers that do not name the group. The agent value is the share of records with the
+right verdict; the entry holds wrong_flags (controls that the agent flagged), recall and precision.
+A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes them from --source-dir,
+--maps-index and --extract-out (the --out folder of kb/extract.py).
+The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
 An iteration makes 5 agent calls: answer, sample_checker, 2 builders, seeded_checker. Arms get code measures only.
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
 """
@@ -131,12 +140,12 @@ class Subject:
         self.graph = rdflib.Graph()
         self.turtle = ''
         for path in self.db_paths:
-            source = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+            source = ontology.open_db(path, 'read')
             db = sqlite3.connect(':memory:')
             source.backup(db)
             source.close()
             db.execute('PRAGMA foreign_keys=ON')
-            day = as_of or _as_of_of(path)
+            day = as_of or _as_of_of()
             ontology.use_as_of(db, day)
             self.dbs.append(db)
             text = ontology.export_turtle(db)
@@ -160,9 +169,9 @@ class Subject:
             db.close()
 
 
-def _as_of_of(db_path):
+def _as_of_of():
     try:
-        value = passages.checks_as_of(db_path)
+        value = passages.checks_as_of()
     except (OSError, ValueError, KeyError):
         value = None
     return value or date.today().isoformat()
@@ -489,8 +498,9 @@ def m5_gold(subject, ctx):
 
 
 # Questions
-def validate_question(record):
-    """True when the record has the question format and each locator names a line of an existing file."""
+def validate_question(record, params=None):
+    """True when the record has the question format and each locator names a line of an existing file. params: the
+    values of the parameters of a locator file ({source_dir}, {extract_out})."""
     try:
         if not (isinstance(record['id'], str) and isinstance(record['question'], str)
                 and record['level'] in LEVELS and record['answer_kind'] in ANSWER_KINDS and record['locators']):
@@ -498,7 +508,7 @@ def validate_question(record):
         if record['answer_kind'] in ('iri_set', 'label_set') and not isinstance(record['answer'], list):
             return False
         for locator in record['locators']:
-            path = ROOT / locator['file']
+            path = ROOT / fill_params(locator['file'], params or {})
             if not path.is_file() or not 1 <= int(locator['line']) <= len(path.read_text(errors='replace').split('\n')):
                 return False
         return True
@@ -527,10 +537,12 @@ def draw_questions(bank, count, seed, states=None):
     return sorted(random.Random(f'{seed}:draw').sample(pool, min(count, len(pool))), key=lambda q: q['id'])
 
 
-def target_text(path):
+def target_text(path, text_dir=None):
+    """The text of a target file for the question writer. text_dir: the folder txt of the --out folder of
+    kb/extract.py; the text TEXT_DIR/NAME.txt wins when it exists. Else passages.spans reads the target."""
     full = ROOT / path if not Path(path).is_absolute() else Path(path)
-    extracted = ROOT / 'tmp' / 'once' / 'txt' / f'{full.name}.txt'
-    if extracted.is_file():
+    extracted = ROOT / text_dir / f'{full.name}.txt' if text_dir else None
+    if extracted is not None and extracted.is_file():
         return extracted.read_text(errors='replace')[:TEXT_LIMIT]
     try:
         return passages.spans(full)[0][:TEXT_LIMIT]
@@ -540,11 +552,22 @@ def target_text(path):
 
 def build_question_set(profile, targets, log, agents):
     """Questions of the run: (list, description). A user file wins. Else known questions plus a draw of the bank.
-    Else one agent writes questions from the target files."""
+    Else one agent writes questions from the target files. ValueError when the profile names a question file
+    (key file or key known) and the files give no valid question."""
     spec = profile.get('questions') or {}
+    params = profile.get('params') or {}
+
+    def valid(names):
+        read = load_question_files(names)
+        kept = [q for q in read if validate_question(q, params)]
+        if names and not kept:
+            raise ValueError(f"question files {', '.join(map(str, names))}: {len(read)} questions read, 0 valid; a "
+                             'question needs the question format and locators that name lines of existing files '
+                             '(parameters: --source-dir, --extract-out)')
+        return kept
     if spec.get('file'):
-        return [q for q in load_question_files([spec['file']]) if validate_question(q)], f"user file {spec['file']}"
-    known = [q for q in load_question_files(spec.get('known', [])) if validate_question(q)]
+        return valid([spec['file']]), f"user file {spec['file']}"
+    known = valid(spec.get('known', []))
     bank_dir = ROOT / spec['bank'] if spec.get('bank') else None
     bank = []
     if bank_dir and bank_dir.is_dir():
@@ -557,7 +580,7 @@ def build_question_set(profile, targets, log, agents):
         packet = dict(task='Write closed-answer questions from the texts. Each answer comes from the text.',
                       format=dict(id='str', question='str', level='L1|L2', answer_kind='|'.join(ANSWER_KINDS),
                                   answer='list or value', locators=[dict(file='path', line='1-based line')]),
-                      texts={str(t): target_text(t) for t in targets})
+                      texts={str(t): target_text(t, profile.get('text_dir')) for t in targets})
         questions = [q for q in log.call('question_writer', packet).get('questions', []) if validate_question(q)]
         return questions, 'generated by one agent from the target files'
     return [], 'none'
@@ -703,17 +726,44 @@ def m10_seeded(ctx):
     if not ctx.get('agents') or ctx.get('log') is None:
         return _entry('seeded defects', _ratio(len(found), total), len(found), total,
                       'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
-                      (m10_seeded, _defect_db, _record_found), found=found, missed=missed)
-    packet = dict(task='Check each record for a defect. Answer {"defective": [record ids with a defect]}.',
-                  source=fixture['source']['text'],
-                  records=[dict(id=f'R{n}', load=r['load']) for n, r in enumerate(fixture['records'], 1)])
+                      (m10_seeded, seeded_packet, _defect_db, _record_found), found=found, missed=missed)
+    packet, defect_ids, control_ids = seeded_packet(fixture, ctx['seed'])
     flagged = set(ctx['log'].call('seeded_checker', packet).get('defective', []))
-    agent_found = [r['class'] for n, r in enumerate(fixture['records'], 1) if f'R{n}' in flagged]
-    return _entry('seeded defects', _ratio(len(agent_found), total), len(agent_found), total,
-                  'defect classes of tests/fixtures/ontology_defects.json found by the checker agent', ctx['seed'],
-                  ctx['log'].models('seeded_checker'), (m10_seeded, _defect_db, _record_found), found=agent_found,
-                  missed=[r['class'] for r in fixture['records'] if r['class'] not in agent_found],
+    agent_found = [name for key, name in defect_ids.items() if key in flagged]
+    wrong = sorted(control_ids[key] for key in control_ids if key in flagged)
+    right = len(agent_found) + len(control_ids) - len(wrong)
+    records = total + len(control_ids)
+    return _entry('seeded defects', _ratio(right, records), right, records,
+                  'records of tests/fixtures/ontology_defects.json (records with a defect and controls) with the '
+                  'right verdict of the checker agent', ctx['seed'],
+                  ctx['log'].models('seeded_checker'), (m10_seeded, seeded_packet, _defect_db, _record_found),
+                  found=agent_found, missed=[r['class'] for r in fixture['records'] if r['class'] not in agent_found],
+                  wrong_flags=wrong, recall=_ratio(len(agent_found), total),
+                  precision=_ratio(len(agent_found), len(agent_found) + len(wrong)),
                   code_found=found, code_value=_ratio(len(found), total))
+
+
+def _neutral(load):
+    """The load records without the group name in an identifier (defect-, control-)."""
+    return json.loads(re.sub(r'(defect|control)-', '', json.dumps(load)))
+
+
+def seeded_packet(fixture, seed):
+    """Packet of the seeded_checker agent: the records with a defect (key records) and the records without a defect
+    (key controls), in the order that the seed gives, with the IDs R1, R2, ... Result: (packet, ID to defect
+    class, ID to control name)."""
+    items = [('defect', r['class'], r['load']) for r in fixture['records']]
+    items += [('control', r['name'], r['load']) for r in fixture.get('controls', [])]
+    random.Random(f'{seed}:seeded').shuffle(items)
+    records, defects, controls = [], {}, {}
+    for n, (group, name, load) in enumerate(items, 1):
+        records.append(dict(id=f'R{n}', load=_neutral(load)))
+        (defects if group == 'defect' else controls)[f'R{n}'] = name
+    packet = dict(task='Check each record for a defect. A part of the records holds no defect. Answer '
+                       '{"defective": [record ids with a defect]}.',
+                  source=fixture['source']['text'], source_map=fixture['source']['map'],
+                  passages={f'psg:{sid}': claim for sid, _, claim in FIXTURE_EVIDENCE}, records=records)
+    return packet, defects, controls
 
 
 # Builds, M8, M9
@@ -808,6 +858,7 @@ def fill_params(value, params):
 
 def load_profile(path=None, params=None, **options):
     profile = fill_params(json.loads(Path(path).read_text()), params or {}) if path else {}
+    profile['params'] = dict(params or {})
     profile.setdefault('name', Path(path).stem if path else 'manual')
     for key, value in options.items():
         if value is not None and value != []:
@@ -835,7 +886,7 @@ def snapshot(subject, run_dir):
     folder.mkdir(parents=True, exist_ok=True)
     for path in subject.db_paths:
         target = folder / f'{subject.name}-{path.name}'
-        source = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+        source = ontology.open_db(path, 'read')
         copy = sqlite3.connect(target)
         source.backup(copy)
         copy.close()
@@ -856,7 +907,7 @@ def run(profile, out_root=None, run_id=None):
     agents = profile['agents'] is not False
     map_entries = read_map_index(profile.get('maps'))
     db = profile.get('db')
-    as_of = profile.get('as_of') or (_as_of_of(ROOT / db) if db else date.today().isoformat())
+    as_of = profile.get('as_of') or (_as_of_of() if db else date.today().isoformat())
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
                log=log, run_dir=run_dir, map_entries=map_entries, questions=questions, question_population=population,
@@ -888,7 +939,7 @@ def measure_digests():
                   M4=(m4_structure, oops_titles, *DETECTORS.values()),
                   M5=(m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
                   M6=(m6_questions, score_answer, _norm_set), M7=(m7_sample, clopper_pearson_upper, span_texts),
-                  M8=(m8_repeat,), M9=(m9_arms, build_kb), M10=(m10_seeded, _defect_db, _record_found),
+                  M8=(m8_repeat,), M9=(m9_arms, build_kb), M10=(m10_seeded, seeded_packet, _defect_db, _record_found),
                   M11=(m11_cost,))
     return {k: _digest_of(*v) for k, v in groups.items()}
 
@@ -937,6 +988,8 @@ def main(argv=None):
     r.add_argument('--db', required=True, help='KB database under measure; no default')
     r.add_argument('--source-dir', help='value of {source_dir} in the profile')
     r.add_argument('--maps-index', help='value of {maps_index} in the profile')
+    r.add_argument('--extract-out', help='value of {extract_out} in the profile and in the question locators: the '
+                                         '--out folder of kb/extract.py')
     r.add_argument('--gold', nargs='+')
     r.add_argument('--questions', help='JSON file of questions')
     r.add_argument('--arms', type=Path, help='JSON file with the list of arms')
@@ -955,7 +1008,8 @@ def main(argv=None):
             options['arms'] = json.loads(a.arms.read_text())
         if a.no_agents:
             options['agents'] = False
-        params = {k: v for k, v in (('source_dir', a.source_dir), ('maps_index', a.maps_index)) if v}
+        params = {k: v for k, v in (('source_dir', a.source_dir), ('maps_index', a.maps_index),
+                                    ('extract_out', a.extract_out)) if v}
         result = run(load_profile(a.profile, params, **options), a.out)
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))

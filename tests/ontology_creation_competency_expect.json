@@ -18,19 +18,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 439
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 441
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 443
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 445
       }
     ]
@@ -43,19 +43,19 @@
     "answer": 10,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 439
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 441
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 443
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 445
       }
     ]
@@ -71,7 +71,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 119
       }
     ]
@@ -84,19 +84,19 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 46
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 47
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 103
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 104
       }
     ]
@@ -111,15 +111,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 196
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 200
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 447
       }
     ]
@@ -132,11 +132,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 198
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 199
       }
     ]
@@ -149,11 +149,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 181
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 182
       }
     ]
@@ -166,11 +166,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 192
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 193
       }
     ]
@@ -187,15 +187,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 172
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 187
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 196
       }
     ]
@@ -212,15 +212,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 181
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 182
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 183
       }
     ]
@@ -240,15 +240,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 174
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 175
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 176
       }
     ]
@@ -261,15 +261,15 @@
     "answer": 6,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 174
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 175
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 176
       }
     ]
@@ -284,23 +284,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 185
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 186
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 187
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 325
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 326
       }
     ]
@@ -313,15 +313,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 187
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 188
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 327
       }
     ]
@@ -338,15 +338,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 260
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 262
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 272
       }
     ]
@@ -359,15 +359,15 @@
     "answer": 3,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 260
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 262
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 272
       }
     ]
@@ -384,11 +384,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 260
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 261
       }
     ]
@@ -405,11 +405,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 275
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 276
       }
     ]
@@ -426,11 +426,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 269
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 270
       }
     ]
@@ -448,11 +448,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 314
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 315
       }
     ]
@@ -472,27 +472,27 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 349
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 352
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 360
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 361
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 363
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 364
       }
     ]
@@ -508,11 +508,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 395
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 396
       }
     ]
@@ -528,11 +528,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 374
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 376
       }
     ]
@@ -548,11 +548,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 334
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 336
       }
     ]
@@ -567,15 +567,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 313
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 314
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 314
       }
     ]
@@ -591,11 +591,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 444
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 446
       }
     ]
@@ -610,19 +610,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 446
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 447
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 448
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 449
       }
     ]
@@ -637,15 +637,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 450
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 451
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 452
       }
     ]
@@ -662,11 +662,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 436
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 438
       }
     ]
@@ -681,11 +681,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 440
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 442
       }
     ]
@@ -698,7 +698,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 442
       }
     ]
@@ -711,31 +711,31 @@
     "answer": 7,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 203
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 277
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 295
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 367
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 408
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 521
       }
     ]
@@ -756,31 +756,31 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 203
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 277
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 295
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 367
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 408
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 521
       }
     ]
@@ -793,7 +793,7 @@
     "answer": 2,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       }
     ]
@@ -806,7 +806,7 @@
     "answer": 3,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 277
       }
     ]
@@ -819,7 +819,7 @@
     "answer": 6,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 408
       }
     ]
@@ -832,7 +832,7 @@
     "answer": 7,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 521
       }
     ]
@@ -845,7 +845,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 181
       }
     ]
@@ -860,19 +860,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 412
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 414
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 415
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       }
     ]
@@ -887,15 +887,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 383
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 384
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       }
     ]
@@ -913,19 +913,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 390
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 395
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 396
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 397
       }
     ]
@@ -941,11 +941,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 367
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 372
       }
     ]
@@ -958,15 +958,15 @@
     "answer": 2,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 248
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 412
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 414
       }
     ]
@@ -981,7 +981,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 34
       }
     ]
@@ -997,15 +997,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 25
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 26
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 27
       }
     ]
@@ -1022,11 +1022,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 35
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 37
       }
     ]
@@ -1042,11 +1042,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 37
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 38
       }
     ]
@@ -1061,11 +1061,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 24
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 25
       }
     ]
@@ -1080,11 +1080,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 51
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 52
       }
     ]
@@ -1097,15 +1097,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 49
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 50
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 51
       }
     ]
@@ -1120,7 +1120,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 59
       }
     ]
@@ -1138,19 +1138,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 61
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 69
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 78
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 83
       }
     ]
@@ -1165,15 +1165,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 53
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 54
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 55
       }
     ]
@@ -1186,11 +1186,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 57
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 58
       }
     ]
@@ -1203,7 +1203,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 88
       }
     ]
@@ -1216,11 +1216,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 68
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 69
       }
     ]
@@ -1236,11 +1236,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 89
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 90
       }
     ]
@@ -1258,11 +1258,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 79
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 80
       }
     ]
@@ -1275,11 +1275,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 234
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 235
       }
     ]
@@ -1294,7 +1294,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 230
       }
     ]
@@ -1314,27 +1314,27 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 35
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 66
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 151
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 197
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 248
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 343
       }
     ]
@@ -1347,27 +1347,27 @@
     "answer": 6,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 34
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 65
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 150
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 196
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 247
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 342
       }
     ]
@@ -1382,11 +1382,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 151
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 153
       }
     ]
@@ -1401,15 +1401,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 196
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 198
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 199
       }
     ]
@@ -1424,19 +1424,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 342
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 344
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 345
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 383
       }
     ]
@@ -1451,15 +1451,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 34
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 36
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 67
       }
     ]
@@ -1475,11 +1475,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 44
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 45
       }
     ]
@@ -1494,11 +1494,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 45
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 46
       }
     ]
@@ -1513,11 +1513,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 215
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 216
       }
     ]
@@ -1530,7 +1530,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 83
       }
     ]
@@ -1543,11 +1543,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 83
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 84
       }
     ]
@@ -1560,11 +1560,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 84
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 85
       }
     ]
@@ -1577,19 +1577,19 @@
     "answer": 4,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 206
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 207
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 208
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 209
       }
     ]
@@ -1607,19 +1607,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 206
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 207
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 208
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 209
       }
     ]
@@ -1632,7 +1632,7 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 203
       }
     ]
@@ -1645,15 +1645,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 837
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 838
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 839
       }
     ]
@@ -1668,11 +1668,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 835
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 836
       }
     ]
@@ -1687,15 +1687,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 833
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 834
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 835
       }
     ]
@@ -1708,15 +1708,15 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 837
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 838
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 231
       }
     ]
@@ -1729,11 +1729,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 840
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 841
       }
     ]
@@ -1750,15 +1750,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 298
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 311
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 316
       }
     ]
@@ -1771,15 +1771,15 @@
     "answer": 3,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 298
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 311
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 316
       }
     ]
@@ -1794,11 +1794,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 298
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 299
       }
     ]
@@ -1813,11 +1813,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 311
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 312
       }
     ]
@@ -1832,15 +1832,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 316
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 317
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 318
       }
     ]
@@ -1853,11 +1853,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 352
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 353
       }
     ]
@@ -1872,15 +1872,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 354
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 570
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 571
       }
     ]
@@ -1895,7 +1895,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 566
       }
     ]
@@ -1910,11 +1910,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 169
       },
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 171
       }
     ]
@@ -1927,11 +1927,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 856
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 857
       }
     ]
@@ -1946,11 +1946,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 832
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 833
       }
     ]
@@ -1965,11 +1965,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 862
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 863
       }
     ]
@@ -1982,11 +1982,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 930
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 931
       }
     ]
@@ -2001,15 +2001,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 937
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 938
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 939
       }
     ]
@@ -2025,11 +2025,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 934
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 935
       }
     ]
@@ -2042,11 +2042,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 229
       },
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 230
       }
     ]
@@ -2059,7 +2059,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 230
       }
     ]
@@ -2077,23 +2077,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 385
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 386
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 387
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 388
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 390
       }
     ]
@@ -2106,19 +2106,19 @@
     "answer": 4,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 379
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 380
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 381
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 383
       }
     ]
@@ -2133,7 +2133,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 404
       }
     ]
@@ -2146,7 +2146,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 399
       }
     ]
@@ -2161,11 +2161,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 405
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 406
       }
     ]
@@ -2180,15 +2180,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 350
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 352
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 353
       }
     ]
@@ -2203,15 +2203,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 322
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 324
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 325
       }
     ]
@@ -2224,15 +2224,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 355
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 356
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 357
       }
     ]
@@ -2245,15 +2245,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 327
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 328
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 329
       }
     ]
@@ -2268,11 +2268,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 350
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 351
       }
     ]
@@ -2287,11 +2287,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 322
       },
       {
-        "file": "tmp/once/txt/OC-S005.html.txt",
+        "file": "{extract_out}/txt/OC-S005.html.txt",
         "line": 324
       }
     ]
@@ -2304,7 +2304,7 @@
     "answer": 6,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 113
       }
     ]
@@ -2320,7 +2320,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 113
       }
     ]
@@ -2333,7 +2333,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 113
       }
     ]
@@ -2346,7 +2346,7 @@
     "answer": 19,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 122
       }
     ]
@@ -2363,7 +2363,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 122
       }
     ]
@@ -2376,7 +2376,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 122
       }
     ]
@@ -2391,7 +2391,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 122
       }
     ]
@@ -2407,11 +2407,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 926
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 945
       }
     ]
@@ -2427,11 +2427,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 935
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 947
       }
     ]
@@ -2446,11 +2446,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4166
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4167
       }
     ]
@@ -2465,11 +2465,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1314
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1315
       }
     ]
@@ -2486,15 +2486,15 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4167
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1315
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 926
       }
     ]
@@ -2509,7 +2509,7 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1317
       }
     ]
@@ -2522,11 +2522,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 925
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 933
       }
     ]
@@ -2539,11 +2539,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4167
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1315
       }
     ]
@@ -2558,11 +2558,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1337
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1349
       }
     ]
@@ -2577,11 +2577,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1337
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1338
       }
     ]
@@ -2596,11 +2596,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1338
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4184
       }
     ]
@@ -2615,11 +2615,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4170
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4171
       }
     ]
@@ -2634,11 +2634,11 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 5210
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 5211
       }
     ]
@@ -2653,7 +2653,7 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1341
       }
     ]
@@ -2670,27 +2670,27 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 154
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 155
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 178
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 179
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 371
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 372
       }
     ]
@@ -2705,11 +2705,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 183
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 184
       }
     ]
@@ -2724,11 +2724,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 189
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 190
       }
     ]
@@ -2743,11 +2743,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 397
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 398
       }
     ]
@@ -2762,11 +2762,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 404
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 405
       }
     ]
@@ -2782,11 +2782,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 369
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 307
       }
     ]
@@ -2801,11 +2801,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 433
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 434
       }
     ]
@@ -2820,11 +2820,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 450
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 451
       }
     ]
@@ -2837,11 +2837,11 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 156
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 157
       }
     ]
@@ -2854,11 +2854,11 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 180
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 187
       }
     ]
@@ -2871,11 +2871,11 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 373
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       }
     ]
@@ -2888,11 +2888,11 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 373
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       }
     ]
@@ -2909,7 +2909,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 374
       }
     ]
@@ -2922,7 +2922,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 374
       }
     ]
@@ -2937,7 +2937,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       }
     ]
@@ -2952,11 +2952,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 402
       }
     ]
@@ -2969,15 +2969,15 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1127
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1128
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1129
       }
     ]
@@ -2994,19 +2994,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1124
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1125
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1126
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 756
       }
     ]
@@ -3021,7 +3021,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1127
       }
     ]
@@ -3036,7 +3036,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1124
       }
     ]
@@ -3049,15 +3049,15 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1127
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1128
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1129
       }
     ]
@@ -3072,11 +3072,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 14
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 15
       }
     ]
@@ -3091,7 +3091,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 14
       }
     ]
@@ -3108,7 +3108,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 15
       }
     ]
@@ -3123,7 +3123,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 14
       }
     ]
@@ -3136,15 +3136,15 @@
     "answer": 2,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 372
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 373
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       }
     ]
@@ -3157,11 +3157,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 373
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 395
       }
     ]
@@ -3176,11 +3176,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 14
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 15
       }
     ]
@@ -3193,7 +3193,7 @@
     "answer": 6,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 113
       }
     ]
@@ -3208,11 +3208,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 374
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 383
       }
     ]
@@ -3225,19 +3225,19 @@
     "answer": 4,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 377
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 378
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 379
       },
       {
-        "file": "tmp/once/txt/OC-S015.html.txt",
+        "file": "{extract_out}/txt/OC-S015.html.txt",
         "line": 380
       }
     ]
@@ -3252,11 +3252,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 36
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 37
       }
     ]
@@ -3271,7 +3271,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 36
       }
     ]
@@ -3286,11 +3286,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 24
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 25
       }
     ]
@@ -3305,7 +3305,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 24
       }
     ]
@@ -3320,11 +3320,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 45
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 46
       }
     ]
@@ -3339,7 +3339,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 45
       }
     ]
@@ -3357,7 +3357,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 37
       }
     ]
@@ -3373,7 +3373,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 37
       }
     ]
@@ -3386,11 +3386,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1631
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1632
       }
     ]
@@ -3405,19 +3405,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1488
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1489
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1490
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 756
       }
     ]
@@ -3430,15 +3430,15 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1495
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1496
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1498
       }
     ]
@@ -3454,19 +3454,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1495
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1496
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1497
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1498
       }
     ]
@@ -3479,19 +3479,19 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1637
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1638
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1639
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1640
       }
     ]
@@ -3504,19 +3504,19 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1649
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1650
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1651
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1654
       }
     ]
@@ -3531,11 +3531,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 30
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 31
       }
     ]
@@ -3550,7 +3550,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 30
       }
     ]
@@ -3563,7 +3563,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 31
       }
     ]
@@ -3576,19 +3576,19 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1699
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1702
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1704
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1705
       }
     ]
@@ -3601,11 +3601,11 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1700
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1701
       }
     ]
@@ -3620,15 +3620,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1708
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1709
       },
       {
-        "file": "tmp/once/txt/OC-S013.html.txt",
+        "file": "{extract_out}/txt/OC-S013.html.txt",
         "line": 1711
       }
     ]
@@ -3643,11 +3643,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 101
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 326
       }
     ]
@@ -3662,11 +3662,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 326
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 448
       }
     ]
@@ -3681,7 +3681,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 448
       }
     ]
@@ -3694,7 +3694,7 @@
     "answer": 3,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 449
       }
     ]
@@ -3707,7 +3707,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 329
       }
     ]
@@ -3720,7 +3720,7 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 449
       }
     ]
@@ -3735,7 +3735,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 448
       }
     ]
@@ -3750,11 +3750,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 99
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 108
       }
     ]
@@ -3771,7 +3771,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 110
       }
     ]
@@ -3784,7 +3784,7 @@
     "answer": 3,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 110
       }
     ]
@@ -3799,7 +3799,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 111
       }
     ]
@@ -3814,11 +3814,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 100
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 210
       }
     ]
@@ -3833,7 +3833,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 210
       }
     ]
@@ -3846,7 +3846,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 210
       }
     ]
@@ -3861,11 +3861,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 100
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 210
       }
     ]
@@ -3878,7 +3878,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 254
       }
     ]
@@ -3893,7 +3893,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 113
       }
     ]
@@ -3908,7 +3908,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 113
       }
     ]
@@ -3921,7 +3921,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S007.html.txt",
+        "file": "{extract_out}/txt/OC-S007.html.txt",
         "line": 113
       }
     ]
@@ -3937,19 +3937,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 1853
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 1862
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 1866
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 253
       }
     ]
@@ -3964,11 +3964,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 1858
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 253
       }
     ]
@@ -3983,7 +3983,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 1865
       }
     ]
@@ -3998,15 +3998,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 981
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 983
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 253
       }
     ]
@@ -4021,11 +4021,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 989
       },
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 253
       }
     ]
@@ -4038,7 +4038,7 @@
     "answer": 1,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 985
       }
     ]
@@ -4051,7 +4051,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S016.html.txt",
+        "file": "{extract_out}/txt/OC-S016.html.txt",
         "line": 986
       }
     ]
@@ -4066,15 +4066,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2376
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2377
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2378
       }
     ]
@@ -4087,7 +4087,7 @@
     "answer": 4,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2231
       }
     ]
@@ -4105,19 +4105,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2233
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2235
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2238
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2240
       }
     ]
@@ -4133,19 +4133,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2235
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2236
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2240
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2241
       }
     ]
@@ -4158,11 +4158,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2378
       },
       {
-        "file": "tmp/once/txt/OC-S018.html.txt",
+        "file": "{extract_out}/txt/OC-S018.html.txt",
         "line": 2379
       }
     ]
@@ -4179,23 +4179,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 231
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 232
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 233
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 234
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 33
       }
     ]
@@ -4210,19 +4210,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 237
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 238
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 239
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 33
       }
     ]
@@ -4237,11 +4237,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 247
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 33
       }
     ]
@@ -4256,15 +4256,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 255
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 256
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 33
       }
     ]
@@ -4279,15 +4279,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 255
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 256
       },
       {
-        "file": "tmp/once/txt/OC-S021.html.txt",
+        "file": "{extract_out}/txt/OC-S021.html.txt",
         "line": 33
       }
     ]
@@ -4302,19 +4302,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1391
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1392
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1394
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 65
       }
     ]
@@ -4329,15 +4329,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1631
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1632
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 65
       }
     ]
@@ -4352,15 +4352,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1710
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1714
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 338
       }
     ]
@@ -4376,19 +4376,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1985
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1990
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2013
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 338
       }
     ]
@@ -4405,23 +4405,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2351
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2352
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2353
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2354
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 65
       }
     ]
@@ -4436,19 +4436,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1165
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 1167
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 2412
       },
       {
-        "file": "tmp/once/txt/OC-S022.html.txt",
+        "file": "{extract_out}/txt/OC-S022.html.txt",
         "line": 65
       }
     ]
@@ -4461,7 +4461,7 @@
     "answer": 4,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 111
       }
     ]
@@ -4478,7 +4478,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 111
       }
     ]
@@ -4491,7 +4491,7 @@
     "answer": 13,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 120
       }
     ]
@@ -4504,7 +4504,7 @@
     "answer": "no",
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 120
       }
     ]
@@ -4517,11 +4517,11 @@
     "answer": 41,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 11
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 135
       }
     ]
@@ -4540,7 +4540,7 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 121
       }
     ]
@@ -4558,19 +4558,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 115
       },
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 116
       },
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 117
       },
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 120
       }
     ]
@@ -4583,11 +4583,11 @@
     "answer": 16,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 108
       },
       {
-        "file": "tmp/once/txt/OC-S028.html.txt",
+        "file": "{extract_out}/txt/OC-S028.html.txt",
         "line": 123
       }
     ]
@@ -4605,19 +4605,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 14
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 15
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 16
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 17
       }
     ]
@@ -4635,19 +4635,19 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 61
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 69
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 78
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 83
       }
     ]
@@ -4666,11 +4666,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 81
       },
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 82
       }
     ]
@@ -4687,11 +4687,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 269
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 270
       }
     ]
@@ -4708,15 +4708,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 271
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 312
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 316
       }
     ]
@@ -4737,31 +4737,31 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 414
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 416
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 417
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 418
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 425
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 426
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 428
       }
     ]
@@ -4777,11 +4777,11 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 199
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 200
       }
     ]
@@ -4798,15 +4798,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 335
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 337
       },
       {
-        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "file": "{extract_out}/txt/OC-S026.pdf.txt",
         "line": 339
       }
     ]
@@ -4825,23 +4825,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 435
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 437
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 440
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 444
       },
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 453
       }
     ]
@@ -4854,7 +4854,7 @@
     "answer": 12,
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "file": "{extract_out}/txt/OC-S024.pdf.txt",
         "line": 660
       }
     ]
@@ -4874,27 +4874,27 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 193
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 204
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 215
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 226
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 237
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 248
       }
     ]
@@ -4910,15 +4910,15 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 53
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 61
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 63
       }
     ]
@@ -4935,19 +4935,19 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 321
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 337
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 449
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 438
       }
     ]
@@ -4964,15 +4964,15 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 201
       },
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 207
       },
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 213
       }
     ]
@@ -4993,31 +4993,31 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8054
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8149
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8163
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8177
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8191
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8281
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8297
       }
     ]
@@ -5035,19 +5035,19 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1176
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1120
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1163
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 926
       }
     ]
@@ -5066,23 +5066,23 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1328
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1106
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1120
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1163
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 926
       }
     ]
@@ -5106,43 +5106,43 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 975
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1258
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1455
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1017
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1133
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1201
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1240
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1491
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1528
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1546
       }
     ]
@@ -5155,11 +5155,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1176
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1121
       }
     ]
@@ -5172,11 +5172,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1582
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1068
       }
     ]
@@ -5197,35 +5197,35 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 3970
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 3971
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4483
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 5236
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 5211
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 4167
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 1315
       },
       {
-        "file": "_local/sources/OC-S029.owl",
+        "file": "{source_dir}/OC-S029.owl",
         "line": 926
       }
     ]
@@ -5244,23 +5244,23 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1357
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1385
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1419
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1517
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1543
       }
     ]
@@ -5285,47 +5285,47 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7677
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7706
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7717
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7728
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7740
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7752
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7764
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7825
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7835
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7862
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 7872
       }
     ]
@@ -5340,15 +5340,15 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 1340
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8124
       },
       {
-        "file": "_local/sources/OC-S031.owl",
+        "file": "{source_dir}/OC-S031.owl",
         "line": 8127
       }
     ]
@@ -5366,23 +5366,23 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 400
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 402
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 275
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 319
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 389
       }
     ]
@@ -5395,11 +5395,11 @@
     "answer": "yes",
     "locators": [
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 445
       },
       {
-        "file": "_local/sources/OC-S013-skos.rdf",
+        "file": "{source_dir}/OC-S013-skos.rdf",
         "line": 462
       }
     ]
@@ -5416,27 +5416,27 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 836
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 843
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 867
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 873
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 917
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 921
       }
     ]
@@ -5453,27 +5453,27 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 180
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 182
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 816
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 819
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 836
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 841
       }
     ]
@@ -5488,31 +5488,31 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 186
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 800
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 822
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 845
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 875
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 924
       },
       {
-        "file": "_local/sources/OC-S021-prov-o.owl",
+        "file": "{source_dir}/OC-S021-prov-o.owl",
         "line": 1017
       }
     ]
@@ -5530,19 +5530,19 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "file": "{source_dir}/OC-S022-dcat3.ttl",
         "line": 281
       },
       {
-        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "file": "{source_dir}/OC-S022-dcat3.ttl",
         "line": 326
       },
       {
-        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "file": "{source_dir}/OC-S022-dcat3.ttl",
         "line": 199
       },
       {
-        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "file": "{source_dir}/OC-S022-dcat3.ttl",
         "line": 366
       }
     ]
@@ -5557,23 +5557,23 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 125
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 131
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 241
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 251
       },
       {
-        "file": "tmp/once/txt/OC-S009.html.txt",
+        "file": "{extract_out}/txt/OC-S009.html.txt",
         "line": 252
       }
     ]
@@ -5590,15 +5590,15 @@
     ],
     "locators": [
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 35
       },
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 42
       },
       {
-        "file": "_local/sources/OC-S016-shacl.ttl",
+        "file": "{source_dir}/OC-S016-shacl.ttl",
         "line": 391
       }
     ]
@@ -5614,15 +5614,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 182
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 492
       },
       {
-        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "file": "{extract_out}/txt/OC-S025.pdf.txt",
         "line": 429
       }
     ]
@@ -5642,31 +5642,31 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 18
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 22
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 31
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 43
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 67
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 79
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 143
       }
     ]
@@ -5684,39 +5684,39 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 54
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 55
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 57
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 58
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 60
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 61
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 69
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 70
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 158
       }
     ]
@@ -5732,15 +5732,15 @@
     ],
     "locators": [
       {
-        "file": "tmp/once/txt/OC-S027.html.txt",
+        "file": "{extract_out}/txt/OC-S027.html.txt",
         "line": 34
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 39
       },
       {
-        "file": "tmp/once/txt/OC-S035.html.txt",
+        "file": "{extract_out}/txt/OC-S035.html.txt",
         "line": 40
       }
     ]

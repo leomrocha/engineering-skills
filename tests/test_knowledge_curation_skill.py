@@ -25,7 +25,8 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         self.assertEqual(len(steps), 1)
         step = steps[0]
         for text in ('`gate`', '`checks.json`', '`NONSTANDARD`', '`closure`', '`coverage`', '`structure`',
-                     '`gate` takes no command-line option', '`source`', '`derived`'):
+                     '`gate --out DIR` takes its input paths from options',
+                     'It takes no option value of a check from the command line', '`source`', '`derived`'):
             self.assertIn(text, step)
 
     def test_one_section_states_the_order_of_the_two_build_steps(self):

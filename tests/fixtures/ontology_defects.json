@@ -1,5 +1,5 @@
 {
- "description": "Seeded defects of the ontology layer. Each record holds one defect class, the records that a test loads with `ontology.py load`, and the lists of the gate output that report the defect. The test tests.test_ontology_iteration4.SeededDefectTests loads each record into the test layer of tests/test_ontology.py and runs gate.",
+ "description": "Seeded defects of the ontology layer. Each record holds one defect class, the records that a test loads with `ontology.py load`, and the lists of the gate output that report the defect. The test tests.test_ontology_iteration4.SeededDefectTests loads each record into the test layer of tests/test_ontology.py and runs gate. The key controls holds records without a defect. The benchmark measure M10 puts them into the packet of the checker agent with the records of the key records, and counts a flagged control as a wrong flag.",
  "source": {
   "id": "D",
   "file": "ontology_defects.html",
@@ -328,6 +328,108 @@
      ]
     }
    ]
+  }
+ ],
+ "controls": [
+  {
+   "name": "inverse of two object properties",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:control-hasStep",
+      "kind": "object_property"
+     },
+     {
+      "entity_id": "ex:control-stepOf",
+      "kind": "object_property"
+     }
+    ],
+    "facts": [
+     {
+      "triple": [
+       "ex:control-hasStep",
+       "owl:inverseOf",
+       "ex:control-stepOf"
+      ],
+      "object_kind": "entity",
+      "passage_id": "psg:TEST-OD101-S3"
+     }
+    ]
+   }
+  },
+  {
+   "name": "one entity for one thing",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:control-DevelopmentProcess",
+      "kind": "class"
+     }
+    ],
+    "meanings": [
+     {
+      "meaning_id": "mng:control-development-process",
+      "entity_id": "ex:control-DevelopmentProcess",
+      "domain_id": "general",
+      "authority": "domain_passage",
+      "definition": "An iterative process builds an ontology in seven steps.",
+      "passage_id": "psg:TEST-OD101-S3"
+     }
+    ],
+    "forms": [
+     {
+      "meaning_id": "mng:control-development-process",
+      "written_form": "ontology development process",
+      "language": "en",
+      "form_type": "canonical"
+     }
+    ]
+   }
+  },
+  {
+   "name": "subclass of two classes",
+   "load": {
+    "entities": [
+     {
+      "entity_id": "ex:control-Process",
+      "kind": "class"
+     },
+     {
+      "entity_id": "ex:control-IterativeProcess",
+      "kind": "class"
+     }
+    ],
+    "facts": [
+     {
+      "triple": [
+       "ex:control-IterativeProcess",
+       "rdfs:subClassOf",
+       "ex:control-Process"
+      ],
+      "object_kind": "entity",
+      "passage_id": "psg:TEST-OD101-S3"
+     }
+    ]
+   }
+  },
+  {
+   "name": "decisions with their own reasons",
+   "load": {
+    "decisions": [
+     {
+      "written_form": "Contents",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Heading of the contents list of the page."
+     },
+     {
+      "written_form": "page 3",
+      "language": "en",
+      "decision": "not_a_term",
+      "reason": "Page number in the footer of the page."
+     }
+    ]
+   }
   }
  ]
 }

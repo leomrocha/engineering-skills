@@ -310,7 +310,8 @@ class Project:
         ):
             shutil.copy(ROOT / "kb" / name, kb / name)
         subprocess.run(
-            [sys.executable, "-B", kb / "knowledge.py", "build"],
+            [sys.executable, "-B", kb / "knowledge.py", "--db", kb / "engineering.sqlite3", "build", "--seed",
+             kb / "seed.json"],
             check=True,
             capture_output=True,
         )

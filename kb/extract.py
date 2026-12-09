@@ -5,9 +5,16 @@ Writes OUT/txt/<file name>.txt (not for .ttl, .owl, .rdf), OUT/img/<file name>/ 
 The manifest entry of each file holds `metadata`: title, publisher, edition, url, licence, download_url and sha256.
 The metadata comes from the file: HTML head, PDF metadata (pdfinfo), owl:Ontology annotations (rdflib),
 Markdown front matter or first heading. The optional file <file name>.acquisition.json next to a source supplies
-`licence` and `download_url` (the acquisition step writes it) and any field that the file lacks.
-Programs: pdftotext, pdfinfo, pdfimages, pdftoppm (Poppler) and tesseract, in /opt/homebrew/bin.
-Usage: uv run python -B kb/extract.py --sources DIR --out DIR
+`licence` and `download_url` (the acquisition step writes it) and any field that the file lacks. The command stops
+when the key sha256 of that record differs from the SHA-256 of the source file.
+A PDF file gives no edition: the fields of pdfinfo hold no edition. An .owl or .rdf file is RDF/XML or Turtle;
+the command tries both. A metadata error (parse error, pdfinfo error) goes into the key `metadata_error` of the
+manifest entry.
+--exclude NAME (repeatable) names a file of --sources that is no source, for example a register file. The manifest
+lists the excluded names under the key `excluded`.
+Programs: pdftotext, pdfinfo, pdfimages, pdftoppm (Poppler) and tesseract. The command finds each program on PATH
+(shutil.which). --bin DIR names another program folder.
+Usage: uv run python -B kb/extract.py --sources DIR --out DIR [--exclude NAME ...] [--bin DIR]
 """
 import argparse
 import hashlib
@@ -21,7 +28,32 @@ from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 
-BIN = Path("/opt/homebrew/bin")
+PROGRAMS = ("pdftotext", "pdfinfo", "pdfimages", "pdftoppm", "tesseract")
+_bin_dir = [None]
+
+
+def use_bin(folder):
+    """Take the programs from folder in the later calls of this process. None: find each program on PATH."""
+    _bin_dir[0] = None if folder is None else Path(folder)
+
+
+def program_path(name):
+    """The path of the program name: in the folder of use_bin, else on PATH. None when the program is absent."""
+    if _bin_dir[0] is not None:
+        path = _bin_dir[0] / name
+        return str(path) if path.is_file() else None
+    return shutil.which(name)
+
+
+def program(name):
+    """The path of the program name. FileNotFoundError when the program is absent."""
+    path = program_path(name)
+    if path is None:
+        where = f"the folder {_bin_dir[0]}" if _bin_dir[0] is not None else "PATH"
+        raise FileNotFoundError(f"program {name} is not in {where}; install it or give --bin DIR")
+    return path
+
+
 MIN_CHARS = 50  # a PDF page has a text layer when pdftotext gives at least this many non-space characters
 MIN_IMAGE_PX = 50  # images with width or height below this value are removed
 OCR_DPI = 300
@@ -77,14 +109,14 @@ def run(args, **kw):
 
 
 def tool_version(name):
-    res = subprocess.run([str(BIN / name), "--version" if name == "tesseract" else "-v"],
+    res = subprocess.run([program(name), "--version" if name == "tesseract" else "-v"],
                          capture_output=True, text=True)
     lines = (res.stdout + res.stderr).strip().splitlines()
     return lines[0] if lines else ""
 
 
 def pdf_page_count(pdf):
-    out = run([BIN / "pdfinfo", pdf], text=True).stdout
+    out = run([program("pdfinfo"), pdf], text=True).stdout
     return int(re.search(r"^Pages:\s+(\d+)", out, re.M).group(1))
 
 
@@ -98,7 +130,7 @@ def extract_images(pdf, img_dir):
     if img_dir.exists():
         shutil.rmtree(img_dir)
     img_dir.mkdir(parents=True)
-    run([BIN / "pdfimages", "-png", "-p", pdf, img_dir / "img"])
+    run([program("pdfimages"), "-png", "-p", pdf, img_dir / "img"])
     kept = skipped = 0
     for png in sorted(img_dir.glob("*.png")):
         w, h = png_size(png)
@@ -118,16 +150,16 @@ def extract_pdf(pdf, img_dir):
     parts = []
     with tempfile.TemporaryDirectory() as tmp:
         for n in range(1, pages + 1):
-            probe = run([BIN / "pdftotext", "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"], text=True).stdout
+            probe = run([program("pdftotext"), "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"], text=True).stdout
             if len(re.sub(r"\s", "", probe)) >= MIN_CHARS:
                 cls = "text"
-                text = run([BIN / "pdftotext", "-layout", "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"],
+                text = run([program("pdftotext"), "-layout", "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"],
                            text=True).stdout
             else:
                 cls = "ocr"
-                run([BIN / "pdftoppm", "-r", OCR_DPI, "-gray", "-f", n, "-l", n, pdf, Path(tmp) / "p"])
+                run([program("pdftoppm"), "-r", OCR_DPI, "-gray", "-f", n, "-l", n, pdf, Path(tmp) / "p"])
                 page_img = sorted(Path(tmp).glob("p-*.pgm"))[0]
-                text = run([BIN / "tesseract", page_img, "stdout", "-l", OCR_LANG], text=True).stdout
+                text = run([program("tesseract"), page_img, "stdout", "-l", OCR_LANG], text=True).stdout
                 page_img.unlink()
             classes.append(cls)
             parts.append(PAGE_SEPARATOR.format(n=n, cls=cls) + "\n" + text.rstrip("\n") + "\n")
@@ -197,11 +229,15 @@ def html_metadata(raw):
     return out
 
 
-def pdf_metadata(pdf):
+def pdf_metadata(pdf, errors=None):
+    """Title and publisher of the PDF information fields (pdfinfo). The edition stays None: pdfinfo gives no edition
+    field, and the field Subject holds a topic. errors: a list that takes the message of a pdfinfo error."""
     out = blank_metadata()
     try:
-        info = run([BIN / "pdfinfo", pdf], text=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+        info = run([program("pdfinfo"), pdf], text=True).stdout
+    except (OSError, subprocess.CalledProcessError) as error:
+        if errors is not None:
+            errors.append(f"pdfinfo: {error}")
         return out
     fields = {}
     for line in info.splitlines():
@@ -210,7 +246,6 @@ def pdf_metadata(pdf):
             fields[key.strip().lower()] = value.strip()
     out["title"] = fields.get("title")
     out["publisher"] = fields.get("author") or fields.get("creator")
-    out["edition"] = fields.get("subject")
     return out
 
 
@@ -241,16 +276,25 @@ def markdown_metadata(text):
     return out
 
 
-def rdf_metadata(path):
-    """Annotations of the first owl:Ontology subject, read with rdflib."""
+def rdf_metadata(path, errors=None):
+    """Annotations of the first owl:Ontology subject, read with rdflib. A .ttl file is Turtle. An .owl or .rdf
+    file is RDF/XML, else Turtle. errors: a list that takes the parse error of each syntax when no syntax parses."""
     from rdflib import Graph, Literal, URIRef
     from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS
     out = blank_metadata()
     suffix = Path(path).suffix.lower()
-    graph = Graph()
-    try:
-        graph.parse(str(path), format="turtle" if suffix == ".ttl" else "xml")
-    except Exception:
+    graph, failures = None, []
+    for syntax in (("turtle",) if suffix == ".ttl" else ("xml", "turtle")):
+        try:
+            graph = Graph()
+            graph.parse(str(path), format=syntax)
+            break
+        except Exception as error:  # rdflib raises parser errors of several unrelated classes
+            failures.append(f"{syntax}: {type(error).__name__}: {' '.join(str(error).split())[:300]}")
+            graph = None
+    if graph is None:
+        if errors is not None:
+            errors.extend(failures)
         return out
     subjects = sorted(graph.subjects(RDF.type, OWL.Ontology), key=str)
     if not subjects:
@@ -277,11 +321,15 @@ def rdf_metadata(path):
 
 
 def acquisition_record(src):
-    """Fields of the optional acquisition record next to SRC (<file name>.acquisition.json)."""
+    """Fields of the optional acquisition record next to SRC (<file name>.acquisition.json). ValueError when the
+    key sha256 of the record differs from the SHA-256 of SRC."""
     path = src.with_name(src.name + ACQUISITION_SUFFIX)
     if not path.is_file():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
+    digest = sha256_file(src)
+    if data.get("sha256") and data["sha256"] != digest:
+        raise ValueError(f"{path}: sha256 {data['sha256']} differs from the SHA-256 of {src.name} ({digest})")
     out = {}
     for key in METADATA_FIELDS:
         if data.get(key):
@@ -291,14 +339,14 @@ def acquisition_record(src):
     return out
 
 
-def source_metadata(src):
+def source_metadata(src, errors=None):
     suffix = src.suffix.lower()
     if suffix == ".pdf":
-        meta = pdf_metadata(src)
+        meta = pdf_metadata(src, errors)
     elif suffix == ".md":
         meta = markdown_metadata(src.read_text(encoding="utf-8", errors="replace"))
     elif suffix in STRUCTURED:
-        meta = rdf_metadata(src)
+        meta = rdf_metadata(src, errors)
     else:
         meta = html_metadata(src.read_text(encoding="utf-8", errors="replace"))
     record = acquisition_record(src)
@@ -312,18 +360,27 @@ def source_metadata(src):
     return meta
 
 
-def main(source_dir, out_dir):
+def main(source_dir, out_dir, exclude=()):
+    """Extract each source of source_dir to out_dir and write the manifest. exclude: file names of source_dir that
+    are no source. ValueError when source_dir holds no file with an excluded name."""
     source_dir = Path(source_dir)
+    exclude = sorted(set(exclude))
+    absent = [name for name in exclude if not (source_dir / name).is_file()]
+    if absent:
+        raise ValueError(f"--exclude names no file of {source_dir}: {', '.join(absent)}")
     out_dir = Path(out_dir)
     txt_dir = out_dir / "txt"
     txt_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in source_dir.iterdir()
                    if p.is_file() and p.suffix.lower() in SUFFIXES
-                   and not p.name.endswith(ACQUISITION_SUFFIX))
+                   and not p.name.endswith(ACQUISITION_SUFFIX) and p.name not in exclude)
     entries = []
     for src in files:
         out = txt_dir / (src.name + ".txt")
-        entry = {"file": src.name, "source_sha256": sha256_file(src), "metadata": source_metadata(src)}
+        errors = []
+        entry = {"file": src.name, "source_sha256": sha256_file(src), "metadata": source_metadata(src, errors)}
+        if errors:
+            entry["metadata_error"] = "; ".join(errors)
         if src.suffix.lower() in STRUCTURED:
             entry["tools"] = {"rdflib": "metadata only, no text output"}
             entry["output"] = None
@@ -362,7 +419,7 @@ def main(source_dir, out_dir):
         entry["output_sha256"] = sha256_bytes(data)
         entries.append(entry)
     manifest = {"run_date": date.today().isoformat(), "min_chars": MIN_CHARS,
-                "min_image_px": MIN_IMAGE_PX, "files": entries}
+                "min_image_px": MIN_IMAGE_PX, "excluded": exclude, "files": entries}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
                                            encoding="utf-8")
     return manifest
@@ -372,6 +429,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sources", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--exclude", action="append", default=[], metavar="NAME",
+                        help="file name of --sources that is no source; repeatable")
+    parser.add_argument("--bin", type=Path, metavar="DIR", help="folder of the programs; default: PATH")
     args = parser.parse_args()
-    result = main(args.sources, args.out)
+    use_bin(args.bin)
+    try:
+        result = main(args.sources, args.out, args.exclude)
+    except (OSError, ValueError) as error:
+        raise SystemExit(json.dumps({"error": str(error)}))
     print(len(result["files"]), "files extracted")

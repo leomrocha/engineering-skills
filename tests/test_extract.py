@@ -9,7 +9,7 @@ from pathlib import Path
 from kb import extract
 
 FIX = Path(__file__).resolve().parent / "fixtures"
-HAVE_POPPLER = all((extract.BIN / n).exists() for n in ("pdftotext", "pdfinfo", "pdfimages", "pdftoppm"))
+HAVE_POPPLER = all(extract.program_path(n) for n in ("pdftotext", "pdfinfo", "pdfimages", "pdftoppm"))
 
 
 class ExtractTest(unittest.TestCase):
@@ -90,9 +90,73 @@ class ExtractTest(unittest.TestCase):
                              ("MIT", "https://c.example/c.ttl"))
             self.assertIsNone(next(e for e in m["files"] if e["file"] == "c.ttl")["output"])
 
+    def test_programs_come_from_path_or_the_bin_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.addCleanup(extract.use_bin, None)
+            extract.use_bin(tmp)
+            self.assertIsNone(extract.program_path("pdfinfo"))
+            with self.assertRaisesRegex(FileNotFoundError, "--bin"):
+                extract.program("pdfinfo")
+            (Path(tmp) / "pdfinfo").write_text("")
+            self.assertEqual(extract.program("pdfinfo"), str(Path(tmp) / "pdfinfo"))
+            extract.use_bin(None)
+            self.assertEqual(extract.program_path("pdfinfo"), shutil.which("pdfinfo"))
+
+    def test_pdf_subject_gives_no_edition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.addCleanup(extract.use_bin, None)
+            tool = Path(tmp) / "pdfinfo"
+            tool.write_text("#!/bin/sh\nprintf 'Title: T\\nSubject: Knowledge engineering\\nAuthor: Org\\n'\n")
+            tool.chmod(0o755)
+            extract.use_bin(tmp)
+            meta = extract.pdf_metadata(Path(tmp) / "x.pdf")
+            self.assertEqual((meta["title"], meta["publisher"], meta["edition"]), ("T", "Org", None))
+
+    def test_owl_file_in_turtle_and_parse_error_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "t.owl").write_text(
+                '@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix dcterms: <http://purl.org/dc/terms/> .\n'
+                '<http://t.example/o> a owl:Ontology ; dcterms:publisher "Org T" .\n', encoding="utf-8")
+            (src / "bad.rdf").write_text("this is no RDF {", encoding="utf-8")
+            m = extract.main(src, Path(tmp) / "out")
+            entries = {e["file"]: e for e in m["files"]}
+            self.assertEqual(entries["t.owl"]["metadata"]["publisher"], "Org T")
+            self.assertNotIn("metadata_error", entries["t.owl"])
+            self.assertIsNone(entries["bad.rdf"]["metadata"]["publisher"])
+            self.assertIn("xml:", entries["bad.rdf"]["metadata_error"])
+            self.assertIn("turtle:", entries["bad.rdf"]["metadata_error"])
+
+    def test_acquisition_record_with_another_digest_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "S1.md").write_text("# Head\n", encoding="utf-8")
+            record = src / "S1.md.acquisition.json"
+            record.write_text(json.dumps(dict(sha256="0" * 64)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "sha256"):
+                extract.main(src, Path(tmp) / "out")
+            record.write_text(json.dumps(dict(sha256=extract.sha256_file(src / "S1.md"), licence="MIT")))
+            m = extract.main(src, Path(tmp) / "out")
+            self.assertEqual(m["files"][0]["metadata"]["licence"], "MIT")
+
+    def test_exclude_keeps_a_file_out_of_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            (src / "S1.md").write_text("# Head\n", encoding="utf-8")
+            (src / "LIST.md").write_text("| S1 | x |\n", encoding="utf-8")
+            m = extract.main(src, Path(tmp) / "out", exclude=["LIST.md"])
+            self.assertEqual([e["file"] for e in m["files"]], ["S1.md"])
+            self.assertEqual(m["excluded"], ["LIST.md"])
+            self.assertFalse((Path(tmp) / "out" / "txt" / "LIST.md.txt").exists())
+            with self.assertRaisesRegex(ValueError, "exclude"):
+                extract.main(src, Path(tmp) / "out", exclude=["absent.md"])
+
     def test_no_default_path_and_required_arguments(self):
         source = Path(extract.__file__).read_text(encoding="utf-8")
-        for text in ("_local", "tmp/", "REGISTER", "DEFAULT_"):
+        for text in ("_local", "tmp/", "REGISTER", "DEFAULT_", "/opt/"):
             self.assertNotIn(text, source)
         done = subprocess.run([sys.executable, "-B", extract.__file__], capture_output=True, text=True)
         self.assertNotEqual(done.returncode, 0)
