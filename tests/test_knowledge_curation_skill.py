@@ -1,0 +1,54 @@
+"""Skill text of skills/knowledge-curation/SKILL.md: ontology build in the description, gate and checks.json in
+step 11, and the order of build step 1 and the derived-fact step (point 29)."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = ROOT / 'skills' / 'knowledge-curation' / 'SKILL.md'
+DESCRIPTION = ('description: Acquire approved publisher material, build the ontology layer of a knowledge base '
+               'from sources, and test a proposed local knowledge snapshot.')
+
+
+class KnowledgeCurationSkillTests(unittest.TestCase):
+    def setUp(self):
+        self.lines = SKILL.read_text(encoding='utf-8').splitlines()
+
+    def test_description_on_line_3_names_the_ontology_build(self):
+        self.assertEqual(self.lines[0], '---')
+        self.assertEqual(self.lines[1], 'name: knowledge-curation')
+        self.assertEqual(self.lines[2], DESCRIPTION)
+        self.assertEqual(self.lines[3], '---')
+
+    def test_step_11_names_gate_and_checks_json(self):
+        steps = [line for line in self.lines if line.startswith('11. **')]
+        self.assertEqual(len(steps), 1)
+        step = steps[0]
+        for text in ('`gate`', '`checks.json`', '`NONSTANDARD`', '`closure`', '`coverage`', '`structure`',
+                     '`gate` takes no command-line option', '`source`', '`derived`'):
+            self.assertIn(text, step)
+
+    def test_one_section_states_the_order_of_the_two_build_steps(self):
+        headings = [i for i, line in enumerate(self.lines)
+                    if line.startswith('#') and 'build step 1, then the derived-fact step' in line]
+        self.assertEqual(len(headings), 1)
+        start = headings[0]
+        end = next(i for i in range(start + 1, len(self.lines)) if self.lines[i].startswith('#'))
+        section = '\n'.join(self.lines[start:end])
+        self.assertLess(section.index('Build step 1 loads and validates source facts only'),
+                        section.index('derived-fact step starts only after build step 1 ends'))
+        for text in ('It runs no `reason` command', '`reason --as-of DATE`', '`checks.json`',
+                     'changes rule records only'):
+            self.assertIn(text, section)
+        # The numbered steps of the build keep their own heading and their numbers 1 to 16.
+        rest = self.lines[end:]
+        self.assertEqual(rest[0], '### Steps of the build')
+        numbers = [int(m.group(1)) for line in rest for m in [re.match(r'(\d+)\. \*\*', line)] if m]
+        self.assertEqual(numbers[:16], list(range(1, 17)))
+
+    def test_skill_text_avoids_the_banned_word(self):
+        self.assertNotIn('whether', SKILL.read_text(encoding='utf-8').lower())
+
+
+if __name__ == '__main__':
+    unittest.main()
