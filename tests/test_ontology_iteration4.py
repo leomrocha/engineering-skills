@@ -1174,6 +1174,48 @@ class CheckOptionTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout), out.stderr
 
+    def declaration_layer(self, facts):
+        db = new_db()
+        ontology.load(db, dict(
+            entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:Doc', kind='class'),
+                      dict(entity_id='ex:declaredIn', kind='annotation_property'),
+                      dict(entity_id='ex:note', kind='annotation_property')],
+            facts=[dict(triple=list(f), object_kind='entity', passage_id=P3) for f in facts]))
+        db.commit()
+        return db
+
+    def test_no_record_of_the_knowledge_base_adds_a_declaration_predicate(self):
+        base = [('ex:A', 'ex:declaredIn', 'ex:Doc'), ('ex:A', 'ex:note', 'ex:Doc')]
+        marked = base + [('ex:declaredIn', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy'),
+                         ('ex:note', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy')]
+        for facts in (base, marked):
+            db = self.declaration_layer(facts)
+            self.assertEqual([r[0] for r in db.execute('SELECT predicate FROM declaration_predicate ORDER BY 1')],
+                             ['rdf:type', 'rdfs:isDefinedBy'])
+            self.assertNotIn('ex:A', [r[0] for r in ontology.structure(db)['entity_without_relation']['items']])
+            one = ontology.structure(db, ['ex:declaredIn'])['entity_without_relation']
+            self.assertNotIn('ex:A', [r[0] for r in one['items']])
+            both = ontology.structure(db, ['ex:declaredIn', 'ex:note'])['entity_without_relation']
+            self.assertIn('ex:A', [r[0] for r in both['items']])
+
+    def test_a_fact_of_the_knowledge_base_leaves_entity_without_relation_of_the_cli_unchanged(self):
+        base = [('ex:A', 'ex:declaredIn', 'ex:Doc'), ('ex:A', 'ex:note', 'ex:Doc')]
+        self.write_checks(as_of='2026-06-01', declaration=['ex:declaredIn'])
+        self.store(self.declaration_layer(base))
+        defects = self.folder / 'defects.json'
+        before = self.ontology('structure')
+        before_items = json.loads(defects.read_text())['lists']['entity_without_relation']
+        self.store(self.declaration_layer(base + [('ex:note', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy')]))
+        after = self.ontology('structure')
+        after_items = json.loads(defects.read_text())['lists']['entity_without_relation']
+        self.assertEqual(before['options']['status'], 'STANDARD')
+        self.assertEqual(after['options']['status'], 'STANDARD')
+        self.assertEqual(before['entity_without_relation']['declarations'], ['ex:declaredIn'])
+        self.assertEqual(after['entity_without_relation']['declarations'], ['ex:declaredIn'])
+        for name in ('ex:A', 'ex:Doc'):
+            self.assertNotIn(name, [r[0] for r in before_items])
+            self.assertNotIn(name, [r[0] for r in after_items])
+
     def test_check_options_gives_the_values_of_checks_json(self):
         self.write_checks(as_of='2026-06-01', declaration=['ex:b', 'ex:a'], upper=['ex:Top'],
                           terms=dict(min_count=5), support=dict(min_words=40, min_share=0.5))

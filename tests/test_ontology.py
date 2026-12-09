@@ -796,9 +796,13 @@ class Iteration2Tests(unittest.TestCase):
         self.assertNotIn('ex:A', unconnected)
         self.assertIn('ex:note', unconnected)
         declared = ontology.structure(self.db, ['ex:declaredIn'])
-        self.assertIn('ex:A', [r[0] for r in declared['entity_without_relation']['items']])
+        self.assertNotIn('ex:A', [r[0] for r in declared['entity_without_relation']['items']])
+        declared = ontology.structure(self.db, ['ex:declaredIn', 'ex:note'])
+        unconnected = [r[0] for r in declared['entity_without_relation']['items']]
+        self.assertIn('ex:A', unconnected)
+        self.assertIn('ex:note', unconnected)
         ontology.load(self.db, dict(facts=facts(('ex:declaredIn', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy'))))
-        self.assertIn('ex:A', [r[0] for r in ontology.structure(self.db)['entity_without_relation']['items']])
+        self.assertNotIn('ex:A', [r[0] for r in ontology.structure(self.db)['entity_without_relation']['items']])
         cycle = [['?a', 'rdfs:subClassOf', '?b'], ['?b', 'rdfs:subClassOf', '?a']]
         disjoint = [['?c', 'rdfs:subClassOf', '?a'], ['?c', 'rdfs:subClassOf', '?b'], ['?a', 'owl:disjointWith', '?b']]
         ontology.load(self.db, dict(rules=[
