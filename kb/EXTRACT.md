@@ -15,56 +15,109 @@ The command downloads the file only when no file exists at `--path`. It then add
 The command reads each file at the `path` of each entry. It never downloads and never writes the source list.
 
 - `.html`, `.htm`, `.md`: Docling converts the file to `OUT/docling/<id>.json`.
-- `.pdf`: Docling (OCR off) converts the file to `OUT/docling/<id>.json`. A page has a text layer when `pdftotext` gives 50 non-space characters. A page without a text layer stays empty in the DoclingDocument.
+- `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.
 - `.ttl`, `.owl`, `.rdf`: the manifest lists the file with class `structured` for `kb/rdfimport.py`. No conversion happens.
 - Other suffixes (`.java`, `.jsp`): the manifest lists the file with class `unsupported`.
 
-The command writes `OUT/manifest.json` and the image list `OUT/ocr/images.json`. Poppler programs (`pdftotext`, `pdfinfo`, `pdftoppm`) come from `PATH`.
+The command writes `OUT/manifest.json`. Poppler programs (`pdftotext`, `pdfinfo`) come from `PATH`.
 
-3. **Splitting the images among OCR agents**
+3. **Planning the PDF sequences**
 
-`uv run python -B kb/extract.py split --out DIR --ocr-agents N`
+`uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]`
 
-The command writes `OUT/ocr/group-1/group.json` to `OUT/ocr/group-N/group.json` with the images that have no valid result file. The images go round robin in document order and page order. The command removes the earlier group folders first. The caller sets `N`. The caller holds the maximum count of OCR agents (build command option `--max-ocr-agents`). The split command holds no maximum.
+The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `source_id`, `pdf` (path of the PDF file), `pages`, `short_pdf_pages` and `sequences` (`sequence`, `first_page`, `last_page`). `N` defaults to 4. `plan.json` is code state. It is no task file for an agent.
 
-4. **Merging the OCR results**
-
-`uv run python -B kb/extract.py merge --out DIR`
-
-The command reads the result file of each image and writes the items into the DoclingDocument file of the image. It writes the new SHA-256 of each changed DoclingDocument file into `manifest.json` (key `docling_sha256`). It skips an image that the DoclingDocument file already holds. It reports the images without a result file under `missing` and the images whose result file has a defect under `invalid` (`id`, `reason`). It writes no item of a file with a defect. The build command stops at step `ocr` while `missing` or `invalid` holds an image.
-
-5. **Building the span maps**
+4. **Building the span maps**
 
 `uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE spans`
 
 The step reads the DoclingDocument files. The locator of a span is the document item reference of its section header plus the page, for example `#/texts/12 p.3`.
 
-## Image list
+## Output format
 
-`OUT/ocr/images.json` holds `{"count": N, "images": [...]}`. Each image holds: `id`, `source_id`, `kind` (`page` or `figure`), `page`, `bbox` (`[left, top, right, bottom]` in PDF points from the top left of the page), `image` (PNG path relative to `OUT`), `docling` (path of the target DoclingDocument file relative to `OUT`), `width_px`, `height_px`, `dpi`.
+`DoclingDocument` (`docling_core.types.doc.DoclingDocument`, docling-core 2.110.0) is the output format of every extraction, for each source type. Text, tables and pictures of a PDF go into this format:
 
-Code renders a PNG for each PDF page without a text layer and for each figure on a page with a text layer.
+- `TextItem`: `label`, `text`, `orig`, `prov`. The labels `title`, `section_header`, `list_item`, `code` and `formula` use the subclasses `TitleItem`, `SectionHeaderItem`, `ListItem`, `CodeItem` and `FormulaItem` of `TextItem`.
+- `TableItem`: `data` with `table_cells`, `num_rows` and `num_cols`; `captions`.
+- `PictureItem`: `prov`, `captions` and `meta` with the description (`meta.description.text`). A `PictureItem` has no image file: its `prov` (`page_no`, `bbox`) locates the picture in the PDF.
+- `ProvenanceItem` (one item of `prov`): `page_no`, `bbox`, `charspan`.
 
-## Agent result file
+## Metadata step
 
-One file per image, next to the image: the image path with the suffix `.ocr.json` in place of `.png`. Example: image `ocr/images/S1/S1-p0003.png`, result file `ocr/images/S1/S1-p0003.ocr.json`. The merge reads no file `S1-p0003.png.ocr.json`.
+Before any conversion, `kb/extract.py extract` writes for each PDF the key `pdf` of its manifest entry:
 
-`{"producer": "MODEL_ID", "items": [{"text": "...", "label": "text", "page": 3, "bbox": [left, top, right, bottom]}]}`
+- `path`: the absolute path of the PDF file.
+- `bytes`: the size of the file in bytes.
+- `pages`: the page count.
+- `page_sizes`: `[width, height]` in points for each page, page 1 first (`pdfinfo`).
+- `outline`: the bookmarks `[{"title", "level", "page"}]` from `PdfDocument.get_toc()` of pypdfium2. `level` 1 is the top level. `page` is `null` when a bookmark has no page.
+- `info`: each field that `pdfinfo` prints, for example `Title`, `Author`, `CreationDate`, `ModDate`, `Producer`, `PDF version`.
 
-- The key `items` is required and holds a list. The key `producer` is required in the file or in each item. Another key name, for example `producer_model_id`, is no producer.
-- At least one item holds text. A file without an item with text is invalid.
+The step extracts no text.
 
-- `bbox` holds pixels of the image from its top left. The merge converts it to page points.
-- `label` is a Docling `DocItemLabel` value: `text`, `section_header`, `list_item`, `caption`, `footnote`, `formula`, `code`, `page_header`, `page_footer`, `title`. Another label (for example `figure_description` or `table`) becomes `text`.
-- The merge reads the keys `text`, `label`, `level` (of a `section_header`), `page`, `bbox` and `producer` of an item. It drops every other key, for example `labels`, `relations` or `rows`.
-- `page` defaults to the page of the image.
-- `producer` of an item defaults to the producer of the file. An item without text is skipped.
-- The merge stores the producer in the item meta as `ocr__producer` and the image id as `ocr__image`.
+## Plan and windows
 
-## OCR of pages without a text layer and of figures
+1. **Short PDF.** A PDF with at most `N` pages (`--short-pdf-pages N`, default 4) goes to one agent for the whole PDF: one window from page 1 to the last page.
+2. **Long PDF.** The top-level chapters are the outline entries of the lowest level number that carry a page. Each chapter is one sequence, from its first page to the page before the next chapter. The pages before the first chapter form one sequence. A PDF without an outline is one sequence. The sequences run in parallel. The windows of one sequence run one after another.
+3. **Window.** A window is a page range for one agent. It holds at most `N` pages. The first window of a sequence starts at the first page of the sequence with no cursor. The agent reads the PDF file from the start point, decides where it stops inside the window and returns its items and its end cursor. The next window of the sequence starts at the page of the end cursor, with that cursor. The sequence ends when a window reaches the last page of the sequence and its end cursor lies on that page.
+4. **Cursor.** A cursor is `{"page": P, "text": "..."}`: the page where the agent stopped and the last sentence that it extracted, word for word.
+5. **Agent inputs.** The coordinator gives each agent the values of one window of `build-state.json` `next.inputs.windows`: `pdf` (path of the PDF file), `first_page`, `last_page`, `start` (the start cursor or `null`), `output` (path of the output file) and `prompt` (`skills/knowledge-curation/agents/pdf.md`). The code passes no extracted text to the agent. No task file and no group file exists.
+6. **Output file name.** `OUT/pdf/<id>/<sequence>-<first_page>-<attempt>.json`. When the sequence already used that name, the name gets the suffix `-2`, `-3`, and so on.
+7. **State files.** `OUT/pdf/<id>/progress.json` holds for each sequence the next window start, the accepted windows with their end cursor, the failed pages with their defects, the output files that the code read and the end of the sequence.
 
-Agents do the OCR of pages without a text layer and of figures. Code renders each page or figure to an image. An agent writes the content into the DoclingDocument JSON through the agent result file and the merge. The caller sets the number of OCR agents.
+## Agent output format
 
-Another OCR program, library, model call, or the OCR and vision models of Docling can replace this step, on one condition: the same output. The output is DoclingDocument JSON with the page and the position of each item and the identity of the producer.
+```json
+{"producer": "MODEL_ID", "source_id": "ID", "sequence": 1, "first_page": 1, "last_page": 4,
+ "start": null, "end": {"page": 3, "text": "Last sentence of the agent."},
+ "texts": [], "tables": [], "pictures": [], "empty_pages": [2], "not_found": [{"page": 3, "description": "..."}]}
+```
 
-Agents cost more time and money than other OCR programs.
+- `producer`: the model ID of the agent.
+- `source_id`, `sequence`, `first_page`, `last_page`: the values of the window.
+- `start`: the start cursor of the window, unchanged, or `null` when the window has no start cursor.
+- `end`: the end cursor.
+- `texts`, `tables`, `pictures`: `TextItem`, `TableItem` and `PictureItem` JSON in reading order. Each item has at least one `prov`. The code sets `self_ref` of each item to its position in its list (`#/texts/0`, `#/tables/0`, `#/pictures/0`). A caption (`{"$ref": "#/texts/N"}`) names an item of `texts` of the same file.
+- `empty_pages`: the pages of the window without content.
+- `not_found`: each point where the agent could not find the content: `page` and `description`.
+
+## Code check of an agent output
+
+The code checks each output file with `check_output`. A defect makes the window fail.
+
+1. **Schema.** The file holds each key of the format. `source_id`, `sequence`, `first_page` and `last_page` equal the values of the window. Each item validates with the docling_core pydantic model of its kind.
+2. **Continuity.** `start` repeats the start cursor of the window unchanged. The page of the end cursor lies inside the window. The text of the end cursor equals the end of the text of the last item of `texts`, after whitespace normalization. The end cursor differs from the start cursor.
+3. **Coverage.** Each page from the start page to the page of the end cursor has at least one item or is listed in `empty_pages`.
+
+## Failure and retry
+
+1. **Retry.** A failed window gets ONE retry with a changed window from the same point: one page fewer, when the window has 2 or more pages. Else one page earlier as a pre-page and with no cursor, when the sequence holds the page before the window.
+2. **Failed page.** When the retry fails too, or when no changed window exists, the code marks only the first page of the window as failed, with the defects. The next window starts at the page after that page, with no cursor.
+3. **No loop.** The code runs no other rerun.
+
+## Recovery
+
+After all sequences of one PDF end, the build step `pdf-stitch` runs `stitch`:
+
+1. **Text of the failed pages.** The code extracts the full text of each failed page with `pdftotext -f P -l P -layout`, for the recovery only. No extraction agent receives this text.
+2. **Code stitch.** Where two outputs overlap (a pre-page retry), the code drops each item of the later output on the overlap pages whose page, kind and normalized text equal an item of the earlier output. The code records an overlap as unresolved when no item of the later output matches, or when an item without a match comes before a matched item. `OUT/pdf/<id>/stitch.json` holds the outputs, the dropped items, the overlaps and the failed pages with their text.
+3. **Recovery agent.** Only a PDF with failed pages or unresolved overlaps gets ONE recovery agent. The agent receives the values of `build-state.json` `next.inputs.recoveries`: the outputs on both sides of each gap or overlap, the code text of the failed pages, the code stitch (`stitch.json`), the output path `OUT/pdf/<id>/recovery.json` and the prompt file `skills/knowledge-curation/agents/pdf-recovery.md`.
+4. **Recovery output.** `{"producer", "source_id", "texts", "tables", "pictures", "not_found"}`. The items hold, for each page that the output names, all the items of that page. `not_found` lists each point where the agent could not find the content.
+5. **Recovery check.** The code checks the recovery output once (`check_recovery`): the keys, `source_id`, `producer` and the items. No retry of the recovery agent exists. A recovery output with a defect keeps the code stitch, and the gaps go into the manifest.
+
+## Assembly
+
+The build step `pdf-assemble` runs `assemble` for each PDF:
+
+1. The code joins the accepted outputs in page order, without the items that the stitch dropped. For each page that a valid recovery output holds, the recovery items replace the items of the outputs.
+2. The DoclingDocument holds the body tree, `texts`, `tables`, `pictures`, `pages` with the page sizes of the metadata step and `origin` with the hash of the PDF file. The item meta key `pdf__producer` holds the producer of each item.
+3. The code validates the document with `DoclingDocument.model_validate`, writes `OUT/docling/<id>.json` and writes its SHA-256 into `manifest.json` (key `docling_sha256`).
+4. The manifest key `pdf_gaps` and the record of the build step `pdf-assemble` hold the failed pages without a recovery item, the `not_found` points and the unresolved overlaps without a recovery item.
+
+## PDF extraction by agents
+
+Agents read the PDF file and write DoclingDocument items. The coordinator chooses the count of agents that run at the same time, up to the value of `kb/build.py --max-ocr-agents N`.
+
+Another program, library, model call, or the Docling models can replace the agent step, on one condition: the same output. The output is DoclingDocument items with the page and the position of each item and the identity of the producer.
+
+Agents cost more time and money than other extraction programs.
