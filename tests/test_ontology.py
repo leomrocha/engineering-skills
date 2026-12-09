@@ -663,7 +663,7 @@ class ShippedDatabaseTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.path = Path(cls.tmp.name) / 'copy.sqlite3'
-        shutil.copyfile(os.environ.get('KB_TEST_DB', ROOT / 'kb/engineering.sqlite3'), cls.path)
+        shutil.copyfile(os.environ['KB_TEST_DB'], cls.path)
 
     @classmethod
     def tearDownClass(cls):

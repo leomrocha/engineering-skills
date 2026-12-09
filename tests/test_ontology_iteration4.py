@@ -503,6 +503,7 @@ class AsOfTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             dated_layer().backup(target)
+            ontology.write_marker(target)
             target.executescript(EARLIER_VIEWS)
             target.close()
             before = path.read_bytes()
@@ -543,19 +544,21 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             dated_layer().backup(target)
+            ontology.write_marker(target)
             target.close()
 
             defects = Path(tmp) / 'defects.json'
 
             def run(*args):
-                return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
+                return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                                       '--checks', str(Path(tmp) / 'checks.json'), *args],
                                       capture_output=True, text=True)
 
             def items(*args):
                 out = run(*args, '--defects', str(defects))
                 self.assertEqual(out.returncode, 0, out.stderr)
                 return json.loads(defects.read_text())['lists']['class_without_superclass']
-            out = run('structure')
+            out = run('structure', '--defects', str(defects))
             self.assertEqual(out.returncode, 2)
             self.assertIn('no as-of date', out.stderr)
             checks = Path(tmp) / 'checks.json'
@@ -566,7 +569,7 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             self.assertEqual(json.loads(run('reason').stdout)['as_of'], '2026-06-01')
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
-            self.assertIn('no key as_of', run('structure').stderr)
+            self.assertIn('no key as_of', run('structure', '--defects', str(defects)).stderr)
 
 
 def decision(written_form, reason, **fields):
@@ -699,12 +702,14 @@ class DeclarationCheckTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             self.layer().backup(target)
+            ontology.write_marker(target)
             target.close()
 
             defects = Path(tmp) / 'defects.json'
 
             def run(*args):
-                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args,
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                                      '--checks', str(Path(tmp) / 'checks.json'), *args,
                                       '--defects', str(defects)], capture_output=True, text=True)
                 return out, (json.loads(out.stdout) if out.returncode == 0 else None)
             checks = Path(tmp) / 'checks.json'
@@ -875,6 +880,7 @@ class ExtractionVerifyTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         self.db.backup(target)
+        ontology.write_marker(target)
         target.close()
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
                                'verify-extraction', str(self.path), '--on', '2026-12-09'], capture_output=True, text=True)
@@ -929,6 +935,7 @@ class ExtractionVerifyTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         self.db.backup(target)
+        ontology.write_marker(target)
         target.close()
         run = lambda *args: subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),  # noqa: E731
                                             '--as-of', AS_OF, *args], capture_output=True, text=True)
@@ -986,6 +993,7 @@ class DefectFileTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             self.db.backup(target)
+            ontology.write_marker(target)
             target.close()
             # The command closure adds the record of the rule file of kb/triage.py: no file in this folder.
             closure = dict(ontology.closure(self.db), triage_rules=dict(file=None, sha256=None))
@@ -993,7 +1001,8 @@ class DefectFileTests(unittest.TestCase):
                                     ('structure', ontology.structure(self.db))):
                 defects = Path(tmp) / 'out' / f'{check}.json'
                 out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
-                                      '--as-of', AS_OF, check, '--defects', str(defects)], capture_output=True, text=True)
+                                      '--rules', str(Path(tmp) / 'triage_rules.json'), '--as-of', AS_OF, check,
+                                      '--defects', str(defects)], capture_output=True, text=True)
                 self.assertEqual(out.returncode, 0, out.stderr)
                 printed = json.loads(out.stdout)
                 written = json.loads(defects.read_text())
@@ -1117,6 +1126,7 @@ class SkippedDefinitionTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         skip_layer().backup(target)
+        ontology.write_marker(target)
         target.close()
         mapping = Path(self.tmp.name) / 'map.json'
         mapping.write_text(json.dumps({'t': 'psg:t'}))
@@ -1154,26 +1164,31 @@ class CheckOptionTests(unittest.TestCase):
         self.source.write_text(GLOSSARY)
         self.map = self.folder / 'map.json'
         self.map.write_text(json.dumps({'t': 'psg:t'}))
+        passages.use_checks(self.checks)
 
     def tearDown(self):
+        passages.use_checks(None)
         self.tmp.cleanup()
 
     def store(self, layer):
         target = sqlite3.connect(self.db)
         layer.backup(target)
+        ontology.write_marker(target)
         target.close()
 
     def write_checks(self, **keys):
         self.checks.write_text(json.dumps(keys))
 
     def ontology(self, *args):
-        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db), *args,
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db),
+                              '--checks', str(self.checks), *args,
                               '--defects', str(self.folder / 'defects.json')], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def passages(self, command, *args, db=True):
-        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), command, str(self.source),
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), '--checks', str(self.checks),
+                              command, str(self.source),
                               *(('--db', str(self.db)) if db else ()), *args], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout), out.stderr
@@ -1428,24 +1443,29 @@ class GateFixture:
         self.run_id = reasoning.reason(layer, AS_OF)['run_id']
         target = sqlite3.connect(self.db)
         layer.backup(target)
+        ontology.write_marker(target)
         target.close()
+        self.inputs = dict(cq_file=str(self.folder / 'cq.sql'), maps_index=str(self.folder / 'maps' / '_index.json'),
+                           map_roots=dict(SOURCE_DIR=str(self.folder)), seed=str(self.folder / 'seed.json'))
         self.write_checks()
+        passages.use_checks(self.folder / 'checks.json')
 
     def tearDown(self):
+        passages.use_checks(None)
         self.tmp.cleanup()
 
     def write_checks(self, **change):
-        keys = dict(as_of=AS_OF, db=str(self.db), declaration=['ex:declaredIn'], upper=[],
-                    support=dict(min_words=5, min_share=0.3),
-                    cq=dict(file=str(self.folder / 'cq.sql'), questions=str(self.folder / 'questions.md'), expect=None),
-                    maps=dict(index=str(self.folder / 'maps' / '_index.json'), roots=dict(SOURCE_DIR=str(self.folder))),
-                    rebuild=dict(seed=str(self.folder / 'seed.json')))
+        keys = dict(as_of=AS_OF, declaration=['ex:declaredIn'], upper=[], support=dict(min_words=5, min_share=0.3),
+                    cq=dict(questions=str(self.folder / 'questions.md')))
         keys.update(change)
         (self.folder / 'checks.json').write_text(json.dumps({k: v for k, v in keys.items() if v is not None}))
 
     def cli(self, *args):
-        return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db), 'gate',
-                               *args], capture_output=True, text=True, cwd=self.folder)
+        return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db),
+                               '--checks', str(self.folder / 'checks.json'), 'gate', '--out', str(self.out),
+                               '--cq-file', self.inputs['cq_file'], '--maps-index', self.inputs['maps_index'],
+                               '--map-root', f'SOURCE_DIR={self.folder}', '--seed', self.inputs['seed'], *args],
+                              capture_output=True, text=True, cwd=self.folder)
 
 
 class GateTests(GateFixture, unittest.TestCase):
@@ -1456,9 +1476,9 @@ class GateTests(GateFixture, unittest.TestCase):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
         out = self.cli()
         self.assertEqual(out.returncode, 0, out.stderr)
-        written = json.loads((self.folder / 'tmp' / 'gate' / 'gate.json').read_text())
+        written = json.loads((self.out / 'gate.json').read_text())
         self.assertEqual(json.loads(out.stdout), written)
-        self.assertEqual(sorted(written), ['checks', 'derived', 'source'])
+        self.assertEqual(sorted(written), ['checks', 'derived', 'open_work', 'source'])
         self.assertEqual(sorted(written['source']),
                          ['closure', 'coverage', 'cq', 'quote_check', 'rebuild', 'structure', 'support', 'verify'])
         self.assertEqual(sorted(written['derived']), ['check_owl', 'cq', 'reasoning_run', 'structure', 'violates'])
@@ -1467,11 +1487,11 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(written['checks']['options'], dict(status='STANDARD', nonstandard={}))
         self.assertEqual(written['checks']['as_of'], AS_OF)
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(), before)
-        defects = json.loads((self.folder / 'tmp' / 'gate' / 'defects' / 'source.closure.json').read_text())
+        defects = json.loads((self.out / 'defects' / 'source.closure.json').read_text())
         self.assertEqual(defects['check'], 'source.closure')
 
     def test_the_source_section_reads_no_derived_fact(self):
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         self.assertGreater(out['derived']['reasoning_run']['derived'], 0)
         self.assertEqual((out['source']['cq']['status'], out['source']['cq']['blocks']), ('PASS', 1))
         self.assertEqual((out['derived']['cq']['status'], out['derived']['cq']['blocks']), ('FAIL', 1))
@@ -1484,7 +1504,7 @@ class GateTests(GateFixture, unittest.TestCase):
         db.close()
 
     def test_each_section_holds_its_own_structure_sets(self):
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         source, derived = out['source']['structure'], out['derived']['structure']
         for name in ontology.SOURCE_STRUCTURE:
             self.assertIn(name, source)
@@ -1495,13 +1515,15 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(source['declaration_without_isdefinedby']['count'], 1)
         self.assertIsNone(source['class_outside_upper']['count'])
         self.assertEqual(source['status'], 'INCOMPLETE')
+        self.assertNotIn('class_without_superclass', source)
+        self.assertIn('class_without_superclass', out['open_work'])
         self.write_checks(declaration=[], upper=['ex:Node'])
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         self.assertEqual(out['source']['structure']['class_outside_upper']['count'], 0)
         self.assertIsNone(out['source']['structure']['declaration_without_isdefinedby']['count'])
 
     def test_quote_check_and_support_report_the_denominators_of_each_document(self):
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         for name in ('quote_check', 'support'):
             check = out['source'][name]
             self.assertEqual(check['documents']['G']['status'], 'ALL_CHECKED', name)
@@ -1510,7 +1532,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(out['source']['quote_check']['findings'], dict(count=0))
 
     def test_coverage_reports_the_shares_and_the_verified_extraction_records(self):
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         coverage = out['source']['coverage']
         self.assertIn('document_shares', coverage)
         self.assertIn('document_without_extraction', coverage)
@@ -1520,14 +1542,14 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(coverage['verified_extraction'], dict(verified=0, editions=editions))
 
     def test_the_rebuild_of_the_exported_records_gives_the_same_rows(self):
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
         self.assertEqual(out['source']['rebuild']['tables_differ'], dict(count=0))
         db = sqlite3.connect(self.db)
         with db:
             db.execute("UPDATE kb_meaning SET definition='A node.' WHERE meaning_id='mN'")
         db.close()
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
         self.assertEqual(out['source']['quote_check']['findings'], dict(count=1))
 
@@ -1536,24 +1558,11 @@ class GateTests(GateFixture, unittest.TestCase):
         with db:
             db.execute("INSERT INTO hist_record_withdrawal VALUES ('w1','src_entity_occurrence','{}','test','2026-12-01')")
         db.close()
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         self.assertEqual(out['source']['rebuild']['status'], 'DIFFERENT')
         self.assertNotEqual(out['source']['rebuild']['rows_sha256'], out['source']['rebuild']['rebuilt_rows_sha256'])
         self.assertEqual(json.loads((self.out / 'defects' / 'source.rebuild.json').read_text())['lists'],
                          dict(tables_differ=[['hist_record_withdrawal']]))
-
-    def test_a_key_db_that_names_another_file_gives_nonstandard(self):
-        self.write_checks(db=str(self.folder / 'other.sqlite3'))
-        out = ontology.gate(self.db, self.out)
-        self.assertEqual(out['checks']['options']['status'], 'NONSTANDARD')
-        self.assertEqual(out['checks']['options']['nonstandard']['db']['checks'],
-                         str((self.folder / 'other.sqlite3').resolve()))
-
-    def test_checks_json_without_the_key_db_gives_nonstandard(self):
-        self.write_checks(db=None)
-        out = ontology.gate(self.db, self.out)
-        self.assertEqual(out['checks']['options'], dict(
-            status='NONSTANDARD', nonstandard=dict(db=dict(value=str(self.db.resolve()), checks=None))))
 
     def add_document(self, passage_ids):
         """A second document doc-h with one section, the passages of passage_ids and one meaning per passage."""
@@ -1579,7 +1588,7 @@ class GateTests(GateFixture, unittest.TestCase):
 
     def test_a_document_whose_map_names_no_passage_enters_the_denominators(self):
         self.add_document(['psg:H:1', 'psg:H:2'])
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         for name in ('quote_check', 'support'):
             check = out['source'][name]
             self.assertEqual(check['documents']['H'], dict(
@@ -1596,7 +1605,7 @@ class GateTests(GateFixture, unittest.TestCase):
             db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) "
                        "SELECT 'psg:H:9',section_id,99,'L99' FROM src_source_passage WHERE passage_id=?", (P3,))
         db.close()
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         for name in ('quote_check', 'support'):
             check = out['source'][name]
             self.assertEqual(check['documents']['H']['status'], 'ERROR', name)
@@ -1605,12 +1614,12 @@ class GateTests(GateFixture, unittest.TestCase):
             self.assertEqual(check['errors'], 1)
 
     def test_an_error_of_one_check_leaves_the_other_checks(self):
-        self.write_checks(maps=None, rebuild=None)
-        out = ontology.gate(self.db, self.out)
+        self.inputs = dict(cq_file=self.inputs['cq_file'])
+        out = ontology.gate(self.db, self.out, self.inputs)
         for name in ('quote_check', 'support'):
             self.assertEqual(out['source'][name]['status'], 'ERROR')
-            self.assertIn('no key maps', out['source'][name]['error'])
-        self.assertIn('no key rebuild', out['source']['rebuild']['error'])
+            self.assertIn('no map index', out['source'][name]['error'])
+        self.assertIn('no seed file', out['source']['rebuild']['error'])
         self.assertIn(out['source']['closure']['status'], ('CLOSED', 'OPEN'))
         self.assertIn('unresolved_occurrence', out['source']['closure'])
 
@@ -1618,14 +1627,15 @@ class GateTests(GateFixture, unittest.TestCase):
         out = self.cli('--declaration', 'ex:p')
         self.assertEqual(out.returncode, 2)
         out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db),
-                              '--as-of', AS_OF, 'gate'], capture_output=True, text=True, cwd=self.folder)
+                              '--checks', str(self.folder / 'checks.json'), '--as-of', AS_OF, 'gate',
+                              '--out', str(self.out)], capture_output=True, text=True, cwd=self.folder)
         self.assertEqual(out.returncode, 2)
         self.assertIn('gate takes no option', out.stderr)
         (self.folder / 'checks.json').unlink()
         out = self.cli()
         self.assertEqual(out.returncode, 2)
         self.assertIn('gate needs checks.json', out.stderr)
-        self.assertFalse((self.folder / 'tmp' / 'gate' / 'gate.json').exists())
+        self.assertFalse((self.out / 'gate.json').exists())
 
 
 class TwoNamesTests(unittest.TestCase):
@@ -1696,7 +1706,7 @@ class SeededDefectTests(GateFixture, unittest.TestCase):
         list of the key gate of the record holds the record of that key: the count of the list in gate.json is above
         0, and the defect file of the check holds the record. A record that is a JSON object matches a list record
         that holds each of its keys with the same value."""
-        out = ontology.gate(self.db, self.out)
+        out = ontology.gate(self.db, self.out, self.inputs)
         found = []
         for record in DEFECTS['records']:
             hits = []

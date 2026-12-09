@@ -1,6 +1,5 @@
 {
  "as_of": "2026-12-09",
- "db": "kb/ontology-creation/ontology-creation.sqlite3",
  "declaration": [],
  "upper": [],
  "terms": {
@@ -11,19 +10,7 @@
   "min_share": 0.3
  },
  "cq": {
-  "file": "_local/archive/ontology-creation/competency.sql",
-  "questions": "tests/ontology_creation_competency_questions.md",
-  "expect": null
- },
- "maps": {
-  "index": "_local/archive/ontology-creation/maps/_index.json",
-  "roots": {
-   "SOURCE_DIR": "_local/sources",
-   "WORK_DIR": "tmp/build-it3"
-  }
- },
- "rebuild": {
-  "seed": "_local/archive/ontology-creation/seed.json"
+  "questions": "tests/ontology_creation_competency_questions.md"
  },
  "checks": [
   {
@@ -42,8 +29,8 @@
   },
   {
    "id": "source.structure.class_without_superclass",
-   "section": "source",
-   "kind": "gate",
+   "section": "open_work",
+   "kind": "open_work",
    "function": "structure",
    "set": "class_without_superclass"
   },
@@ -115,9 +102,9 @@
    "section": "source",
    "kind": "gate",
    "function": "gate_passages",
-   "option_keys": [
-    "maps.index",
-    "maps.roots"
+   "parameters": [
+    "--maps-index",
+    "--map-root"
    ]
   },
   {
@@ -126,10 +113,12 @@
    "kind": "gate",
    "function": "gate_passages",
    "option_keys": [
-    "maps.index",
-    "maps.roots",
     "support.min_words",
     "support.min_share"
+   ],
+   "parameters": [
+    "--maps-index",
+    "--map-root"
    ]
   },
   {
@@ -143,8 +132,8 @@
    "section": "source",
    "kind": "gate",
    "function": "rebuild_check",
-   "option_keys": [
-    "rebuild.seed"
+   "parameters": [
+    "--seed"
    ]
   },
   {
@@ -154,9 +143,11 @@
    "function": "gate_cq",
    "level": "L1",
    "option_keys": [
-    "cq.file",
-    "cq.questions",
-    "cq.expect"
+    "cq.questions"
+   ],
+   "parameters": [
+    "--cq-file",
+    "--cq-expect"
    ]
   },
   {
@@ -213,9 +204,11 @@
    "function": "gate_cq",
    "level": "L2",
    "option_keys": [
-    "cq.file",
-    "cq.questions",
-    "cq.expect"
+    "cq.questions"
+   ],
+   "parameters": [
+    "--cq-file",
+    "--cq-expect"
    ]
   },
   {
@@ -501,5 +494,6 @@
   "P39": "the KB tables hold no ontology header",
   "P40": "needs web access",
   "P41": "the KB tables hold no ontology header"
- }
+ },
+ "oops_catalogue": "kb/oops_catalogue.json"
 }
