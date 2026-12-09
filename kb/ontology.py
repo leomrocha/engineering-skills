@@ -31,7 +31,7 @@ Commands (JSON output):
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
-  screen GUARD [--records FILE]  stored strings that match a subject guard (regular expressions)
+  screen GUARD [--records FILE]  stored strings that match a protected string guard (regular expressions)
   triage-sample RULE --seed S [--size N]  reproducible sample of the strings that a triage rule decided
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
@@ -1489,11 +1489,11 @@ def _json_strings(value, path='$'):
 
 
 def screen(db, patterns, files=()):
-    """Stored strings that match one of the regular expressions of a subject guard (case-insensitive).
+    """Stored strings that match one of the regular expressions of a protected string guard (case-insensitive).
 
-    The guard lists the words of the subjects that must not enter the KB. Keep the guard file outside the
-    repository. The scan reads every string column that holds names or text (SCREEN_SQL) and every string of the
-    given JSON files. Each match gives the table or file, the key or JSON path and the pattern number; the output
+    The guard lists the protected strings of the project. A protected string must not enter the KB. Keep the guard
+    file outside the repository. The scan reads every string column that holds names or text (SCREEN_SQL) and every
+    string of the given JSON files. Each match gives the table or file, the key or JSON path and the pattern number; the output
     holds no matched text.
     """
     compiled = [re.compile(p, re.I) for p in patterns]

@@ -1,4 +1,4 @@
-"""Ontology layer, iteration 3 patch: extraction records, triage rules, record export, subject guard, structure
+"""Ontology layer, iteration 3 patch: extraction records, triage rules, record export, protected string guard, structure
 checks, competency-question anchoring, explanation walk, and the term and citation checks of kb/passages.py."""
 import json
 from pathlib import Path
@@ -153,7 +153,7 @@ class RecordExportTests(unittest.TestCase):
 
 
 class ScreenTests(unittest.TestCase):
-    def test_a_guard_finds_stored_strings_and_record_files_without_printing_them(self):
+    def test_a_protected_string_guard_finds_stored_strings_and_record_files_without_printing_them(self):
         db = new_db()
         ontology.load(db, dict(entities=[dict(entity_id='ex:Thing', kind='class', iri='https://other.example/ZZ_0001')],
                                meanings=[meaning('mT', 'ex:Thing', 'A thing.')],
