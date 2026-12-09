@@ -1,5 +1,6 @@
 """Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
-decision_review; current views at the as-of date; extraction_record.verified_on and span_count."""
+decision_review; current views at the as-of date; extraction_record.verified_on and span_count; closure sets
+decision_without_review and shared_reason; structure set declaration_without_isdefinedby."""
 import json
 from pathlib import Path
 import sqlite3
@@ -560,6 +561,152 @@ INSERT INTO meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-06-0
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
             self.assertIn('no key as_of', run('structure').stderr)
+
+
+def decision(written_form, reason, **fields):
+    return dict(dict(written_form=written_form, language='en', decision='not_a_term', reason=reason), **fields)
+
+
+class DecisionCheckTests(unittest.TestCase):
+    """Point 12: closure sets decision_without_review and shared_reason."""
+
+    def setUp(self):
+        self.db = new_db()
+        ontology.load(self.db, dict(
+            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term', sample_seed='s',
+                               sample_size=1, sample_terms=0, checked_on=AS_OF)],
+            decisions=[decision('zebra rule', 'URL part.', triage_rule_id='tr:noise'),
+                       decision('zebra read', 'A phrase.'), decision('zebra open', 'A phrase.')],
+            decision_reviews=[dict(written_form='zebra read', language='en', reviewer='run:reader-1',
+                                   reviewed_on=AS_OF)]))
+
+    def test_closure_lists_each_decision_without_assignment_and_without_review(self):
+        out = ontology.closure(self.db)
+        self.assertEqual(out['decision_without_review'],
+                         dict(count=1, items=[['', 'zebra open', 'en', 'zebra open', 'not_a_term', 'A phrase.']]))
+        self.assertEqual(out['status'], 'OPEN')
+        self.assertEqual(out['triage_rule_unchecked']['count'], 0)
+        ontology.load(self.db, dict(decision_reviews=[dict(written_form='zebra open', language='en',
+                                                           reviewer='run:reader-2', reviewed_on=AS_OF)]))
+        self.assertEqual(ontology.closure(self.db)['decision_without_review'], dict(count=0, items=[]))
+
+    def test_one_open_decision_alone_gives_the_status_open(self):
+        db = new_db()
+        before = ontology.closure(db)
+        self.assertEqual(before['decision_without_review']['count'], 0)
+        ontology.load(db, dict(decisions=[decision('zebra open', 'A phrase.')]))
+        after = ontology.closure(db)
+        self.assertEqual(after['decision_without_review']['count'], 1)
+        self.assertEqual(after['status'], 'OPEN')
+        changed = {k for k in after if k != 'status' and after[k] != before[k]}
+        self.assertEqual(changed, {'decision_without_review'})
+
+    def test_shared_reason_lists_a_reason_of_20_decisions_without_assignment(self):
+        self.assertEqual(ontology.closure(self.db)['shared_reason'], dict(count=0, items=[]))
+        ontology.load(self.db, dict(decisions=[decision(f'zebra bulk {i}', 'Part of an identifier.') for i in range(19)]))
+        self.assertEqual(ontology.closure(self.db)['shared_reason']['count'], 0)
+        ontology.load(self.db, dict(decisions=[decision('zebra bulk 19', 'Part of an identifier.')]))
+        self.assertEqual(ontology.closure(self.db)['shared_reason'],
+                         dict(count=1, items=[['Part of an identifier.', 20]]))
+        # A review of a decision keeps the reason in the set: only a triage assignment removes a decision.
+        ontology.load(self.db, dict(decision_reviews=[dict(written_form='zebra bulk 0', language='en',
+                                                           reviewer='run:reader-1', reviewed_on=AS_OF)]))
+        self.assertEqual(ontology.closure(self.db)['shared_reason']['count'], 1)
+
+    def test_shared_reason_leaves_out_the_decisions_of_a_triage_rule(self):
+        ontology.load(self.db, dict(decisions=[decision(f'zebra bulk {i}', 'URL part.', triage_rule_id='tr:noise')
+                                               for i in range(25)]))
+        out = ontology.closure(self.db)
+        self.assertEqual(out['shared_reason'], dict(count=0, items=[]))
+        ontology.load(self.db, dict(decisions=[decision(f'zebra hand {i}', 'URL part.') for i in range(20)]))
+        self.assertEqual(ontology.closure(self.db)['shared_reason']['items'], [['URL part.', 20]])
+
+    def test_a_layer_without_decision_review_reports_the_set_as_not_applicable(self):
+        # A layer before table decision_review (kb/ontology.sql before commit 89645b6) stores neither view.
+        self.db.executescript('DROP VIEW decision_without_review; DROP VIEW shared_reason; DROP TABLE decision_review;')
+        out = ontology.closure(self.db)
+        self.assertEqual(out['decision_without_review']['count'], 0)
+        self.assertIn('not applicable', out['decision_without_review']['note'])
+        self.assertEqual(out['schema_views']['not_applied'], ['decision_without_review'])
+        self.assertEqual(out['shared_reason'], dict(count=0, items=[]))
+        ontology.migrate(self.db)
+        self.db.commit()
+        after = ontology.closure(self.db)
+        self.assertNotIn('schema_views', after)
+        self.assertEqual([r[1] for r in after['decision_without_review']['items']], ['zebra open', 'zebra read'])
+
+
+class DeclarationCheckTests(unittest.TestCase):
+    """Point 12: structure lists each declaration predicate with no fact rdfs:subPropertyOf rdfs:isDefinedBy."""
+
+    def layer(self):
+        db = new_db()
+        ontology.load(db, dict(
+            entities=[dict(entity_id='ex:declaredIn', kind='annotation_property'),
+                      dict(entity_id='ex:definedBy', kind='annotation_property'),
+                      dict(entity_id='ex:describedIn', kind='annotation_property')],
+            facts=[dict(triple=['ex:definedBy', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy'], object_kind='entity',
+                        passage_id=P3),
+                   dict(triple=['ex:describedIn', 'rdfs:subPropertyOf', 'rdfs:isDefinedBy'], object_kind='entity',
+                        passage_id=P3, valid_until='2026-06-01'),
+                   dict(triple=['ex:declaredIn', 'rdfs:subPropertyOf', 'ex:definedBy'], object_kind='entity',
+                        passage_id=P3)]))
+        db.commit()
+        return db
+
+    def test_structure_lists_each_declaration_predicate_without_the_fact(self):
+        db = self.layer()
+        self.assertNotIn('declaration_without_isdefinedby', ontology.structure(db))
+        out = ontology.structure(db, ['ex:definedBy'])
+        self.assertEqual(out['declaration_without_isdefinedby'],
+                         dict(count=0, items=[], declarations=['ex:definedBy']))
+        names = ['ex:describedIn', 'ex:definedBy', 'ex:declaredIn', 'ex:absent', 'ex:definedBy']
+        out = ontology.structure(db, names)
+        self.assertEqual(out['declaration_without_isdefinedby'], dict(
+            count=3, items=[['ex:absent'], ['ex:declaredIn'], ['ex:describedIn']],
+            declarations=['ex:absent', 'ex:declaredIn', 'ex:definedBy', 'ex:describedIn']))
+        self.assertEqual(out['status'], 'INCOMPLETE')
+
+    def test_the_set_reads_the_facts_that_are_current_at_the_as_of_date(self):
+        db = self.layer()
+        ontology.use_as_of(db, '2026-05-31')
+        self.assertEqual(ontology.structure(db, ['ex:describedIn'])['declaration_without_isdefinedby']['count'], 0)
+        ontology.use_as_of(db, '2026-06-01')
+        self.assertEqual(ontology.structure(db, ['ex:describedIn'])['declaration_without_isdefinedby']['items'],
+                         [['ex:describedIn']])
+
+    def test_the_set_alone_changes_the_status(self):
+        db = self.layer()
+        with_fact = ontology.structure(db, ['ex:definedBy'])
+        without = ontology.structure(db, ['ex:definedBy', 'ex:absent'])
+        differ = {k for k in without if k not in ('status', 'review') and without[k]['count'] != with_fact[k]['count']}
+        self.assertEqual(differ, {'declaration_without_isdefinedby'})
+
+    def test_the_cli_reads_the_key_declaration_of_checks_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.sqlite3'
+            target = sqlite3.connect(path)
+            self.layer().backup(target)
+            target.close()
+
+            def run(*args):
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
+                                     capture_output=True, text=True)
+                return out, (json.loads(out.stdout) if out.returncode == 0 else None)
+            checks = Path(tmp) / 'checks.json'
+            checks.write_text(json.dumps(dict(as_of=AS_OF)))
+            self.assertNotIn('declaration_without_isdefinedby', run('structure')[1])
+            checks.write_text(json.dumps(dict(as_of=AS_OF, declaration=['ex:declaredIn', 'ex:definedBy'])))
+            result = run('structure')[1]
+            self.assertEqual(result['declaration_without_isdefinedby'],
+                             dict(count=1, items=[['ex:declaredIn']], declarations=['ex:declaredIn', 'ex:definedBy']))
+            self.assertEqual(result['entity_without_relation']['declarations'], ['ex:declaredIn', 'ex:definedBy'])
+            option = run('structure', '--declaration', 'ex:definedBy')[1]
+            self.assertEqual(option['declaration_without_isdefinedby']['declarations'], ['ex:definedBy'])
+            checks.write_text(json.dumps(dict(as_of=AS_OF, declaration='ex:declaredIn')))
+            out, _ = run('structure')
+            self.assertEqual(out.returncode, 2)
+            self.assertIn('key declaration is not a list of predicates', out.stderr)
 
 
 # Table extraction_record before the columns verified_on and span_count (kb/ontology.sql at commit 89645b6).
