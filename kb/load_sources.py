@@ -1,32 +1,33 @@
-"""Load the source register of the ontology creation process into a new knowledge base.
+"""Load the sources of an ontology creation process into a knowledge base.
+
+Input: --out DIR, the output folder of kb/extract.py (manifest.json, txt/), and --sources DIR, the folder of the
+source files. The command reads the metadata of each source (title, publisher, edition, URL) from the manifest of
+kb/extract.py. It reads no register file and no path outside these two folders.
 
 Steps (all run by default, in this order):
-  spans       Cut each text of ONCE/txt into spans with kb/passages.py. Write, for each text, a span map
-              (ONCE/spans/NAME.spans.json: locator, anchor, key, offsets, line range, SHA-256 per span, and the
-              span of each text line) and a passage map (ONCE/spans/maps/NAME.map.json: span key -> passage ID).
-              Write ONCE/spans/_index.json. Add the folder to ONCE/INDEX.md. The files hold offsets and digests, no text.
-  database    Create an empty knowledge base: kb/schema.sql, then the ontology layer of kb/ontology.sql
-              (ontology.create). The default path is kb/ontology-creation/ontology-creation.sqlite3, the db key of
-              kb/ontology-creation/checks.json; triage reads triage_rules.json from that folder. A file at that path
-              moves to the archive folder first, with its -wal, -shm and -journal files under the archived name.
-  seed        Fill kb_domain from SOURCES/REGISTER.md (one domain per register row, under the domain
-              `ontology-engineering`) and kb_namespace from the prefixes that the .ttl, .owl and .rdf files of
-              SOURCES declare.
+  spans       Cut each text of OUT/txt into spans with kb/passages.py. Write, for each text, a span map
+              (OUT/spans/NAME.spans.json: locator, anchor, key, offsets, line range, SHA-256 per span, and the
+              span of each text line) and a passage map (OUT/spans/maps/NAME.map.json: span key -> passage ID).
+              Write OUT/spans/_index.json. The files hold offsets and digests, no text.
+  seed        Write one kb_domain row besides the `general` row of ontology.create (--domain, default `ontology-engineering`, label from --domain-label, no
+              parent) and kb_namespace rows from the prefixes that the .ttl, .owl and .rdf files of SOURCES declare.
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
-              ONCE/sources.json and the span maps. One document and one edition per source. One section per text.
-              One passage per span, with the SHA-256 of the span and no summary.
+              the manifest and the span maps. One document and one edition per source file. One section per text.
+              One passage per span, with the SHA-256 of the span and no summary. The source ID is the file name.
 
-Command: python -B kb/load_sources.py [--once DIR] [--sources DIR] [--db FILE] [--archive DIR] [STEP ...]
+The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
+MODE `init` creates it. This command never creates, moves or deletes a database file itself.
+
+Command: uv run python -B kb/load_sources.py --sources DIR --out DIR --db FILE [--mode MODE] [--domain ID]
+         [--domain-label TEXT] [--archive DIR] [STEP ...]
 The output is one JSON object with the row counts per table.
 """
 import argparse
 import hashlib
 import json
 import re
-import shutil
 import sqlite3
 import sys
-from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,18 +37,13 @@ import ontology  # noqa: E402
 import passages  # noqa: E402
 from relational import insert  # noqa: E402
 
-DEFAULT_ONCE = ROOT / 'tmp' / 'once'
-DEFAULT_SOURCES = ROOT / '_local' / 'sources'
-DEFAULT_ARCHIVE = ROOT / '_local' / 'archive'
-DEFAULT_DB = ontology.ROOT / 'ontology-creation' / 'ontology-creation.sqlite3'
-ROOT_DOMAIN = 'ontology-engineering'
+DEFAULT_DOMAIN = 'ontology-engineering'
+DEFAULT_DOMAIN_LABEL = 'Ontology engineering'
+UNKNOWN = 'unknown'
 HTML_HEADING = r'^#\[h[1-6]'
 HTML_MARK = re.compile(r'^\[h([1-6])(?: id=([^\]]*))?\]\s*(.*)$')
 PAGE_MARK = re.compile(r'^=== page (\d+)\b')
-SOURCE_ID = re.compile(r'OC-(S\d{3})')
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
-INDEX_LINE = ('- `tmp/once/spans/` | span map and span digests of each file of `tmp/once/txt/`: locator, line range, SHA-256 '
-              'per span; passage maps in `tmp/once/spans/maps/`; `_index.json` | `kb/load_sources.py spans`')
 
 
 def sha256_file(path):
@@ -63,20 +59,18 @@ def text_format(name):
     return 'text', None
 
 
-def source_texts(once):
-    """The texts of sources.json: dicts with source, file, role, text, text_sha256, key. key is '' for the original
-    file and the file name below the source ID for a publisher file."""
-    data = json.loads((once / 'sources.json').read_text())
-    out = []
-    for source in data['sources']:
-        for entry in source['files']:
-            if not entry.get('text_output'):
-                continue
-            name = Path(entry['text_output']).name
-            stem = entry['file'][len('OC-' + source['id']):].lstrip('-')
-            out.append(dict(source=source['id'], file=entry['file'], role=entry['role'], text=name,
-                            text_sha256=entry['text_sha256'], key='' if entry['role'] == 'original' else stem))
-    return out
+def read_manifest(out):
+    return json.loads((Path(out) / 'manifest.json').read_text())
+
+
+def source_texts(out):
+    """The texts of the manifest: dicts with source (the file name), file, text, text_sha256, key. key is ''."""
+    texts = []
+    for entry in read_manifest(out)['files']:
+        if entry.get('output'):
+            texts.append(dict(source=entry['file'], file=entry['file'], text=Path(entry['output']).name,
+                              text_sha256=entry['output_sha256'], key=''))
+    return texts
 
 
 def passage_id(source, key, ordinal):
@@ -128,17 +122,17 @@ def cut_text(path):
     return sha256_file(path), fmt, heading, out, line_raw, line_span, text
 
 
-def write_spans(once):
+def write_spans(out):
     """Step spans. Returns the index (text name -> summary)."""
-    once = Path(once)
-    spans_dir, maps_dir = once / 'spans', once / 'spans' / 'maps'
+    out = Path(out)
+    spans_dir, maps_dir = out / 'spans', out / 'spans' / 'maps'
     maps_dir.mkdir(parents=True, exist_ok=True)
     index = {}
-    for entry in source_texts(once):
-        path = once / 'txt' / entry['text']
+    for entry in source_texts(out):
+        path = out / 'txt' / entry['text']
         digest, fmt, heading, cut, line_raw, line_span, _ = cut_text(path)
         if digest != entry['text_sha256']:
-            raise ValueError(f"{path}: SHA-256 {digest} differs from sources.json {entry['text_sha256']}")
+            raise ValueError(f"{path}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
         for item in cut:
             item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
@@ -149,63 +143,7 @@ def write_spans(once):
         index[entry['text']] = dict(source=entry['source'], file=entry['file'], format=fmt, heading=heading,
                                     text_sha256=digest, span_count=len(cut), lines=len(line_raw))
     (spans_dir / '_index.json').write_text(json.dumps(index, indent=1, sort_keys=True) + '\n')
-    add_index_line(once)
     return index
-
-
-def add_index_line(once):
-    path = Path(once) / 'INDEX.md'
-    lines = path.read_text().split('\n')
-    if any('tmp/once/spans/' in line and line.startswith('- ') for line in lines):
-        return False
-    last = None
-    for i, line in enumerate(lines):
-        if line.startswith('## '):
-            break
-        if line.startswith('- `tmp/once/'):
-            last = i
-    if last is None:
-        raise ValueError(f'{path}: no list of outputs')
-    lines.insert(last + 1, INDEX_LINE)
-    path.write_text('\n'.join(lines))
-    return True
-
-
-def create_database(db_path, archive):
-    """Step database. Moves a file at db_path to archive, then creates the empty layers. Returns the archived path."""
-    db_path, archive = Path(db_path), Path(archive)
-    sides = [Path(str(db_path) + suffix) for suffix in ('-wal', '-shm', '-journal')]
-    moved = None
-    if db_path.exists() or any(side.exists() for side in sides):
-        archive.mkdir(parents=True, exist_ok=True)
-        target = archive / db_path.name
-        if target.exists() or any(Path(str(target) + side.name[len(db_path.name):]).exists() for side in sides):
-            target = archive / f'{db_path.stem}-{date.today():%Y%m%d}{db_path.suffix}'
-        for path in [target] + [Path(str(target) + side.name[len(db_path.name):]) for side in sides]:
-            if path.exists():
-                raise ValueError(f'{path} exists')
-        if db_path.exists():
-            shutil.move(str(db_path), str(target))
-            moved = target
-        for side in sides:
-            if side.exists():
-                shutil.move(str(side), str(target) + side.name[len(db_path.name):])
-    with sqlite3.connect(db_path) as db:
-        db.execute('PRAGMA foreign_keys=ON')
-        db.executescript((ontology.ROOT / 'schema.sql').read_text())
-        ontology.create(db)
-    return moved
-
-
-def register_rows(sources):
-    """Rows of the table of REGISTER.md: dicts with id, file, title, publisher, edition, url, licence, format, sha256."""
-    rows = []
-    for line in (Path(sources) / 'REGISTER.md').read_text().split('\n'):
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
-        if len(cells) == 9 and re.fullmatch(r'S\d{3}', cells[0]):
-            rows.append(dict(zip(('id', 'file', 'title', 'publisher', 'edition', 'url', 'licence', 'format', 'sha256'),
-                                 [c.strip('`') for c in cells])))
-    return rows
 
 
 TURTLE_PREFIX = re.compile(r'(?im)^\s*(?:@prefix|prefix)\s+([A-Za-z0-9_.-]*):\s*<([^>]*)>')
@@ -217,7 +155,7 @@ SKIPPED_PREFIXES = {'', 'xml', 'xmlns'}
 def declared_prefixes(sources):
     """Prefix declarations of the .ttl, .owl and .rdf files of SOURCES: list of (file, prefix, iri), file order."""
     out = []
-    for path in sorted(Path(sources).glob('OC-*')):
+    for path in sorted(p for p in Path(sources).iterdir() if p.is_file()):
         suffix = path.suffix.lower()
         if suffix not in ('.ttl', '.owl', '.rdf'):
             continue
@@ -231,11 +169,10 @@ def declared_prefixes(sources):
     return out
 
 
-def seed(db, sources):
-    """Step seed. Returns the report: domains and namespaces added, prefixes skipped with the reason."""
-    rows = register_rows(sources)
-    if not rows:
-        raise ValueError(f'{sources}/REGISTER.md: no register row')
+def seed(db, sources, domain=DEFAULT_DOMAIN, label=None):
+    """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason."""
+    if label is None:
+        label = DEFAULT_DOMAIN_LABEL if domain == DEFAULT_DOMAIN else domain
     stored = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     by_iri = {iri: prefix for prefix, iri in stored.items()}
     skipped, added = [], []
@@ -250,32 +187,34 @@ def seed(db, sources):
             stored[prefix], by_iri[iri] = iri, prefix
             added.append(prefix)
     with db:
-        insert(db, 'kb_domain', (ROOT_DOMAIN, 'Ontology engineering', None, None))
-        for row in rows:
-            insert(db, 'kb_domain', (row['id'], row['title'], ROOT_DOMAIN, None))
+        insert(db, 'kb_domain', (domain, label, None, None))
         for prefix in added:
             insert(db, 'kb_namespace', (prefix, stored[prefix]))
-    return dict(domains=len(rows) + 1, namespaces_added=sorted(added), namespaces_skipped=skipped)
+    return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
 
 
-def load(db, once):
+def load(db, out):
     """Step load. Returns the count of passages inserted."""
-    once = Path(once)
-    data = json.loads((once / 'sources.json').read_text())
-    sources = {s['id']: s for s in data['sources']}
-    texts = source_texts(once)
+    out = Path(out)
+    files = {e['file']: e for e in read_manifest(out)['files']}
+    texts = {t['source']: t for t in source_texts(out)}
     before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
     with db:
-        for entry in texts:
-            source = sources[entry['source']]
-            document, edition = 'doc:' + entry['source'], 'ed:' + entry['source']
-            insert(db, 'source_document', (document, source['publisher'], source['title']))
-            insert(db, 'document_edition', (edition, document, source['edition'], 'unclassified', source['url']))
-            section = 'sec:' + entry['source'] + (':' + entry['key'] if entry['key'] else '')
-            insert(db, 'document_section', (section, edition, 'whole document' if not entry['key'] else entry['key']))
-            record = json.loads((once / 'spans' / f"{entry['text']}.spans.json").read_text())
-            if record['text_sha256'] != entry['text_sha256']:
-                raise ValueError(f"{entry['text']}: span map is stale; run step spans")
+        for name, entry in files.items():
+            meta = entry.get('metadata') or {}
+            document, edition = 'doc:' + name, 'ed:' + name
+            insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN,
+                                           meta.get('title') or Path(name).stem))
+            insert(db, 'document_edition', (edition, document, meta.get('edition') or UNKNOWN, 'unclassified',
+                                            meta.get('download_url') or meta.get('url') or ''))
+            text = texts.get(name)
+            if not text:
+                continue
+            section = 'sec:' + name
+            insert(db, 'document_section', (section, edition, 'whole document'))
+            record = json.loads((out / 'spans' / f"{text['text']}.spans.json").read_text())
+            if record['text_sha256'] != text['text_sha256']:
+                raise ValueError(f"{text['text']}: span map is stale; run step spans")
             for item in record['spans']:
                 insert(db, 'src_source_passage', (item['passage_id'], section, None, item['ordinal'], item['locator'],
                                                   None, item['span_sha256']))
@@ -286,38 +225,41 @@ def counts(db):
     return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TABLES}
 
 
-def run(once, sources, db_path, archive, steps):
-    out = {}
+def run(out, sources, db_path, steps, mode='load', domain=DEFAULT_DOMAIN, domain_label=None, archive=None):
+    result = {}
     if 'spans' in steps:
-        index = write_spans(once)
-        out['spans'] = dict(texts=len(index), spans=sum(v['span_count'] for v in index.values()))
-    if 'database' in steps:
-        moved = create_database(db_path, archive)
-        out['archived'] = str(moved) if moved else None
+        index = write_spans(out)
+        result['spans'] = dict(texts=len(index), spans=sum(v['span_count'] for v in index.values()))
     if 'seed' in steps or 'load' in steps:
-        with sqlite3.connect(db_path) as db:
-            db.execute('PRAGMA foreign_keys=ON')
+        db = ontology.open_db(db_path, mode, archive)
+        try:
             if 'seed' in steps:
-                out['seed'] = seed(db, sources)
+                result['seed'] = seed(db, sources, domain, domain_label)
             if 'load' in steps:
-                out['passages_inserted'] = load(db, once)
+                result['passages_inserted'] = load(db, out)
             if db.execute('PRAGMA foreign_key_check').fetchall():
                 raise ValueError('foreign key check fails')
-            out['rows'] = counts(db)
-    out['database'] = str(db_path)
-    return out
+            result['rows'] = counts(db)
+        finally:
+            db.close()
+    result['database'] = str(db_path)
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--once', type=Path, default=DEFAULT_ONCE)
-    parser.add_argument('--sources', type=Path, default=DEFAULT_SOURCES)
-    parser.add_argument('--db', type=Path, default=DEFAULT_DB)
-    parser.add_argument('--archive', type=Path, default=DEFAULT_ARCHIVE)
-    parser.add_argument('steps', nargs='*', choices=['spans', 'database', 'seed', 'load'])
+    parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--db', type=Path, required=True)
+    parser.add_argument('--mode', choices=['init', 'load', 'update', 'overwrite'], default='load')
+    parser.add_argument('--domain', default=DEFAULT_DOMAIN)
+    parser.add_argument('--domain-label')
+    parser.add_argument('--archive', type=Path, help='archive folder; MODE overwrite requires it')
+    parser.add_argument('steps', nargs='*', choices=['spans', 'seed', 'load'])
     a = parser.parse_args()
-    steps = a.steps or ['spans', 'database', 'seed', 'load']
-    print(json.dumps(run(a.once, a.sources, a.db, a.archive, steps), indent=1, ensure_ascii=False))
+    steps = a.steps or ['spans', 'seed', 'load']
+    print(json.dumps(run(a.out, a.sources, a.db, steps, a.mode, a.domain, a.domain_label, a.archive), indent=1,
+                     ensure_ascii=False))
 
 
 if __name__ == '__main__':
