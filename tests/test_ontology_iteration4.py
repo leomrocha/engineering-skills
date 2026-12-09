@@ -503,7 +503,6 @@ class AsOfTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             dated_layer().backup(target)
-            ontology.write_marker(target)
             target.executescript(EARLIER_VIEWS)
             target.close()
             before = path.read_bytes()
@@ -544,7 +543,6 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             dated_layer().backup(target)
-            ontology.write_marker(target)
             target.close()
 
             defects = Path(tmp) / 'defects.json'
@@ -702,7 +700,6 @@ class DeclarationCheckTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             self.layer().backup(target)
-            ontology.write_marker(target)
             target.close()
 
             defects = Path(tmp) / 'defects.json'
@@ -880,7 +877,6 @@ class ExtractionVerifyTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         self.db.backup(target)
-        ontology.write_marker(target)
         target.close()
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
                                'verify-extraction', str(self.path), '--on', '2026-12-09'], capture_output=True, text=True)
@@ -935,7 +931,6 @@ class ExtractionVerifyTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         self.db.backup(target)
-        ontology.write_marker(target)
         target.close()
         run = lambda *args: subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),  # noqa: E731
                                             '--as-of', AS_OF, *args], capture_output=True, text=True)
@@ -993,7 +988,6 @@ class DefectFileTests(unittest.TestCase):
             path = Path(tmp) / 'kb.sqlite3'
             target = sqlite3.connect(path)
             self.db.backup(target)
-            ontology.write_marker(target)
             target.close()
             # The command closure adds the record of the rule file of kb/triage.py: no file in this folder.
             closure = dict(ontology.closure(self.db), triage_rules=dict(file=None, sha256=None))
@@ -1126,7 +1120,6 @@ class SkippedDefinitionTests(unittest.TestCase):
         path = Path(self.tmp.name) / 'kb.sqlite3'
         target = sqlite3.connect(path)
         skip_layer().backup(target)
-        ontology.write_marker(target)
         target.close()
         mapping = Path(self.tmp.name) / 'map.json'
         mapping.write_text(json.dumps({'t': 'psg:t'}))
@@ -1173,7 +1166,6 @@ class CheckOptionTests(unittest.TestCase):
     def store(self, layer):
         target = sqlite3.connect(self.db)
         layer.backup(target)
-        ontology.write_marker(target)
         target.close()
 
     def write_checks(self, **keys):
@@ -1442,7 +1434,6 @@ class GateFixture:
         self.run_id = reasoning.reason(layer, AS_OF)['run_id']
         target = sqlite3.connect(self.db)
         layer.backup(target)
-        ontology.write_marker(target)
         target.close()
         self.inputs = dict(cq_file=str(self.folder / 'cq.sql'), maps_index=str(self.folder / 'maps' / '_index.json'),
                            map_roots=dict(SOURCE_DIR=str(self.folder)), seed=str(self.folder / 'seed.json'))

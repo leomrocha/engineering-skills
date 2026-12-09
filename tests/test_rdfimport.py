@@ -113,7 +113,8 @@ class WriteToDatabase(unittest.TestCase):
             db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
             db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample.ttl')")
             db.execute("INSERT INTO document_section VALUES('S1','E1','file')")
-            ontology.write_marker(db)
+            ontology.create(db)
+            db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
             db.commit()
             db.close()
             with self.assertRaises(ValueError):
@@ -187,7 +188,7 @@ def schema_db(directory, prefixes=()):
     db.execute("INSERT INTO document_section VALUES('S2','E1','file two')")
     db.commit()
     ontology.create(db)
-    ontology.write_marker(db)
+    db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
     for prefix, iri in prefixes:
         db.execute('INSERT INTO kb_namespace VALUES(?,?)', (prefix, iri))
     db.commit()

@@ -107,7 +107,7 @@ def exchange(db):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--db',type=Path,help='database file; restore and reindex require it')
+    p.add_argument('--db',type=Path,required=True,help='database file')
     sub=p.add_subparsers(dest='cmd',required=True)
     q=sub.add_parser('find');q.add_argument('term',nargs='?',default='')
     q.add_argument('--method',choices=['exact','keyword','phrase','vector'],default='keyword')
@@ -119,10 +119,6 @@ def main():
     sub.add_parser('jsonl');sub.add_parser('triples')
     sub.add_parser('restore').add_argument('file',type=Path)
     a=p.parse_args()
-    if a.db is None:
-        if a.cmd in ('restore','reindex'):
-            p.error(f'{a.cmd} writes a database: --db FILE is required')
-        a.db=ROOT/'engineering.sqlite3'
     db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
