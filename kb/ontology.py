@@ -9,7 +9,6 @@ Commands (JSON output):
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
-  term-digest TEXT           SHA-256 of the normalized text, for an excluded form
   closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
                              triage rules without sample, form decisions without review, shared reason texts
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
@@ -31,7 +30,6 @@ Commands (JSON output):
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
-  screen GUARD [--records FILE]  stored strings that match a protected string guard (regular expressions)
   triage-sample RULE --seed S [--size N]  reproducible sample of the strings that a triage rule decided
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
@@ -400,11 +398,6 @@ def insert_or_fill(db, table, values):
                              'add a new record')
 
 
-def term_digest(text):
-    """SHA-256 of the normalized text (case folded, white space collapsed). Key of an excluded form."""
-    return hashlib.sha256(normalize(text).encode()).hexdigest()
-
-
 def counts(db):
     return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ONTOLOGY_TABLES
             if db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (t,)).fetchone()}
@@ -514,12 +507,8 @@ def load(db, data):
         for w in data.get('edition_watch', []):
             insert(db, 'edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
-        load_exclusions(db, data.get('exclusions', []))
-        excluded = {r[0] for r in db.execute('SELECT term_sha256 FROM excluded_form')}
         for c in data.get('candidates', []):
             text = normalize(c.get('term') or c['normalized'])
-            if hashlib.sha256(text.encode()).hexdigest() in excluded:
-                continue
             db.execute('INSERT OR REPLACE INTO term_candidate VALUES (?,?,?,?,?,?,?)',
                        (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
                         c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')))
@@ -527,36 +516,11 @@ def load(db, data):
     return dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
 
 
-def load_exclusions(db, items):
-    """Record excluded forms by digest and remove the candidates with that digest.
-
-    An item gives term_sha256 (see term-digest) or written_form; only the digest is stored. A lexical form or a
-    form decision with the same normalized text must be withdrawn first (`withdraw` with "protected": true).
-    """
-    if not items:
-        return
-    forms = {hashlib.sha256(n.encode()).hexdigest() for n, in db.execute(
-        'SELECT normalized FROM lexical_form UNION SELECT normalized FROM form_decision')}
-    candidates = {}
-    for norm, in db.execute('SELECT DISTINCT normalized FROM term_candidate'):
-        candidates.setdefault(hashlib.sha256(norm.encode()).hexdigest(), []).append(norm)
-    for x in items:
-        digest = x.get('term_sha256') or term_digest(x['written_form'])
-        if digest in forms:
-            raise ValueError(f'excluded form {digest[:12]} is a lexical form or a form decision; withdraw it first')
-        insert(db, 'excluded_form', (digest, x['decision'], x['reason']))
-        for norm in candidates.pop(digest, []):
-            db.execute('DELETE FROM term_candidate WHERE normalized=?', (norm,))
-
-
-def _withdraw_row(db, table, where, params, reason, today, mask):
+def _withdraw_row(db, table, where, params, reason, today):
     columns = _columns(db, table)
     rows = db.execute(f'SELECT * FROM {table} WHERE {where}', params).fetchall()
     for row in rows:
         record = dict(zip(columns, row))
-        for column in ('written_form', 'normalized'):
-            if mask and column in record:
-                record[column] = 'sha256:' + term_digest(record[column])
         text = json.dumps(record, sort_keys=True, ensure_ascii=False)
         insert(db, 'record_withdrawal', (identity('wd', table, text, today), table, text, reason, today))
     db.execute(f'DELETE FROM {table} WHERE {where}', params)
@@ -569,10 +533,8 @@ def withdraw(db, data):
     data: reason (required), optional date (default today), and the lists
       forms: meaning_id, written_form, language, optional form_type; removes the attachment and the occurrences
              resolved through it; "all_occurrences": true removes every occurrence of the form;
-             "protected": true stores only the digest of the string in record_withdrawal;
       occurrences: occurrence_id, or passage_id, written_form, language, start_offset;
       decisions: written_form, language, optional document_id (the decision of one document);
-                 "protected": true stores only the digest of the string in record_withdrawal;
                  the triage assignment and the decision reviews of the decision leave with it;
       candidates: document_id (optional), term.
     A lexical form without attachment and without occurrence is removed. Meanings, entities, facts and rules
@@ -584,7 +546,7 @@ def withdraw(db, data):
     today = data.get('date') or date.today().isoformat()
     date.fromisoformat(today)
     create(db)
-    removed, touched, masked = {}, set(), set()
+    removed, touched = {}, set()
 
     def count(table, n):
         removed[table] = removed.get(table, 0) + n
@@ -593,21 +555,18 @@ def withdraw(db, data):
         for f in data.get('forms', []):
             fid = form_id(f['written_form'], f['language'])
             touched.add(fid)
-            mask = bool(f.get('protected'))
-            if mask:
-                masked.add(fid)
             where, params = 'meaning_id=? AND form_id=?', [f['meaning_id'], fid]
             if f.get('form_type'):
                 where, params = where + ' AND form_type=?', params + [f['form_type']]
-            n = _withdraw_row(db, 'meaning_form', where, params, reason, today, mask)
+            n = _withdraw_row(db, 'meaning_form', where, params, reason, today)
             if not n:
                 raise ValueError(f"no form attachment {f['meaning_id']} / {f['language']}")
             count('meaning_form', n)
             if f.get('all_occurrences'):
-                count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', 'form_id=?', [fid], reason, today, mask))
+                count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', 'form_id=?', [fid], reason, today))
             elif not db.execute('SELECT 1 FROM meaning_form WHERE meaning_id=? AND form_id=?', (f['meaning_id'], fid)).fetchone():
                 count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', 'form_id=? AND meaning_id=?',
-                                                         [fid, f['meaning_id']], reason, today, mask))
+                                                         [fid, f['meaning_id']], reason, today))
         for o in data.get('occurrences', []):
             if o.get('occurrence_id'):
                 where, params = 'occurrence_id=?', [o['occurrence_id']]
@@ -615,23 +574,23 @@ def withdraw(db, data):
                 fid = form_id(o['written_form'], o['language'])
                 touched.add(fid)
                 where, params = 'passage_id=? AND form_id=? AND start_offset IS ?', [o['passage_id'], fid, o.get('start_offset')]
-            count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', where, params, reason, today, False))
+            count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', where, params, reason, today))
         for d in data.get('decisions', []):
-            where, params, mask = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d)), bool(d.get('protected'))
-            count('triage_assignment', _withdraw_row(db, 'triage_assignment', where, params, reason, today, mask))
-            reviews = _withdraw_row(db, 'decision_review', where, params, reason, today, mask)
+            where, params = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d))
+            count('triage_assignment', _withdraw_row(db, 'triage_assignment', where, params, reason, today))
+            reviews = _withdraw_row(db, 'decision_review', where, params, reason, today)
             if reviews:
                 count('decision_review', reviews)
-            count('form_decision', _withdraw_row(db, 'form_decision', where, params, reason, today, mask))
+            count('form_decision', _withdraw_row(db, 'form_decision', where, params, reason, today))
         for c in data.get('candidates', []):
             where, params = 'normalized=?', [normalize(c['term'])]
             if c.get('document_id'):
                 where, params = where + ' AND document_id=?', params + [c['document_id']]
-            count('term_candidate', _withdraw_row(db, 'term_candidate', where, params, reason, today, False))
+            count('term_candidate', _withdraw_row(db, 'term_candidate', where, params, reason, today))
         for fid in sorted(touched):
             if not any(db.execute(f'SELECT 1 FROM {t} WHERE form_id=?', (fid,)).fetchone()
                        for t in ('meaning_form', 'entity_occurrence')):
-                count('lexical_form', _withdraw_row(db, 'lexical_form', 'form_id=?', [fid], reason, today, fid in masked))
+                count('lexical_form', _withdraw_row(db, 'lexical_form', 'form_id=?', [fid], reason, today))
         if db.execute('PRAGMA foreign_key_check').fetchall():
             raise ValueError('withdrawal breaks a foreign key')
     return dict(removed={k: v for k, v in removed.items() if v}, date=today)
@@ -1389,8 +1348,8 @@ def _record(names, row, skip_null=True):
 def export_records(db):
     """The curated records of the layer as two load files: records (every list of `load` except occurrences)
     and occurrences. A `load` of both files into a new layer gives the same curated rows. Derived facts, traces,
-    reasoning runs, OWL 2 RL rules (`load-owl2rl`), releases and withdrawal rows are not exported. Excluded forms
-    are exported as digests. Rows are sorted by key, so two exports of one state are equal byte for byte.
+    reasoning runs, OWL 2 RL rules (`load-owl2rl`), releases and withdrawal rows are not exported. Rows are
+    sorted by key, so two exports of one state are equal byte for byte.
     """
     def rows(sql, params=()):
         cursor = db.execute(sql, params)
@@ -1446,7 +1405,6 @@ def export_records(db):
         out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
                                         'reviewed_on FROM decision_review ORDER BY 1,2,document_id,reviewer')
     out['edition_watch'] = table('SELECT * FROM edition_watch ORDER BY document_id')
-    out['exclusions'] = table('SELECT term_sha256,decision,reason FROM excluded_form ORDER BY term_sha256')
     names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM term_candidate '
                        'ORDER BY document_id,normalized,language')
     out['candidates'] = [dict(_record(['document_id', 'term', 'language', 'method', 'count', 'passage_id', 'noise'], r))
@@ -1462,60 +1420,6 @@ def counts_report(db):
     for origin in ('asserted', 'derived'):
         out['fact_' + origin] = db.execute('SELECT count(*) FROM fact WHERE origin=?', (origin,)).fetchone()[0]
     return out
-
-
-# Key of a form decision in the screen output: the form ID of the written form and language, with the document.
-# The key holds no text of the decided string.
-DECISION_ID = "trim(form_id(written_form,language)||' '||document_id)"
-SCREEN_SQL = (
-    ('lexical_form', 'form_id', 'written_form'), ('term_candidate', "document_id||' '||normalized", 'normalized'),
-    ('meaning', 'meaning_id', 'definition'), ('source_passage', 'passage_id', 'summary'), ('entity', 'entity_id', 'entity_id'),
-    ('entity', 'entity_id', 'iri'), ('fact', 'fact_id', 'object'), ('inference_rule', "rule_id||' v'||version",
-                                                                    "condition||' '||action"),
-    ('form_decision', DECISION_ID, 'written_form'), ('form_decision', DECISION_ID, 'reason'), ('domain', 'domain_id', 'label'),
-    ('decision_review', DECISION_ID + "||' '||reviewer", 'written_form'),
-    ('record_withdrawal', 'withdrawal_id', 'record'))
-
-
-def _json_strings(value, path='$'):
-    if isinstance(value, str):
-        yield path, value
-    elif isinstance(value, list):
-        for i, item in enumerate(value):
-            yield from _json_strings(item, f'{path}[{i}]')
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            yield from _json_strings(item, f'{path}.{key}')
-
-
-def screen(db, patterns, files=()):
-    """Stored strings that match one of the regular expressions of a protected string guard (case-insensitive).
-
-    The guard lists the protected strings of the project. A protected string must not enter the KB. Keep the guard
-    file outside the repository. The scan reads every string column that holds names or text (SCREEN_SQL) and every
-    string of the given JSON files. Each match gives the table or file, the key or JSON path and the pattern number; the output
-    holds no matched text.
-    """
-    compiled = [re.compile(p, re.I) for p in patterns]
-    found = []
-    db.create_function('form_id', 2, form_id, deterministic=True)
-    for table, key, column in SCREEN_SQL:
-        if not db.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (table,)).fetchone():
-            continue
-        if table == 'form_decision' and decision_key_is_old(db):
-            if column != 'reason':
-                continue
-            key = 'form_id'
-        for k, value in db.execute(f'SELECT {key},{column} FROM {table} WHERE {column} IS NOT NULL'):
-            for n, pattern in enumerate(compiled):
-                if pattern.search(str(value)):
-                    found.append([table, k, column, n])
-    for name in files:
-        for path, value in _json_strings(json.loads(Path(name).read_text())):
-            for n, pattern in enumerate(compiled):
-                if pattern.search(value):
-                    found.append([str(name), path, None, n])
-    return dict(status='CLEAN' if not found else 'MATCH', count=len(found), items=found)
 
 
 def triage_sample(db, rule_id, size, seed):
@@ -1625,7 +1529,7 @@ def check_owl(path):
 
 # Tables added after the first release. They enter the digest only when they hold rows,
 # so the digest of an earlier release stays valid.
-LATER_TABLES = ('form_decision', 'term_candidate', 'excluded_form', 'record_withdrawal', 'extraction_record',
+LATER_TABLES = ('form_decision', 'term_candidate', 'record_withdrawal', 'extraction_record',
                 'triage_rule', 'triage_assignment', 'decision_review')
 
 
@@ -1984,7 +1888,6 @@ def main():
     sub.add_parser('load').add_argument('file', type=Path)
     sub.add_parser('load-owl2rl').add_argument('--valid-from', help='start date of a changed rule version')
     sub.add_parser('withdraw').add_argument('file', type=Path)
-    sub.add_parser('term-digest').add_argument('text')
     r = sub.add_parser('reason')
     r.add_argument('--as-of', default=argparse.SUPPRESS, help='as-of date YYYY-MM-DD; same as the option before the command')
     sub.add_parser('explain').add_argument('fact_id')
@@ -2010,9 +1913,6 @@ def main():
     x.add_argument('records', type=Path)
     x.add_argument('occurrences', type=Path)
     sub.add_parser('counts')
-    sc = sub.add_parser('screen')
-    sc.add_argument('guard', type=Path, help='JSON list of regular expressions, kept outside the repository')
-    sc.add_argument('--records', action='append', default=[], type=Path, help='JSON file to scan as well')
     ts = sub.add_parser('triage-sample')
     ts.add_argument('rule')
     ts.add_argument('--size', type=int, default=100)
@@ -2039,9 +1939,6 @@ def main():
     if a.action == 'owl2rl-seed':
         import owl2rl
         print(json.dumps(owl2rl.source_seed(), indent=2, sort_keys=True, ensure_ascii=False))
-        return
-    if a.action == 'term-digest':
-        print(json.dumps(dict(term_sha256=term_digest(a.text))))
         return
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
@@ -2102,8 +1999,6 @@ def main():
                           counts={k: len(v) for k, v in records.items()}, occurrence_count=len(occurrences['occurrences']))
         elif a.action == 'counts':
             result = counts_report(db)
-        elif a.action == 'screen':
-            result = screen(db, json.loads(a.guard.read_text()), a.records)
         elif a.action == 'triage-sample':
             result = triage_sample(db, a.rule, a.size, a.seed)
         elif a.action == 'compare-editions':

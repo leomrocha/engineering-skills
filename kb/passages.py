@@ -7,7 +7,7 @@ Commands (JSON output):
       List candidate terms of FILE for named entity recognition. Method 'parser': HTML <dfn>, <dt> and <abbr title>
       elements, and RDF/XML labels (rdfs:label, skos:prefLabel, skos:altLabel). Method 'statistical': word
       sequences of 1 to 4 words (one word only with a hyphen) that occur at least N times (default 3), with no
-      stop word at either end. With --db, terms that are lexical forms of DB or excluded forms are left out.
+      stop word at either end. With --db, terms that are lexical forms of DB are left out.
       With --db, a form decision of DB removes a term with the same normalized string and the same language, when
       the decision names no document or names DOC. Without --document, only a decision that names no document
       removes a term.
@@ -407,16 +407,6 @@ def normalize(text):
     return ' '.join(text.casefold().split())
 
 
-def excluded_digests(db):
-    if db is None or not db.execute("SELECT 1 FROM sqlite_schema WHERE name='excluded_form'").fetchone():
-        return set()
-    return {r[0] for r in db.execute('SELECT term_sha256 FROM excluded_form')}
-
-
-def _is_excluded(term, digests):
-    return bool(digests) and hashlib.sha256(normalize(term).encode()).hexdigest() in digests
-
-
 def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None, document=None):
     """Candidate terms of a file (see the module documentation).
 
@@ -482,14 +472,14 @@ def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None, doc
             item['alone'] = alone.get(item['term'].casefold(), 0)
         item['noise'] = noise(item['term'], data['count'] if data else 0, data['adjacent'] if data else 0)
         item['listing'] = item['ordinal'] is not None and item['ordinal'] in listing
-    known, decided, digests = set(), set(), excluded_digests(db)
+    known, decided = set(), set()
     if db is not None:
         known = {(w.casefold()) for w, in db.execute('SELECT written_form FROM lexical_form')}
         if db.execute("SELECT 1 FROM pragma_table_info('form_decision') WHERE name='written_form'").fetchone():
             decided = set(db.execute("SELECT normalized,language FROM form_decision WHERE document_id IN ('',?)",
                                      (document or '',)))
     out = [item for item in found.values() if item['term'].casefold() not in known
-           and (normalize(item['term']), item['language']) not in decided and not _is_excluded(item['term'], digests)]
+           and (normalize(item['term']), item['language']) not in decided]
     return sorted(out, key=lambda t: (t['noise'] is not None, t['method'] != 'parser', -t['spans'], -t['count'],
                                       t['term'].casefold()))
 
@@ -937,11 +927,10 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     for form in stop_forms:
         index.pop(form.casefold(), None)
     resolutions = {k.casefold(): v for k, v in (resolutions or {}).items()}
-    digests = excluded_digests(db)
     extra = {}
     for item in candidate_terms:
         key = item['term'].casefold()
-        if key not in index and len(item['term']) >= min_length and not _is_excluded(item['term'], digests):
+        if key not in index and len(item['term']) >= min_length:
             extra[key] = (item['term'], item.get('language') or language, item.get('method', 'parser'))
     parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM domain'))
     chain = _chain(parents, domain) if domain else []
@@ -962,8 +951,6 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
             found = match.group(1)
             forms = index.get(found.casefold())
             method = 'pattern'
-            if forms is None and _is_excluded(found, digests):
-                continue
             if forms is None and found.casefold() in extra:
                 written, lang, method = extra[found.casefold()]
                 forms = {(written, lang): []}

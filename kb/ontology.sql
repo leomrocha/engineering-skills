@@ -137,7 +137,7 @@ CREATE TABLE IF NOT EXISTS form_decision(
   normalized TEXT NOT NULL,
   language TEXT NOT NULL,
   written_form TEXT NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
   reason TEXT NOT NULL,
   PRIMARY KEY(document_id,normalized,language,written_form));
 CREATE INDEX IF NOT EXISTS form_decision_normalized ON form_decision(normalized,language);
@@ -152,12 +152,6 @@ CREATE TABLE IF NOT EXISTS term_candidate(
   passage_id TEXT REFERENCES source_passage,
   noise TEXT,
   PRIMARY KEY(document_id,normalized,language));
--- A candidate string that must not enter the KB (protected content or content outside the KB scope).
--- Only the SHA-256 of the normalized string is stored; the string itself is not stored.
-CREATE TABLE IF NOT EXISTS excluded_form(
-  term_sha256 TEXT PRIMARY KEY CHECK(length(term_sha256)=64),
-  decision TEXT NOT NULL CHECK(decision IN ('protected','out_of_scope')),
-  reason TEXT NOT NULL);
 -- One removed row of a curated table, with the reason. The removed row is kept as JSON.
 CREATE TABLE IF NOT EXISTS record_withdrawal(
   withdrawal_id TEXT PRIMARY KEY,
@@ -186,7 +180,7 @@ CREATE TABLE IF NOT EXISTS extraction_record(
 CREATE TABLE IF NOT EXISTS triage_rule(
   triage_rule_id TEXT PRIMARY KEY,
   test TEXT NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('not_a_term','out_of_scope')),
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
   sample_seed TEXT,
   sample_size INTEGER CHECK(sample_size IS NULL OR sample_size>=0),
   sample_terms INTEGER CHECK(sample_terms IS NULL OR (sample_terms>=0 AND sample_terms<=sample_size)),
