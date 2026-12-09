@@ -1,11 +1,38 @@
 # Ontology layer of the SQLite knowledge base
 
-The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology.sql`. Code: `ontology.py` (records, queries, export), `reasoning.py` (forward-chaining engine), `owl2rl.py` (OWL 2 RL rules). Commands run from the package root. All commands except `check-owl` use the Python standard library only.
+The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology.sql`. Code: `ontology.py` (records, queries, export), `reasoning.py` (forward-chaining engine), `owl2rl.py` (OWL 2 RL rules). Commands run from the package root. The commands of `ontology.py` except `check-owl` use the Python standard library only.
+
+## Python environment
+
+1. Run `uv sync` once in the package root. `uv sync` reads `pyproject.toml` and `uv.lock` and creates the one environment of the package, with `docling` (`extract.py`, `passages.py` format `docling`), `rdflib` (`rdfimport.py`, `extract.py`) and `owlrl` (`check-owl`).
+2. Run every script and every test with `uv run`.
+3. Install no library and create no other environment. Report a missing library.
+4. `extract.py` finds the Poppler programs `pdftotext`, `pdfinfo` and `pdftoppm` on `PATH`.
+
+## Database file and modes
+
+1. Every command that opens a database needs `--db FILE`: each command of `ontology.py`, `knowledge.py`, `catalog.py`, `build.py` and `load_sources.py`, `benchmark.py run`, `rdfimport.py write`, and each command of `passages.py` that reads the database. No command has a default database file.
+2. `ontology.open_db(FILE, MODE)` opens the file in one of five modes.
+3. Mode `init`: `ontology.py --db FILE init` creates the file with the statement layer of `schema.sql` and the ontology layer. The command stops with an error when the file exists.
+4. Mode `load`: a write command without a mode option inserts new rows and keeps each row whose key exists. The command prints the count of kept rows under the key `skipped`.
+5. Mode `update`: `--update` before a write command changes existing rows. The row with the same key takes each value that the record gives.
+6. Mode `overwrite`: `--overwrite --archive DIR` before `init` or `load` copies the file to `DIR/NAME.DIGEST.sqlite3` (the first 12 characters of the SHA-256 of the file), compares both digests, and creates the file again as `init` does.
+7. Mode `read`: a command that writes nothing opens the file read-only. `passages.py` and `benchmark.py` open the database in this mode.
+8. Each mode except `init` stops with an error when the file does not exist.
+9. `load_sources.py` takes the write modes as `--mode init`, `--mode load` (default), `--mode update` and `--mode overwrite` with `--archive DIR`.
+
+## Build from a source list
+
+1. `acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID` downloads the file only when no file exists at `--path`, then adds or updates one entry of the JSON Lines source list.
+2. `extract.py --source-list FILE --out DIR` reads the source list and writes one DoclingDocument JSON file per `.html`, `.htm`, `.md` and `.pdf` source. It never downloads a file and never writes the source list.
+3. Agents do the OCR of the PDF pages without a text layer and of the figures. The coordinator agent chooses the number of OCR agents, up to the value of `build.py --max-ocr-agents N`. `extract.py split` writes the image groups and `extract.py merge` writes the results into the DoclingDocument files.
+4. `build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N` runs the code steps `init`, `extract`, `ocr-list`, `seed`, `merge`, `spans`, `load` and `rdfimport`. It stops before each agent step (`ocr`, `terms`, `meanings`, `facts`, `checks`) and writes the state file `build-state.json` of the `--out` folder. A later run repeats no finished step.
+5. `EXTRACT.md` gives the commands and the file formats of the extraction. The skill `skills/knowledge-curation/SKILL.md`, section "Building an ontology", gives the work of the coordinator agent.
 
 ## Records
 
 1. **Source passage** (`src_source_passage`). A cited part of one `document_section`. Stable ID. Fields: section, optional statement, ordinal, locator, `summary` (an index text: the topic of the passage and the kind of statements in it; no source item), optional `span_sha256` (SHA-256 of the source span, for edition comparison). A passage holds no verbatim source text.
-2. **Domain** (`kb_domain`). A field of use of a meaning. Tree through `parent_domain_id`. Domain `general` always exists. A domain can link to a `subject` of the statement layer.
+2. **Domain** (`kb_domain`). A field of use of a meaning. Tree through `parent_domain_id`. `init` writes no domain row. Step `seed` of `load_sources.py` writes one row: the domain of `--domain ID` (default `ontology-engineering`). The step stops when `kb_domain` holds another domain than `general` and the domain of `--domain`; `--add-domain` lets it add the row. A meaning names an existing domain row. `rdfimport.py write` without `--domain ID` uses the domain `general`; that row must exist. A domain can link to a `subject` of the statement layer.
 3. **Entity** (`kb_entity`). The thing that a meaning designates. Kinds: `class`, `individual`, `object_property`, `datatype_property`, `annotation_property`, `datatype`, `concept`. Status `active` or `deprecated`, with `replaced_by` and validity dates.
 4. **Meaning** (`kb_meaning`). One sense of an entity in one domain, with one definition. `definition_kind` is `textual` or `logical`. `authority` gives the source order: `domain_passage`, `domain_reference`, `general_reference`. A meaning cites a passage, or a general reference with title, URI, edition and locator. The definition is the defining text of the source, taken from the cited span. `definition_status` is `defined` (the source gives the definition) or `pointer` (no source gives a definition; the definition is empty). A meaning is current when the as-of date is inside its validity dates and its entity is current (view `current_meaning`, see "As-of date"). The label, definition, closure views and `passages.py find`, `quote-check` and `support` use current meanings only.
 5. **Lexical form** (`kb_lexical_form`, `kb_meaning_form`). A written form with its language and normalized form. `kb_meaning_form` attaches a form to a meaning with a type: `canonical`, `synonym`, `abbreviation`, `acronym`, `inflection`, `variant`, `misspelling`. One form can attach to several meanings in several domains. `kb_lexical_form` holds the forms of meanings. An occurrence without meaning also gives a `kb_lexical_form` row, until a meaning or a `withdraw` resolves it. A form decision gives no `kb_lexical_form` row.
@@ -35,7 +62,7 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 
 ## Options of the checks
 
-1. File `kb/checks.json` holds the option values of the checks. `--checks FILE` gives another file. The workflow script writes the file in step `freeze`. No check reads an option value from the knowledge base. `structure` takes the declaration predicates from two places only: the fixed names `rdf:type` and `rdfs:isDefinedBy` of view `declaration_predicate`, and the key `declaration`. No record of the knowledge base adds a declaration predicate: neither the kind `annotation_property` of an entity nor a fact `P rdfs:subPropertyOf rdfs:isDefinedBy`.
+1. File `kb/checks.json` holds the option values of the checks. `--checks FILE` gives another file. The coordinator agent of a build writes the file before the checks run. No check reads an option value from the knowledge base. `structure` takes the declaration predicates from two places only: the fixed names `rdf:type` and `rdfs:isDefinedBy` of view `declaration_predicate`, and the key `declaration`. No record of the knowledge base adds a declaration predicate: neither the kind `annotation_property` of an entity nor a fact `P rdfs:subPropertyOf rdfs:isDefinedBy`.
 2. Keys that the checks read: `as_of` (a date `YYYY-MM-DD`), `declaration` (a list of predicates), `upper` (a list of classes), `terms.min_count` (an integer of 0 or more), `support.min_words` (an integer of 0 or more) and `support.min_share` (a number from 0 to 1). Example: `{"as_of": "2026-12-09", "declaration": ["oc:declaredIn"], "upper": [], "terms": {"min_count": 3}, "support": {"min_words": 25, "min_share": 0.3}}`.
 3. Options of each check: `ontology.py closure` and `coverage` read `as_of`. `ontology.py structure` reads `as_of`, `declaration` and `upper`. `passages.py quote-check` reads `as_of`. `passages.py support` reads `as_of`, `support.min_words` and `support.min_share`. `passages.py terms` reads `terms.min_count`.
 4. A file without a key gives these values: `declaration` and `upper` an empty list, `terms.min_count` 3, `support.min_words` 25, `support.min_share` 0.3. A file without the key `as_of` stops the check with an error. A value of another type stops the check with an error.
@@ -60,17 +87,17 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 11. Section `derived`: the checks of the section read the database file. `reasoning_run`: the identifier of the last row of `kb_reasoning_run` (`run_id`), its as-of date, `as_of_equal` (the as-of date of the run equals the key `as_of`), and `derived_by_rule`. `structure` with the derived sets `type_from_domain_only`, `violation`, `superseded_rule_open`, `rule_filter_warning`, `owl2rl_stale`. `check_owl`: `export-owl` with the derived facts to `DIR/gate.ttl`, then `check-owl`. `cq` with the blocking level `L2`. `violates`: the count of facts with the predicate `kb:violates`.
 12. Each defect list goes to the file `DIR/defects/SECTION.CHECK.json`. `gate.json` holds the counts.
 13. An error of one check gives that check the `status` `ERROR` and the message. The other checks run. The database file stays unchanged.
-14. The workflow script runs `gate`. No agent runs it.
+14. The coordinator agent of a build runs `gate` as the last action of the build (skill `skills/knowledge-curation/SKILL.md`, section "Building an ontology"). An author agent or a checker agent runs the single checks and does not run `gate`.
 
 ## Migration of the statement layer
 
-`python -B kb/ontology.py init` creates the tables and copies the statement layer. A repeated run inserts nothing.
+`uv run python -B kb/ontology.py --db FILE init` creates the file and runs `ontology.migrate`. `ontology.migrate` copies the statement layer rows of the file into the ontology layer. A new file holds no statement row, so the copy inserts nothing. `benchmark.py` calls `ontology.migrate` on a database that holds statement rows.
 
 | Statement layer | Ontology layer |
 |---|---|
 | `source_statement` | `src_source_passage` `psg:STATEMENT_ID`, summary = statement text |
 | `subject` | `kb_domain` with the same ID and parent |
-| statement with `term_alias` rows | `kb_entity` `kb:STATEMENT_ID` (kind `concept`) and `kb_meaning` `mng:STATEMENT_ID`; domain = lowest subject ID of the statement, else `general` |
+| statement with `term_alias` rows | `kb_entity` `kb:STATEMENT_ID` (kind `concept`) and `kb_meaning` `mng:STATEMENT_ID`; domain = lowest subject ID of the statement, else `general` (the `kb_domain` row `general` must exist) |
 | `term_alias` | `kb_lexical_form` and `kb_meaning_form`. Type rule: an upper-case token of up to 10 characters is `abbreviation`; the first other form per language is `canonical`; the rest are `synonym` |
 | `rule_version` and `rule_premise` | `kb_inference_rule` of kind `case` |
 
@@ -116,31 +143,31 @@ Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendatio
 
 ## Commands
 
-    python -B kb/ontology.py --db candidate.sqlite3 owl2rl-seed > owl2rl-seed.json
-    python -B kb/knowledge.py --db candidate.sqlite3 build --seed seed.json
-    python -B kb/ontology.py --db candidate.sqlite3 init
-    python -B kb/ontology.py --db candidate.sqlite3 load records.json
-    python -B kb/ontology.py --db candidate.sqlite3 load-owl2rl
-    python -B kb/ontology.py --db candidate.sqlite3 reason --as-of 2026-12-07
-    python -B kb/ontology.py --db candidate.sqlite3 explain FACT_ID
-    python -B kb/ontology.py --db candidate.sqlite3 query "SELECT label,domain_id FROM entity_label WHERE label='class'"
-    python -B kb/ontology.py --db candidate.sqlite3 cq questions.sql
-    python -B kb/ontology.py --db candidate.sqlite3 --as-of 2026-12-07 closure --defects closure-defects.json
-    python -B kb/ontology.py --db candidate.sqlite3 coverage --defects coverage-defects.json
-    python -B kb/ontology.py --db candidate.sqlite3 structure --declaration ex:declaredIn --upper ex:Entity --defects structure-defects.json
-    python -B kb/ontology.py --db candidate.sqlite3 export-records records.json occurrences.json
-    python -B kb/ontology.py --db candidate.sqlite3 counts
-    python -B kb/ontology.py --db candidate.sqlite3 triage-sample RULE_ID --seed SEED --size 100
-    python -B kb/ontology.py --db candidate.sqlite3 triage
-    python -B kb/ontology.py --db candidate.sqlite3 withdraw withdrawal.json
-    python -B kb/ontology.py --db candidate.sqlite3 compare-editions OLD_EDITION_ID NEW_EDITION_ID
-    python -B kb/ontology.py --db candidate.sqlite3 export-owl ontology.ttl
-    python -B kb/ontology.py --db candidate.sqlite3 check-owl ontology.ttl
-    python -B kb/ontology.py --db candidate.sqlite3 seal RELEASE_ID review.json
-    python -B kb/ontology.py --db candidate.sqlite3 verify
-    python -B kb/ontology.py --db candidate.sqlite3 gate --out OUT_DIR --cq-file competency.sql --maps-index MAPS_DIR/_index.json --map-root SOURCE_DIR=SOURCES_DIR --seed seed.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 init
+    uv run python -B kb/ontology.py --db candidate.sqlite3 owl2rl-seed > owl2rl-seed.json
+    uv run python -B kb/knowledge.py --db candidate.sqlite3 build --seed seed.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 load records.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 load-owl2rl
+    uv run python -B kb/ontology.py --db candidate.sqlite3 reason --as-of 2026-12-07
+    uv run python -B kb/ontology.py --db candidate.sqlite3 explain FACT_ID
+    uv run python -B kb/ontology.py --db candidate.sqlite3 query "SELECT label,domain_id FROM entity_label WHERE label='class'"
+    uv run python -B kb/ontology.py --db candidate.sqlite3 cq questions.sql
+    uv run python -B kb/ontology.py --db candidate.sqlite3 --as-of 2026-12-07 closure --defects closure-defects.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 coverage --defects coverage-defects.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 structure --declaration ex:declaredIn --upper ex:Entity --defects structure-defects.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 export-records records.json occurrences.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 counts
+    uv run python -B kb/ontology.py --db candidate.sqlite3 triage-sample RULE_ID --seed SEED --size 100
+    uv run python -B kb/ontology.py --db candidate.sqlite3 triage
+    uv run python -B kb/ontology.py --db candidate.sqlite3 withdraw withdrawal.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 compare-editions OLD_EDITION_ID NEW_EDITION_ID
+    uv run python -B kb/ontology.py --db candidate.sqlite3 export-owl ontology.ttl
+    uv run python -B kb/ontology.py --db candidate.sqlite3 check-owl ontology.ttl
+    uv run python -B kb/ontology.py --db candidate.sqlite3 seal RELEASE_ID review.json
+    uv run python -B kb/ontology.py --db candidate.sqlite3 verify
+    uv run python -B kb/ontology.py --db candidate.sqlite3 gate --out OUT_DIR --cq-file competency.sql --maps-index MAPS_DIR/_index.json --map-root SOURCE_DIR=SOURCES_DIR --seed seed.json
 
-Every command of `kb/ontology.py` needs `--db FILE`. The option has no default. `ontology.open_db` opens the file and refuses `kb/engineering.sqlite3` in each write mode. `closure`, `coverage` and `structure` also need `--defects FILE`. `knowledge.py build` needs `--db FILE` and `--seed FILE`.
+Every command of `kb/ontology.py` needs `--db FILE`. The option has no default. `ontology.open_db` opens the file (section "Database file and modes"). `init` comes first: it creates the file and stops when the file exists. `closure`, `coverage` and `structure` also need `--defects FILE`. `knowledge.py build` needs `--db FILE` and `--seed FILE`.
 
 ## Loading records
 
@@ -161,12 +188,12 @@ Every command of `kb/ontology.py` needs `--db FILE`. The option has no default. 
 
 `kb/passages.py` cuts a source representation into spans, lists candidate terms and finds lexical forms in the spans. It outputs offsets, locators, digests and candidate terms. It outputs no source prose.
 
-    python -B kb/passages.py terms SOURCE.html --db candidate.sqlite3 > terms.json
-    python -B kb/passages.py cut SOURCE.owl
-    python -B kb/passages.py cut SOURCE.html
-    python -B kb/passages.py cut SOURCE.txt --format text --heading '^(\d+(\.\d+)*)\s'
-    python -B kb/passages.py find SOURCE.html --db candidate.sqlite3 --map map.json --domain DOMAIN_ID --first --candidates 'ex:[A-Za-z]+' --terms terms.json
-    python -B kb/passages.py quote-check SOURCE.html --db candidate.sqlite3 --map map.json
+    uv run python -B kb/passages.py terms SOURCE.html --db candidate.sqlite3 > terms.json
+    uv run python -B kb/passages.py cut SOURCE.owl
+    uv run python -B kb/passages.py cut SOURCE.html
+    uv run python -B kb/passages.py cut SOURCE.txt --format text --heading '^(\d+(\.\d+)*)\s'
+    uv run python -B kb/passages.py find SOURCE.html --db candidate.sqlite3 --map map.json --domain DOMAIN_ID --first --candidates 'ex:[A-Za-z]+' --terms terms.json
+    uv run python -B kb/passages.py quote-check SOURCE.html --db candidate.sqlite3 --map map.json
 
 1. `cut` gives one span per heading: ordinal, level, locator (heading text), anchor (HTML `id` or null), key, offsets and `span_sha256`. Text before the first heading is the span `(front matter)`.
 2. Normalized text has one line per block element. White space runs collapse to one space. In HTML, a line break outside `<pre>` counts as a space. `span_sha256` is the SHA-256 of the UTF-8 bytes of the normalized span. A change of layout only keeps the digest.
@@ -177,7 +204,7 @@ Every command of `kb/ontology.py` needs `--db FILE`. The option has no default. 
 7. `terms` lists candidate terms that have no form yet and no form decision. A form decision removes a term with the same normalized string and the same language, when the decision names no document or names the document of `--document DOC`. Without `--document`, only a decision that names no document removes a term. Method `parser`: HTML `<dfn>`, `<dt>` and `<abbr title>`, RDF/XML `rdfs:label`, `skos:prefLabel` and `skos:altLabel`. Method `statistical`: word sequences of 1 to 4 words (one word only with a hyphen) with at least `--min-count` occurrences (default 3) and no stop word at either end. `find --terms` turns each hit of a candidate term into an occurrence without meaning, with the method and language of the term. Each term gives `spans` (number of spans that hold it), the span of its definition markup (parser) or of its most frequent span (statistical) as `ordinal`, `locator`, `anchor` and `key`, and `noise`: `url` (a word is a URL part such as `http`, `www`, `org`) or `identifier_part` (most occurrences are part of a prefixed name, URL or path). A word before `: <` (a prefix declaration) counts as an identifier part. `alone` gives the occurrences of a statistical term that are not inside a longer candidate; 0 marks a pure fragment. `listing` is true when the span of the term is front matter, a table of contents, an index or a reference list; the placement takes such a span only when no other span holds the term. A bracket at either end of a term is removed only when it has no partner inside the term. The order puts noise last, then parser terms, then by `spans` and `count`. `--document DOC [--map MAP]` writes `{"candidates": [...]}` for `load`. Review each candidate: create the entity, meaning and form, or record a form decision (`not_a_term`) with a reason.
 8. Format `rdf` (`.owl`, `.rdf`, RDF/XML): one span per top-level resource with `rdf:about`. The locator is the IRI; the anchor is the local name. The span text is the literal values of the resource.
 9. `quote-check SOURCE --db DB --map MAP` lists each current meaning whose definition is not found in the text of a span of its cited passage. Both texts are compared after the normalization of the span digest (item 2: white space runs collapse to one space) and case folding. A meaning with an empty definition enters no count. A passage that several span keys map to passes when one of its spans holds the definition. Key `findings` holds the listed meanings. Fields: `meaning_id`, `passage_id`, `key` (first span of the passage), `spans` (number of spans compared). Set each listed definition to the defining text of the span, or correct the citation. The output holds IDs, keys, causes and counts only.
-10. Headings only start spans. A list item, a table row or a page of a PDF or image scan needs a manual passage with a locator and a null `span_sha256`. A PDF needs text extraction with a declared external tool (for example `pdftotext` of Poppler); a scanned PDF needs text recognition (for example `tesseract`). Write the text to a local file outside the repository, then run `cut --format text`, `terms` and `find` on it.
+10. Headings only start spans. A list item, a table row or a page of a PDF or image scan needs a manual passage with a locator and a null `span_sha256`. `extract.py` converts a PDF to a DoclingDocument JSON file (`EXTRACT.md`). Agents do the OCR of each page without a text layer and of each figure, and `extract.py merge` writes their results into the same file. Run `cut --format docling`, `terms` and `find` on the DoclingDocument file: a section header or a title starts a span.
 11. `support SOURCE --db DB --map MAP` lists each current meaning whose cited span holds fewer than `--min-words` words after its heading line (default 25), is a listing (front matter, table of contents, index, references), holds none of the forms of the meaning, or holds less than `--min-share` (default 0.3) of the content words of the definition (`content_share`; a 5-letter prefix also matches). A listed meaning cites a title, a heading, a navigation block or the wrong span. The check tests words only: a span that names every word can still fail to state the claim. Key `findings` holds the listed records.
 12. `quote-check` and `support` print the counts of one run: `definitions` (current meanings that cite a passage of the document; `quote-check` counts only a meaning with a definition text), `checked`, `skipped` and `skipped_by_cause`. The check reads a definition when a span of `SOURCE` maps to its passage. The check skips each other definition. Cause `no_digest`: the passage has a null `span_sha256`. Cause `no_map_entry`: no span of `SOURCE` maps to the passage. `skipped_definitions` lists each skipped definition with `meaning_id`, `passage_id` and `cause`. `findings_count` gives the count of `findings`. `status` is `PARTIAL` when `skipped` is above 0, else `ALL_CHECKED`. `PARTIAL` states that the check read a part of the definitions; a run with 0 findings and status `PARTIAL` proves nothing for the skipped definitions. `documents` names the document: `--document ID`, else each document of the passages that the map names. A map that names no passage of the database needs `--document ID`.
 13. `inspect FILE` reports `text_sha256` (SHA-256 of the file bytes, for the extraction record) and the quality of a text extraction: span count, duplicate locators, numbered headings out of order, share of lines of 1 or 2 characters, share of characters outside letters, digits, white space and common punctuation, and lines that end with a hyphen.
@@ -231,3 +258,21 @@ Question terms: a quote that occurs in the question text (case folded, at a word
 ## OWL export and consistency check
 
 `export-owl FILE` writes Turtle to a new file. An entity with an IRI appears under that IRI in every triple. Per entity: one type declaration; per language one `skos:prefLabel` (the canonical form of the first meaning by meaning ID), the other forms as `skos:altLabel`, misspellings as `skos:hiddenLabel`, and no form under two label properties (SKOS Reference, sections 5.4 and 5.5). An entity with one meaning gets `skos:definition`. An entity with several meanings gets one `kb:hasMeaning` node per meaning with `skos:definition` and `kb:inDomain`. All asserted facts follow; `--derived` adds the derived facts. `kb:violates` facts are not exported. `check-owl FILE` runs the OWL 2 RL closure of `owlrl` and reports `consistent` and the inconsistency messages. `pyproject.toml` declares the dependency `owlrl`: `uv sync` installs it.
+
+## Benchmark of a built knowledge base
+
+`uv run python -B kb/benchmark.py run --db FILE --out DIR --profile FILE` runs each measure whose inputs exist and writes `OUT/PROFILE/RUN/result.json`. `--db` and `--out` are required. `kb/benchmark/example.json` is an example profile. `rescore RUN_DIR` computes the code measures again on the stored snapshot. `version [--write]` prints the digests of the measure code.
+
+1. **M1 `gate_defects`.** Defects that `gate` finds: the closure, coverage and structure checks.
+2. **M2 `grounding`.** Share of the definitions that pass `quote-check` and `support`.
+3. **M3 `coverage`.** Share of the candidate terms and passages that the knowledge base or a form decision holds.
+4. **M4 `structure`.** Pitfalls of the OOPS! catalogue that code detects, and `check-owl` of the export.
+5. **M5 `gold_comparison`.** Recall, precision and F1 against a reference ontology: terms, subclass pairs, domain and range, definitions.
+6. **M6 `questions`.** One agent answers questions from the knowledge base alone; code scores the answers.
+7. **M7 `sample_check`.** One agent checks a sample that code draws; code computes the upper bound of the defect share.
+8. **M8 `reproducibility`.** Agreement of the exported triples of two builds of the same targets (`--repeat 2`).
+9. **M9 `variants`.** One build per variant of the profile; M1 to M7 score each variant.
+10. **M10 `seeded_defects`.** Known defects that the checks catch. The measure runs as code and makes no agent call.
+11. **M11 `cost`.** The agent calls that the run made, with tokens and seconds from the run log.
+
+A variant is one record of the profile key `variants`, or of the file of `--variants FILE`. It holds `name` and `kind`. Kind `skill`: an agent builds from the `targets` of the variant with the skill. Kind `baseline`: an agent builds from the `targets` without the skill. Kind `export`: the benchmark scores the existing export file of the key `export`. A variant can name its own `gold` files. M9 runs only when the profile names variants and agents are on. With agents on, each of M1 to M7 runs on the main knowledge base and on each variant.
