@@ -1,23 +1,26 @@
-"""Once-only extraction of the HTML and PDF sources to text and images.
+"""Extraction of the sources to text, images and source metadata.
 
-Reads every .html, .htm, .md and .pdf file of _local/sources/ (sorted by name).
-Writes tmp/once/txt/<file name>.txt, tmp/once/img/<file name>/ and tmp/once/manifest.json.
+Reads every .html, .htm, .md, .pdf, .ttl, .owl and .rdf file of --sources (sorted by name).
+Writes OUT/txt/<file name>.txt (not for .ttl, .owl, .rdf), OUT/img/<file name>/ and OUT/manifest.json.
+The manifest entry of each file holds `metadata`: title, publisher, edition, url, licence, download_url and sha256.
+The metadata comes from the file: HTML head, PDF metadata (pdfinfo), owl:Ontology annotations (rdflib),
+Markdown front matter or first heading. The optional file <file name>.acquisition.json next to a source supplies
+`licence` and `download_url` (the acquisition step writes it) and any field that the file lacks.
 Programs: pdftotext, pdfinfo, pdfimages, pdftoppm (Poppler) and tesseract, in /opt/homebrew/bin.
-Usage: python3 kb/extract.py [source_dir] [out_dir]
+Usage: uv run python -B kb/extract.py --sources DIR --out DIR
 """
+import argparse
 import hashlib
 import json
 import re
 import shutil
 import struct
 import subprocess
-import sys
 import tempfile
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent
 BIN = Path("/opt/homebrew/bin")
 MIN_CHARS = 50  # a PDF page has a text layer when pdftotext gives at least this many non-space characters
 MIN_IMAGE_PX = 50  # images with width or height below this value are removed
@@ -132,23 +135,201 @@ def extract_pdf(pdf, img_dir):
     return "".join(parts), classes, kept, skipped
 
 
-def rel(path):
-    path = Path(path)
-    return str(path.relative_to(REPO)) if path.is_relative_to(REPO) else str(path)
+STRUCTURED = (".ttl", ".owl", ".rdf")
+SUFFIXES = (".html", ".htm", ".md", ".pdf") + STRUCTURED
+METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
+ACQUISITION_SUFFIX = ".acquisition.json"
 
 
-def main(source_dir=None, out_dir=None):
-    source_dir = Path(source_dir) if source_dir else REPO / "_local" / "sources"
-    out_dir = Path(out_dir) if out_dir else REPO / "tmp" / "once"
+def blank_metadata():
+    return {k: None for k in METADATA_FIELDS}
+
+
+class _HeadParser(HTMLParser):
+    """Collects <title>, <meta> and <link rel=canonical> of an HTML head."""
+
+    def __init__(self):
+        super().__init__()
+        self.title = None
+        self.meta = {}
+        self.canonical = None
+        self._in_title = False
+        self._done = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "title" and self.title is None:
+            self._in_title = True
+            self.title = ""
+        elif tag == "meta":
+            key = (a.get("name") or a.get("property") or "").lower()
+            if key and a.get("content") and key not in self.meta:
+                self.meta[key] = a["content"].strip()
+        elif tag == "link" and "canonical" in (a.get("rel") or "").lower().split() and a.get("href"):
+            self.canonical = self.canonical or a["href"].strip()
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+
+
+def _first(mapping, keys):
+    for key in keys:
+        if mapping.get(key):
+            return mapping[key]
+    return None
+
+
+def html_metadata(raw):
+    parser = _HeadParser()
+    parser.feed(raw)
+    m = parser.meta
+    out = blank_metadata()
+    out["title"] = (" ".join(parser.title.split()) if parser.title else None) or _first(m, ("dc.title", "dcterms.title", "og:title"))
+    out["publisher"] = _first(m, ("dc.publisher", "dcterms.publisher", "citation_publisher", "publisher", "og:site_name", "author"))
+    out["edition"] = _first(m, ("dc.hasversion", "dcterms.hasversion", "edition", "version", "dc.identifier.version"))
+    out["url"] = parser.canonical or _first(m, ("og:url", "dc.identifier", "dcterms.identifier"))
+    out["licence"] = _first(m, ("dc.rights", "dcterms.license", "dcterms.rights", "license", "licence"))
+    return out
+
+
+def pdf_metadata(pdf):
+    out = blank_metadata()
+    try:
+        info = run([BIN / "pdfinfo", pdf], text=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return out
+    fields = {}
+    for line in info.splitlines():
+        key, _, value = line.partition(":")
+        if value.strip():
+            fields[key.strip().lower()] = value.strip()
+    out["title"] = fields.get("title")
+    out["publisher"] = fields.get("author") or fields.get("creator")
+    out["edition"] = fields.get("subject")
+    return out
+
+
+def markdown_metadata(text):
+    out = blank_metadata()
+    lines = text.split("\n")
+    body = lines
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
+        if end is not None:
+            front = {}
+            for line in lines[1:end]:
+                key, sep, value = line.partition(":")
+                if sep and value.strip():
+                    front[key.strip().lower()] = value.strip().strip("\"'")
+            out["title"] = front.get("title")
+            out["publisher"] = _first(front, ("publisher", "author"))
+            out["edition"] = _first(front, ("edition", "version"))
+            out["url"] = _first(front, ("url", "source"))
+            out["licence"] = _first(front, ("licence", "license"))
+            body = lines[end + 1:]
+    if not out["title"]:
+        for line in body:
+            match = re.match(r"#\s+(.+?)\s*#*\s*$", line)
+            if match:
+                out["title"] = match.group(1)
+                break
+    return out
+
+
+def rdf_metadata(path):
+    """Annotations of the first owl:Ontology subject, read with rdflib."""
+    from rdflib import Graph, Literal, URIRef
+    from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS
+    out = blank_metadata()
+    suffix = Path(path).suffix.lower()
+    graph = Graph()
+    try:
+        graph.parse(str(path), format="turtle" if suffix == ".ttl" else "xml")
+    except Exception:
+        return out
+    subjects = sorted(graph.subjects(RDF.type, OWL.Ontology), key=str)
+    if not subjects:
+        return out
+    ontology = subjects[0]
+
+    def value(*predicates):
+        for predicate in predicates:
+            for obj in sorted(graph.objects(ontology, predicate), key=str):
+                if isinstance(obj, Literal):
+                    return str(obj).strip()
+                if isinstance(obj, URIRef):
+                    labels = [str(x) for x in graph.objects(obj, RDFS.label)]
+                    return labels[0] if labels else str(obj)
+        return None
+
+    out["title"] = value(DCTERMS.title, DC.title, RDFS.label)
+    out["publisher"] = value(DCTERMS.publisher, DC.publisher, DCTERMS.creator, DC.creator)
+    out["edition"] = value(OWL.versionInfo, OWL.versionIRI)
+    out["licence"] = value(DCTERMS.license, DC.rights, DCTERMS.rights)
+    if isinstance(ontology, URIRef):
+        out["url"] = str(ontology)
+    return out
+
+
+def acquisition_record(src):
+    """Fields of the optional acquisition record next to SRC (<file name>.acquisition.json)."""
+    path = src.with_name(src.name + ACQUISITION_SUFFIX)
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    out = {}
+    for key in METADATA_FIELDS:
+        if data.get(key):
+            out[key] = data[key]
+    if data.get("url") and not out.get("download_url"):
+        out["download_url"] = data["url"]
+    return out
+
+
+def source_metadata(src):
+    suffix = src.suffix.lower()
+    if suffix == ".pdf":
+        meta = pdf_metadata(src)
+    elif suffix == ".md":
+        meta = markdown_metadata(src.read_text(encoding="utf-8", errors="replace"))
+    elif suffix in STRUCTURED:
+        meta = rdf_metadata(src)
+    else:
+        meta = html_metadata(src.read_text(encoding="utf-8", errors="replace"))
+    record = acquisition_record(src)
+    for key in ("licence", "download_url"):
+        if record.get(key):
+            meta[key] = record[key]
+    for key in METADATA_FIELDS:
+        if not meta.get(key) and record.get(key):
+            meta[key] = record[key]
+    meta["sha256"] = sha256_file(src)
+    return meta
+
+
+def main(source_dir, out_dir):
+    source_dir = Path(source_dir)
+    out_dir = Path(out_dir)
     txt_dir = out_dir / "txt"
     txt_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in source_dir.iterdir()
-                   if p.is_file() and p.suffix.lower() in (".html", ".htm", ".md", ".pdf")
-                   and p.name != "REGISTER.md")
+                   if p.is_file() and p.suffix.lower() in SUFFIXES
+                   and not p.name.endswith(ACQUISITION_SUFFIX))
     entries = []
     for src in files:
         out = txt_dir / (src.name + ".txt")
-        entry = {"file": src.name, "source_sha256": sha256_file(src)}
+        entry = {"file": src.name, "source_sha256": sha256_file(src), "metadata": source_metadata(src)}
+        if src.suffix.lower() in STRUCTURED:
+            entry["tools"] = {"rdflib": "metadata only, no text output"}
+            entry["output"] = None
+            entry["output_sha256"] = None
+            entries.append(entry)
+            continue
         if src.suffix.lower() == ".pdf":
             img_dir = out_dir / "img" / src.name
             text, classes, kept, skipped = extract_pdf(src, img_dir)
@@ -166,7 +347,7 @@ def main(source_dir=None, out_dir=None):
             entry["page_classes"] = classes
             entry["image_count"] = kept
             entry["images_skipped_small"] = skipped
-            entry["image_dir"] = rel(img_dir) if kept else None
+            entry["image_dir"] = f"img/{src.name}" if kept else None
         elif src.suffix.lower() == ".md":
             text = src.read_text(encoding="utf-8", errors="replace")
             entry["tools"] = {"markdown_copy": "kb/extract.py, text copy"}
@@ -177,7 +358,7 @@ def main(source_dir=None, out_dir=None):
             entry["arguments"] = {"html_to_text": "skip script and style; headings, p, li, tr, br as line breaks"}
         data = text.encode("utf-8")
         out.write_bytes(data)
-        entry["output"] = rel(out)
+        entry["output"] = f"txt/{out.name}"
         entry["output_sha256"] = sha256_bytes(data)
         entries.append(entry)
     manifest = {"run_date": date.today().isoformat(), "min_chars": MIN_CHARS,
@@ -188,5 +369,9 @@ def main(source_dir=None, out_dir=None):
 
 
 if __name__ == "__main__":
-    result = main(*sys.argv[1:3])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sources", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    result = main(args.sources, args.out)
     print(len(result["files"]), "files extracted")

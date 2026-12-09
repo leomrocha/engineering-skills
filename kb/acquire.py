@@ -71,12 +71,28 @@ def acquire(url, save=None):
             Path(stream.name).unlink(missing_ok=True)
 
 
+def write_record(receipt, requested_url, licence=None):
+    """Write the acquisition record next to the saved file: <saved file>.acquisition.json.
+
+    It holds the receipt, `download_url` (the URL requested) and `licence` (null when not given).
+    kb/extract.py reads `licence` and `download_url` from this file.
+    """
+    record = dict(receipt, download_url=requested_url, licence=licence)
+    path = Path(receipt['saved_path'] + '.acquisition.json')
+    path.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    return str(path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('url')
     parser.add_argument('--save', type=Path, help='new local file for the response bytes; an existing file is never replaced')
+    parser.add_argument('--licence', help='licence of the publication; written to the acquisition record with --save')
     args = parser.parse_args(argv)
-    print(json.dumps(acquire(args.url, args.save), indent=2))
+    receipt = acquire(args.url, args.save)
+    if args.save is not None:
+        receipt['record_path'] = write_record(receipt, args.url, args.licence)
+    print(json.dumps(receipt, indent=2))
 
 
 if __name__ == '__main__':
