@@ -5,7 +5,7 @@
  "targets": ["{source_dir}/*.html", "{source_dir}/*.pdf"],
  "gold": ["{source_dir}/reference.ttl"],
  "questions": {
-  "known": ["tests/ontology_creation_competency_expect.json"]
+  "known": ["tests/ontology-engineering/ontology_creation_competency_expect.json"]
  },
  "extract_out": "{extract_out}",
  "maps": {"index": "{maps_index}", "source_dir": "{source_dir}"},
