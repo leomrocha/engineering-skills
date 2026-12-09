@@ -87,6 +87,16 @@ with the same normalized span text have the same digest, so `ontology.py compare
 As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
 (valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of checks.json in the folder of DB. --as-of DATE gives another
 date. The command stops when table meaning of DB has a validity column and no date is given.
+
+Options from checks.json: terms, quote-check and support read their option values from checks.json in the folder of
+DB. Keys: as_of (quote-check, support), terms.min_count (terms --min-count), support.min_words and
+support.min_share (support --min-words, --min-share). A file without the key of --min-count, --min-words or
+--min-share gives the value 3, 25 or 0.3. An option of the command line gives another value for one run.
+Each of the three commands prints the record 'options': status, checks_file, values (the values of the run) and
+nonstandard (each value of the run that differs from the value of checks.json, with both values). status is
+NONSTANDARD when one value differs or when the folder of DB holds no checks.json (terms without --db has no DB),
+else STANDARD. quote-check and support print the record under the key 'options' of the output. terms prints it as
+one JSON line on stderr, because its output is a list or a load file.
 """
 import argparse
 from datetime import date
@@ -565,6 +575,84 @@ def checks_as_of(db_path):
     return valid_as_of(checks['as_of'])
 
 
+# Options of the checks: option name -> key path in checks.json.
+OPTION_KEYS = {'as_of': ('as_of',), 'declaration': ('declaration',), 'upper': ('upper',),
+               'min_count': ('terms', 'min_count'), 'min_words': ('support', 'min_words'),
+               'min_share': ('support', 'min_share')}
+# Value of an option when checks.json holds no key for it. The key as_of has no such value.
+OPTION_DEFAULTS = {'declaration': [], 'upper': [], 'min_count': 3, 'min_words': 25, 'min_share': 0.3}
+STANDARD, NONSTANDARD = 'STANDARD', 'NONSTANDARD'
+
+
+def read_checks(db_path):
+    """checks.json in the folder of the database file: (path, content). (None, None) when db_path is None or the
+    file is absent. ValueError when the file holds another value than a JSON object."""
+    if db_path is None:
+        return None, None
+    path = Path(db_path).resolve().parent / CHECKS_FILE
+    if not path.exists():
+        return None, None
+    checks = json.loads(path.read_text())
+    if not isinstance(checks, dict):
+        raise ValueError(f'{path}: not a JSON object')
+    return path, checks
+
+
+def _option_value(name, value, where):
+    """The value of one option in the form that the checks compare. ValueError for a value of another type."""
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if name == 'as_of':
+        return valid_as_of(value)
+    if name in ('declaration', 'upper'):
+        if not isinstance(value, (list, tuple)) or not all(isinstance(p, str) and p.strip() for p in value):
+            raise ValueError(f'{where}{name} is not a list of ' + ('predicates' if name == 'declaration' else 'classes'))
+        return sorted(set(value))
+    if name in ('min_count', 'min_words'):
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValueError(f'{where}{name} is not an integer of 0 or more')
+        return value
+    if not number or not 0 <= value <= 1:
+        raise ValueError(f'{where}{name} is not a number from 0 to 1')
+    return value
+
+
+def checks_option(path, checks, name):
+    """The value of one option in checks.json (path, content of read_checks). A file without the key gives the
+    value of OPTION_DEFAULTS. ValueError when the file holds no key as_of, or a value of another type."""
+    keys, node = OPTION_KEYS[name], checks
+    for key in keys[:-1]:
+        node = node.get(key, {})
+        if not isinstance(node, dict):
+            raise ValueError(f'{path}: key {key} is not a JSON object')
+    if keys[-1] not in node:
+        if name == 'as_of':
+            raise ValueError(f'{path}: no key as_of')
+        return _option_value(name, OPTION_DEFAULTS[name], '')
+    return _option_value(name, node[keys[-1]], f'{path}: key ')
+
+
+def check_options(db_path, given):
+    """Option values of one check run and their comparison with checks.json in the folder of the database file.
+
+    given: option name (a key of OPTION_KEYS) -> the value of the command line, or None when the command line
+    gives no value. Result: (values, record). values: option name -> the value of the run: the value of the command
+    line, else the value of checks.json (checks_option), else the value of OPTION_DEFAULTS (as_of: None).
+    record: status (NONSTANDARD when no checks.json exists or one value of the run differs from the value of
+    checks.json, else STANDARD), checks_file (the path, or None), values, and nonstandard (option name -> value of
+    the run and value of checks.json, for each value that differs). Two lists are equal when they hold the same
+    members."""
+    path, checks = read_checks(db_path)
+    values, differ = {}, {}
+    for name, value in given.items():
+        standard = checks_option(path, checks, name) if checks is not None else OPTION_DEFAULTS.get(name)
+        values[name] = standard if value is None else _option_value(name, value, 'option ')
+        if checks is not None and values[name] != standard:
+            differ[name] = dict(value=values[name], checks=standard)
+    status = NONSTANDARD if checks is None or differ else STANDARD
+    return values, dict(status=status, checks_file=None if path is None else str(path), values=dict(values),
+                        nonstandard=differ)
+
+
 def _dated(db, table, alias, as_of):
     """Condition and parameters: the as-of date is inside the validity columns of table (alias. prefix)."""
     columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
@@ -894,6 +982,10 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     return dict(occurrences=out)
 
 
+# Options of each check command of this module that checks.json holds.
+CHECK_OPTIONS = {'terms': ('min_count',), 'quote-check': ('as_of',), 'support': ('as_of', 'min_words', 'min_share')}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -903,7 +995,8 @@ def main():
         command.add_argument('--format', choices=['html', 'markdown', 'text', 'rdf'])
         command.add_argument('--heading', help='regular expression for a heading line (text and markdown formats)')
         if name == 'terms':
-            command.add_argument('--min-count', type=int, default=3)
+            command.add_argument('--min-count', type=int, help='default: key terms.min_count of checks.json beside '
+                                                               '--db, else 3')
             command.add_argument('--db', type=Path)
             command.add_argument('--language', default='en')
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
@@ -918,8 +1011,10 @@ def main():
         if name == 'support':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
-            command.add_argument('--min-words', type=int, default=25)
-            command.add_argument('--min-share', type=float, default=0.3)
+            command.add_argument('--min-words', type=int, help='default: key support.min_words of checks.json beside '
+                                                               '--db, else 25')
+            command.add_argument('--min-share', type=float, help='default: key support.min_share of checks.json '
+                                                                 'beside --db, else 0.3')
         if name == 'map':
             command.add_argument('--prefix', required=True)
         if name == 'find':
@@ -934,7 +1029,11 @@ def main():
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()
-    as_of = (a.as_of or checks_as_of(a.db)) if a.action in ('quote-check', 'support', 'find') else None
+    as_of = (a.as_of or checks_as_of(a.db)) if a.action == 'find' else None
+    options = None
+    if a.action in CHECK_OPTIONS:
+        values, options = check_options(a.db, {name: getattr(a, name) for name in CHECK_OPTIONS[a.action]})
+        as_of = values.get('as_of')
     if a.action == 'cut':
         result = spans(a.file, a.format, a.heading)[1]
     elif a.action == 'map':
@@ -944,16 +1043,19 @@ def main():
     elif a.action == 'quote-check':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
             result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, as_of, a.document)
+        result['options'] = options
     elif a.action == 'support':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share,
-                             as_of, a.document)
+            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, values['min_words'],
+                             values['min_share'], as_of, a.document)
+        result['options'] = options
     elif a.action == 'terms':
         if a.db:
             with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-                result = terms(a.file, a.format, a.min_count, db, a.language, a.heading, a.document)
+                result = terms(a.file, a.format, values['min_count'], db, a.language, a.heading, a.document)
         else:
-            result = terms(a.file, a.format, a.min_count, None, a.language, a.heading)
+            result = terms(a.file, a.format, values['min_count'], None, a.language, a.heading)
+        print(json.dumps(dict(options=options), sort_keys=True), file=sys.stderr)
         if a.document:
             result = candidates(result, a.document, json.loads(a.map.read_text()) if a.map else None)
     else:
