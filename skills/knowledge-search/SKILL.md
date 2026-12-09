@@ -5,6 +5,13 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 [Controlled-language operator workflows](../../docs/controlled-language.md).
 
+## Select the knowledge base of a question
+
+Each knowledge base (KB) has one folder under `kb/` of the bound runtime. Select the KB folder from the subject of the question before the first command that opens a database. Give `--db` the database file of that folder.
+
+1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its database file is `kb/engineering/engineering.sqlite3`.
+2. **Ontology question.** Send a question about ontology engineering to the ontology KB in `kb/ontology-engineering/`. Its database file is `kb/ontology-engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the ontology KB as unavailable.
+
 ## Follow an encoded procedure
 
 The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engineering-skills/run.py`. This helper checks the project binding and database digest before running a command from the pinned runtime. When using the original source checkout instead of an installed project, retain the package-root `scripts/` and `kb/` commands. Never assume the installed skill directory is the package root. If the installed binding is missing or its package/database digest does not match, report the missing dependency and keep text-only procedures available. A Skills CLI install copies only the skill directory. With owner authorization for the project write, create a missing binding with `uv run python -B SKILL_DIR/scripts/bind_runtime.py --project "$PROJECT_ROOT" --runtime PACKAGE_ROOT`, or with `--clone` in place of `--runtime PACKAGE_ROOT` when `git` and network access are available. `SKILL_DIR` is the installed directory of this skill. The script never replaces a different binding.

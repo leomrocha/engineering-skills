@@ -32,6 +32,7 @@ class LoadSources(unittest.TestCase):
         base = Path(self.dir.name)
         self.sources, self.out, self.db = base / 'sources', base / 'out', base / 'kb.sqlite3'
         self.list = base / 'sources.jsonl'
+        (base / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
         self.sources.mkdir()
         (self.sources / 'a.html').write_text(HTML)
         (self.sources / 'b.md').write_text(MARKDOWN)

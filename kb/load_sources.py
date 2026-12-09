@@ -3,7 +3,8 @@
 Input: --source-list FILE (the JSON Lines source list of kb/acquire.py), --out DIR (the output folder of
 kb/extract.py: manifest.json, docling/) and --db FILE. The command reads the metadata of each source (title,
 publisher, edition, URL) from the entry of the source list; a field that the entry leaves empty comes from the
-manifest of kb/extract.py. It reads no register file and no path outside the source list, its files and --out.
+manifest of kb/extract.py. It reads no register file and no path outside the source list, its files, --out and the
+file kb.json in the folder of --db.
 Each entry of the source list becomes a source document and an edition, also an entry without a DoclingDocument.
 
 Steps (all run by default, in this order):
@@ -13,10 +14,10 @@ Steps (all run by default, in this order):
               passage ID). The locator of a span is the document item reference of its section header plus the page
               (for example `#/texts/12 p.3`); the anchor is the reference. Write OUT/spans/_index.json. The files
               hold offsets and digests, no text.
-  seed        Write the kb_domain row of --domain (default `ontology-engineering`, label from --domain-label, no
-              parent) and kb_namespace rows from the prefixes that the .ttl, .owl and .rdf files of the source list
-              declare. The step stops when table kb_domain holds another domain than --domain; --add-domain lets
-              it add the row.
+  seed        Write the kb_domain row of --domain (label from --domain-label, no parent) and kb_namespace rows
+              from the prefixes that the .ttl, .owl and .rdf files of the source list declare. The step stops when table kb_domain holds another domain than --domain; --add-domain lets
+              it add the row. Without --domain, the step takes the keys domain and domain_label of the file
+              kb.json in the folder of --db (the KB folder).
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
@@ -49,8 +50,7 @@ import ontology  # noqa: E402
 import passages  # noqa: E402
 from ontology import insert, insert_or_fill  # noqa: E402
 
-DEFAULT_DOMAIN = 'ontology-engineering'
-DEFAULT_DOMAIN_LABEL = 'Ontology engineering'
+KB_FILE = 'kb.json'
 UNKNOWN = 'unknown'
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
 
@@ -137,11 +137,27 @@ def declared_prefixes(paths):
     return out
 
 
-def seed(db, paths, domain=DEFAULT_DOMAIN, label=None, add_domain=False):
+def kb_domain(db_path, domain=None, label=None):
+    """The domain and its label for step seed: (domain, label). The file KB_FILE in the folder of db_path holds the
+    keys domain and domain_label of the knowledge base. domain replaces the key domain. label replaces the key
+    domain_label. Without label, the label is the key domain_label when domain equals the key domain, else domain.
+    ValueError when domain is None and the file holds no key domain."""
+    path = Path(db_path).parent / KB_FILE
+    values = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    if domain is None:
+        domain = values.get('domain')
+        if domain is None:
+            raise ValueError(f'step seed needs --domain or the key domain of {path}')
+    if label is None and domain == values.get('domain'):
+        label = values.get('domain_label')
+    return domain, label or domain
+
+
+def seed(db, paths, domain, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
     the transaction. ValueError when kb_domain holds another domain than domain, unless add_domain."""
     if label is None:
-        label = DEFAULT_DOMAIN_LABEL if domain == DEFAULT_DOMAIN else domain
+        label = domain
     others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))]
     if others and not add_domain:
         raise ValueError(f"kb_domain holds the domain {', '.join(others)}; --add-domain adds the domain {domain}")
@@ -202,10 +218,13 @@ def counts(db):
     return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TABLES}
 
 
-def run(out, source_list, db_path, steps, mode='load', domain=DEFAULT_DOMAIN, domain_label=None, archive=None,
+def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
         add_domain=False):
-    """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode)."""
+    """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
+    Step seed takes the domain and its label from kb_domain(db_path, domain, domain_label)."""
     result = {}
+    if 'seed' in steps:
+        domain, domain_label = kb_domain(db_path, domain, domain_label)
     entries = acquire.read_source_list(source_list)
     if 'spans' in steps:
         index = write_spans(out)
@@ -236,7 +255,8 @@ def main():
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
     parser.add_argument('--db', type=Path, required=True)
     parser.add_argument('--mode', choices=['init', 'load', 'update', 'overwrite'], default='load')
-    parser.add_argument('--domain', default=DEFAULT_DOMAIN)
+    parser.add_argument('--domain', help='kb_domain row of step seed; default: the key domain of kb.json in the '
+                                         'folder of --db')
     parser.add_argument('--domain-label')
     parser.add_argument('--add-domain', action='store_true',
                         help='add the row of --domain to a database that holds another domain')
