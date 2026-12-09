@@ -1,5 +1,6 @@
-"""Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file."""
+"""Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, and with one PDF."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,12 @@ sys.path.insert(0, str(ROOT / 'kb'))
 import acquire  # noqa: E402
 import build  # noqa: E402
 
+sys.path.insert(0, str(ROOT / 'tests'))
+from test_extract import make_pdf  # noqa: E402
+
 FIXTURES = ROOT / 'tests' / 'fixtures'
+HAVE_POPPLER = all(shutil.which(n) for n in build.extract.PROGRAMS)
+PROMPTS = Path('skills') / 'knowledge-curation' / 'agents'
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
           '@prefix ex: <http://c.example/> .\n<http://c.example/onto> a owl:Ontology .\n'
           'ex:Pump a owl:Class ; rdfs:label "pump" ; rdfs:comment "A machine that moves a fluid." .\nex:Valve a owl:Class ; rdfs:subClassOf ex:Pump .\n')
@@ -45,13 +51,14 @@ class BuildTest(unittest.TestCase):
 
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
-        self.assertEqual(state['finished'], ['init', 'extract', 'ocr-list', 'seed', 'merge', 'spans', 'load',
-                                             'rdfimport'])
+        self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
+                                             'pdf-assemble', 'spans', 'load', 'rdfimport'])
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'terms')
         self.assertEqual(state['next']['inputs']['max_ocr_agents'], 3)
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['next']['step'], 'terms')
-        self.assertEqual(state['records']['ocr-list'], {'images': 0})
+        self.assertEqual(state['records']['plan'], {'sequences': {}})
+        self.assertEqual(state['short_pdf_pages'], 4)
         self.assertEqual(state['records']['rdfimport'], {'files': ['c']})
         import sqlite3
         with sqlite3.connect(self.db) as db:
@@ -75,77 +82,69 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
 
-    def test_images_without_result_stop_before_merge(self):
-        self.build()
-        state = json.loads((self.out / 'build-state.json').read_text())
-        for step in ('merge', 'spans', 'load', 'rdfimport'):
-            state['finished'].remove(step)
-        (self.out / 'build-state.json').write_text(json.dumps(state))
-        image = {'id': 'x-p0001', 'source_id': 'x', 'kind': 'page', 'page': 1, 'bbox': [0, 0, 1, 1],
-                 'image': 'ocr/images/x/x-p0001.png', 'docling': 'docling/a.json', 'width_px': 1,
-                 'height_px': 1, 'dpi': 1}
-        (self.out / 'ocr' / 'images.json').write_text(json.dumps({'count': 1, 'images': [image]}))
-        state = self.build()
-        self.assertEqual(state['next']['step'], 'ocr')
-        self.assertEqual(state['next']['inputs']['ocr_agents'], 1)
-        self.assertEqual(state['next']['inputs']['image_count'], 1)
-        self.assertNotIn('merge', state['finished'])
+    def pdf_sources(self, root_files=('pdf.md',)):
+        """A source list with one PDF of two pages and a repository root with the prompt files root_files."""
+        make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])
+        listing = self.tmp / 'pdf-sources.jsonl'
+        acquire.write_source_list(listing, [dict(id='p', path='src/p.pdf')])
+        root = self.tmp / 'root'
+        (root / PROMPTS).mkdir(parents=True)
+        for name in root_files:
+            (root / PROMPTS / name).write_text('prompt\n')
+        return listing, root
 
-    def reopen_before_merge(self, images):
-        """Mark merge and the later code steps unfinished and write an image list with the given images."""
-        state = json.loads((self.out / 'build-state.json').read_text())
-        for step in ('merge', 'spans', 'load', 'rdfimport'):
-            state['finished'].remove(step)
-        (self.out / 'build-state.json').write_text(json.dumps(state))
-        (self.out / 'ocr' / 'images.json').write_text(json.dumps({'count': len(images), 'images': images}))
-
-    def image(self, name):
-        return {'id': name, 'source_id': 'a', 'kind': 'page', 'page': 1, 'bbox': [0, 0, 100, 100],
-                'image': f'ocr/images/a/{name}.png', 'docling': 'docling/a.json', 'width_px': 200,
-                'height_px': 200, 'dpi': 150}
-
-    def write_result(self, name, data):
-        path = self.out / 'ocr' / 'images' / 'a' / f'{name}.ocr.json'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(data))
-
-    def test_build_with_one_image_result_runs_merge_spans_and_load(self):
-        self.build()
-        self.reopen_before_merge([self.image('a-p0001')])
-        self.write_result('a-p0001', {'producer': 'model-x', 'items': [
-            {'text': 'Scanned heading', 'label': 'section_header', 'bbox': [0, 0, 100, 20]},
-            {'text': 'Scanned body text of the page.', 'label': 'text', 'bbox': [0, 30, 200, 80]}]})
-        state = self.build()
+    @unittest.skipUnless(HAVE_POPPLER, 'Poppler programs are missing')
+    def test_build_stops_at_pdf_with_the_windows_and_continues_after_valid_outputs(self):
+        listing, root = self.pdf_sources()
+        state = build.build(self.db, listing, self.out, 3, root=root)
+        self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed'])
+        self.assertEqual(state['next']['step'], 'pdf')
+        inputs = state['next']['inputs']
+        self.assertEqual((inputs['max_ocr_agents'], inputs['prompt']), (3, 'skills/knowledge-curation/agents/pdf.md'))
+        [window] = inputs['windows']
+        self.assertEqual((window['source_id'], window['first_page'], window['last_page'], window['start']),
+                         ('p', 1, 2, None))
+        state = build.build(self.db, listing, self.out, 3, root=root)
+        self.assertEqual(state['next']['inputs']['windows'], [window])
+        texts = [{'label': 'section_header', 'text': 'Scope', 'orig': 'Scope', 'level': 1, 'prov': [
+                     {'page_no': 1, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 5]}]},
+                 {'label': 'text', 'text': 'Page one.', 'orig': 'Page one.', 'prov': [
+                     {'page_no': 1, 'bbox': {'l': 72, 't': 100, 'r': 300, 'b': 112, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 9]}]},
+                 {'label': 'text', 'text': 'Page two.', 'orig': 'Page two.', 'prov': [
+                     {'page_no': 2, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 9]}]}]
+        Path(window['output']).write_text(json.dumps({
+            'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'first_page': 1, 'last_page': 2, 'start': None,
+            'end': {'page': 2, 'text': 'Page two.'}, 'texts': texts, 'tables': [], 'pictures': [],
+            'empty_pages': [], 'not_found': []}))
+        state = build.build(self.db, listing, self.out, 3, root=root)
         self.assertEqual(state['next']['step'], 'terms')
-        self.assertTrue({'merge', 'spans', 'load'} <= set(state['finished']))
+        self.assertTrue({'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load'} <= set(state['finished']))
+        self.assertEqual(state['records']['pdf-assemble'],
+                         {'p': {'failed_pages': [], 'not_found': [], 'unresolved_overlaps': []}})
         manifest = json.loads((self.out / 'manifest.json').read_text())
-        entry = next(e for e in manifest['files'] if e['id'] == 'a')
-        self.assertEqual(entry['docling_sha256'], acquire.sha256_file(self.out / 'docling' / 'a.json'))
-        self.assertIn('ocr__image', (self.out / 'docling' / 'a.json').read_text())
-        spans = json.loads((self.out / 'spans' / 'a.json.spans.json').read_text())
+        entry = next(e for e in manifest['files'] if e['id'] == 'p')
+        self.assertEqual(entry['docling_sha256'], acquire.sha256_file(self.out / 'docling' / 'p.json'))
+        spans = json.loads((self.out / 'spans' / 'p.json.spans.json').read_text())
         self.assertTrue(any(s['locator'].endswith('p.1') for s in spans['spans']))
 
-    def test_result_file_with_another_producer_key_stops_at_ocr(self):
-        self.build()
-        self.reopen_before_merge([self.image('a-p0001')])
-        self.write_result('a-p0001', {'producer_model_id': 'model-x', 'items': [{'text': 'Text'}]})
-        state = self.build()
-        self.assertEqual(state['next']['step'], 'ocr')
-        self.assertIn('producer', state['next']['inputs']['result_problems']['a-p0001'])
-        self.assertNotIn('merge', state['finished'])
-
-    def test_ocr_stop_keeps_the_groups_of_the_coordinator_and_splits_only_waiting_images(self):
-        self.build()
-        names = ['a-p0001', 'a-p0002', 'a-p0003', 'a-p0004']
-        self.reopen_before_merge([self.image(n) for n in names])
-        build.run_program('extract.py', 'split', '--out', self.out, '--ocr-agents', 2)
-        state = self.build()
-        self.assertEqual((state['next']['inputs']['ocr_agents'], state['next']['inputs']['groups']), (2, [2, 2]))
-        self.write_result('a-p0001', {'producer': 'model-x', 'items': [{'text': 'Text'}]})
-        state = self.build()
-        self.assertEqual(state['next']['inputs']['groups'], [1, 1, 1])
-        waiting = sorted(i['id'] for g in build.extract.read_groups(self.out) for i in g)
-        self.assertEqual(waiting, names[1:])
+    @unittest.skipUnless(HAVE_POPPLER, 'Poppler programs are missing')
+    def test_build_fails_when_a_prompt_file_is_missing(self):
+        listing, root = self.pdf_sources(root_files=())
+        with self.assertRaisesRegex(ValueError, 'pdf.md'):
+            build.build(self.db, listing, self.out, 3, root=root)
+        self.assertNotIn('pdf', json.loads((self.out / 'build-state.json').read_text())['finished'])
+        (root / PROMPTS / 'pdf.md').write_text('prompt\n')
+        with self.assertRaisesRegex(ValueError, 'pdf-recovery.md'):
+            for _ in range(10):
+                state = build.build(self.db, listing, self.out, 3, root=root)
+                for window in state['next']['inputs']['windows']:
+                    Path(window['output']).write_text('{}')
+        finished = json.loads((self.out / 'build-state.json').read_text())['finished']
+        self.assertIn('pdf-stitch', finished)
+        self.assertNotIn('pdf-recovery', finished)
 
     def test_second_run_with_another_db_stops(self):
         self.build()
@@ -153,6 +152,8 @@ class BuildTest(unittest.TestCase):
             build.build(self.tmp / 'other.sqlite3', self.listing, self.out, 3)
         with self.assertRaisesRegex(ValueError, 'max_ocr_agents'):
             build.build(self.db, self.listing, self.out, 2)
+        with self.assertRaisesRegex(ValueError, 'short_pdf_pages'):
+            build.build(self.db, self.listing, self.out, 3, short_pdf_pages=2)
         self.assertFalse((self.tmp / 'other.sqlite3').exists())
 
     def test_domain_option_reaches_seed_and_rdfimport(self):
