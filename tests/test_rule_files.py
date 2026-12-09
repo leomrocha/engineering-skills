@@ -40,7 +40,8 @@ class TriageRulesTest(unittest.TestCase):
 
     def test_word_rules(self):
         self.assertEqual(self.decide(candidate("prefix declaration")), "prefix")
-        self.assertEqual(self.decide(candidate("editor note")), "name")
+        self.assertEqual(self.decide(candidate("creator name")), "name")
+        self.assertIsNone(self.decide(candidate("editor note")))
         self.assertIsNone(self.decide(candidate("class expression")))
 
 
@@ -77,6 +78,36 @@ class ChecksTest(unittest.TestCase):
         for check in self.checks["checks"]:
             if check["kind"] == "oops":
                 db.execute(check["sql"]).fetchall()
+
+    def test_oops_sql_finds_matching_rows(self):
+        db = sqlite3.connect(":memory:")
+        for name in ("schema.sql", "ontology.sql"):
+            db.executescript((ROOT / "kb" / name).read_text())
+        ontology.use_as_of(db, "2026-12-09")
+        db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
+        db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample')")
+        db.execute("INSERT INTO document_section VALUES('S1','E1','file')")
+        db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator) VALUES('P1','S1','sample:1')")
+        for entity, kind in (("ex:A", "class"), ("ex:B", "class"), ("ex:p", "object_property"),
+                             ("ex:q", "object_property"), ("ex:s", "object_property"), ("ex:CamelCase", "class"),
+                             ("ex:snake_case", "class"), ("http://other.example/with-hyphen", "class")):
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,?)", (entity, kind))
+        facts = (("ex:A", "owl:equivalentClass", "ex:B"), ("ex:p", "owl:inverseOf", "ex:s"),
+                 ("ex:s", "rdf:type", "owl:SymmetricProperty"), ("ex:A", "rdf:type", "ex:Untyped"),
+                 ("ex:B", "rdf:type", "owl:Restriction"),
+                 ("http://other.example/X", "owl:equivalentClass", "http://third.example/Y"))
+        for n, (subject, predicate, obj) in enumerate(facts):
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES(?,?,?,?,'entity','asserted','P1')", (f"f{n}", subject, predicate, obj))
+        checks = {c["pitfall"]: c["sql"] for c in self.checks["checks"] if c["kind"] == "oops"}
+
+        def rows(pitfall):
+            return db.execute(checks[pitfall]).fetchall()
+        self.assertEqual(rows("P02"), [("ex:A", "ex:B")])
+        self.assertEqual(sorted(r[0] for r in rows("P13")), ["ex:q"])
+        self.assertEqual([r[1:] for r in rows("P26")], [("ex:p", "ex:s")])
+        self.assertEqual([r[0] for r in rows("P34")], ["ex:Untyped"])
+        self.assertEqual(rows("P22"), [("class", 3)])
 
 
 class SkillcheckTest(unittest.TestCase):

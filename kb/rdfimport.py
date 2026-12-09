@@ -2,7 +2,8 @@
 
 Commands (JSON output):
   count FILE...                      print the counts of one or more files
-  write DB FILE SECTION [--domain D] write the rows of FILE into the knowledge base DB; SECTION is the
+  write DB FILE SECTION [--domain D] [--base IRI]
+                                     write the rows of FILE into the knowledge base DB; SECTION is the
                                      document_section row that each passage of FILE cites
 
 rdflib reads the file into triples. Own code rebuilds from the blank-node triples:
@@ -10,12 +11,22 @@ rdflib reads the file into triples. Own code rebuilds from the blank-node triple
                 owl:minCardinality, owl:maxCardinality, the qualified forms of the three cardinalities
   class expressions: owl:unionOf, owl:intersectionOf, owl:complementOf, owl:oneOf
   axioms: rdfs:subClassOf, owl:equivalentClass, owl:disjointWith, rdfs:domain, rdfs:range, owl:inverseOf,
-          rdfs:subPropertyOf
+          rdfs:subPropertyOf, owl:equivalentProperty, owl:propertyDisjointWith, owl:disjointUnionOf, owl:hasKey,
+          owl:propertyChainAxiom; the blank nodes of type owl:AllDisjointClasses, owl:AllDisjointProperties and
+          owl:AllDifferent
+  types: one rdf:type fact per type of an entity
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
+
+Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
+namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
+Base: rdflib resolves a relative IRI against the xml:base or @base of the file, else against file:///FILE (FILE is the
+file name), so an IRI holds no folder of the machine. write --base sets another base.
 
 Locator: FILE:LINE. RDF/XML: the line of the top-level element of the owning named subject (lxml gives the line;
 without lxml the expat parser of the standard library gives it). Turtle: the line of the subject statement.
-A blank node takes the line of the named subject that owns it.
+A blank node takes the line of the named subject that owns it. A node without a line (a blank node without a named
+owner, a subject that the line scan does not find) gets the locator FILE; counts() gives the count as 'unlocated'.
+An ordered list (owl:propertyChainAxiom) becomes one node with the facts rdf:_1, rdf:_2, ... per member.
 """
 import argparse
 from collections import defaultdict
@@ -24,7 +35,7 @@ from pathlib import Path
 import re
 import sqlite3
 import sys
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 import xml.parsers.expat
 
 from rdflib import BNode, Graph, Literal, URIRef
@@ -53,19 +64,25 @@ RESTRICTION_VALUES = {
 CLASS_EXPRESSIONS = {'union': OWL.unionOf, 'intersection': OWL.intersectionOf, 'complement': OWL.complementOf,
                      'one_of': OWL.oneOf}
 AXIOMS = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith, RDFS.domain, RDFS.range, OWL.inverseOf,
-          RDFS.subPropertyOf)
+          RDFS.subPropertyOf, OWL.equivalentProperty, OWL.propertyDisjointWith, OWL.disjointUnionOf, OWL.hasKey,
+          OWL.propertyChainAxiom)
+ORDERED = (OWL.propertyChainAxiom,)
+GROUP_AXIOMS = (OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.AllDifferent)
 ANNOTATIONS = (RDFS.label, RDFS.comment, SKOS.definition, IAO_DEFINITION)
 DEFINITIONS = (SKOS.definition, IAO_DEFINITION, RDFS.comment)
 KINDS = ((OWL.Class, 'class'), (RDFS.Class, 'class'), (OWL.ObjectProperty, 'object_property'),
          (OWL.DatatypeProperty, 'datatype_property'), (OWL.AnnotationProperty, 'annotation_property'),
-         (RDFS.Datatype, 'datatype'), (SKOS.Concept, 'concept'), (OWL.NamedIndividual, 'individual'))
+         (RDFS.Datatype, 'datatype'), (SKOS.Concept, 'concept'), (OWL.NamedIndividual, 'individual'),
+         (OWL.SymmetricProperty, 'object_property'), (OWL.TransitiveProperty, 'object_property'),
+         (OWL.InverseFunctionalProperty, 'object_property'), (OWL.AsymmetricProperty, 'object_property'),
+         (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'))
 CLASS_ENDPOINTS = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith)
 
 
-def compact(iri):
-    """Prefixed name for a known namespace, else the full IRI."""
+def compact(iri, prefixes=None):
+    """Prefixed name for a known namespace (the longest namespace IRI wins), else the full IRI."""
     iri = str(iri)
-    for prefix, base in PREFIXES.items():
+    for prefix, base in sorted((prefixes or PREFIXES).items(), key=lambda item: (-len(item[1]), item[0])):
         local = iri[len(base):]
         if iri.startswith(base) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', local) and not local.endswith('.'):
             return f'{prefix}:{local}'
@@ -76,13 +93,18 @@ def _format(path):
     return EXTENSIONS.get(Path(path).suffix.lower(), 'xml')
 
 
-def read_graph(path):
+def default_base(path):
+    """Base IRI of a file without xml:base or @base: file:///FILE, with no folder of the machine."""
+    return 'file:///' + quote(Path(path).name)
+
+
+def read_graph(path, base=None):
     """Return (graph, format). A file that fails in the format of its suffix gets the other format."""
     first = _format(path)
     for fmt in (first, 'turtle' if first == 'xml' else 'xml'):
         graph = Graph()
         try:
-            graph.parse(str(path), format=fmt)
+            graph.parse(str(path), format=fmt, publicID=base or default_base(path))
             return graph, fmt
         except Exception as error:  # rdflib raises many parser errors
             last = error
@@ -122,16 +144,19 @@ def _xml_elements(path):
     return rows
 
 
-def xml_lines(path):
-    """IRI to line. A top-level element (child of rdf:RDF) wins over a nested element."""
+def xml_lines(path, document_base=None):
+    """IRI to line. A top-level element (child of rdf:RDF) wins over a nested element. A relative IRI resolves against
+    the xml:base of the element, else against document_base (the base that read_graph gives rdflib)."""
+    document_base = document_base or default_base(path)
     top, nested = {}, {}
     for depth, base, about, rid, line in _xml_elements(path):
         if depth == 0:
             continue
+        base = base or document_base
         if about is not None:
-            iri = urljoin(base, about) if base else about
+            iri = urljoin(base, about)
         elif rid is not None:
-            iri = (base or '') + '#' + rid
+            iri = urljoin(base, '#' + rid)
         else:
             continue
         (top if depth == 1 else nested).setdefault(iri, line)
@@ -142,7 +167,7 @@ def turtle_lines(path, graph):
     """IRI to the line of the first statement that starts with the subject."""
     starts = {}
     for number, text in enumerate(Path(path).read_text(encoding='utf-8').splitlines(), 1):
-        match = re.match(r'(<[^>]*>|[^\s#;,.\[\]()]+:[^\s;,.\[\]()]*)\s', text)
+        match = re.match(r'(<[^>]*>|[^\s#;,.\[\]()]+:[^\s;,.\[\]()]*)(?=\s|$)', text)
         if match:
             starts.setdefault(match.group(1), number)
     prefixes = {str(iri): prefix for prefix, iri in graph.namespaces()}
@@ -166,11 +191,12 @@ def turtle_lines(path, graph):
 class Parsed:
     """Result of one file: entities, expressions, facts, definitions and counts."""
 
-    def __init__(self, path):
+    def __init__(self, path, prefixes=None, base=None):
         self.path = Path(path)
         self.name = self.path.name
-        self.graph, self.format = read_graph(path)
-        self.lines = xml_lines(path) if self.format == 'xml' else turtle_lines(path, self.graph)
+        self.prefixes = dict(PREFIXES, **(prefixes or {}))
+        self.graph, self.format = read_graph(path, base)
+        self.lines = xml_lines(path, base) if self.format == 'xml' else turtle_lines(path, self.graph)
         self.entities = {}      # iri -> kind
         self.expressions = []   # dicts: id, kind, detail, owner, line
         self.facts = {}         # fact key -> dict
@@ -199,7 +225,12 @@ class Parsed:
         return str(node) if isinstance(node, URIRef) else None
 
     def line(self, node):
-        return self.lines.get(self.owner(node) if isinstance(node, BNode) else str(node), 1)
+        """Line of a node, or None when the node has no line."""
+        return self.lines.get(self.owner(node) if isinstance(node, BNode) else str(node))
+
+    def term_name(self, iri):
+        """Text of an IRI in a fact or an entity ID: a prefixed name for a known namespace, else the full IRI."""
+        return compact(iri, self.prefixes)
 
     def members(self, head):
         items, seen = [], set()
@@ -220,7 +251,7 @@ class Parsed:
     def key(self, node, stack=()):
         """Identity text of a node. A blank node takes a structural identity."""
         if isinstance(node, URIRef):
-            return str(node)
+            return self.term_name(node)
         if isinstance(node, Literal):
             return json.dumps([str(node), str(node.datatype) if node.datatype else None, node.language])
         if node in self.memo:
@@ -228,6 +259,9 @@ class Parsed:
         if node in stack:
             return identity('expr-cycle', str(node))
         stack = stack + (node,)
+        if self.is_list(node):
+            self.memo[node] = identity('list', [self.key(m, stack) for m in self.members(node)])
+            return self.memo[node]
         parts = []
         for p, o in self.graph.predicate_objects(node):
             if p in (RDF.first, RDF.rest):
@@ -263,11 +297,13 @@ class Parsed:
             if not isinstance(subject, URIRef) or (subject, RDF.type, OWL.Ontology) in graph:
                 continue
             types = set(graph.objects(subject, RDF.type))
-            for rdf_class, kind in KINDS:
-                if rdf_class in types:
-                    self.entities[str(subject)] = kind
-                    self.add_fact(str(subject), 'rdf:type', compact(rdf_class), subject)
-                    break
+            kind = next((kind for rdf_class, kind in KINDS if rdf_class in types), None)
+            if kind is None:
+                continue
+            self.entities[str(subject)] = kind
+            for rdf_class in sorted(types, key=str):
+                if isinstance(rdf_class, URIRef):
+                    self.add_fact(self.term_name(subject), 'rdf:type', self.term_name(rdf_class), subject)
         for predicate in CLASS_ENDPOINTS:
             for s, o in graph.subject_objects(predicate):
                 for node in (s, o):
@@ -290,7 +326,19 @@ class Parsed:
             kind, predicate = nodes[node]
             self.expressions.append(dict(id=self.key(node), kind=kind, node=node, line=self.line(node),
                                          owner=self.owner(node)))
+            if isinstance(node, URIRef) and predicate is not None:
+                self.emit_named(node, predicate)
             self.emit(node)
+
+    def emit_named(self, node, predicate):
+        """Facts of a class expression predicate on a named subject, and of the blank nodes below it."""
+        for o in self.graph.objects(node, predicate):
+            for item in (self.members(o) if self.is_list(o) else [o]):
+                if item == RDF.nil:
+                    continue
+                text, kind, datatype, language = self.term(item)
+                self.add_fact(self.term_name(node), compact(predicate), text, node, kind, datatype, language)
+                self.emit(item)
 
     def emit(self, node, seen=None):
         """Facts of a blank node, and of the blank nodes below it."""
@@ -302,7 +350,7 @@ class Parsed:
         for p, o in sorted(self.graph.predicate_objects(node), key=lambda t: (str(t[0]), str(t[1]))):
             if p in (RDF.first, RDF.rest):
                 continue
-            predicate = compact(p)
+            predicate = self.term_name(p)
             objects = self.members(o) if self.is_list(o) else [o]
             for item in objects:
                 if item == RDF.nil:
@@ -321,9 +369,25 @@ class Parsed:
                     continue
                 if isinstance(s, URIRef) and (s, RDF.type, OWL.Ontology) in self.graph:
                     continue
-                self.add_fact(self.key(s), compact(predicate), self.key(o), s)
+                if self.is_list(o) and predicate in ORDERED:
+                    self.add_fact(self.key(s), compact(predicate), self.key(o), s)
+                    for number, item in enumerate(self.members(o), 1):
+                        text, kind, datatype, language = self.term(item)
+                        self.add_fact(self.key(o), f'rdf:_{number}', text, s, kind, datatype, language)
+                        self.emit(item)
+                elif self.is_list(o):
+                    for item in self.members(o):
+                        text, kind, datatype, language = self.term(item)
+                        self.add_fact(self.key(s), compact(predicate), text, s, kind, datatype, language)
+                        self.emit(item)
+                else:
+                    self.add_fact(self.key(s), compact(predicate), self.key(o), s)
+                    self.emit(o)
                 self.emit(s)
-                self.emit(o)
+        for group in GROUP_AXIOMS:
+            for node in self.graph.subjects(RDF.type, group):
+                if isinstance(node, BNode):
+                    self.emit(node)
 
     def _annotations(self):
         for predicate in ANNOTATIONS:
@@ -331,7 +395,7 @@ class Parsed:
                 if not (isinstance(s, URIRef) and isinstance(o, Literal)) or str(s) not in self.entities:
                     continue
                 text, kind, datatype, language = self.term(o)
-                self.add_fact(str(s), compact(predicate), text, s, kind, datatype, language)
+                self.add_fact(self.term_name(s), compact(predicate), text, s, kind, datatype, language)
         for iri in self.entities:
             subject = URIRef(iri)
             labels = sorted((str(o), o.language or 'en') for o in self.graph.objects(subject, RDFS.label)
@@ -350,9 +414,16 @@ class Parsed:
         for e in self.expressions:
             kinds[e['kind']] += 1
         restrictions = kinds.get('restriction', 0)
+        used = {f['predicate'] for f in self.facts.values()} | {'rdf:first', 'rdf:rest'}
+        unused = defaultdict(int)
+        for _, p, _ in self.graph:
+            if self.term_name(p) not in used:
+                unused[self.term_name(p)] += 1
         return dict(file=self.name, format=self.format, triples=len(self.graph), restrictions=restrictions,
                     class_expressions=sum(kinds.values()) - restrictions, by_kind=dict(sorted(kinds.items())),
-                    entities=len(self.entities), facts=len(self.facts))
+                    entities=len(self.entities), facts=len(self.facts),
+                    unlocated=sum(1 for f in self.facts.values() if f['line'] is None),
+                    unused_predicates=dict(sorted(unused.items())))
 
 
 def count(path):
@@ -362,7 +433,8 @@ def count(path):
 # ---------------------------------------------------------------- write
 
 def locator(name, line):
-    return f'{name}:{line}'
+    """FILE:LINE, or FILE for a node without a line."""
+    return name if line is None else f'{name}:{line}'
 
 
 def records(parsed, section_id, domain_id=ontology.GENERAL):
@@ -375,9 +447,9 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
         passages.setdefault(pid, dict(passage_id=pid, section_id=section_id, ordinal=0, locator=loc))
         return pid
 
-    entities = [dict(entity_id=iri, iri=iri, kind=kind) for iri, kind in sorted(parsed.entities.items())]
+    entities = [dict(entity_id=parsed.term_name(iri), iri=iri, kind=kind) for iri, kind in sorted(parsed.entities.items())]
     facts = []
-    for f in sorted(parsed.facts.values(), key=lambda f: (f['line'], f['subject'], f['predicate'], f['object'])):
+    for f in sorted(parsed.facts.values(), key=lambda f: (f['line'] or 0, f['subject'], f['predicate'], f['object'])):
         row = dict(triple=[f['subject'], f['predicate'], f['object']], passage_id=passage(f['line']))
         if f['object_kind'] != 'entity':
             row['object_kind'] = f['object_kind']
@@ -388,34 +460,43 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
         facts.append(row)
     meanings, forms = [], []
     for iri, (text, _) in sorted(parsed.definitions.items()):
-        mid = identity('mean', iri, domain_id, text)
-        line = parsed.lines.get(iri, 1)
-        meanings.append(dict(meaning_id=mid, entity_id=iri, domain_id=domain_id, definition=text,
+        entity = parsed.term_name(iri)
+        mid = identity('mean', entity, domain_id, text)
+        line = parsed.lines.get(iri)
+        meanings.append(dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition=text,
                              authority='domain_passage', passage_id=passage(line)))
-        seen = set()
-        for number, (label, language) in enumerate(parsed.labels[iri]):
-            if (label, language) in seen:
-                continue
-            seen.add((label, language))
+        canonical_languages = set()
+        for label, language in sorted(set(parsed.labels[iri]), key=lambda item: (item[1], item[0])):
+            form_type = ontology._form_type(label, language in canonical_languages)
+            if form_type == 'canonical':
+                canonical_languages.add(language)
             forms.append(dict(meaning_id=mid, written_form=label, language=language, passage_id=passage(line),
-                              form_type='canonical' if number == 0 else 'synonym'))
+                              form_type=form_type))
     return dict(namespaces={'obo': OBO}, passages=list(passages.values()), entities=entities, meanings=meanings,
                 forms=forms, facts=facts)
 
 
-def write(db_path, source_path, section_id, domain_id=ontology.GENERAL):
-    """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts."""
-    parsed = Parsed(source_path)
-    data = records(parsed, section_id, domain_id)
+def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None):
+    """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
+
+    A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
+    a skipped meaning. The prefixes of kb_namespace name the IRIs (see compact)."""
     db = sqlite3.connect(str(db_path))
     try:
         if not db.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
             raise ValueError(f'no document_section {section_id}: write the section row before the import')
         ontology.create(db)
-        stored = {r[0]: r[1] for r in db.execute('SELECT fact_id,passage_id FROM kb_fact')}
+        parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base)
+        data = records(parsed, section_id, domain_id)
+        stored = {r[0] for r in db.execute('SELECT fact_id FROM kb_fact')}
         from reasoning import fact_id
         data['facts'] = [f for f in data['facts'] if fact_id(
             *f['triple'], f.get('object_kind', 'entity'), f.get('datatype'), f.get('language')) not in stored]
+        meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
+        data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
+        data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
+        cited = {r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
+        data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
         result = ontology.load(db, data)
     finally:
         db.close()
@@ -432,11 +513,12 @@ def main(argv=None):
     w.add_argument('file')
     w.add_argument('section')
     w.add_argument('--domain', default=ontology.GENERAL)
+    w.add_argument('--base', help='base IRI of a file without xml:base or @base (default file:///FILE)')
     args = parser.parse_args(argv)
     if args.command == 'count':
         out = [count(f) for f in args.files]
     else:
-        out = write(args.db, args.file, args.section, args.domain)
+        out = write(args.db, args.file, args.section, args.domain, args.base)
     print(json.dumps(out, indent=1, ensure_ascii=False))
 
 

@@ -133,6 +133,25 @@ class LoadSources(unittest.TestCase):
         first = self.run_all()['rows']
         self.assertEqual(self.run_all(('seed', 'load'))['rows'], first)
 
+    def test_side_file_without_database(self):
+        Path(str(self.db) + '-wal').write_text('wal')
+        self.assertIsNone(self.run_all(('database',))['archived'])
+        self.assertEqual((self.archive / 'engineering.sqlite3-wal').read_text(), 'wal')
+
+    def test_side_file_follows_dated_name(self):
+        self.archive.mkdir()
+        (self.archive / 'engineering.sqlite3').write_text('older')
+        self.db.write_text('old')
+        Path(str(self.db) + '-wal').write_text('wal')
+        moved = Path(self.run_all(('database',))['archived'])
+        self.assertNotEqual(moved.name, 'engineering.sqlite3')
+        self.assertEqual(Path(str(moved) + '-wal').read_text(), 'wal')
+        self.assertFalse(Path(str(self.db) + '-wal').exists())
+
+    def test_default_database_is_checks_db(self):
+        checks = json.loads((ROOT / 'kb' / 'ontology-creation' / 'checks.json').read_text())
+        self.assertEqual(load_sources.DEFAULT_DB, ROOT / checks['db'])
+
     def test_no_archive_without_file(self):
         self.assertIsNone(self.run_all()['archived'])
         self.assertFalse(self.archive.exists())

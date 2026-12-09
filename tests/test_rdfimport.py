@@ -135,5 +135,158 @@ class WriteToDatabase(unittest.TestCase):
             db.close()
 
 
+
+TURTLE_ALONE = """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Part
+    a owl:Class ;
+    rdfs:label "Part"@en , "Pieza"@es , "Teil"@de , "Stueck"@de ;
+    rdfs:comment "A piece of a system."@en .
+
+ex:Whole
+    a owl:Class ;
+    owl:unionOf ( ex:Part ex:Rest ) ;
+    owl:hasKey ( ex:code ) .
+
+ex:near
+    a owl:ObjectProperty , owl:SymmetricProperty , owl:TransitiveProperty ;
+    owl:equivalentProperty ex:closeTo ;
+    owl:propertyChainAxiom ( ex:partOf ex:near ) .
+
+[] a owl:AllDisjointClasses ;
+   owl:members ( ex:Part ex:Rest ) .
+"""
+
+XML_NO_BASE = """<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:owl="http://www.w3.org/2002/07/owl#">
+  <owl:DatatypeProperty rdf:ID="latitude"/>
+  <owl:Class rdf:about="#Place">
+    <owl:equivalentClass>
+      <owl:Restriction>
+        <owl:onProperty rdf:resource="#latitude"/>
+        <owl:minCardinality>1</owl:minCardinality>
+      </owl:Restriction>
+    </owl:equivalentClass>
+  </owl:Class>
+</rdf:RDF>
+"""
+
+
+def schema_db(directory, prefixes=()):
+    db_path = Path(directory) / 'kb.sqlite3'
+    db = sqlite3.connect(db_path)
+    db.executescript((ROOT / 'kb' / 'schema.sql').read_text())
+    db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
+    db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample')")
+    db.execute("INSERT INTO document_section VALUES('S1','E1','file one')")
+    db.execute("INSERT INTO document_section VALUES('S2','E1','file two')")
+    db.commit()
+    rdfimport.ontology.create(db)
+    for prefix, iri in prefixes:
+        db.execute('INSERT INTO kb_namespace VALUES(?,?)', (prefix, iri))
+    db.commit()
+    db.close()
+    return db_path
+
+
+class SubjectAloneOnItsLine(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = Path(self.dir.name) / 'alone.ttl'
+        self.path.write_text(TURTLE_ALONE)
+        self.parsed = rdfimport.Parsed(self.path)
+
+    def facts(self, predicate):
+        return {(f['subject'], f['object']) for f in self.parsed.facts.values() if f['predicate'] == predicate}
+
+    def test_subject_line(self):
+        self.assertEqual(self.parsed.lines['http://example.org/Part'], 5)
+        self.assertEqual(self.parsed.lines['http://example.org/near'], 15)
+        self.assertNotIn(1, {f['line'] for f in self.parsed.facts.values()})
+
+    def test_each_type_is_a_fact(self):
+        types = {o for s, o in self.facts('rdf:type') if s == 'http://example.org/near'}
+        self.assertEqual(types, {'owl:ObjectProperty', 'owl:SymmetricProperty', 'owl:TransitiveProperty'})
+
+    def test_builtin_iris_are_compact(self):
+        for f in self.parsed.facts.values():
+            for text in (f['subject'], f['predicate'], f['object']):
+                self.assertFalse(text.startswith('http://www.w3.org/'), text)
+
+    def test_axioms_of_lists_and_groups(self):
+        self.assertIn(('http://example.org/near', 'http://example.org/closeTo'), self.facts('owl:equivalentProperty'))
+        self.assertEqual({o for s, o in self.facts('owl:unionOf') if s == 'http://example.org/Whole'},
+                         {'http://example.org/Part', 'http://example.org/Rest'})
+        self.assertIn(('http://example.org/Whole', 'http://example.org/code'), self.facts('owl:hasKey'))
+        (chain,) = [o for s, o in self.facts('owl:propertyChainAxiom') if s == 'http://example.org/near']
+        self.assertEqual({(f['predicate'], f['object']) for f in self.parsed.facts.values() if f['subject'] == chain},
+                         {('rdf:_1', 'http://example.org/partOf'), ('rdf:_2', 'http://example.org/near')})
+        members = {o for s, o in self.facts('owl:members')}
+        self.assertEqual(members, {'http://example.org/Part', 'http://example.org/Rest'})
+
+    def test_group_without_owner_is_unlocated(self):
+        unlocated = [f for f in self.parsed.facts.values() if f['line'] is None]
+        self.assertEqual({f['predicate'] for f in unlocated}, {'rdf:type', 'owl:members'})
+        self.assertEqual(self.parsed.counts()['unlocated'], len(unlocated))
+        data = rdfimport.records(self.parsed, 'S1')
+        self.assertIn('alone.ttl', {p['locator'] for p in data['passages']})
+
+    def test_canonical_form_per_language(self):
+        forms = rdfimport.records(self.parsed, 'S1')['forms']
+        canonical = sorted((f['language'], f['written_form']) for f in forms if f['form_type'] == 'canonical')
+        self.assertEqual(canonical, [('de', 'Stueck'), ('en', 'Part'), ('es', 'Pieza')])
+        self.assertEqual([f['written_form'] for f in forms if f['form_type'] == 'synonym'], ['Teil'])
+
+
+class RdfIdWithoutBase(unittest.TestCase):
+    def test_line_and_iri(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'x.owl'
+            path.write_text(XML_NO_BASE)
+            p = rdfimport.Parsed(path)
+        self.assertEqual(p.lines['file:///x.owl#latitude'], 4)
+        self.assertEqual(p.lines['file:///x.owl#Place'], 5)
+        self.assertEqual(sorted(p.entities), ['file:///x.owl#Place', 'file:///x.owl#latitude'])
+        self.assertEqual({f['line'] for f in p.facts.values()}, {4, 5})
+        self.assertEqual(p.counts()['unlocated'], 0)
+
+
+class WriteTwoFiles(unittest.TestCase):
+    def test_shared_definition_and_prefixes(self):
+        with tempfile.TemporaryDirectory() as d:
+            db_path = schema_db(d, [('ex', 'http://example.org/')])
+            first, second = Path(d) / 'one.ttl', Path(d) / 'two.ttl'
+            first.write_text(TURTLE)
+            second.write_text('\n\n' + TURTLE)
+            rdfimport.write(db_path, first, 'S1')
+            result = rdfimport.write(db_path, second, 'S2')
+            self.assertNotIn('kb_meaning', result['inserted'])
+            self.assertEqual(result['inserted'].get('src_source_passage', 0), 0)
+            db = sqlite3.connect(db_path)
+            self.assertEqual(db.execute("SELECT iri FROM kb_entity WHERE entity_id='ex:partOf'").fetchone()[0],
+                             'http://example.org/partOf')
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE subject LIKE 'http%' OR object LIKE 'http%'"
+                                        ).fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE predicate='rdf:type' "
+                                        "AND object='owl:Restriction'").fetchone()[0], 2)
+            db.close()
+
+
+@unittest.skipUnless(SOURCES.is_dir(), 'no _local/sources')
+class SourceLines(unittest.TestCase):
+    def test_no_fact_cites_line_one(self):
+        for path in sorted(SOURCES.glob('OC-*')):
+            if path.suffix.lower() not in ('.ttl', '.owl', '.rdf'):
+                continue
+            p = rdfimport.Parsed(path)
+            with self.subTest(path.name):
+                self.assertEqual([f for f in p.facts.values() if f['line'] == 1], [])
+                self.assertFalse([i for i in p.entities if str(ROOT) in i])
+
+
 if __name__ == '__main__':
     unittest.main()

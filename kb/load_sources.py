@@ -6,8 +6,9 @@ Steps (all run by default, in this order):
               span of each text line) and a passage map (ONCE/spans/maps/NAME.map.json: span key -> passage ID).
               Write ONCE/spans/_index.json. Add the folder to ONCE/INDEX.md. The files hold offsets and digests, no text.
   database    Create an empty knowledge base: kb/schema.sql, then the ontology layer of kb/ontology.sql
-              (ontology.create). The default path is the default path of kb/ontology.py. A file at that path moves
-              to the archive folder first.
+              (ontology.create). The default path is kb/ontology-creation/ontology-creation.sqlite3, the db key of
+              kb/ontology-creation/checks.json; triage reads triage_rules.json from that folder. A file at that path
+              moves to the archive folder first, with its -wal, -shm and -journal files under the archived name.
   seed        Fill kb_domain from SOURCES/REGISTER.md (one domain per register row, under the domain
               `ontology-engineering`) and kb_namespace from the prefixes that the .ttl, .owl and .rdf files of
               SOURCES declare.
@@ -38,7 +39,7 @@ from relational import insert  # noqa: E402
 DEFAULT_ONCE = ROOT / 'tmp' / 'once'
 DEFAULT_SOURCES = ROOT / '_local' / 'sources'
 DEFAULT_ARCHIVE = ROOT / '_local' / 'archive'
-DEFAULT_DB = ontology.ROOT / 'engineering.sqlite3'
+DEFAULT_DB = ontology.ROOT / 'ontology-creation' / 'ontology-creation.sqlite3'
 ROOT_DOMAIN = 'ontology-engineering'
 HTML_HEADING = r'^#\[h[1-6]'
 HTML_MARK = re.compile(r'^\[h([1-6])(?: id=([^\]]*))?\]\s*(.*)$')
@@ -173,19 +174,22 @@ def add_index_line(once):
 def create_database(db_path, archive):
     """Step database. Moves a file at db_path to archive, then creates the empty layers. Returns the archived path."""
     db_path, archive = Path(db_path), Path(archive)
+    sides = [Path(str(db_path) + suffix) for suffix in ('-wal', '-shm', '-journal')]
     moved = None
-    if db_path.exists():
+    if db_path.exists() or any(side.exists() for side in sides):
         archive.mkdir(parents=True, exist_ok=True)
-        moved = archive / db_path.name
-        if moved.exists():
-            moved = archive / f'{db_path.stem}-{date.today():%Y%m%d}{db_path.suffix}'
-        if moved.exists():
-            raise ValueError(f'{moved} exists')
-        shutil.move(str(db_path), str(moved))
-    for suffix in ('-wal', '-shm', '-journal'):
-        side = Path(str(db_path) + suffix)
-        if side.exists():
-            shutil.move(str(side), str(archive / (side.name if not (archive / side.name).exists() else side.name + '.old')))
+        target = archive / db_path.name
+        if target.exists() or any(Path(str(target) + side.name[len(db_path.name):]).exists() for side in sides):
+            target = archive / f'{db_path.stem}-{date.today():%Y%m%d}{db_path.suffix}'
+        for path in [target] + [Path(str(target) + side.name[len(db_path.name):]) for side in sides]:
+            if path.exists():
+                raise ValueError(f'{path} exists')
+        if db_path.exists():
+            shutil.move(str(db_path), str(target))
+            moved = target
+        for side in sides:
+            if side.exists():
+                shutil.move(str(side), str(target) + side.name[len(db_path.name):])
     with sqlite3.connect(db_path) as db:
         db.execute('PRAGMA foreign_keys=ON')
         db.executescript((ontology.ROOT / 'schema.sql').read_text())

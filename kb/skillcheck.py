@@ -1,7 +1,7 @@
 """skillcheck: list each table name, command and option that a SKILL.md names and the code lacks.
 
 Usage: python3 kb/skillcheck.py SKILL.md [SKILL.md ...]
-Output: one line per finding, 'KIND<TAB>NAME<TAB>CONTEXT', then a count line per file. Exit code 1 when a finding exists.
+Output: a line '# FILE', one line per finding, 'KIND<TAB>NAME', then a count line per file. Exit code 1 when a finding exists.
 
 What the code reads from a SKILL.md (text between backticks, called a span):
   command  a span with a path 'kb/NAME.py' or 'scripts/NAME.py' followed by a word that starts with a lowercase
