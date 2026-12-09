@@ -515,6 +515,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "docling" },
     { name = "owlrl" },
+    { name = "pypdfium2" },
     { name = "rdflib" },
 ]
 
@@ -522,6 +523,7 @@ dependencies = [
 requires-dist = [
     { name = "docling", specifier = ">=2.157.0" },
     { name = "owlrl", specifier = "==7.6.2" },
+    { name = "pypdfium2", specifier = "==5.15.2" },
     { name = "rdflib", specifier = ">=7.6.0" },
 ]
 
