@@ -1,0 +1,19 @@
+{
+ "name": "example",
+ "domain": "ontology engineering",
+ "seed": "example",
+ "targets": ["{source_dir}/*.html", "{source_dir}/*.pdf"],
+ "gold": ["{source_dir}/reference.ttl"],
+ "questions": {
+  "known": ["tests/ontology_creation_competency_expect.json"]
+ },
+ "text_dir": "{extract_out}/txt",
+ "maps": {"index": "{maps_index}", "source_dir": "{source_dir}"},
+ "variants": [
+  {"name": "skill_first", "kind": "skill", "targets": ["{source_dir}/first.html"], "gold": ["{source_dir}/reference.ttl"]},
+  {"name": "skill_second", "kind": "skill", "targets": ["{source_dir}/second.html"], "gold": ["{source_dir}/reference.ttl"]}
+ ],
+ "repeat": 1,
+ "agents": true,
+ "sample_size": 30
+}
