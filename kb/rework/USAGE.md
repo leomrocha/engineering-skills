@@ -27,7 +27,7 @@ The common database includes checked procedures from NASA, ESA and building desi
 
 2. Run `python -B kb/rework/verify_rework_cases.py . kb/engineering.sqlite3 kb/rework/cases.jsonl kb/rework/section-ledger.jsonl` to replay the original section decisions. Run `python -B kb/rework/verify_metrology.py . kb/engineering.sqlite3` to exercise the bounded material, component, tolerance and thermal expansion examples.
 
-3. Export canonical rows with `python -B kb/catalog.py jsonl > common.jsonl` and restore to a fresh path with `python -B kb/catalog.py --db restored.sqlite3 restore common.jsonl`. The canonical JSON Lines file is sufficient for an offline database restore. An independently created SQLite file can have a different physical layout.
+3. Export canonical rows with `python -B kb/catalog.py --db kb/engineering.sqlite3 jsonl > common.jsonl` and restore to a fresh path with `python -B kb/catalog.py --db restored.sqlite3 restore common.jsonl`. The canonical JSON Lines file is sufficient for an offline database restore. An independently created SQLite file can have a different physical layout.
 
 4. For byte-identical replay start with the verified 0.4.5 database. Run `python -B kb/rework/rebuild.py cp15.sqlite3 stages`. Continue from `stages/rework-15.sqlite3` through the signed-off depth reviews in parent-digest order. Invoke `python -B kb/rework/add_depth.py prior.sqlite3 next.sqlite3 resources.jsonl seed.json review.json` for each increment. The release recovery bundle automates this chain and verifies every packaged file and the exact ZIP digest.
 
