@@ -1542,6 +1542,61 @@ class GateTests(unittest.TestCase):
         self.assertEqual(out['checks']['options']['nonstandard']['db']['checks'],
                          str((self.folder / 'other.sqlite3').resolve()))
 
+    def test_checks_json_without_the_key_db_gives_nonstandard(self):
+        self.write_checks(db=None)
+        out = ontology.gate(self.db, self.out)
+        self.assertEqual(out['checks']['options'], dict(
+            status='NONSTANDARD', nonstandard=dict(db=dict(value=str(self.db.resolve()), checks=None))))
+
+    def add_document(self, passage_ids):
+        """A second document doc-h with one section, the passages of passage_ids and one meaning per passage."""
+        db = sqlite3.connect(self.db)
+        db.execute('PRAGMA foreign_keys=ON')
+        with db:
+            db.execute("INSERT INTO source_document VALUES ('doc-h','Test','Document H')")
+            db.execute("INSERT INTO document_edition VALUES ('ed-h','doc-h','1','test','https://example.org/h')")
+            db.execute("INSERT INTO document_section VALUES ('sec-h','ed-h','Section 1')")
+            for ordinal, passage in enumerate(passage_ids):
+                db.execute('INSERT INTO source_passage(passage_id,section_id,ordinal,locator) VALUES (?,?,?,?)',
+                           (passage, 'sec-h', ordinal, f'L{ordinal}'))
+            ontology.load(db, dict(
+                entities=[dict(entity_id=f'ex:H{i}', kind='class') for i in range(len(passage_ids))],
+                meanings=[dict(meaning_id=f'mH{i}', entity_id=f'ex:H{i}', domain_id='general',
+                               authority='domain_passage', definition=f'A class H{i} under test.', passage_id=p)
+                          for i, p in enumerate(passage_ids)]))
+        db.close()
+        index = json.loads((self.folder / 'maps' / '_index.json').read_text())
+        index['H'] = dict(root='SOURCE_DIR', file='g.html', format=None, heading=None)
+        (self.folder / 'maps' / '_index.json').write_text(json.dumps(index))
+        (self.folder / 'maps' / 'H.json').write_text(json.dumps({}))
+
+    def test_a_document_whose_map_names_no_passage_enters_the_denominators(self):
+        self.add_document(['psg:H:1', 'psg:H:2'])
+        out = ontology.gate(self.db, self.out)
+        for name in ('quote_check', 'support'):
+            check = out['source'][name]
+            self.assertEqual(check['documents']['H'], dict(
+                status='PARTIAL', documents=['doc-h'], definitions=2, checked=0, skipped=2,
+                skipped_by_cause=dict(no_map_entry=0, no_digest=2), findings_count=0), name)
+            self.assertEqual(check['documents']['G']['definitions'], 1, name)
+            self.assertEqual((check['definitions'], check['checked'], check['skipped'], check['errors']), (3, 1, 2, 0))
+            self.assertEqual(check['status'], 'PARTIAL')
+
+    def test_passages_of_one_prefix_in_several_documents_give_an_error_of_the_entry(self):
+        self.add_document(['psg:H:1'])
+        db = sqlite3.connect(self.db)
+        with db:
+            db.execute("INSERT INTO source_passage(passage_id,section_id,ordinal,locator) "
+                       "SELECT 'psg:H:9',section_id,99,'L99' FROM source_passage WHERE passage_id=?", (P3,))
+        db.close()
+        out = ontology.gate(self.db, self.out)
+        for name in ('quote_check', 'support'):
+            check = out['source'][name]
+            self.assertEqual(check['documents']['H']['status'], 'ERROR', name)
+            self.assertIn('several documents', check['documents']['H']['error'])
+            self.assertEqual(check['documents']['G']['status'], 'ALL_CHECKED', name)
+            self.assertEqual(check['errors'], 1)
+
     def test_an_error_of_one_check_leaves_the_other_checks(self):
         self.write_checks(maps=None, rebuild=None)
         out = ontology.gate(self.db, self.out)

@@ -1761,12 +1761,33 @@ def gate_cq(db, checks_file, keys, level):
     return out
 
 
+def index_document(db, source):
+    """Document ID of the entry SOURCE of the map index: the document of the passages whose ID starts with
+    'psg:SOURCE:'. The map script names the passages of a source with this prefix. None when no passage has the
+    prefix, or when the database holds no document tables. ValueError when the passages of the prefix belong to
+    several documents."""
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {'source_passage', 'document_section', 'document_edition'} <= tables:
+        return None
+    prefix = f'psg:{source}:'
+    found = [d for d, in db.execute(
+        'SELECT DISTINCT e.document_id FROM source_passage p JOIN document_section s USING(section_id) '
+        'JOIN document_edition e USING(edition_id) WHERE substr(p.passage_id,1,?)=? ORDER BY 1',
+        (len(prefix), prefix))]
+    if len(found) > 1:
+        raise ValueError(f'the passages {prefix}* belong to several documents: {", ".join(found)}')
+    return found[0] if found else None
+
+
 def gate_passages(db, checks_file, keys, check, as_of, min_words, min_share):
     """quote-check or support for each document of the map index of the key maps.index. Each entry of the index
     names root (a key of maps.roots), file, format and heading; the map of document ID is the file ID.json beside the
-    index. Result: the sums of definitions, checked and skipped over the documents, the records of each document
-    (the denominators), the findings and the skipped definitions with the document ID. Status PARTIAL when one
-    document is PARTIAL or gives an error, else ALL_CHECKED."""
+    index. The check of entry ID reads the current definitions of the document of index_document(db, ID), also when
+    the map names no passage of the database. An entry without such a document gives the documents of the passages
+    that the map names (passages.definition_scope). Result: the sums of definitions, checked and skipped over the
+    documents, the records of each document (the denominators, and documents: the document IDs of the database),
+    the findings and the skipped definitions with the document ID. Status PARTIAL when one document is PARTIAL or
+    gives an error, else ALL_CHECKED."""
     if 'index' not in keys or not isinstance(keys.get('roots'), dict):
         raise ValueError(f'{checks_file}: key maps needs index and roots')
     index_path = checks_path(checks_file, keys['index'])
@@ -1779,15 +1800,17 @@ def gate_passages(db, checks_file, keys, check, as_of, min_words, min_share):
                 raise ValueError(f'root {entry.get("root")!r} of the map index is no key of maps.roots')
             source = checks_path(checks_file, keys['roots'][entry['root']]) / entry['file']
             mapping = json.loads((index_path.parent / f'{document}.json').read_text())
+            document_id = index_document(db, document)
             if check == 'quote_check':
-                result = passages.quote_check(source, db, mapping, entry.get('format'), entry.get('heading'), as_of)
+                result = passages.quote_check(source, db, mapping, entry.get('format'), entry.get('heading'), as_of,
+                                              document_id)
             else:
                 result = passages.support(source, db, mapping, entry.get('format'), entry.get('heading'), min_words,
-                                          min_share, as_of)
+                                          min_share, as_of, document_id)
         except GATE_ERRORS as error:
             documents[document] = dict(status='ERROR', error=str(error))
             continue
-        documents[document] = {k: result[k] for k in ('status', 'definitions', 'checked', 'skipped',
+        documents[document] = {k: result[k] for k in ('status', 'documents', 'definitions', 'checked', 'skipped',
                                                       'skipped_by_cause', 'findings_count')}
         for key in sums:
             sums[key] += result[key]
@@ -1870,7 +1893,7 @@ def gate(db_path, folder=GATE_DIR):
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
     of the output holds the path, the SHA-256 and the content of checks.json, and the record options: status
-    NONSTANDARD when the key db names another file than db_path, else STANDARD. The database file stays unchanged.
+    NONSTANDARD when checks.json holds no key db or the key db names another file than db_path, else STANDARD. The database file stays unchanged.
     Result: the content of gate.json."""
     checks_file, checks = passages.read_checks(db_path)
     if checks is None:
@@ -1880,10 +1903,10 @@ def gate(db_path, folder=GATE_DIR):
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
     db_file = Path(db_path).resolve()
     nonstandard = {}
-    if 'db' in checks:
-        named = checks_path(checks_file, checks['db']).resolve()
-        if named != db_file:
-            nonstandard['db'] = dict(value=str(db_file), checks=str(named))
+    if 'db' not in checks:
+        nonstandard['db'] = dict(value=str(db_file), checks=None)
+    elif (named := checks_path(checks_file, checks['db']).resolve()) != db_file:
+        nonstandard['db'] = dict(value=str(db_file), checks=str(named))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = dict(checks=dict(file=str(checks_file), sha256=hashlib.sha256(checks_file.read_bytes()).hexdigest(),
