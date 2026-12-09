@@ -1,0 +1,505 @@
+{
+ "as_of": "2026-12-09",
+ "db": "kb/ontology-creation/ontology-creation.sqlite3",
+ "declaration": [],
+ "upper": [],
+ "terms": {
+  "min_count": 3
+ },
+ "support": {
+  "min_words": 25,
+  "min_share": 0.3
+ },
+ "cq": {
+  "file": "_local/archive/ontology-creation/competency.sql",
+  "questions": "tests/ontology_creation_competency_questions.md",
+  "expect": null
+ },
+ "maps": {
+  "index": "_local/archive/ontology-creation/maps/_index.json",
+  "roots": {
+   "SOURCE_DIR": "_local/sources",
+   "WORK_DIR": "tmp/build-it3"
+  }
+ },
+ "rebuild": {
+  "seed": "_local/archive/ontology-creation/seed.json"
+ },
+ "checks": [
+  {
+   "id": "source.closure",
+   "section": "source",
+   "kind": "gate",
+   "function": "closure",
+   "reads": "open occurrences, untriaged candidates, entities, pointer entries, terms, triage rules without valid sample, form decisions without review, shared reason texts"
+  },
+  {
+   "id": "source.coverage",
+   "section": "source",
+   "kind": "gate",
+   "function": "coverage",
+   "reads": "documents without recognition or term run, cited passages without summary, documents without extraction record, verified extraction records"
+  },
+  {
+   "id": "source.structure.class_without_superclass",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "class_without_superclass"
+  },
+  {
+   "id": "source.structure.entity_without_relation",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "entity_without_relation"
+  },
+  {
+   "id": "source.structure.property_without_domain",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "property_without_domain"
+  },
+  {
+   "id": "source.structure.property_without_range",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "property_without_range"
+  },
+  {
+   "id": "source.structure.shared_canonical_label",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "shared_canonical_label"
+  },
+  {
+   "id": "source.structure.declaration_property_with_domain",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "declaration_property_with_domain"
+  },
+  {
+   "id": "source.structure.property_axiom_on_non_property",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "property_axiom_on_non_property"
+  },
+  {
+   "id": "source.structure.entity_with_two_names",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "entity_with_two_names"
+  },
+  {
+   "id": "source.structure.class_outside_upper",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "class_outside_upper"
+  },
+  {
+   "id": "source.structure.declaration_without_isdefinedby",
+   "section": "source",
+   "kind": "gate",
+   "function": "structure",
+   "set": "declaration_without_isdefinedby"
+  },
+  {
+   "id": "source.quote_check",
+   "section": "source",
+   "kind": "gate",
+   "function": "gate_passages",
+   "option_keys": [
+    "maps.index",
+    "maps.roots"
+   ]
+  },
+  {
+   "id": "source.support",
+   "section": "source",
+   "kind": "gate",
+   "function": "gate_passages",
+   "option_keys": [
+    "maps.index",
+    "maps.roots",
+    "support.min_words",
+    "support.min_share"
+   ]
+  },
+  {
+   "id": "source.verify",
+   "section": "source",
+   "kind": "gate",
+   "function": "verify"
+  },
+  {
+   "id": "source.rebuild",
+   "section": "source",
+   "kind": "gate",
+   "function": "rebuild_check",
+   "option_keys": [
+    "rebuild.seed"
+   ]
+  },
+  {
+   "id": "source.cq",
+   "section": "source",
+   "kind": "gate",
+   "function": "gate_cq",
+   "level": "L1",
+   "option_keys": [
+    "cq.file",
+    "cq.questions",
+    "cq.expect"
+   ]
+  },
+  {
+   "id": "derived.reasoning_run",
+   "section": "derived",
+   "kind": "gate",
+   "function": "reasoning_record"
+  },
+  {
+   "id": "derived.structure.type_from_domain_only",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "type_from_domain_only"
+  },
+  {
+   "id": "derived.structure.violation",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "violation"
+  },
+  {
+   "id": "derived.structure.superseded_rule_open",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "superseded_rule_open"
+  },
+  {
+   "id": "derived.structure.rule_filter_warning",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "rule_filter_warning"
+  },
+  {
+   "id": "derived.structure.owl2rl_stale",
+   "section": "derived",
+   "kind": "gate",
+   "function": "structure",
+   "set": "owl2rl_stale"
+  },
+  {
+   "id": "derived.check_owl",
+   "section": "derived",
+   "kind": "gate",
+   "function": "check_owl"
+  },
+  {
+   "id": "derived.cq",
+   "section": "derived",
+   "kind": "gate",
+   "function": "gate_cq",
+   "level": "L2",
+   "option_keys": [
+    "cq.file",
+    "cq.questions",
+    "cq.expect"
+   ]
+  },
+  {
+   "id": "derived.violates",
+   "section": "derived",
+   "kind": "gate",
+   "function": "count of kb_fact rows with predicate kb:violates"
+  },
+  {
+   "id": "oops.P02",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P02",
+   "title": "Creating synonyms as classes",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT a.subject,a.object FROM current_fact a WHERE a.predicate='owl:equivalentClass' AND a.origin='asserted' AND substr(a.subject,1,instr(a.subject||':',':'))=substr(a.object,1,instr(a.object||':',':')) AND a.subject<>a.object",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P03",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P03",
+   "title": "Creating the relationship \"is\" instead of rdfs:subClassOf, rdf:type or owl:sameAs",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT f.fact_id,f.subject,f.predicate,f.object FROM current_fact f WHERE f.origin='asserted' AND lower(substr(f.predicate,instr(f.predicate,':')+1)) IN ('is','isa','is_a','is-a')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P04",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P04",
+   "title": "Creating unconnected ontology elements",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT entity_id,kind FROM entity_without_relation",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P06",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P06",
+   "title": "Including cycles in a class hierarchy",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "WITH RECURSIVE up(start,cur) AS (SELECT subject,object FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted' AND object_kind='entity' UNION SELECT up.start,f.object FROM up JOIN current_fact f ON f.subject=up.cur AND f.predicate='rdfs:subClassOf' AND f.origin='asserted' AND f.object_kind='entity') SELECT DISTINCT start AS entity_id FROM up WHERE cur=start",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P08",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P08",
+   "title": "Missing annotations",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT e.entity_id,e.kind FROM current_entity e WHERE e.status='active' AND NOT EXISTS(SELECT 1 FROM entity_label l WHERE l.entity_id=e.entity_id)",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P11",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P11",
+   "title": "Missing domain or range in properties",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT entity_id,kind,'domain' AS missing FROM property_without_domain UNION ALL SELECT entity_id,kind,'range' FROM property_without_range",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P13",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P13",
+   "title": "Inverse relationships not explicitly declared",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT e.entity_id FROM current_entity e WHERE e.kind='object_property' AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.predicate='owl:inverseOf' AND (f.subject=e.entity_id OR f.object=e.entity_id)) AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.subject=e.entity_id AND f.predicate='rdf:type' AND f.object='owl:SymmetricProperty')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P19",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P19",
+   "title": "Defining multiple domains or ranges in properties",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT subject AS entity_id,predicate,count(*) AS statements FROM current_fact WHERE predicate IN ('rdfs:domain','rdfs:range') AND origin='asserted' GROUP BY subject,predicate HAVING count(*)>1",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P21",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P21",
+   "title": "Using a miscellaneous class",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT DISTINCT l.entity_id,l.label FROM entity_label l JOIN current_entity e USING(entity_id) WHERE e.kind='class' AND (lower(l.label) GLOB '*misc*' OR lower(l.label) IN ('other','others') OR lower(l.label) GLOB 'other [a-z]*')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P22",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P22",
+   "title": "Using different naming conventions in the ontology",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT kind,count(DISTINCT conv) AS conventions FROM (SELECT kind,CASE WHEN local GLOB '*_*' THEN 'underscore' WHEN local GLOB '*-*' THEN 'hyphen' WHEN local GLOB '*[a-z][A-Z]*' THEN 'camel' WHEN local GLOB '*[A-Z]*' THEN 'upper' ELSE 'lower' END AS conv FROM (SELECT kind,substr(entity_id,instr(entity_id,':')+1) AS local FROM current_entity WHERE instr(entity_id,':')>0)) GROUP BY kind HAVING count(DISTINCT conv)>1",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P23",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P23",
+   "title": "Duplicating a datatype already provided by the implementation language",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT DISTINCT l.entity_id,l.label FROM entity_label l JOIN current_entity e USING(entity_id) WHERE e.kind='class' AND lower(l.label) IN ('string','integer','int','boolean','float','double','decimal','date','datetime','time','duration','byte','long','short')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P24",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P24",
+   "title": "Using recursive definitions",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT fact_id,subject,predicate FROM current_fact WHERE origin='asserted' AND object_kind='entity' AND subject=object AND predicate IN ('rdfs:subClassOf','rdfs:subPropertyOf','owl:equivalentClass','owl:equivalentProperty')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P25",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P25",
+   "title": "Defining a relationship as inverse to itself",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT fact_id,subject FROM current_fact WHERE predicate='owl:inverseOf' AND origin='asserted' AND subject=object",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P26",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P26",
+   "title": "Defining inverse relationships for a symmetric one",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT f.fact_id,f.subject,f.object FROM current_fact f WHERE f.predicate='owl:inverseOf' AND f.origin='asserted' AND f.subject<>f.object AND EXISTS(SELECT 1 FROM current_fact s WHERE s.predicate='rdf:type' AND s.object='owl:SymmetricProperty' AND s.subject IN (f.subject,f.object))",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P32",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P32",
+   "title": "Several classes with the same label",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT domain_id,normalized,language,entities,entity_ids FROM shared_canonical_label",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P34",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P34",
+   "title": "Untyped class",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT DISTINCT c.cls AS entity_id FROM (SELECT object AS cls FROM current_fact WHERE predicate IN ('rdf:type','rdfs:subClassOf') AND object_kind='entity' AND origin='asserted' AND NOT (predicate='rdf:type' AND object IN ('owl:Class','rdfs:Class','owl:ObjectProperty','owl:DatatypeProperty','owl:AnnotationProperty','rdf:Property','owl:NamedIndividual','owl:Thing','owl:SymmetricProperty','owl:TransitiveProperty','owl:FunctionalProperty','owl:InverseFunctionalProperty','owl:ReflexiveProperty','owl:IrreflexiveProperty','owl:AsymmetricProperty','rdfs:Datatype','skos:Concept')) UNION SELECT subject FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted') c WHERE c.cls NOT LIKE 'owl:%' AND c.cls NOT LIKE 'rdfs:%' AND NOT EXISTS(SELECT 1 FROM current_entity e WHERE e.entity_id=c.cls AND e.kind='class')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P35",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P35",
+   "title": "Untyped property",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT DISTINCT f.predicate AS entity_id FROM current_fact f WHERE f.origin='asserted' AND f.predicate NOT LIKE 'rdf:%' AND f.predicate NOT LIKE 'rdfs:%' AND f.predicate NOT LIKE 'owl:%' AND f.predicate NOT LIKE 'skos:%' AND f.predicate NOT LIKE 'xsd:%' AND f.predicate NOT LIKE 'kb:%' AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate) AND NOT EXISTS(SELECT 1 FROM current_entity e WHERE e.entity_id=f.predicate AND e.kind IN ('object_property','datatype_property','annotation_property'))",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "oops.P36",
+   "section": "oops",
+   "kind": "oops",
+   "pitfall": "P36",
+   "title": "URI contains file extension",
+   "tables": [
+    "current_entity",
+    "current_fact",
+    "entity_label"
+   ],
+   "sql": "SELECT entity_id,iri FROM current_entity WHERE iri IS NOT NULL AND (lower(iri) GLOB '*.owl*' OR lower(iri) GLOB '*.rdf*' OR lower(iri) GLOB '*.ttl*' OR lower(iri) GLOB '*.n3*' OR lower(iri) GLOB '*.rdfxml*')",
+   "pass_when": "the query returns no row (P22: no row per kind)"
+  }
+ ],
+ "oops_not_detectable": {
+  "P01": "sense of an identifier needs a reader",
+  "P05": "semantic",
+  "P07": "semantic",
+  "P09": "needs the requirements of the ORSD",
+  "P10": "needs a reader to find the classes that need disjointness",
+  "P12": "needs a reader",
+  "P14": "the KB tables hold no restriction",
+  "P15": "the KB tables hold no restriction",
+  "P16": "the KB tables hold no restriction",
+  "P17": "needs instance data",
+  "P18": "semantic",
+  "P20": "semantic",
+  "P27": "semantic",
+  "P28": "semantic",
+  "P29": "semantic",
+  "P30": "needs a reader",
+  "P31": "semantic",
+  "P33": "the KB tables hold no property chain",
+  "P37": "needs web access",
+  "P38": "the KB tables hold no ontology header",
+  "P39": "the KB tables hold no ontology header",
+  "P40": "needs web access",
+  "P41": "the KB tables hold no ontology header"
+ }
+}
