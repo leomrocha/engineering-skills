@@ -110,6 +110,15 @@ class ExampleProfileTests(Base):
             self.assertTrue(entry['title'] and entry['description'])
         self.assertEqual(measures['M10']['model'], 'code')
 
+    def test_tracked_benchmark_files_hold_no_local_path(self):
+        files = [ROOT / 'kb' / 'benchmark.py', benchmark.CATALOGUE, benchmark.DEFECTS_FIXTURE,
+                 ROOT / 'tests' / 'ontology-engineering' / 'ontology_creation_competency_expect.json',
+                 PROFILE, *sorted(benchmark.BENCH_DIR.glob('*.json'))]
+        for path in files:
+            text = path.read_text()
+            for local in ('_local/', 'tmp/'):
+                self.assertNotIn(local, text, f'{path.name} holds {local}')
+
 
 if __name__ == '__main__':
     unittest.main()

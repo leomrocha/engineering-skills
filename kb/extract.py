@@ -716,9 +716,10 @@ def check_output(window):
     elif start and end["page"] < start["page"]:
         defects.append(f"end page {end['page']} lies before the start cursor page {start['page']}")
     plan_data = read_json(Path(window["output"]).parent / "plan.json")
-    last_page = next(p["end_page"] for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
-    if data["sequence_end"] and window["end_page"] < last_page:
-        defects.append(f"sequence_end is true, and the last page {last_page} of the sequence lies outside the window")
+    sequence_end_page = next(p["end_page"] for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
+    if data["sequence_end"] and window["end_page"] < sequence_end_page:
+        defects.append(f"sequence_end is true, and the last page {sequence_end_page} of the sequence "
+                       "lies outside the window")
     last = data["texts"][-1]["text"] if data["texts"] else None
     if last is None or not normalize(end["text"]) or not normalize(last).endswith(normalize(end["text"])):
         defects.append("end text differs from the end of the text of the last text item")
