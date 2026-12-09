@@ -1,0 +1,5748 @@
+[
+  {
+    "id": "CQ-OC-01a",
+    "question": "Which activities does the METHONTOLOGY paper list in its conclusion as the activities of the ontology development process?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "planify",
+      "specify",
+      "acquire knowledge",
+      "conceptualize",
+      "formalize",
+      "integrate",
+      "implement",
+      "evaluate",
+      "document",
+      "maintain"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 439
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 441
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 443
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 445
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-01b",
+    "question": "How many activities does the METHONTOLOGY paper list in its conclusion for the ontology development process?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 10,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 439
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 441
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 443
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 445
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-01c",
+    "question": "Which two activities does the METHONTOLOGY paper name as the first activity and the last activity of the ontology life cycle?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "planification",
+      "maintenance"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 119
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-01d",
+    "question": "Does the ontology development process of METHONTOLOGY imply an order of execution of its activities?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 46
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 47
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 103
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 104
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-02a",
+    "question": "Which life cycle does the METHONTOLOGY paper propose for building ontologies?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "evolving prototype"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 196
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 200
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 447
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-02b",
+    "question": "Does the evolving prototype life cycle let the ontologist modify, add and remove definitions in the ontology at any time?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 198
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 199
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-02c",
+    "question": "Does the waterfall life cycle let the ontologist include, remove or modify terms in the ontology?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 181
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 182
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-02d",
+    "question": "Does the incremental life cycle permit the inclusion of new definitions that are not planned?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 192
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 193
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-02e",
+    "question": "Which life cycle models does the METHONTOLOGY paper compare in its section 3?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "waterfall",
+      "incremental",
+      "evolving prototype"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 172
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 187
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 196
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-03a",
+    "question": "Which tasks does the METHONTOLOGY paper state are carried out during the whole life of the ontology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "knowledge acquisition",
+      "evaluation",
+      "documentation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 181
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 182
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 183
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-03b",
+    "question": "Through which states does the ontology life cycle of METHONTOLOGY move?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "specification",
+      "conceptualization",
+      "formalization",
+      "integration",
+      "implementation",
+      "maintenance"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 174
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 175
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 176
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-03c",
+    "question": "How many states does the ontology life cycle of METHONTOLOGY have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 174
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 175
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 176
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-03d",
+    "question": "With which phase does most of the knowledge acquisition run simultaneously in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "requirements specification"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 185
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 186
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 187
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 325
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 326
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-03e",
+    "question": "Does knowledge acquisition decrease as the ontology development process moves forward in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 187
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 188
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 327
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-04a",
+    "question": "Which information items does METHONTOLOGY propose to include, at least, in the ontology specification document?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "purpose",
+      "level of formality",
+      "scope"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 260
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 262
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 272
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-04b",
+    "question": "How many information items does METHONTOLOGY propose to include, at least, in the ontology specification document?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 260
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 262
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 272
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-04c",
+    "question": "Which items does the purpose of the ontology include in the METHONTOLOGY specification document?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "intended uses",
+      "scenarios of use",
+      "end-users"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 260
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 261
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-04d",
+    "question": "Which items does the scope include in the METHONTOLOGY specification document?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "set of terms",
+      "characteristics",
+      "granularity"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 275
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 276
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-04e",
+    "question": "Which degrees of formality, other than semi-informal, does the METHONTOLOGY paper cite from Uschold for the level of formality?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "highly informal",
+      "semi-formal",
+      "rigorously formal"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 269
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 270
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05a",
+    "question": "Which kinds of terms does the Glossary of Terms of METHONTOLOGY include?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "concepts",
+      "instances",
+      "verbs",
+      "properties"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 314
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 315
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05b",
+    "question": "Which intermediate representations does METHONTOLOGY use to describe concepts?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "data dictionary",
+      "tables of instance attributes",
+      "tables of class attributes",
+      "tables of constants",
+      "tables of instances",
+      "attributes classification trees"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 349
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 352
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 360
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 361
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 363
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 364
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05c",
+    "question": "Which intermediate representations does METHONTOLOGY use to describe verbs?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "VerbsDictionary",
+      "Table of Conditions"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 395
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 396
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05d",
+    "question": "Which two intermediate representations do the concept branch and the verb branch of METHONTOLOGY conceptualization both use?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "tables of formulas",
+      "tables of rules"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 374
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 376
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05e",
+    "question": "Which two representations does METHONTOLOGY build for each set of related concepts and related verbs?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "concepts classification",
+      "verbs diagram"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 334
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 336
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-05f",
+    "question": "Which intermediate representation does METHONTOLOGY conceptualization build first?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "glossary of terms"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 313
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 314
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 314
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06a",
+    "question": "Which two terms does evaluation subsume in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "verification",
+      "validation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 444
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 446
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06b",
+    "question": "Which term names the technical process that guarantees the correctness of an ontology with respect to a frame of reference in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "verification"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 446
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 447
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 448
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 449
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06c",
+    "question": "Which term names the guarantee that the ontologies correspond to the system that they are supposed to represent in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "validation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 450
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 451
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 452
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06d",
+    "question": "Which three items does METHONTOLOGY evaluation judge?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ontologies",
+      "software environment",
+      "documentation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 436
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 438
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06e",
+    "question": "Which document is the frame of reference of evaluation in METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "requirements specification document"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 440
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 442
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-06f",
+    "question": "Does METHONTOLOGY evaluation run during each phase and between phases of the life cycle?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 442
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07a",
+    "question": "How many steps does Ontology Development 101 give in its section 3?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 7,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 203
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 277
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 295
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 367
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 408
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 521
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07b",
+    "question": "Which steps does Ontology Development 101 give in its section 3?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Determine the domain and scope of the ontology",
+      "Consider reusing existing ontologies",
+      "Enumerate important terms in the ontology",
+      "Define the classes and the class hierarchy",
+      "Define the properties of classes—slots",
+      "Define the facets of the slots",
+      "Create instances"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 203
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 277
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 295
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 367
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 408
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 521
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07c",
+    "question": "Which step number does \"Consider reusing existing ontologies\" have in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 2,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07d",
+    "question": "Which step number does \"Enumerate important terms in the ontology\" have in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 277
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07e",
+    "question": "Which step number does \"Define the facets of the slots\" have in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 408
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07f",
+    "question": "Which step number does \"Create instances\" have in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 7,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 521
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-07g",
+    "question": "Does Ontology Development 101 state that ontology development is an iterative process?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 181
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-08a",
+    "question": "Which activity of METHONTOLOGY covers the reuse of definitions already built into other ontologies, the subject of step 2 of Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "integration"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 412
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 414
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 415
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-08b",
+    "question": "Which document does the METHONTOLOGY activity that corresponds to step 2 of Ontology Development 101 produce?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "integration document"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 383
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 384
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-08c",
+    "question": "Which items does the integration document of METHONTOLOGY summarize?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "meta-ontology",
+      "term in the conceptual model",
+      "ontology from which you will take its definition",
+      "definition and its arguments in the ontology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 390
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 395
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 396
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 397
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-08d",
+    "question": "Which two sources of definitions does the integration activity of METHONTOLOGY inspect?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "meta-ontologies",
+      "libraries of"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 367
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 372
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-08e",
+    "question": "Which step number of Ontology Development 101 corresponds to the integration activity of METHONTOLOGY?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 2,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 248
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 412
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 414
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-09a",
+    "question": "Which document does the requirements specification process of the LOT methodology produce?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ontology requirement specification document"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 34
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-09b",
+    "question": "In which forms does the LOT methodology write the ontological requirements?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "competency questions",
+      "statements"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 25
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 26
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 27
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-09c",
+    "question": "Which parties validate the ontology requirements in the LOT methodology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "domain experts",
+      "users",
+      "ontology development team"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 35
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 37
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-09d",
+    "question": "Which two properties of the ontology requirements does the validation of the LOT methodology check?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "correct",
+      "complete"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 37
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 38
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-09e",
+    "question": "Which party generates the first proposal of ontological requirements in the LOT methodology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ontology development team"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 24
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 25
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10a",
+    "question": "Through which units of work does the LOT methodology carry out the ontology implementation phase?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "sprints"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 51
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 52
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10b",
+    "question": "Does the LOT methodology allow modification and addition of requirements during the development?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 49
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 50
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 51
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10c",
+    "question": "What is the output of each iteration of the LOT ontology implementation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "new version of the ontology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 59
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10d",
+    "question": "Which sub-activities does the ontology implementation activity of the LOT methodology include?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "conceptualization",
+      "ontology reuse",
+      "encoding",
+      "evaluation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 61
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 69
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 78
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 83
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10e",
+    "question": "According to which criterion do the ontology developers schedule and plan the ontology development in the LOT methodology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "prioritization of the requirements"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 53
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 54
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 55
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-10f",
+    "question": "Does one iteration of the LOT ontology implementation implement all requirements?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 57
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 58
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11a",
+    "question": "Do competency questions generate ontological commitments, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 88
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11b",
+    "question": "Are informal competency questions requirements in the form of questions that an ontology must be able to answer, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 68
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 69
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11c",
+    "question": "Which two things do competency questions evaluate, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ontological commitments",
+      "expressiveness of the ontology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 89
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 90
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11d",
+    "question": "For which elements of a proposed ontology must an informal competency question first exist, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "object",
+      "attribute",
+      "relation",
+      "axiom"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 79
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 80
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11e",
+    "question": "Must the competency questions of Ontology Development 101 be exhaustive?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 234
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 235
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-11f",
+    "question": "Which property of the ontology does a list of competency questions help to determine in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "scope"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 230
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12a",
+    "question": "Which stages does the Grüninger and Fox procedure for ontology design and evaluation have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "motivating scenario",
+      "informal competency questions",
+      "Specification in First-Order Logic — Terminology",
+      "formal competency questions",
+      "Specification in First-Order Logic — Axioms",
+      "completeness theorems"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 35
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 66
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 151
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 197
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 248
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 343
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12b",
+    "question": "How many stages does the Grüninger and Fox procedure for ontology design and evaluation have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 34
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 65
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 150
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 196
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 247
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 342
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12c",
+    "question": "Which stage follows the informal competency questions in the Grüninger and Fox procedure?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Specification in First-Order Logic — Terminology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 151
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 153
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12d",
+    "question": "Which stage follows the terminology stage in the Grüninger and Fox procedure?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "formal competency questions"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 196
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 198
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 199
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12e",
+    "question": "Which stage is the last stage of the Grüninger and Fox procedure?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "completeness theorems"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 342
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 344
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 345
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 383
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-12f",
+    "question": "Which stage comes first in the Grüninger and Fox procedure?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "motivating scenario"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 34
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 36
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 67
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-13a",
+    "question": "Which two items must a proposal for a new ontology or an extension to an ontology describe, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "motivating scenario",
+      "set of intended solutions to the problems presented in the scenario"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 44
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 45
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-13b",
+    "question": "For which elements of an ontology does the description of the motivating scenario provide the rationale?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "objects"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 45
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 46
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-13c",
+    "question": "Which set must accompany every proposal for a new or extended ontology, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "formal competency questions"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 215
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 216
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-14a",
+    "question": "Do Grüninger and Fox ask for competency questions defined in a stratified manner?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 83
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-14b",
+    "question": "Do higher level competency questions require the solution of lower level questions in the Grüninger and Fox structure?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 83
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 84
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-14c",
+    "question": "Is an ontology well-designed when all its competency questions have the form of simple lookup queries, according to Grüninger and Fox?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 84
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 85
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-15a",
+    "question": "How many basic questions does Ontology Development 101 give to determine the domain and scope of an ontology?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 206
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 207
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 208
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 209
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-15b",
+    "question": "Which basic questions does Ontology Development 101 give to determine the domain and scope of an ontology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "What is the domain that the ontology will cover?",
+      "For what we are going to use the ontology?",
+      "For what types of questions the information in the ontology should provide answers?",
+      "Who will use and maintain the ontology?"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 206
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 207
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 208
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 209
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-15c",
+    "question": "In which step number does Ontology Development 101 determine the domain and scope of the ontology?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 203
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-16a",
+    "question": "Are the most specific concepts that constitute answers to the competency questions of Step 1 candidates for individuals in Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 837
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 838
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 839
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-16b",
+    "question": "What determines the level of granularity of the representation in Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "potential application of the ontology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 835
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 836
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-16c",
+    "question": "With which decision does deciding where classes end and individual instances begin start in Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "lowest level of granularity in the representation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 833
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 834
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 835
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-16d",
+    "question": "Which step number of Ontology Development 101 identifies the competency questions that section 4.6 uses to find the individuals?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 837
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 838
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 231
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-16e",
+    "question": "Are individual instances the most specific concepts represented in a knowledge base, according to Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 840
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 841
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-17a",
+    "question": "Which approaches does Ontology Development 101 give to develop a class hierarchy?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "top-down",
+      "bottom-up",
+      "combination"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 298
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 311
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 316
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-17b",
+    "question": "How many approaches does Ontology Development 101 give to develop a class hierarchy?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 298
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 311
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 316
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-17c",
+    "question": "Which development process starts with the definition of the most general concepts in the domain?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "top-down"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 298
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 299
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-17d",
+    "question": "Which development process starts with the definition of the most specific classes?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "bottom-up"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 311
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 312
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-17e",
+    "question": "Which development process defines the more salient concepts first and then generalizes and specializes them?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "combination"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 316
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 317
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 318
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-18a",
+    "question": "If class A is a superclass of class B, is every instance of B also an instance of A, according to Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 352
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 353
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-18b",
+    "question": "Which relation to the concept of the superclass does a subclass represent in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "kind of"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 354
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 570
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 571
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-18c",
+    "question": "Which relation does the class hierarchy represent in section 4.1 of Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "is-a"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 566
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-18d",
+    "question": "Which OWL 2 functional-style axiom states that the class Woman is a subclass of the class Person in the OWL 2 Primer?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "SubClassOf"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 169
+      },
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 171
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-19a",
+    "question": "Does Ontology Development 101 state that concepts that form a natural hierarchy are represented as classes?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 856
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 857
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-19b",
+    "question": "On what does the decision between a class and an individual instance depend in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "potential applications of the ontology"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 832
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 833
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-19c",
+    "question": "Which kind of element must Bourgogne region be in order to have subclasses or instances, in the example of Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "class"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 862
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 863
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-20a",
+    "question": "Can disjoint classes have instances in common, according to Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 930
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 931
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-20b",
+    "question": "What does a system indicate when a class is a subclass of two classes that are declared disjoint, according to Ontology Development 101?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "modeling error"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 937
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 938
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 939
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-20c",
+    "question": "Which two wine classes does Ontology Development 101 give as disjoint classes?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Red wine",
+      "White wine"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 934
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 935
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-20d",
+    "question": "Can an individual be an instance of both of two disjoint classes, according to the OWL 2 Primer?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 229
+      },
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 230
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-20e",
+    "question": "Must the disjointness of two classes be explicitly stated for a reasoning system to make use of it, according to the OWL 2 Primer?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 230
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-21a",
+    "question": "Which types of object properties can become slots in an ontology, according to Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "“intrinsic” properties",
+      "“extrinsic” properties",
+      "parts",
+      "relationships to other individuals"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 385
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 386
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 387
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 388
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 390
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-21b",
+    "question": "How many types of object properties that can become slots does Ontology Development 101 list?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 379
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 380
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 381
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 383
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-21c",
+    "question": "At which class does Ontology Development 101 attach a slot?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "most general class that can have that property"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 404
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-21d",
+    "question": "Do all subclasses of a class inherit the slot of that class in Ontology Development 101?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 399
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-21e",
+    "question": "At which class does Ontology Development 101 attach the slots body and color?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Wine"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 405
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 406
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22a",
+    "question": "For the triple P rdfs:domain C, which position of the triples with predicate P holds the resources that are instances of class C?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "subject"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 350
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 352
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 353
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22b",
+    "question": "For the triple P rdfs:range C, which position of the triples with predicate P holds the resources that are instances of class C?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "object"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 322
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 324
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 325
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22c",
+    "question": "When a property P has more than one rdfs:domain property, are the subjects of triples with predicate P instances of all the stated classes?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 355
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 356
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 357
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22d",
+    "question": "When a property P has more than one rdfs:range property, are the objects of triples with predicate P instances of all the stated classes?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 327
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 328
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 329
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22e",
+    "question": "Of which class is P an instance, according to the triple P rdfs:domain C?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdf:Property"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 350
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 351
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-22f",
+    "question": "Of which class is C an instance, according to the triple P rdfs:range C?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdfs:Class"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 322
+      },
+      {
+        "file": "tmp/once/txt/OC-S005.html.txt",
+        "line": 324
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-23a",
+    "question": "Which OBO Foundry principle number requires textual definitions?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-23b",
+    "question": "For which terms must an ontology have textual definitions under the OBO Foundry principle Textual Definitions?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "majority of its classes",
+      "top level terms"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-23c",
+    "question": "Does the OBO Foundry principle Textual Definitions use the requirement level MUST?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-24a",
+    "question": "Which OBO Foundry principle number covers a proposed change to a definition that would substantially change the referents of a term?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 19,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 122
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-24b",
+    "question": "Which items must an ontology create when a proposed change to a definition would substantially change the referents of a term, under the OBO Foundry principles?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "new term",
+      "new IRI",
+      "definition"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 122
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-24c",
+    "question": "Must the definition of a term always denote the same referents under the OBO Foundry principle Term Stability?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 122
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-24d",
+    "question": "Which name does the OBO Foundry quick summary give to principle 19?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Term Stability"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 122
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25a",
+    "question": "Which classes does BFO 2020 declare as direct subclasses of entity (BFO_0000001)?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000003"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 926
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 945
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25b",
+    "question": "Which labels do the direct subclasses of entity (BFO_0000001) have in BFO 2020?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "continuant",
+      "occurrent"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 935
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 947
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25c",
+    "question": "Which named class does IAO declare as the direct superclass of information content entity (IAO_0000030)?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000031"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4166
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4167
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25d",
+    "question": "Which named class does BFO 2020 declare as the direct superclass of generically dependent continuant (BFO_0000031)?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000002"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1314
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1315
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25e",
+    "question": "Which named BFO classes are direct or indirect superclasses of information content entity (IAO_0000030)?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000031",
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4167
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1315
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 926
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25f",
+    "question": "Which label does the BFO class BFO_0000031 have?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "generically dependent continuant"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1317
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25g",
+    "question": "Does BFO 2020 declare continuant (BFO_0000002) disjoint with occurrent (BFO_0000003)?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 925
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 933
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-25h",
+    "question": "Is information content entity (IAO_0000030) a direct or indirect subclass of continuant (BFO_0000002)?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4167
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1315
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26a",
+    "question": "Which object property of IAO has the label \"is about\"?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000136"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1337
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1349
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26b",
+    "question": "Which class is the rdfs:domain of the IAO object property is about (IAO_0000136)?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000030"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1337
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1338
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26c",
+    "question": "Which label does the domain class of the IAO object property is about (IAO_0000136) have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "information content entity"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1338
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4184
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26d",
+    "question": "To which class does IAO restrict the values of is about (IAO_0000136) in the someValuesFrom restriction on information content entity (IAO_0000030)?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4170
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4171
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26e",
+    "question": "Which class does IAO declare as the direct superclass of document (IAO_0000310)?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000030"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 5210
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 5211
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-26f",
+    "question": "To which kind of thing does the IAO definition of is about (IAO_0000136) relate an information artifact?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "entity"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1341
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27a",
+    "question": "Which OntoLex-Lemon classes represent the unit of analysis of the lexicon, the grammatical realization of that unit, and the lexical meaning of that unit when it refers to an ontology element?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#LexicalEntry",
+      "http://www.w3.org/ns/lemon/ontolex#Form",
+      "http://www.w3.org/ns/lemon/ontolex#LexicalSense"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 154
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 155
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 178
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 179
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 371
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 372
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27b",
+    "question": "Which OntoLex-Lemon property relates a lexical entry to one grammatical form variant of the entry?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#lexicalForm"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 183
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 184
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27c",
+    "question": "Which OntoLex-Lemon property indicates the written representation of a form?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#writtenRep"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 189
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 190
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27d",
+    "question": "Which OntoLex-Lemon property relates a lexical entry to one of its lexical senses?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#sense"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 397
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 398
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27e",
+    "question": "Which OntoLex-Lemon property relates a lexical sense to the ontological predicate that represents the denotation of the lexical entry?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#reference"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 404
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 405
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27f",
+    "question": "Which two OntoLex-Lemon properties form the chain that is equivalent to the property denotes?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#sense",
+      "http://www.w3.org/ns/lemon/ontolex#reference"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 369
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 307
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27g",
+    "question": "Which OntoLex-Lemon class represents a mental abstraction, concept or unit of thought that a collection of senses can lexicalize?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#LexicalConcept"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 433
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 434
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27h",
+    "question": "Which OntoLex-Lemon property relates a lexical concept to a lexical sense that lexicalizes the concept?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#lexicalizedSense"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 450
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 451
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27i",
+    "question": "What is the minimum number of forms of an OntoLex-Lemon lexical entry?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 156
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 157
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-27j",
+    "question": "What is the minimum number of written representations of an OntoLex-Lemon form?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 180
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 187
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28a",
+    "question": "How many lexical entries does one OntoLex-Lemon lexical sense have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 373
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28b",
+    "question": "How many references in the ontology does one OntoLex-Lemon lexical sense have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 373
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28c",
+    "question": "Which examples of conditions does OntoLex-Lemon name for the properties that a lexical sense can carry?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "context",
+      "register",
+      "domain"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 374
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28d",
+    "question": "Can an OntoLex-Lemon lexical sense carry additional properties that describe the conditions under which the lexical entry has the ontological entity as meaning?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 374
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28e",
+    "question": "Which characteristic does OntoLex-Lemon define for the property reference?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "functional"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-28f",
+    "question": "Which characteristic does OntoLex-Lemon define for the property sense?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "inverse functional"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 402
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-29a",
+    "question": "What is the maximum number of skos:prefLabel values of a resource for each language tag?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1127
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1128
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1129
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-29b",
+    "question": "Which SKOS labeling properties are pairwise disjoint properties?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#prefLabel",
+      "http://www.w3.org/2004/02/skos/core#altLabel",
+      "http://www.w3.org/2004/02/skos/core#hiddenLabel"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1124
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1125
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1126
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 756
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-29c",
+    "question": "Which SKOS integrity condition limits the number of skos:prefLabel values per language tag?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "S14"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1127
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-29d",
+    "question": "Which SKOS integrity condition makes skos:prefLabel, skos:altLabel and skos:hiddenLabel pairwise disjoint?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "S13"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1124
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-29e",
+    "question": "Is a resource with two skos:prefLabel values that have the same language tag consistent with the SKOS integrity conditions?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1127
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1128
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1129
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-30a",
+    "question": "Which pitfall of the OOPS! catalogue covers an ontology element whose identifier has different senses and represents more than one conceptual idea?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P01"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 14
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 15
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-30b",
+    "question": "Which importance level does the OOPS! catalogue give to pitfall P01?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Critical"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 14
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-30c",
+    "question": "Which kinds of ontology element does pitfall P01 of the OOPS! catalogue name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "class",
+      "object property",
+      "datatype property"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 15
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-30d",
+    "question": "Which title does the OOPS! catalogue give to pitfall P01?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Creating polysemous elements"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 14
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31a",
+    "question": "A term has two meanings. Each meaning is one ontology entity. How many OntoLex-Lemon lexical senses link the lexical entry of the term to the two ontology entities?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 2,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 372
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 373
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31b",
+    "question": "Can one OntoLex-Lemon lexical sense refer to two ontology entities?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 373
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 395
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31c",
+    "question": "Which OOPS! pitfall does one ontology element make when it represents the two meanings of a term?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "P01"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 14
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 15
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31d",
+    "question": "Which OBO Foundry principle number requires a textual definition for the classes that represent the two meanings of a term?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31e",
+    "question": "Which property does the OntoLex-Lemon example of the word \"consumption\" use to indicate the topic of each lexical sense?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "dct:subject"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 374
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 383
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-31f",
+    "question": "How many lexical senses does the lexical entry of the word \"consumption\" have in the OntoLex-Lemon example?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 377
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 378
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 379
+      },
+      {
+        "file": "tmp/once/txt/OC-S015.html.txt",
+        "line": 380
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32a",
+    "question": "Which pitfall of the OOPS! catalogue covers an ontology element without human readable annotations?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P08"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 36
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 37
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32b",
+    "question": "Which importance level does the OOPS! catalogue give to pitfall P08?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Minor"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 36
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32c",
+    "question": "Which pitfall of the OOPS! catalogue covers ontology elements with no relation to the rest of the ontology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P04"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 24
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 25
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32d",
+    "question": "Which importance level does the OOPS! catalogue give to pitfall P04?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Minor"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 24
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32e",
+    "question": "Which pitfall of the OOPS! catalogue covers properties without domain or range?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P11"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 45
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 46
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32f",
+    "question": "Which importance level does the OOPS! catalogue give to pitfall P11?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Important"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 45
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32g",
+    "question": "Which annotation properties does pitfall P08 of the OOPS! catalogue name as properties that label an ontology element?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdfs:label",
+      "lemon:LexicalEntry",
+      "skos:prefLabel",
+      "skos:altLabel"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 37
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-32h",
+    "question": "Which annotation properties does pitfall P08 of the OOPS! catalogue name as properties that define an ontology element?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdfs:comment",
+      "dc:description"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 37
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33a",
+    "question": "Is skos:broader transitive?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1631
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1632
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33b",
+    "question": "Of which property is skos:broader a sub-property under SKOS condition S22?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1488
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1489
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1490
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 756
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33c",
+    "question": "Is skos:broaderTransitive an instance of owl:TransitiveProperty?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1495
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1496
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1498
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33d",
+    "question": "Which SKOS properties are instances of owl:TransitiveProperty under SKOS condition S24?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive",
+      "http://www.w3.org/2004/02/skos/core#narrowerTransitive"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1495
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1496
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1497
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1498
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33e",
+    "question": "Do the statements <A> skos:broader <B> and <B> skos:broader <C> entail <A> skos:broader <C>?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1637
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1638
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1639
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1640
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-33f",
+    "question": "Do the statements <A> skos:broader <B> and <B> skos:broader <C> entail <A> skos:broaderTransitive <C>?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1649
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1650
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1651
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1654
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34a",
+    "question": "Which pitfall of the OOPS! catalogue covers a cycle in a class hierarchy?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P06"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 30
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 31
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34b",
+    "question": "Which importance level does the OOPS! catalogue give to pitfall P06?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Critical"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 30
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34c",
+    "question": "Does pitfall P06 of the OOPS! catalogue count an indirect subclass relation between class A and class B as part of a cycle?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 31
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34d",
+    "question": "Is a graph with the statements <A> skos:broader <B> and <B> skos:broader <A> consistent with the SKOS data model?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1699
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1702
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1704
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1705
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34e",
+    "question": "Does the SKOS data model require skos:broaderTransitive to be irreflexive?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1700
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1701
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-34f",
+    "question": "For which SKOS property does an application compute the transitive closure to find cycles in the hierarchical relation?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1708
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1709
+      },
+      {
+        "file": "tmp/once/txt/OC-S013.html.txt",
+        "line": 1711
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35a",
+    "question": "Which OWL 2 profile can reasoning systems implement with rule-based reasoning engines?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 RL"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 101
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 326
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35b",
+    "question": "In which logical form does the OWL 2 Profiles standard give the partial axiomatization for OWL 2 RL?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "first-order implications"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 326
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 448
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35c",
+    "question": "Which name does the OWL 2 Profiles standard give to the partial axiomatization of the OWL 2 RDF-Based Semantics for OWL 2 RL?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 RL/RDF rules"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 448
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35d",
+    "question": "How many arguments does the predicate T of the OWL 2 RL/RDF rules have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 449
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35e",
+    "question": "Do the restrictions of OWL 2 RL avoid the need to infer the existence of individuals that are not explicitly present in the knowledge base?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 329
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35f",
+    "question": "When the OWL 2 RL/RDF rules derive the symbol false, was the initial RDF graph inconsistent?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 449
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-35g",
+    "question": "Which rule-based technology does the OWL 2 Profiles standard name as an example for the implementation of the OWL 2 RL/RDF rules?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "logic programming"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 448
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-36a",
+    "question": "Which OWL 2 profile suits applications that employ ontologies with very large numbers of classes and/or properties?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 EL"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 99
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 108
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-36b",
+    "question": "Which reasoning problems does OWL 2 EL decide in polynomial time, according to section 2 of the OWL 2 Profiles standard?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ontology consistency",
+      "class expression subsumption",
+      "instance checking"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 110
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-36c",
+    "question": "How many reasoning problems does section 2 of the OWL 2 Profiles standard name as decidable in polynomial time for OWL 2 EL?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 110
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-36d",
+    "question": "Which biomedical ontology does the OWL 2 Profiles standard name as an example that OWL 2 EL can express?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "SNOMED CT"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 111
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-37a",
+    "question": "Which OWL 2 profile lets an ontology query data that a standard relational database system stores?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 QL"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 100
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 210
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-37b",
+    "question": "Into which kind of query does the OWL 2 QL rewriting mechanism rewrite a query?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "SQL query"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 210
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-37c",
+    "question": "Does the OWL 2 QL rewriting mechanism change the stored data?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 210
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-37d",
+    "question": "In which complexity class is sound and complete query answering for OWL 2 QL with respect to the size of the data?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "LOGSPACE"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 100
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 210
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-37e",
+    "question": "Does OWL 2 QL support individual equality assertions (SameIndividual)?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 254
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38a",
+    "question": "Which assumption does an OWL 2 document follow for a fact that is not present?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "open-world assumption"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38b",
+    "question": "Which assumption does a database usually follow for a fact that is not present?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "closed-world assumption"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38c",
+    "question": "Does OWL 2 consider a fact false when the fact is missing from an OWL 2 document?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S007.html.txt",
+        "line": 113
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38d",
+    "question": "Which two SHACL properties does section 4.8.1 of the SHACL standard define for a closed shape?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#closed",
+      "http://www.w3.org/ns/shacl#ignoredProperties"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 1853
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 1862
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 1866
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 253
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38e",
+    "question": "Which constraint component IRI does SHACL give for sh:closed?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#ClosedConstraintComponent"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 1858
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 253
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38f",
+    "question": "Which datatype do the values of sh:closed have?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "xsd:boolean"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 1865
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38g",
+    "question": "Which SHACL class represents the validation report?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#ValidationReport"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 981
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 983
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 253
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38h",
+    "question": "Of which SHACL class is each value of sh:result an instance?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#ValidationResult"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 989
+      },
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 253
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38i",
+    "question": "How many values of sh:conforms does each SHACL instance of sh:ValidationReport have?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 985
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-38j",
+    "question": "Is the value of sh:conforms true when the validation produces one validation result?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S016.html.txt",
+        "line": 986
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-39a",
+    "question": "Which SPARQL query form returns a single RDF graph specified by a graph template?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "CONSTRUCT"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2376
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2377
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2378
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-39b",
+    "question": "How many query forms does SPARQL have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2231
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-39c",
+    "question": "Which query forms does SPARQL have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "SELECT",
+      "CONSTRUCT",
+      "ASK",
+      "DESCRIBE"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2233
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2235
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2238
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2240
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-39d",
+    "question": "Which SPARQL query forms return an RDF graph?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "CONSTRUCT",
+      "DESCRIBE"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2235
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2236
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2240
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2241
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-39e",
+    "question": "Does the CONSTRUCT query form build its result from each query solution in the solution sequence?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2378
+      },
+      {
+        "file": "tmp/once/txt/OC-S018.html.txt",
+        "line": 2379
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40a",
+    "question": "Which three classes provide the basis for the rest of PROV-O?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#Entity",
+      "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/ns/prov#Agent"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 231
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 232
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 233
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 234
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 33
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40b",
+    "question": "Which PROV-O property describes that an activity generates an entity?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasGeneratedBy"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 237
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 238
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 239
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 33
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40c",
+    "question": "Which PROV-O property forms provenance chains that comprise only entities?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasDerivedFrom"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 247
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 33
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40d",
+    "question": "Which PROV-O property describes the responsibility of an agent for an entity?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasAttributedTo"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 255
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 256
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 33
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40e",
+    "question": "Which PROV-O property describes the responsibility of an agent for an activity?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasAssociatedWith"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 255
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 256
+      },
+      {
+        "file": "tmp/once/txt/OC-S021.html.txt",
+        "line": 33
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40f",
+    "question": "Which DCAT property links a dataset to an available distribution?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/dcat#distribution"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1391
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1392
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1394
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 65
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40g",
+    "question": "Which DCAT property gives the URL of the downloadable file of a distribution?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/dcat#downloadURL"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1631
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1632
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 65
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40h",
+    "question": "Which property does DCAT 3 use for the checksum of a distribution?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://spdx.org/rdf/terms#checksum"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1710
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1714
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 338
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40i",
+    "question": "Which two properties does the class spdx:Checksum include in DCAT 3?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://spdx.org/rdf/terms#algorithm",
+      "http://spdx.org/rdf/terms#checksumValue"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1985
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1990
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2013
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 338
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40j",
+    "question": "Which DCAT properties describe the version history in section 11.1.1 of DCAT 3?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/dcat#previousVersion",
+      "http://www.w3.org/ns/dcat#hasVersion",
+      "http://www.w3.org/ns/dcat#hasCurrentVersion"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2351
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2352
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2353
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2354
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 65
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40k",
+    "question": "Which DCAT property gives the version indicator (name or identifier) of a resource?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/dcat#version"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1165
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 1167
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 2412
+      },
+      {
+        "file": "tmp/once/txt/OC-S022.html.txt",
+        "line": 65
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40l",
+    "question": "Which OBO Foundry principle number requires documented procedures for versioning the ontology?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 111
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40m",
+    "question": "Which three actions does OBO Foundry principle 4 require for different versions of an ontology?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "marked",
+      "stored",
+      "officially released"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 111
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40n",
+    "question": "Which OBO Foundry principle number covers the announcement of major changes ahead of release?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 13,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 120
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-40o",
+    "question": "Does OBO Foundry principle 13 use the requirement level MUST for the announcement of major changes?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 120
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-41",
+    "question": "How many pitfalls does the OOPS! pitfall catalogue list?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 41,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 11
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 135
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-42",
+    "question": "Which file extensions in an ontology URI does OOPS! pitfall P36 name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      ".owl",
+      ".rdf",
+      ".ttl",
+      ".n3",
+      ".rdfxml"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 121
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-43",
+    "question": "Which OBO Foundry principles of the quick summary state SHOULD requirements and no MUST requirement?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "P8",
+      "P9",
+      "P10",
+      "P13"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 115
+      },
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 116
+      },
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 117
+      },
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 120
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-44",
+    "question": "How many principles does the quick summary of the OBO Foundry principles list?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 16,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 108
+      },
+      {
+        "file": "tmp/once/txt/OC-S028.html.txt",
+        "line": 123
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-45",
+    "question": "Which activities does the LOT methodology detail?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Ontology requirements specification",
+      "Ontology implementation",
+      "Ontology publication",
+      "Ontology maintenance"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 14
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 15
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 16
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 17
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-46",
+    "question": "Which sub-activities does the LOT ontology implementation activity include?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Conceptualization",
+      "Ontology reuse",
+      "Encoding",
+      "Evaluation"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 61
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 69
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 78
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 83
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-47",
+    "question": "Which metadata does the LOT encoding activity put into the ontology code?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "creator",
+      "title",
+      "publisher",
+      "license",
+      "version"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 81
+      },
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 82
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-48",
+    "question": "Which levels of formality, other than semi-informal, does METHONTOLOGY take from Uschold and Grüninger for an ontology specification?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "highly informal",
+      "semi-formal",
+      "rigorously formal"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 269
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 270
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-49",
+    "question": "Which properties must a METHONTOLOGY ontology specification document have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "concision",
+      "partial completeness",
+      "consistency"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 271
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 312
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 316
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-50",
+    "question": "Which components must an ontology development environment provide at least, according to METHONTOLOGY?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "syntactic analyzer",
+      "translators",
+      "editor",
+      "browser",
+      "searcher",
+      "evaluators",
+      "automatic maintainer"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 414
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 416
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 417
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 418
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 425
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 426
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 428
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-51",
+    "question": "Which problem forms can a formal competency question take in the Grüninger and Fox methodology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "entailment",
+      "consistency"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 199
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 200
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-52",
+    "question": "Which assumptions does the Grüninger and Fox paper define to prove a restricted completeness theorem for minimum duration?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Action Occurrence Closure (AOC)",
+      "Fluent Duration Closure (FDC)",
+      "No Resource Interaction (NRI)"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 335
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 337
+      },
+      {
+        "file": "tmp/once/txt/OC-S026.pdf.txt",
+        "line": 339
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-53",
+    "question": "Which slot value types does Ontology Development 101 list?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "String",
+      "Number",
+      "Boolean",
+      "Enumerated",
+      "Instance"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 435
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 437
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 440
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 444
+      },
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 453
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-54",
+    "question": "Above which number of direct subclasses does Ontology Development 101 say that additional intermediate categories may be necessary?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 12,
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S024.pdf.txt",
+        "line": 660
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-55",
+    "question": "Which SKOS properties are direct sub-properties of skos:note?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#changeNote",
+      "http://www.w3.org/2004/02/skos/core#definition",
+      "http://www.w3.org/2004/02/skos/core#editorialNote",
+      "http://www.w3.org/2004/02/skos/core#example",
+      "http://www.w3.org/2004/02/skos/core#historyNote",
+      "http://www.w3.org/2004/02/skos/core#scopeNote"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 193
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 204
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 215
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 226
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 237
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 248
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-56",
+    "question": "Which SKOS classes does the SKOS RDF schema declare disjoint with skos:Collection?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#Concept",
+      "http://www.w3.org/2004/02/skos/core#ConceptScheme"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 53
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 61
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 63
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-57",
+    "question": "Which SKOS properties does the SKOS RDF schema declare transitive?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive",
+      "http://www.w3.org/2004/02/skos/core#narrowerTransitive",
+      "http://www.w3.org/2004/02/skos/core#exactMatch"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 321
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 337
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 449
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 438
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-58",
+    "question": "Which severity values does the SHACL vocabulary define?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#Info",
+      "http://www.w3.org/ns/shacl#Violation",
+      "http://www.w3.org/ns/shacl#Warning"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 201
+      },
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 207
+      },
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 213
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-59",
+    "question": "Which individuals does IAO type as obsolescence reason specification (IAO_0000225)?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000103",
+      "http://purl.obolibrary.org/obo/IAO_0000226",
+      "http://purl.obolibrary.org/obo/IAO_0000227",
+      "http://purl.obolibrary.org/obo/IAO_0000228",
+      "http://purl.obolibrary.org/obo/IAO_0000229",
+      "http://purl.obolibrary.org/obo/OMO_0001000",
+      "http://purl.obolibrary.org/obo/OMO_0001002"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8054
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8149
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8163
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8177
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8191
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8281
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8297
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-60",
+    "question": "Which BFO 2020 classes are ancestors of role (BFO_0000023), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000017",
+      "http://purl.obolibrary.org/obo/BFO_0000020",
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1176
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1120
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1163
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 926
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-61",
+    "question": "Which BFO 2020 classes are ancestors of function (BFO_0000034), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000016",
+      "http://purl.obolibrary.org/obo/BFO_0000017",
+      "http://purl.obolibrary.org/obo/BFO_0000020",
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1328
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1106
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1120
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1163
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 926
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-62",
+    "question": "Which BFO 2020 classes are descendants of immaterial entity (BFO_0000141), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000006",
+      "http://purl.obolibrary.org/obo/BFO_0000029",
+      "http://purl.obolibrary.org/obo/BFO_0000140",
+      "http://purl.obolibrary.org/obo/BFO_0000009",
+      "http://purl.obolibrary.org/obo/BFO_0000018",
+      "http://purl.obolibrary.org/obo/BFO_0000026",
+      "http://purl.obolibrary.org/obo/BFO_0000028",
+      "http://purl.obolibrary.org/obo/BFO_0000142",
+      "http://purl.obolibrary.org/obo/BFO_0000146",
+      "http://purl.obolibrary.org/obo/BFO_0000147"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 975
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1258
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1455
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1017
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1133
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1201
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1240
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1491
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1528
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1546
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-63",
+    "question": "Does BFO 2020 make role (BFO_0000023) disjoint with quality (BFO_0000019)?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1176
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1121
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-64",
+    "question": "Is history (BFO_0000182) a subclass of occurrent (BFO_0000003) in BFO 2020?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1582
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1068
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-65",
+    "question": "Which IAO and BFO classes are ancestors of journal article (IAO_0000013), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000088",
+      "http://purl.obolibrary.org/obo/IAO_0000311",
+      "http://purl.obolibrary.org/obo/IAO_0000310",
+      "http://purl.obolibrary.org/obo/IAO_0000030",
+      "http://purl.obolibrary.org/obo/BFO_0000031",
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 3970
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 3971
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4483
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 5236
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 5211
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 4167
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 1315
+      },
+      {
+        "file": "_local/sources/OC-S029.owl",
+        "line": 926
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-66",
+    "question": "Which IAO object properties are sub-properties of is about (IAO_0000136), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_0000142",
+      "http://purl.obolibrary.org/obo/IAO_0000219",
+      "http://purl.obolibrary.org/obo/IAO_0000221",
+      "http://purl.obolibrary.org/obo/IAO_0000413",
+      "http://purl.obolibrary.org/obo/IAO_0000418"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1357
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1385
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1419
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1517
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1543
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-67",
+    "question": "Which IAO classes are descendants of subset ontology module (IAO_8000006), direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/IAO_8000005",
+      "http://purl.obolibrary.org/obo/IAO_8000007",
+      "http://purl.obolibrary.org/obo/IAO_8000008",
+      "http://purl.obolibrary.org/obo/IAO_8000009",
+      "http://purl.obolibrary.org/obo/IAO_8000010",
+      "http://purl.obolibrary.org/obo/IAO_8000011",
+      "http://purl.obolibrary.org/obo/IAO_8000012",
+      "http://purl.obolibrary.org/obo/IAO_8000017",
+      "http://purl.obolibrary.org/obo/IAO_8000018",
+      "http://purl.obolibrary.org/obo/IAO_8000019",
+      "http://purl.obolibrary.org/obo/IAO_8000020"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7677
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7706
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7717
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7728
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7740
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7752
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7764
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7825
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7835
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7862
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 7872
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-68",
+    "question": "Which curation status label does IAO give to the relation is about (IAO_0000136)?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "pending final vetting"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 1340
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8124
+      },
+      {
+        "file": "_local/sources/OC-S031.owl",
+        "line": 8127
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-69",
+    "question": "Which SKOS properties are super-properties of skos:broadMatch, direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#mappingRelation",
+      "http://www.w3.org/2004/02/skos/core#broader",
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive",
+      "http://www.w3.org/2004/02/skos/core#semanticRelation"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 400
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 402
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 275
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 319
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 389
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-70",
+    "question": "Is skos:exactMatch a sub-property of skos:mappingRelation, direct or indirect?",
+    "level": "L2",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 445
+      },
+      {
+        "file": "_local/sources/OC-S013-skos.rdf",
+        "line": 462
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-71",
+    "question": "Which PROV-O starting-point object properties have the domain prov:Entity?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasAttributedTo",
+      "http://www.w3.org/ns/prov#wasDerivedFrom",
+      "http://www.w3.org/ns/prov#wasGeneratedBy"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 836
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 843
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 867
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 873
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 917
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 921
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-72",
+    "question": "Which PROV-O starting-point object properties have the range prov:Agent?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#actedOnBehalfOf",
+      "http://www.w3.org/ns/prov#wasAssociatedWith",
+      "http://www.w3.org/ns/prov#wasAttributedTo"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 180
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 182
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 816
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 819
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 836
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 841
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-73",
+    "question": "Which PROV-O property is the direct super-property of each of the seven starting-point object properties?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#wasInfluencedBy"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 186
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 800
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 822
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 845
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 875
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 924
+      },
+      {
+        "file": "_local/sources/OC-S021-prov-o.owl",
+        "line": 1017
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-74",
+    "question": "Which DCAT classes are subclasses of dcat:Resource, direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/dcat#DataService",
+      "http://www.w3.org/ns/dcat#Dataset",
+      "http://www.w3.org/ns/dcat#Catalog",
+      "http://www.w3.org/ns/dcat#DatasetSeries"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "line": 281
+      },
+      {
+        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "line": 326
+      },
+      {
+        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "line": 199
+      },
+      {
+        "file": "_local/sources/OC-S022-dcat3.ttl",
+        "line": 366
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-75",
+    "question": "An ontology uses transitive object properties and keys. Which of the profiles OWL 2 EL and OWL 2 QL supports both constructs?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 EL"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 125
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 131
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 241
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 251
+      },
+      {
+        "file": "tmp/once/txt/OC-S009.html.txt",
+        "line": 252
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-76",
+    "question": "Which SHACL classes are subclasses of sh:Shape, direct or indirect?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/shacl#NodeShape",
+      "http://www.w3.org/ns/shacl#PropertyShape",
+      "http://www.w3.org/ns/shacl#Parameter"
+    ],
+    "locators": [
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 35
+      },
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 42
+      },
+      {
+        "file": "_local/sources/OC-S016-shacl.ttl",
+        "line": 391
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-77",
+    "question": "Which METHONTOLOGY documents result from the activities that run during the whole life of the ontology?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "knowledge acquisition document",
+      "evaluation document"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 182
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 492
+      },
+      {
+        "file": "tmp/once/txt/OC-S025.pdf.txt",
+        "line": 429
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-78",
+    "question": "Which OOPS! pitfalls cite reference [2], the Ontology Development 101 guide of Noy and McGuinness?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "P02",
+      "P03",
+      "P06",
+      "P10",
+      "P18",
+      "P22"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 18
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 22
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 31
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 43
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 67
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 79
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 143
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-79",
+    "question": "Which OOPS! pitfalls cite reference [7], Rector et al., and carry the importance Critical?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "P14",
+      "P15",
+      "P16",
+      "P19"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 54
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 55
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 57
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 58
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 60
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 61
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 69
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 70
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 158
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-80",
+    "question": "Which OOPS! pitfall covers requirements of the document that the LOT requirements specification produces, and which importance does OOPS! give it?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "P09",
+      "Minor"
+    ],
+    "locators": [
+      {
+        "file": "tmp/once/txt/OC-S027.html.txt",
+        "line": 34
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 39
+      },
+      {
+        "file": "tmp/once/txt/OC-S035.html.txt",
+        "line": 40
+      }
+    ]
+  }
+]
