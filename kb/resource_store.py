@@ -53,14 +53,16 @@ BASE_TABLES=('source_document','document_edition','document_section','source_sta
 ONTOLOGY_TABLES=('namespace','source_passage','domain','entity','meaning','lexical_form','meaning_form',
                  'entity_occurrence','reasoning_run','fact','inference_rule','rule_exception','fact_trace',
                  'fact_premise','edition_watch','ontology_release','form_decision','term_candidate',
-                 'record_withdrawal','extraction_record','triage_rule','triage_assignment','decision_review')
+                 'record_withdrawal','extraction_record','decision_review')
+# Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
+REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment')
 
 
 def public_only(db):
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES)-derived,
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES)-derived,
             'expected a common knowledge database')
 
 

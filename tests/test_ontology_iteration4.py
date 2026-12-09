@@ -22,18 +22,27 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
+import triage  # noqa: E402
 from test_ontology import AS_OF, P3, fixture_seed, new_db  # noqa: E402
 from test_passages import GLOSSARY  # noqa: E402
 
 # Tables of the layer before schema version 5 (kb/ontology.sql at commit 28837a5, with the decision value
 # `not_a_term` only).
 OLD_TABLES = """
-DROP TABLE triage_assignment;
 DROP TABLE form_decision;
 CREATE TABLE form_decision(
   form_id TEXT PRIMARY KEY REFERENCES lexical_form,
   decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
   reason TEXT NOT NULL);
+CREATE TABLE triage_rule(
+  triage_rule_id TEXT PRIMARY KEY,
+  test TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
+  sample_seed TEXT,
+  sample_size INTEGER,
+  sample_terms INTEGER,
+  checked_on TEXT);
+INSERT INTO triage_rule VALUES ('tr:label','label of document metadata','not_a_term',NULL,NULL,NULL,NULL);
 CREATE TABLE triage_assignment(
   form_id TEXT PRIMARY KEY REFERENCES form_decision,
   triage_rule_id TEXT NOT NULL REFERENCES triage_rule);
@@ -58,7 +67,6 @@ def old_layer():
     ontology.load(db, dict(
         entities=[dict(entity_id='ex:Parameter', kind='class')], meanings=[meaning('mP', 'ex:Parameter')],
         forms=[dict(meaning_id='mP', written_form='parameter declaration', language='en', form_type='canonical')],
-        triage_rules=[dict(triage_rule_id='tr:label', test='label of document metadata', decision='not_a_term')],
         occurrences=[dict(passage_id=P3, written_form='xsd:strings', language='zxx', start_offset=1, end_offset=12,
                           method='pattern'),
                      dict(passage_id=P3, written_form='parameter declaration', language='en', start_offset=20,
@@ -93,7 +101,7 @@ class DecisionKeyTests(unittest.TestCase):
         self.assertEqual(key[:3], ['document_id', 'normalized', 'language'])
         candidate = [r[1] for r in sorted(self.db.execute('PRAGMA table_info(term_candidate)'), key=lambda r: r[5]) if r[5]]
         self.assertEqual(candidate, key[:3])
-        self.assertNotIn('form_id', [r[1] for r in self.db.execute('PRAGMA table_info(triage_assignment)')])
+        self.assertEqual(self.db.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'triage%'").fetchall(), [])
         self.assertEqual(self.db.execute('PRAGMA user_version').fetchone()[0], ontology.SCHEMA_VERSION)
         self.assertEqual(ontology.SCHEMA_VERSION, 5)
 
@@ -133,26 +141,22 @@ class DecisionKeyTests(unittest.TestCase):
 
     def test_export_and_withdraw_use_the_decision_key(self):
         records = dict(
-            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term')],
-            decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.',
-                            triage_rule_id='tr:noise'),
+            decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.'),
                        dict(document_id=self.document, written_form='zebra node', language='en', decision='not_a_term',
                             reason='A phrase.')])
         ontology.load(self.db, records)
         exported = ontology.export_records(self.db)[0]
         self.assertEqual(exported['decisions'], [
-            dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.',
-                 triage_rule_id='tr:noise'),
+            dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.'),
             dict(written_form='zebra node', language='en', document_id=self.document, decision='not_a_term',
                  reason='A phrase.')])
         copy = new_db()
         ontology.load(copy, exported)
         self.assertEqual(copy.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall(),
                          self.db.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall())
-        self.assertEqual(ontology.triage_sample(self.db, 'tr:noise', 5, 's')['sample'], ['zebra node'])
         result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
             dict(written_form='Zebra node', language='en')]))
-        self.assertEqual(result['removed'], {'triage_assignment': 1, 'form_decision': 1})
+        self.assertEqual(result['removed'], {'form_decision': 1})
         self.assertEqual(self.db.execute('SELECT document_id FROM form_decision').fetchall(), [(self.document,)])
         stored = [json.loads(r[0]) for r in self.db.execute(
             "SELECT record FROM record_withdrawal WHERE table_name='form_decision'")]
@@ -203,9 +207,7 @@ class DecisionReviewTests(unittest.TestCase):
         self.db = new_db()
         self.document = document(self.db)
         ontology.load(self.db, dict(
-            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term')],
-            decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.',
-                            triage_rule_id='tr:noise'),
+            decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.'),
                        dict(document_id=self.document, written_form='zebra node', language='en', decision='not_a_term',
                             reason='A phrase.')]))
 
@@ -287,7 +289,7 @@ class DecisionReviewTests(unittest.TestCase):
             self.review(written_form='zebra node', document_id=self.document)]))
         result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
             dict(written_form='Zebra node', language='en')]))
-        self.assertEqual(result['removed'], {'triage_assignment': 1, 'decision_review': 2, 'form_decision': 1})
+        self.assertEqual(result['removed'], {'decision_review': 2, 'form_decision': 1})
         self.assertEqual(self.db.execute('SELECT document_id,reviewer FROM decision_review').fetchall(),
                          [(self.document, 'run:reader-1')])
         stored = [json.loads(r[0]) for r in self.db.execute(
@@ -314,21 +316,26 @@ class DecisionUpgradeTests(unittest.TestCase):
         forms = db.execute('SELECT count(*) FROM lexical_form').fetchone()[0]
         occurrences = db.execute('SELECT count(*) FROM entity_occurrence').fetchone()[0]
         result = ontology.create(db)
-        self.assertEqual(result, dict(form_decision_before=5, form_decision_after=5, triage_assignment=1,
+        self.assertEqual(result, dict(form_decision_before=5, form_decision_after=5,
                                       lexical_form_before=forms, lexical_form_after=forms - 4, lexical_form_removed=4,
                                       entity_occurrence_withdrawn=1))
-        self.assertEqual(sorted(db.execute('SELECT written_form,language,decision,reason,(SELECT triage_rule_id '
-                                           'FROM triage_assignment a WHERE a.document_id=d.document_id AND '
-                                           'a.normalized=d.normalized AND a.language=d.language AND '
-                                           'a.written_form=d.written_form) FROM form_decision d').fetchall()),
-                         sorted(decisions))
+        self.assertEqual(sorted(db.execute('SELECT written_form,language,decision,reason FROM form_decision').fetchall()),
+                         sorted(d[:4] for d in decisions))
+        # The triage tables leave the layer; record_withdrawal keeps their rows.
+        self.assertEqual(db.execute("SELECT name FROM sqlite_schema WHERE name LIKE 'triage%'").fetchall(), [])
+        kept = db.execute('SELECT table_name,record,reason FROM record_withdrawal WHERE table_name LIKE ? ORDER BY 1',
+                          ('triage%',)).fetchall()
+        self.assertEqual([(t, r) for t, _, r in kept], [('triage_assignment', ontology.REMOVED_REASON),
+                                                        ('triage_rule', ontology.REMOVED_REASON)])
+        self.assertEqual(json.loads(kept[0][1])['triage_rule_id'], 'tr:label')
         self.assertEqual(db.execute("SELECT DISTINCT document_id FROM form_decision").fetchall(), [('',)])
         self.assertEqual(db.execute("SELECT normalized FROM form_decision WHERE written_form='Test Suite'").fetchone()[0],
                          'test suite')
         self.assertEqual(db.execute(NO_MEANING).fetchone()[0], 0)
         self.assertEqual(db.execute("SELECT count(*) FROM lexical_form WHERE written_form='parameter declaration'").fetchone()[0], 1)
         self.assertEqual(db.execute('SELECT count(*) FROM entity_occurrence').fetchone()[0], occurrences - 1)
-        table, record, reason = db.execute('SELECT table_name,record,reason FROM record_withdrawal').fetchone()
+        table, record, reason = db.execute("SELECT table_name,record,reason FROM record_withdrawal "
+                                           "WHERE table_name='entity_occurrence'").fetchone()
         self.assertEqual((table, reason), ('entity_occurrence', ontology.MIGRATION_REASON))
         self.assertEqual((json.loads(record)['written_form'], json.loads(record)['language']), ('xsd:strings', 'zxx'))
         self.assertEqual(db.execute('PRAGMA user_version').fetchone()[0], 5)
@@ -336,14 +343,12 @@ class DecisionUpgradeTests(unittest.TestCase):
         report = ontology.closure(db)
         self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern'])
         self.assertEqual(report['unresolved_occurrence']['count'], 0)
-        self.assertEqual(report['triage_rule_unchecked']['items'], [['tr:label', None, None, 1]])
+        self.assertEqual(report['triage_rule_unchecked']['items'], [])
 
     def test_upgrade_runs_once_and_an_export_before_it_stops(self):
         db, _ = old_layer()
         with self.assertRaisesRegex(ValueError, 'run init first'):
             ontology.export_records(db)
-        with self.assertRaisesRegex(ValueError, 'run init first'):
-            ontology.triage_sample(db, 'tr:label', 5, 's')
         self.assertIsNotNone(ontology.create(db))
         rows = db.execute('SELECT * FROM form_decision ORDER BY 1,2,3,4').fetchall()
         withdrawals = db.execute('SELECT count(*) FROM record_withdrawal').fetchone()[0]
@@ -573,23 +578,29 @@ class DecisionCheckTests(unittest.TestCase):
 
     def setUp(self):
         self.db = new_db()
+        self.rules = [dict(triage_rule_id='tr:noise', test=dict(noise=['url']), decision='not_a_term', reason='URL part.',
+                           sample=dict(seed='s', size=100, terms=0, checked_on=AS_OF))]
         ontology.load(self.db, dict(
-            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term', sample_seed='s',
-                               sample_size=1, sample_terms=0, checked_on=AS_OF)],
-            decisions=[decision('zebra rule', 'URL part.', triage_rule_id='tr:noise'),
-                       decision('zebra read', 'A phrase.'), decision('zebra open', 'A phrase.')],
+            decisions=[decision('zebra read', 'A phrase.'), decision('zebra open', 'A phrase.')],
             decision_reviews=[dict(written_form='zebra read', language='en', reviewer='run:reader-1',
                                    reviewed_on=AS_OF)]))
+        self.url_candidates('zebra rule')
 
-    def test_closure_lists_each_decision_without_assignment_and_without_review(self):
-        out = ontology.closure(self.db)
+    def url_candidates(self, *terms):
+        ontology.load(self.db, dict(candidates=[dict(document_id=document(self.db), term=t, noise='url') for t in terms]))
+        triage.apply(self.db, self.rules)
+
+    def test_closure_lists_each_decision_without_rule_and_without_review(self):
+        self.assertEqual(self.db.execute("SELECT reason FROM form_decision WHERE normalized='zebra rule'").fetchall(),
+                         [('triage rule tr:noise: URL part.',)])
+        out = ontology.closure(self.db, self.rules)
         self.assertEqual(out['decision_without_review'],
                          dict(count=1, items=[['', 'zebra open', 'en', 'zebra open', 'not_a_term', 'A phrase.']]))
         self.assertEqual(out['status'], 'OPEN')
         self.assertEqual(out['triage_rule_unchecked']['count'], 0)
         ontology.load(self.db, dict(decision_reviews=[dict(written_form='zebra open', language='en',
                                                            reviewer='run:reader-2', reviewed_on=AS_OF)]))
-        self.assertEqual(ontology.closure(self.db)['decision_without_review'], dict(count=0, items=[]))
+        self.assertEqual(ontology.closure(self.db, self.rules)['decision_without_review'], dict(count=0, items=[]))
 
     def test_one_open_decision_alone_gives_the_status_open(self):
         db = new_db()
@@ -602,29 +613,29 @@ class DecisionCheckTests(unittest.TestCase):
         changed = {k for k in after if k != 'status' and after[k] != before[k]}
         self.assertEqual(changed, {'decision_without_review'})
 
-    def test_shared_reason_lists_a_reason_of_20_decisions_without_assignment(self):
+    def test_shared_reason_lists_a_reason_of_20_decisions_without_rule(self):
         self.assertEqual(ontology.closure(self.db)['shared_reason'], dict(count=0, items=[]))
         ontology.load(self.db, dict(decisions=[decision(f'zebra bulk {i}', 'Part of an identifier.') for i in range(19)]))
         self.assertEqual(ontology.closure(self.db)['shared_reason']['count'], 0)
         ontology.load(self.db, dict(decisions=[decision('zebra bulk 19', 'Part of an identifier.')]))
         self.assertEqual(ontology.closure(self.db)['shared_reason'],
                          dict(count=1, items=[['Part of an identifier.', 20]]))
-        # A review of a decision keeps the reason in the set: only a triage assignment removes a decision.
+        # A review of a decision keeps the reason in the set: only a rule decision leaves the set.
         ontology.load(self.db, dict(decision_reviews=[dict(written_form='zebra bulk 0', language='en',
                                                            reviewer='run:reader-1', reviewed_on=AS_OF)]))
         self.assertEqual(ontology.closure(self.db)['shared_reason']['count'], 1)
 
     def test_shared_reason_leaves_out_the_decisions_of_a_triage_rule(self):
-        ontology.load(self.db, dict(decisions=[decision(f'zebra bulk {i}', 'URL part.', triage_rule_id='tr:noise')
-                                               for i in range(25)]))
-        out = ontology.closure(self.db)
+        self.url_candidates(*[f'zebra bulk {i}' for i in range(25)])
+        out = ontology.closure(self.db, self.rules)
         self.assertEqual(out['shared_reason'], dict(count=0, items=[]))
+        self.assertEqual(ontology.closure(self.db)['shared_reason']['items'], [['triage rule tr:noise: URL part.', 26]])
         ontology.load(self.db, dict(decisions=[decision(f'zebra hand {i}', 'URL part.') for i in range(20)]))
-        self.assertEqual(ontology.closure(self.db)['shared_reason']['items'], [['URL part.', 20]])
+        self.assertEqual(ontology.closure(self.db, self.rules)['shared_reason']['items'], [['URL part.', 20]])
 
     def test_a_layer_without_decision_review_reports_the_set_as_not_applicable(self):
         # A layer before table decision_review (kb/ontology.sql before commit 89645b6) stores neither view.
-        self.db.executescript('DROP VIEW decision_without_review; DROP VIEW shared_reason; DROP TABLE decision_review;')
+        self.db.executescript('DROP VIEW decision_without_review; DROP TABLE decision_review;')
         out = ontology.closure(self.db)
         self.assertEqual(out['decision_without_review']['count'], 0)
         self.assertIn('not applicable', out['decision_without_review']['note'])
@@ -632,7 +643,7 @@ class DecisionCheckTests(unittest.TestCase):
         self.assertEqual(out['shared_reason'], dict(count=0, items=[]))
         ontology.migrate(self.db)
         self.db.commit()
-        after = ontology.closure(self.db)
+        after = ontology.closure(self.db, self.rules)
         self.assertNotIn('schema_views', after)
         self.assertEqual([r[1] for r in after['decision_without_review']['items']], ['zebra open', 'zebra read'])
 
@@ -976,7 +987,9 @@ class DefectFileTests(unittest.TestCase):
             target = sqlite3.connect(path)
             self.db.backup(target)
             target.close()
-            for check, expected in (('closure', ontology.closure(self.db)), ('coverage', ontology.coverage(self.db)),
+            # The command closure adds the record of the rule file of kb/triage.py: no file in this folder.
+            closure = dict(ontology.closure(self.db), triage_rules=dict(file=None, sha256=None))
+            for check, expected in (('closure', closure), ('coverage', ontology.coverage(self.db)),
                                     ('structure', ontology.structure(self.db))):
                 defects = Path(tmp) / 'out' / f'{check}.json'
                 out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),

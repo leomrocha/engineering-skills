@@ -174,26 +174,6 @@ CREATE TABLE IF NOT EXISTS extraction_record(
   verified_on TEXT CHECK(verified_on IS date(verified_on)),
   span_count INTEGER CHECK(span_count IS NULL OR (typeof(span_count)='integer' AND span_count>=0)),
   PRIMARY KEY(edition_id,tool,arguments));
--- A bulk triage rule: one test that gives the same form decision to many candidates. The rule is valid only
--- after a sample of its decided strings was read: sample_size strings, sample_terms of them terms of the KB subject.
--- The sample fields stay null until the sample is read; `load` sets them once.
-CREATE TABLE IF NOT EXISTS triage_rule(
-  triage_rule_id TEXT PRIMARY KEY,
-  test TEXT NOT NULL,
-  decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
-  sample_seed TEXT,
-  sample_size INTEGER CHECK(sample_size IS NULL OR sample_size>=0),
-  sample_terms INTEGER CHECK(sample_terms IS NULL OR (sample_terms>=0 AND sample_terms<=sample_size)),
-  checked_on TEXT);
--- A form decision that a triage rule gave. A form decision without this row was read one by one.
-CREATE TABLE IF NOT EXISTS triage_assignment(
-  document_id TEXT NOT NULL,
-  normalized TEXT NOT NULL,
-  language TEXT NOT NULL,
-  written_form TEXT NOT NULL,
-  triage_rule_id TEXT NOT NULL REFERENCES triage_rule,
-  PRIMARY KEY(document_id,normalized,language,written_form),
-  FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES form_decision);
 -- One reader read one form decision. The first four columns are the key of form_decision. reviewer holds the
 -- agent run identifier that the workflow script records. reviewed_on holds the date YYYY-MM-DD of the reading.
 CREATE TABLE IF NOT EXISTS decision_review(
@@ -330,27 +310,12 @@ CREATE VIEW IF NOT EXISTS property_without_range AS
 CREATE VIEW IF NOT EXISTS superseded_rule_open AS
   SELECT r.rule_id,r.version FROM inference_rule r WHERE r.kind IN ('owl2rl','kb') AND r.status='active' AND r.valid_until IS NULL
     AND EXISTS(SELECT 1 FROM inference_rule n WHERE n.rule_id=r.rule_id AND n.version>r.version);
--- A bulk triage rule with decisions and without a valid sample: no sample, fewer strings read than
--- min(decided strings, 100), or a sample that held a term of the KB subject.
-CREATE VIEW IF NOT EXISTS triage_rule_unchecked AS
-  SELECT r.triage_rule_id,r.sample_size,r.sample_terms,count(a.normalized) AS decided FROM triage_rule r
-  JOIN triage_assignment a USING(triage_rule_id) GROUP BY r.triage_rule_id
-  HAVING r.sample_size IS NULL OR r.sample_terms IS NULL OR r.sample_terms>0 OR r.sample_size<min(count(a.normalized),100);
--- A form decision that no triage rule gave and that no reader read: no triage_assignment row and no
--- decision_review row.
+-- A form decision that no reader read: no decision_review row. closure leaves out the decisions that the triage
+-- rules of kb/triage.py give.
 CREATE VIEW IF NOT EXISTS decision_without_review AS
   SELECT d.document_id,d.normalized,d.language,d.written_form,d.decision,d.reason FROM form_decision d
-  WHERE NOT EXISTS(SELECT 1 FROM triage_assignment a WHERE a.document_id=d.document_id AND a.normalized=d.normalized
-      AND a.language=d.language AND a.written_form=d.written_form)
-    AND NOT EXISTS(SELECT 1 FROM decision_review r WHERE r.document_id=d.document_id AND r.normalized=d.normalized
+  WHERE NOT EXISTS(SELECT 1 FROM decision_review r WHERE r.document_id=d.document_id AND r.normalized=d.normalized
       AND r.language=d.language AND r.written_form=d.written_form);
--- A reason text that 20 or more form decisions without triage_assignment row share: a bulk decision with no
--- triage rule record.
-CREATE VIEW IF NOT EXISTS shared_reason AS
-  SELECT d.reason,count(*) AS decisions FROM form_decision d
-  WHERE NOT EXISTS(SELECT 1 FROM triage_assignment a WHERE a.document_id=d.document_id AND a.normalized=d.normalized
-      AND a.language=d.language AND a.written_form=d.written_form)
-  GROUP BY d.reason HAVING count(*)>=20;
 -- A document whose passages carry span digests and whose edition has no extraction record.
 CREATE VIEW IF NOT EXISTS document_without_extraction AS
   SELECT e.document_id,e.edition_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
