@@ -34,7 +34,7 @@ def stage(args):
     if project==stage_dir or project in stage_dir.parents or stage_dir in project.parents:
         raise ValueError('staging directory must be outside the project tree')
     runtime=Path(args.runtime).resolve(); manifest=json.loads((runtime/'engineering-package.json').read_text())
-    db=runtime/'kb/engineering.sqlite3'
+    db=runtime/'kb/engineering/engineering.sqlite3'
     if not db.is_file(): raise ValueError('runtime common database missing')
     selected=args.skill or [p.name for p in sorted((runtime/'skills').iterdir()) if (p/'SKILL.md').is_file()]
     known={p.name for p in (runtime/'skills').iterdir() if (p/'SKILL.md').is_file()}
@@ -77,7 +77,7 @@ def apply(args):
     source=s/'runtime'
     if tree_digest(source)!=plan['runtime_tree_sha256']:
         raise ValueError('staged runtime tree digest changed; no writes made')
-    got=digest(source/'kb/engineering.sqlite3')
+    got=digest(source/'kb/engineering/engineering.sqlite3')
     if got!=plan['database_sha256']: raise ValueError('staged database digest changed; no writes made')
     project.mkdir(parents=True,exist_ok=True)
     runtime.parent.mkdir(parents=True,exist_ok=True)

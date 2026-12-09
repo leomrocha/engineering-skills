@@ -52,7 +52,7 @@ def review(db,request):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--db',type=Path,default=ROOT/'kb/engineering.sqlite3')
+    p.add_argument('--db',type=Path,default=ROOT/'kb/engineering/engineering.sqlite3')
     a=p.parse_args()
     try:
         with contextlib.closing(dbopen(a.db)) as db:

@@ -142,8 +142,12 @@ def stage_upgrade(args):
     old_runtime = safe_runtime(binding['runtime_path'])
     old_fingerprint = fingerprint(project, old_runtime)
     old_version, old_version_key = package_version(project / old_runtime)
-    old_db = setup.sha_file(project / old_runtime / 'kb/engineering.sqlite3')
-    new_db = setup.sha_file(source / 'kb/engineering.sqlite3')
+    # A runtime of a package before the folder kb/engineering/ holds the database file in kb/.
+    old_db_path = project / old_runtime / 'kb/engineering/engineering.sqlite3'
+    if not old_db_path.is_file():
+        old_db_path = project / old_runtime / 'kb' / 'engineering.sqlite3'
+    old_db = setup.sha_file(old_db_path)
+    new_db = setup.sha_file(source / 'kb/engineering/engineering.sqlite3')
     if old_version != binding['package_version'] or old_db != binding['database_sha256']:
         raise ValueError('existing runtime version or database digest differs from its binding')
     if new_version_key < old_version_key or (new_version_key == old_version_key and new_db != old_db):

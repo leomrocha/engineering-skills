@@ -53,7 +53,7 @@ class InstalledProcedures(unittest.TestCase):
         self.assertIn(procedure['checklist'][-1]['criterion'], md.read_text())
         original = self.resource('source', **pin)
         self.assertEqual(original['citation']['edition_id'], decision['source']['edition_id'])
-        common = ROOT / 'kb/engineering.sqlite3'
+        common = ROOT / 'kb/engineering/engineering.sqlite3'
         before = hashlib.sha256(common.read_bytes()).digest()
         private = self.work / 'private.sqlite3'
         self.command('kb/resources.py', 'private-init', private)

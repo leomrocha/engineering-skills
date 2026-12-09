@@ -15,7 +15,7 @@ class Knowledge(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
-        self.db = Path(os.environ.get('KB_TEST_DB', ROOT/'kb/engineering.sqlite3')).resolve()
+        self.db = Path(os.environ.get('KB_TEST_DB', ROOT/'kb/engineering/engineering.sqlite3')).resolve()
 
     def cli(self, *args):
         return json.loads(subprocess.check_output(

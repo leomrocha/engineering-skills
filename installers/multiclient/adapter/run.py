@@ -25,7 +25,7 @@ def main(argv):
         print(f'bound runtime unavailable: {e}',file=sys.stderr);return 3
     if manifest.get('version')!=b.get('package_version'):
         print('runtime package version mismatch; retrieval blocked',file=sys.stderr);return 3
-    db=runtime/'kb/engineering.sqlite3'
+    db=runtime/'kb/engineering/engineering.sqlite3'
     if not db.is_file():
         print(f'common knowledge database missing: {db}',file=sys.stderr);return 3
     h=hashlib.sha256()

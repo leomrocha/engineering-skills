@@ -30,7 +30,7 @@ import tempfile
 
 DEFAULT_REPOSITORY = 'https://github.com/leomrocha/engineering-skills.git'
 HELPER = 'installers/multiclient/adapter/run.py'
-DATABASE = 'kb/engineering.sqlite3'
+DATABASE = 'kb/engineering/engineering.sqlite3'
 
 
 class BindError(ValueError):

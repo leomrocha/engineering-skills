@@ -310,7 +310,7 @@ class Project:
         ):
             shutil.copy(ROOT / "kb" / name, kb / name)
         subprocess.run(
-            [sys.executable, "-B", kb / "knowledge.py", "--db", kb / "engineering.sqlite3", "build", "--seed",
+            [sys.executable, "-B", kb / "knowledge.py", "--db", kb / "engineering" / "engineering.sqlite3", "build", "--seed",
              kb / "seed.json"],
             check=True,
             capture_output=True,
@@ -322,7 +322,7 @@ class Project:
                     runtime_path=".engineering-skills/runtime",
                     package_version="fixture",
                     database_sha256=lang.digest(
-                        (kb / "engineering.sqlite3").read_bytes()
+                        (kb / "engineering" / "engineering.sqlite3").read_bytes()
                     ),
                 )
             )
@@ -710,7 +710,7 @@ class PrivateEdition(unittest.TestCase):
                 p.private.parent / "run.py",
                 "kb/knowledge.py",
                 "--db",
-                p.private.parent / "runtime/kb/engineering.sqlite3",
+                p.private.parent / "runtime/kb/engineering/engineering.sqlite3",
                 "search",
                 "NASA",
             ],
@@ -720,7 +720,7 @@ class PrivateEdition(unittest.TestCase):
         )
         self.assertEqual(common.returncode, 0, common.stderr)
         self.assertTrue(json.loads(common.stdout))
-        (p.private.parent / "runtime/kb/engineering.sqlite3").write_bytes(b"bad common")
+        (p.private.parent / "runtime/kb/engineering/engineering.sqlite3").write_bytes(b"bad common")
         self.assertEqual(p.cli(p.query()).returncode, 3)
 
 

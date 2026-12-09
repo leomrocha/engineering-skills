@@ -11,7 +11,7 @@ Record of the `kb/` code and the `installers/` folder at branch `improve/ontolog
 5. **Private English layer.** Schema `kb/controlled_language.sql`. Only in private project snapshots written by `kb/controlled_language.py`.
 6. **Ontology layer.** Schema `kb/ontology.sql`. Writer `kb/ontology.py`. Engine `kb/reasoning.py`, rules `kb/owl2rl.py`. Passages, domains, entities, meanings, lexical forms, occurrences, facts, rules, derived facts with traces, edition watch and release seals. Added on branch `improve/ontology-creation`. Operator documentation: `kb/ONTOLOGY.md`.
 
-The shipped database `kb/engineering.sqlite3` holds layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
+The shipped database `kb/engineering/engineering.sqlite3` holds layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
 
 ## kb/schema.sql
 
@@ -151,7 +151,7 @@ CLI and read interface of the resource layer. Commands: `build DEST INPUT REVIEW
 
 `resource_store.ONTOLOGY_TABLES` lists the ontology tables; `public_only` accepts them and the tables of `REMOVED_ONTOLOGY_TABLES` (`triage_rule`, `triage_assignment`), so that `init` can drop these tables. `distribution_digest` does not cover them. `resource_rules.contract` refuses a withdrawn case rule. `resource_rules.replay` adds `passage_id` to each step citation when the layer exists.
 
-The shipped database `kb/engineering.sqlite3` holds the migrated layer: 2,702 `src_source_passage`, 25 `kb_domain`, 427 `kb_entity`, 427 `kb_meaning`, 616 `kb_lexical_form`, 658 `kb_meaning_form`, 44 `kb_inference_rule` of kind `case`. It holds no fact, no OWL 2 RL rule and no release seal.
+The shipped database `kb/engineering/engineering.sqlite3` holds the migrated layer: 2,702 `src_source_passage`, 25 `kb_domain`, 427 `kb_entity`, 427 `kb_meaning`, 616 `kb_lexical_form`, 658 `kb_meaning_form`, 44 `kb_inference_rule` of kind `case`. It holds no fact, no OWL 2 RL rule and no release seal.
 
 ## Gaps for an ontology (state at base commit 41bc16e)
 
@@ -181,4 +181,4 @@ The ontology layer addresses gaps 1 to 7 below. Remaining limits are listed in `
 
 1. Cause: the Skills CLI copies the directory of each skill (`skills/NAME/`). `skills/knowledge-curation/` held only `SKILL.md`. The commands that the skill text calls are in `kb/`, outside the skill directory. The helper `.engineering-skills/run.py` and `binding.json` are written only by `project_setup.py apply`, which needs a repository checkout, a built runtime and the npm tooling.
 2. Fix: `skills/knowledge-curation/scripts/bind_runtime.py` and an identical copy in `skills/knowledge-search/scripts/`. The Skills CLI now installs the script with the skill. The script copies the files listed in `engineering-package.json` from a package root (`--runtime DIR`, or `--clone [URL]` through `git`) to `.engineering-skills/runtime/VERSION-HASH12`, copies `run.py`, and writes `binding.json`. The tree hash, runtime path and binding fields are the same as in `project_setup.py`. It never replaces a different runtime, helper or binding.
-3. Checks: `tests/test_bind_runtime.py`; a local `npx skills add PATH --skill knowledge-curation` followed by `bind_runtime.py --runtime` and `run.py kb/knowledge.py --db .engineering-skills/runtime/VERSION-HASH12/kb/engineering.sqlite3 search FHWA-METHOD`.
+3. Checks: `tests/test_bind_runtime.py`; a local `npx skills add PATH --skill knowledge-curation` followed by `bind_runtime.py --runtime` and `run.py kb/knowledge.py --db .engineering-skills/runtime/VERSION-HASH12/kb/engineering/engineering.sqlite3 search FHWA-METHOD`.

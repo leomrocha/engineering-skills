@@ -22,7 +22,7 @@ class BindRuntime(unittest.TestCase):
 
     def make_package(self, root, database):
         files = {
-            'kb/engineering.sqlite3': database,
+            'kb/engineering/engineering.sqlite3': database,
             'kb/hello.py': b'import json,os\nprint(json.dumps({"runtime": os.environ["ENGINEERING_SKILLS_RUNTIME"]}))\n',
             'installers/multiclient/adapter/run.py': (ROOT / 'installers/multiclient/adapter/run.py').read_bytes(),
             'unlisted.txt': b'outside the manifest',
