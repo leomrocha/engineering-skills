@@ -37,7 +37,7 @@ class ExtractionAndTriageTests(unittest.TestCase):
     def setUp(self):
         self.db = new_db()
         self.edition, self.section = self.db.execute(
-            "SELECT s.edition_id,s.section_id FROM source_passage p JOIN document_section s USING(section_id) "
+            "SELECT s.edition_id,s.section_id FROM src_source_passage p JOIN document_section s USING(section_id) "
             "WHERE p.passage_id=?", (P3,)).fetchone()
 
     def test_a_passage_with_a_span_digest_needs_an_extraction_record(self):
@@ -79,7 +79,7 @@ class ExtractionAndTriageTests(unittest.TestCase):
         self.assertEqual(report['triage_rule_unchecked']['count'], 0)
         self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern'])
         self.assertEqual(report['decision_without_review']['count'], 0)
-        self.assertEqual(self.db.execute('SELECT DISTINCT reason FROM form_decision').fetchall(),
+        self.assertEqual(self.db.execute('SELECT DISTINCT reason FROM tmp_build_form_decision').fetchall(),
                          [('triage rule tr:tail: Statistical candidate with count below 4.',)])
         # Without the rule, the decisions count as read one by one.
         self.assertEqual(ontology.closure(self.db)['decision_without_review']['count'], 5)
@@ -90,7 +90,7 @@ class ExtractionAndTriageTests(unittest.TestCase):
                     sample=dict(seed='s', size=2, terms=1, checked_on=AS_OF))
         self.assertEqual(ontology.closure(self.db, [rule])['triage_rule_unchecked']['items'], [['tr:phrase', 2, 1, 2]])
         self.assertEqual(triage.apply(self.db, [rule]), dict(inserted={}, skipped=['tr:phrase']))
-        self.assertEqual(self.db.execute('SELECT count(*) FROM form_decision').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0], 0)
 
     def test_the_test_conditions_and_the_rule_file(self):
         candidate = dict(document_id='d', normalized='www example', language='en', method='statistical', occurrences=2,
@@ -267,26 +267,26 @@ class CompetencyAnchorTests(unittest.TestCase):
         results = self.run_cq("""-- CQ: JOIN
 -- question: Which principle requires a textual definition?
 -- expect: [["ex:P6"]]
-SELECT f.subject FROM fact f JOIN entity_label l ON l.entity_id=f.object WHERE l.label='textual definition'
+SELECT f.subject FROM kb_fact f JOIN entity_label l ON l.entity_id=f.object WHERE l.label='textual definition'
   AND f.predicate='ex:requires'
 -- CQ: NUMBER
 -- question: Which principle requires a textual definition?
 -- expect: [["ex:P6"]]
-SELECT subject FROM fact WHERE predicate='ex:number' AND object='6'
+SELECT subject FROM kb_fact WHERE predicate='ex:number' AND object='6'
 -- CQ: ORDINAL
 -- question: What does the sixth principle require?
 -- expect: [["ex:TextualDefinition"]]
-SELECT f.object FROM fact f JOIN fact n ON n.subject=f.subject WHERE n.predicate='ex:number' AND n.object='6'
+SELECT f.object FROM kb_fact f JOIN kb_fact n ON n.subject=f.subject WHERE n.predicate='ex:number' AND n.object='6'
   AND f.predicate='ex:requires'
 -- CQ: START
 -- question: What does a principle require?
 -- expect: [["ex:TextualDefinition"]]
-SELECT object FROM fact WHERE subject='ex:P6' AND predicate='ex:requires'
+SELECT object FROM kb_fact WHERE subject='ex:P6' AND predicate='ex:requires'
 -- CQ: TERMS
 -- question: Which principle requires a textual definition?
 -- terms: ["textual definitions principle"]
 -- expect: [["ex:TextualDefinition"]]
-SELECT object FROM fact WHERE predicate='ex:requires' AND subject=(SELECT entity_id FROM entity_label
+SELECT object FROM kb_fact WHERE predicate='ex:requires' AND subject=(SELECT entity_id FROM entity_label
   WHERE label='textual definitions principle')
 """)
         self.assertEqual(results['JOIN']['status'], 'PASS')
@@ -307,7 +307,7 @@ SELECT entity_id FROM entity_definition WHERE definition LIKE '%plain words%'
 SELECT entity_id FROM entity_definition WHERE definition LIKE '%plain%'
 -- CQ: VALUE
 -- expect: [["6"]]
-SELECT object FROM fact WHERE predicate='ex:number' AND object='6'
+SELECT object FROM kb_fact WHERE predicate='ex:number' AND object='6'
 -- CQ: CONCAT
 -- question: Which principle requires a textual definition?
 -- expect: [["ex:P6"]]
@@ -315,7 +315,7 @@ SELECT entity_id FROM entity_label WHERE label='textual definition' || 's princi
 -- CQ: CONSTANT
 -- question: Which principle requires a textual definition?
 -- expect: [["required", "ex:TextualDefinition"]]
-SELECT 'required', f.object FROM fact f JOIN entity_label l ON l.entity_id=f.subject
+SELECT 'required', f.object FROM kb_fact f JOIN entity_label l ON l.entity_id=f.subject
   WHERE l.label='principle' AND f.predicate='ex:requires'
 """)
         self.assertEqual(results['LIKE-DEFINITION']['named_answers'], ['ex:P6'])
@@ -328,8 +328,8 @@ SELECT 'required', f.object FROM fact f JOIN entity_label l ON l.entity_id=f.sub
         results = self.run_cq("""-- CQ: CONSTANT
 -- question: What does a principle require?
 -- expect: [["required", "ex:TextualDefinition"]]
-SELECT 'required', f.object FROM fact f WHERE f.predicate='ex:requires' AND f.subject IN
-  (SELECT subject FROM fact WHERE predicate='rdf:type' AND object=(SELECT entity_id FROM entity_label WHERE label='principle'))
+SELECT 'required', f.object FROM kb_fact f WHERE f.predicate='ex:requires' AND f.subject IN
+  (SELECT subject FROM kb_fact WHERE predicate='rdf:type' AND object=(SELECT entity_id FROM entity_label WHERE label='principle'))
 """)
         self.assertEqual(results['CONSTANT']['status'], 'PASS')
 
@@ -404,14 +404,14 @@ class PassageCheckTests(unittest.TestCase):
         path = self.write('t.txt', TOC_TEXT)
         db = sqlite3.connect(':memory:')
         db.executescript("""
-CREATE TABLE lexical_form(form_id TEXT, written_form TEXT, language TEXT);
-CREATE TABLE meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT);
-CREATE TABLE meaning_form(meaning_id TEXT, form_id TEXT);
-INSERT INTO lexical_form VALUES('f1','graph pattern','en');
-INSERT INTO meaning VALUES('m-front','A graph pattern groups patterns.','psg:front',NULL),
+CREATE TABLE kb_lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE kb_meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT);
+CREATE TABLE kb_meaning_form(meaning_id TEXT, form_id TEXT);
+INSERT INTO kb_lexical_form VALUES('f1','graph pattern','en');
+INSERT INTO kb_meaning VALUES('m-front','A graph pattern groups patterns.','psg:front',NULL),
   ('m-good','A graph pattern groups triple patterns and has a scope.','psg:2',NULL),
   ('m-off','A graph pattern is a controlled vocabulary maintained by a registry of national publishers and agencies.','psg:2',NULL);
-INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
+INSERT INTO kb_meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
 """)
         mapping = {'(front matter)': 'psg:front', '2 Graph patterns': 'psg:2'}
         out = {r['meaning_id']: r for r in passages.support(path, db, mapping, heading=r'^(\d+)\s+[A-Z]', min_words=5,
@@ -430,8 +430,8 @@ INSERT INTO meaning_form VALUES('m-front','f1'),('m-good','f1'),('m-off','f1');
         path = self.write('o.owl', source)
         db = sqlite3.connect(':memory:')
         db.executescript("""
-CREATE TABLE meaning(meaning_id TEXT, entity_id TEXT, definition TEXT, passage_id TEXT);
-INSERT INTO meaning VALUES('m1','ex:Part','An entity that is a portion of another entity at every time it exists.','psg:part'),
+CREATE TABLE kb_meaning(meaning_id TEXT, entity_id TEXT, definition TEXT, passage_id TEXT);
+INSERT INTO kb_meaning VALUES('m1','ex:Part','An entity that is a portion of another entity at every time it exists.','psg:part'),
                           ('m2','ex:Part','An entity that is a part of another entity.','psg:part');
 """)
         out = passages.quote_check(path, db, {'Part': 'psg:part'})['findings']
