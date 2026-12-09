@@ -20,16 +20,16 @@ class Relational(unittest.TestCase):
         return subprocess.check_output([sys.executable,'-B',ROOT/'kb'/script,*args],cwd=self.work,text=True)
 
     def test_exchange_and_search(self):
-        export=self.call('catalog.py','jsonl')
+        export=self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','jsonl')
         stream=self.work/'fixture.jsonl'
         stream.write_text(export)
         dest=self.work/'restored.sqlite3'
         self.call('catalog.py','--db',dest,'restore',stream)
         self.assertEqual(self.call('catalog.py','--db',dest,'jsonl'),export)
-        triples=self.call('catalog.py','triples')
+        triples=self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','triples')
         self.assertIn('NASA-VR',triples)
         self.assertEqual(self.call('catalog.py','--db',dest,'triples'),triples)
-        def find(*args):return json.loads(self.call('catalog.py','find',*args))
+        def find(*args):return json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','find',*args))
         self.assertEqual(find('Ingénierie des systèmes','--method','exact')[0]['statement_id'],'DBP-SE')
         self.assertGreater(len({r['issuer'] for r in find('--subject','verification')}),1)
         for mode in ('keyword','phrase','vector'):
@@ -41,7 +41,7 @@ class Relational(unittest.TestCase):
         old=find('--source','doc-cacb209bedba9bca24a25638','--as-of','2010-01-01')
         self.assertEqual([r['statement_id'] for r in old],['NASA-VER-2007'])
         self.assertEqual(old[0]['applicability'],'unknown')
-        self.assertEqual(json.loads(self.call('catalog.py','links','DBP-SE'))[0]['object_id'],'NASA-VR')
+        self.assertEqual(json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','links','DBP-SE'))[0]['object_id'],'NASA-VR')
 
     def test_project_and_historical_rules(self):
         case=json.loads((ROOT/'kb/example.json').read_text())
@@ -49,7 +49,7 @@ class Relational(unittest.TestCase):
         case['facts'].update(user_requirements_covered=[True],architecture_coverage_recorded=[False])
         path=self.work/'case.json';path.write_text(json.dumps(case))
         project=self.work/'run.sqlite3'
-        self.call('knowledge.py','infer',path,'--project-run',project)
+        self.call('knowledge.py','--db',ROOT/'kb/engineering.sqlite3','infer',path,'--project-run',project)
         with sqlite3.connect(project) as db:
             self.assertEqual(db.execute("SELECT upstream_rule_id FROM conclusion_trace WHERE rule_id='trace' AND predicate='method_documented'").fetchone(),('method',))
             self.assertEqual(db.execute("SELECT rule_id,result FROM inference_conclusion WHERE rule_id LIKE 'pss-%' ORDER BY rule_id").fetchall(),[('pss-05-03','PASS'),('pss-05-04','FAIL')])
@@ -103,13 +103,13 @@ class Relational(unittest.TestCase):
         self.assertEqual(find(restored,'brass'),ranked)
 
     def test_bm25_historical_filters_and_corpus(self):
-        rows=json.loads(self.call('catalog.py','find','verification','--subject','verification',
+        rows=json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','find','verification','--subject','verification',
                         '--publisher','NASA','--as-of','2010-01-01','--applicability','unknown'))
         self.assertEqual([r['statement_id'] for r in rows],['NASA-VER-2007'])
         ed=rows[0]['edition_id']
-        self.assertEqual(json.loads(self.call('catalog.py','find','verification','--edition',ed)),rows)
-        self.assertEqual(self.call('catalog.py','jsonl'),(ROOT/'kb/corpus.jsonl').read_text())
+        self.assertEqual(json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','find','verification','--edition',ed)),rows)
+        self.assertEqual(self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','jsonl'),(ROOT/'kb/corpus.jsonl').read_text())
         db=self.work/'fresh.sqlite3'
         self.call('catalog.py','--db',db,'restore',ROOT/'kb/corpus.jsonl')
         self.assertEqual(self.call('catalog.py','--db',db,'find','verification'),
-                         self.call('catalog.py','find','verification'))
+                         self.call('catalog.py','--db',ROOT/'kb/engineering.sqlite3','find','verification'))

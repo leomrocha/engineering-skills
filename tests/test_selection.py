@@ -62,9 +62,9 @@ class Selection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder)/'case.json'
             p.write_text(json.dumps(case))
-            proof=json.loads(subprocess.check_output([sys.executable,'-B',ROOT/'kb/knowledge.py','infer',p]))
+            proof=json.loads(subprocess.check_output([sys.executable,'-B',ROOT/'kb/knowledge.py','--db',ROOT/'kb/engineering.sqlite3','infer',p]))
         row=next(r for r in proof['proof'] if r['rule']['id']=='step-comparison-fields')
         self.assertEqual(row['citation']['id'],'STEP-PROP')
-        hits=json.loads(subprocess.check_output([sys.executable,'-B',ROOT/'kb/catalog.py','find',
+        hits=json.loads(subprocess.check_output([sys.executable,'-B',ROOT/'kb/catalog.py','--db',ROOT/'kb/engineering.sqlite3','find',
                         'STEP7-PROP','--method','exact','--latest']))
         self.assertEqual(hits[0]['statement_id'],'STEP7-PROP')

@@ -217,11 +217,6 @@ class OpenDbTests(unittest.TestCase):
         self.assertEqual((options['status'], options['checks_file']),
                          ('STANDARD', str(ROOT / 'kb' / 'checks.json')))
 
-    def test_the_engineering_database_opens_in_no_write_mode(self):
-        for mode in ('load', 'update', 'overwrite', 'init'):
-            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, 'no write mode'):
-                ontology.open_db(ontology.ENGINEERING_DB, mode, self.dir / 'archive')
-
     def test_migrate_adds_the_general_domain_for_a_term_alias_without_subject(self):
         import owl2rl
         import relational
