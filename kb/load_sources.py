@@ -15,11 +15,14 @@ Steps (all run by default, in this order):
               hold offsets and digests, no text.
   seed        Write the kb_domain row of --domain (default `ontology-engineering`, label from --domain-label, no
               parent) and kb_namespace rows from the prefixes that the .ttl, .owl and .rdf files of the source list
-              declare. The step stops when table kb_domain holds another domain than `general` and --domain;
-              --add-domain lets it add the row.
+              declare. The step stops when table kb_domain holds another domain than --domain; --add-domain lets
+              it add the row.
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
+              The passage ID comes from the ordinal of the span. The step stops when a stored passage of the same ID
+              holds another span SHA-256: the span map then gives that ID to another text (for example after a
+              merge of OCR items into a loaded DoclingDocument file).
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
@@ -136,11 +139,10 @@ def declared_prefixes(paths):
 
 def seed(db, paths, domain=DEFAULT_DOMAIN, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
-    the transaction. ValueError when kb_domain holds another domain than `general` and domain, unless add_domain."""
+    the transaction. ValueError when kb_domain holds another domain than domain, unless add_domain."""
     if label is None:
         label = DEFAULT_DOMAIN_LABEL if domain == DEFAULT_DOMAIN else domain
-    others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id NOT IN (?,?) ORDER BY 1',
-                                     (ontology.GENERAL, domain))]
+    others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))]
     if others and not add_domain:
         raise ValueError(f"kb_domain holds the domain {', '.join(others)}; --add-domain adds the domain {domain}")
     stored = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
@@ -186,6 +188,11 @@ def load(db, out, entries):
         if record['text_sha256'] != text['text_sha256']:
             raise ValueError(f"{text['text']}: span map is stale; run step spans")
         for span in record['spans']:
+            stored = db.execute('SELECT span_sha256 FROM src_source_passage WHERE passage_id=?',
+                                (span['passage_id'],)).fetchone()
+            if stored and stored[0] and stored[0] != span['span_sha256']:
+                raise ValueError(f"passage {span['passage_id']}: the database holds span SHA-256 {stored[0]}, the span "
+                                 f"map gives {span['span_sha256']}; the span map gives this passage ID to another text")
             insert_or_fill(db, 'src_source_passage', (span['passage_id'], section, None, span['ordinal'],
                                                       span['locator'], None, span['span_sha256']))
     return db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before
@@ -232,7 +239,7 @@ def main():
     parser.add_argument('--domain', default=DEFAULT_DOMAIN)
     parser.add_argument('--domain-label')
     parser.add_argument('--add-domain', action='store_true',
-                        help='add the row of --domain to a database that holds another domain than general')
+                        help='add the row of --domain to a database that holds another domain')
     parser.add_argument('--archive', type=Path, help='archive folder; MODE overwrite requires it')
     parser.add_argument('steps', nargs='*', choices=['spans', 'seed', 'load'])
     a = parser.parse_args()

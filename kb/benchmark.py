@@ -14,14 +14,16 @@ Commands:
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
-text_dir (the folder txt of the --out folder of kb/extract.py; the
-question writer reads the text NAME.txt of a target from it). Key questions: file (a question list), or known
+extract_out (the --out folder of kb/extract.py; the question writer reads the text of a target from the DoclingDocument
+file that OUT/manifest.json gives for the file name of the target). Key questions: file (a question list), or known
 (files) with bank (folder of the held-out bank) and draw (count), or generate (true: one agent writes the questions
 from the targets). A question file that the profile names and that gives no valid question stops the run.
 Key maps: index (JSON: document ID to file, format, heading; the map of a document is DOCUMENT.json beside the index)
 and source_dir.
 A locator of a question names a file relative to the repository root, or with a parameter: {source_dir}/NAME or
-{extract_out}/txt/NAME.txt. A locator with a parameter that the run does not give makes the question invalid.
+{extract_out}/docling/ID.json. The line of a DoclingDocument file (suffix .json) is a line of its normalized text
+(passages.normalize_docling; the span maps give the same lines as norm_first_line and norm_last_line). The line of
+another file is a line of the file. A locator with a parameter that the run does not give makes the question invalid.
 
 Measures. Each measure has a code (key in result.json), a name, a title and a description. The entry in result.json
 holds code, name, title and description.
@@ -533,11 +535,20 @@ def validate_question(record, params=None):
             return False
         for locator in record['locators']:
             path = ROOT / fill_params(locator['file'], params or {})
-            if not path.is_file() or not 1 <= int(locator['line']) <= len(path.read_text(errors='replace').split('\n')):
+            if not path.is_file() or not 1 <= int(locator['line']) <= len(locator_lines(path)):
                 return False
         return True
     except (KeyError, TypeError, ValueError):
         return False
+
+
+def locator_lines(path):
+    """Lines that a question locator counts: the normalized text of a DoclingDocument file (suffix .json), else the
+    lines of the file."""
+    path = Path(path)
+    if path.suffix.lower() == '.json':
+        return passages.spans(path, 'docling')[0].split('\n')
+    return path.read_text(errors='replace').split('\n')
 
 
 def load_question_files(paths):
@@ -561,13 +572,26 @@ def draw_questions(bank, count, seed, states=None):
     return sorted(random.Random(f'{seed}:draw').sample(pool, min(count, len(pool))), key=lambda q: q['id'])
 
 
-def target_text(path, text_dir=None):
-    """The text of a target file for the question writer. text_dir: the folder txt of the --out folder of
-    kb/extract.py; the text TEXT_DIR/NAME.txt wins when it exists. Else passages.spans reads the target."""
+def extracted_docling(name, extract_out):
+    """The DoclingDocument file that EXTRACT_OUT/manifest.json gives for the source file name, else None."""
+    manifest = ROOT / extract_out / 'manifest.json'
+    if not manifest.is_file():
+        return None
+    for entry in json.loads(manifest.read_text(encoding='utf-8')).get('files', []):
+        if entry.get('file') == name and entry.get('docling'):
+            path = ROOT / extract_out / entry['docling']
+            return path if path.is_file() else None
+    return None
+
+
+def target_text(path, extract_out=None):
+    """The text of a target file for the question writer. extract_out: the --out folder of kb/extract.py; the
+    normalized text of the DoclingDocument file of the target wins when manifest.json lists one. Else passages.spans
+    reads the target."""
     full = ROOT / path if not Path(path).is_absolute() else Path(path)
-    extracted = ROOT / text_dir / f'{full.name}.txt' if text_dir else None
-    if extracted is not None and extracted.is_file():
-        return extracted.read_text(errors='replace')[:TEXT_LIMIT]
+    docling = extracted_docling(full.name, extract_out) if extract_out else None
+    if docling is not None:
+        return passages.spans(docling, 'docling')[0][:TEXT_LIMIT]
     try:
         return passages.spans(full)[0][:TEXT_LIMIT]
     except (OSError, ValueError, KeyError, UnicodeDecodeError):
@@ -604,7 +628,7 @@ def build_question_set(profile, targets, log, agents):
         packet = dict(task='Write closed-answer questions from the texts. Each answer comes from the text.',
                       format=dict(id='str', question='str', level='L1|L2', answer_kind='|'.join(ANSWER_KINDS),
                                   answer='list or value', locators=[dict(file='path', line='1-based line')]),
-                      texts={str(t): target_text(t, profile.get('text_dir')) for t in targets})
+                      texts={str(t): target_text(t, profile.get('extract_out')) for t in targets})
         questions = [q for q in log.call('question_writer', packet).get('questions', []) if validate_question(q)]
         return questions, 'generated by one agent from the target files'
     return [], 'none'
@@ -709,6 +733,9 @@ def _defect_db(day):
     ontology.migrate(db)
     ontology.load_owl2rl(db)
     ontology.use_as_of(db, day)
+    with db:
+        # The meanings of tests/fixtures/ontology_defects.json cite the domain `general`.
+        db.execute("INSERT OR IGNORE INTO kb_domain VALUES ('general','General',NULL,NULL)")
     return db
 
 
