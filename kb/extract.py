@@ -1,107 +1,82 @@
-"""Extraction of the sources to text, images and source metadata.
+"""Extraction of the sources of a source list to DoclingDocument files, an image list and source metadata.
 
-Reads every .html, .htm, .md, .pdf, .ttl, .owl and .rdf file of --sources (sorted by name).
-Writes OUT/txt/<file name>.txt (not for .ttl, .owl, .rdf), OUT/img/<file name>/ and OUT/manifest.json.
-The manifest entry of each file holds `metadata`: title, publisher, edition, url, licence, download_url and sha256.
-The metadata comes from the file: HTML head, PDF metadata (pdfinfo), owl:Ontology annotations (rdflib),
-Markdown front matter or first heading. The optional file <file name>.acquisition.json next to a source supplies
-`licence` and `download_url` (the acquisition step writes it) and any field that the file lacks. The command stops
-when the key sha256 of that record differs from the SHA-256 of the source file.
-A PDF file gives no edition: the fields of pdfinfo hold no edition. An .owl or .rdf file is RDF/XML or Turtle;
-the command tries both. A metadata error (parse error, pdfinfo error) goes into the key `metadata_error` of the
-manifest entry.
---exclude NAME (repeatable) names a file of --sources that is no source, for example a register file. The manifest
-lists the excluded names under the key `excluded`.
-Programs: pdftotext, pdfinfo, pdfimages, pdftoppm (Poppler) and tesseract. The command finds each program on PATH
-(shutil.which). --bin DIR names another program folder.
-Usage: uv run python -B kb/extract.py --sources DIR --out DIR [--exclude NAME ...] [--bin DIR]
+Commands (the first argument; the default is extract):
+  extract  --source-list FILE --out DIR
+      Reads each file at the local path of each entry of the JSON Lines source list (written by kb/acquire.py).
+      It never downloads a file and never writes the source list.
+      .html, .htm, .md and .pdf: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json
+        (Docling OCR is off). A PDF page has a text layer when pdftotext gives at least MIN_CHARS non-space
+        characters. Pages without a text layer stay empty in the DoclingDocument.
+      .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
+        They are not converted.
+      Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
+      Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
+      download_url, sha256), the DoclingDocument file and, for a PDF, page_classes ("text" or "image" per page).
+      The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
+      metadata (pdfinfo), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
+      Renders each PDF page without a text layer and each PDF figure (a Docling picture on a page with a text
+      layer) to a PNG with pdftoppm (Poppler) and writes the image list OUT/ocr/images.json:
+      {"count": N, "images": [{id, source_id, kind (page or figure), page, bbox [left, top, right, bottom] in PDF
+      points from the top left of the page, image (path relative to OUT), docling (path of the target
+      DoclingDocument file relative to OUT), width_px, height_px, dpi}]}. No code runs OCR.
+  split  --out DIR --ocr-agents N
+      Reads OUT/ocr/images.json and writes OUT/ocr/group-1/group.json to OUT/ocr/group-N/group.json. The images go
+      round robin in document order and page order to the groups. A group file holds {"group": K, "images": [...]}.
+      N is the count that the caller chooses. The command holds no maximum.
+  merge  --out DIR
+      Reads for each image of OUT/ocr/images.json the agent result next to the image: <image path without
+      .png>.ocr.json, {"producer": MODEL_ID, "items": [{"text", "label", "page", "bbox", "producer"}]}. bbox is
+      [left, top, right, bottom] in pixels of the image from its top left. label is a DocItemLabel value of Docling
+      (text, section_header, list_item, caption, footnote, formula, code, page_header, page_footer, title); another
+      label becomes text. page defaults to the page of the image. producer of an item defaults to the producer of
+      the file. The command writes each item into the target DoclingDocument file, with the page, the bounding box
+      in page points and the key ocr__producer and ocr__image in the item meta. It skips an image that the
+      DoclingDocument file already holds. It reports the images without a result file.
+Programs: pdftotext, pdfinfo and pdftoppm (Poppler) from PATH (shutil.which).
+Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
+       uv run python -B kb/extract.py split --out DIR --ocr-agents N
+       uv run python -B kb/extract.py merge --out DIR
 """
 import argparse
-import hashlib
 import json
 import re
 import shutil
 import struct
 import subprocess
-import tempfile
+import sys
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
 
-PROGRAMS = ("pdftotext", "pdfinfo", "pdfimages", "pdftoppm", "tesseract")
-_bin_dir = [None]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import acquire  # noqa: E402
 
-def use_bin(folder):
-    """Take the programs from folder in the later calls of this process. None: find each program on PATH."""
-    _bin_dir[0] = None if folder is None else Path(folder)
-
-
-def program_path(name):
-    """The path of the program name: in the folder of use_bin, else on PATH. None when the program is absent."""
-    if _bin_dir[0] is not None:
-        path = _bin_dir[0] / name
-        return str(path) if path.is_file() else None
-    return shutil.which(name)
+PROGRAMS = ("pdftotext", "pdfinfo", "pdftoppm")
 
 
 def program(name):
-    """The path of the program name. FileNotFoundError when the program is absent."""
-    path = program_path(name)
+    """The path of the program name on PATH. FileNotFoundError when the program is absent."""
+    path = shutil.which(name)
     if path is None:
-        where = f"the folder {_bin_dir[0]}" if _bin_dir[0] is not None else "PATH"
-        raise FileNotFoundError(f"program {name} is not in {where}; install it or give --bin DIR")
+        raise FileNotFoundError(f"program {name} is not on PATH; install it")
     return path
 
 
 MIN_CHARS = 50  # a PDF page has a text layer when pdftotext gives at least this many non-space characters
-MIN_IMAGE_PX = 50  # images with width or height below this value are removed
-OCR_DPI = 300
-OCR_LANG = "eng"
-PAGE_SEPARATOR = "=== page {n} ({cls}) ==="
-
-
-class _TextParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.out = []
-        self.skip = 0
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self.skip += 1
-        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
-            ident = dict(attrs).get("id")
-            self.out.append("\n\n#[" + tag + (" id=" + ident if ident else "") + "] ")
-        if tag in ("p", "li", "tr", "dt", "dd", "br", "div", "pre"):
-            self.out.append("\n")
-        if tag in ("td", "th"):
-            self.out.append(" | ")
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self.skip -= 1
-
-    def handle_data(self, data):
-        if not self.skip:
-            self.out.append(data)
-
-
-def html_to_text(raw):
-    parser = _TextParser()
-    parser.feed(raw)
-    text = "".join(parser.out)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n", text)
-    return text + "\n"
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
+MIN_IMAGE_PX = 50  # figures with width or height below this value in pixels are not listed
+IMAGE_DPI = 150
+DOCLING_DIR = "docling"
+OCR_DIR = "ocr"
+DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
+STRUCTURED = (".ttl", ".owl", ".rdf")
+METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
+OCR_LABELS = ("text", "section_header", "list_item", "caption", "footnote", "formula", "code", "page_header",
+              "page_footer", "title")
 
 
 def sha256_file(path):
-    return sha256_bytes(Path(path).read_bytes())
+    return acquire.sha256_file(path)
 
 
 def run(args, **kw):
@@ -109,68 +84,106 @@ def run(args, **kw):
 
 
 def tool_version(name):
-    res = subprocess.run([program(name), "--version" if name == "tesseract" else "-v"],
-                         capture_output=True, text=True)
+    res = subprocess.run([program(name), "-v"], capture_output=True, text=True)
     lines = (res.stdout + res.stderr).strip().splitlines()
     return lines[0] if lines else ""
 
 
-def pdf_page_count(pdf):
-    out = run([program("pdfinfo"), pdf], text=True).stdout
-    return int(re.search(r"^Pages:\s+(\d+)", out, re.M).group(1))
+def pdf_page_sizes(pdf):
+    """Page sizes of the PDF in points: list of (width, height), page 1 first (pdfinfo)."""
+    pages = int(re.search(r"^Pages:\s+(\d+)", run([program("pdfinfo"), pdf], text=True).stdout, re.M).group(1))
+    out = run([program("pdfinfo"), "-f", 1, "-l", pages, pdf], text=True).stdout
+    sizes = {int(n): (float(w), float(h)) for n, w, h in
+             re.findall(r"^Page\s+(\d+)\s+size:\s+([\d.]+) x ([\d.]+) pts", out, re.M)}
+    return [sizes[n] for n in range(1, pages + 1)]
 
 
-def png_size(path):
-    with open(path, "rb") as f:
-        head = f.read(24)
-    return struct.unpack(">II", head[16:24])
-
-
-def extract_images(pdf, img_dir):
-    if img_dir.exists():
-        shutil.rmtree(img_dir)
-    img_dir.mkdir(parents=True)
-    run([program("pdfimages"), "-png", "-p", pdf, img_dir / "img"])
-    kept = skipped = 0
-    for png in sorted(img_dir.glob("*.png")):
-        w, h = png_size(png)
-        if w < MIN_IMAGE_PX or h < MIN_IMAGE_PX:
-            png.unlink()
-            skipped += 1
-        else:
-            kept += 1
-    if kept == 0:
-        shutil.rmtree(img_dir)
-    return kept, skipped
-
-
-def extract_pdf(pdf, img_dir):
-    pages = pdf_page_count(pdf)
+def page_classes(pdf, pages):
+    """"text" or "image" for each page 1..pages: a page is "text" when pdftotext gives MIN_CHARS non-space characters."""
     classes = []
-    parts = []
-    with tempfile.TemporaryDirectory() as tmp:
-        for n in range(1, pages + 1):
-            probe = run([program("pdftotext"), "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"], text=True).stdout
-            if len(re.sub(r"\s", "", probe)) >= MIN_CHARS:
-                cls = "text"
-                text = run([program("pdftotext"), "-layout", "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"],
-                           text=True).stdout
-            else:
-                cls = "ocr"
-                run([program("pdftoppm"), "-r", OCR_DPI, "-gray", "-f", n, "-l", n, pdf, Path(tmp) / "p"])
-                page_img = sorted(Path(tmp).glob("p-*.pgm"))[0]
-                text = run([program("tesseract"), page_img, "stdout", "-l", OCR_LANG], text=True).stdout
-                page_img.unlink()
-            classes.append(cls)
-            parts.append(PAGE_SEPARATOR.format(n=n, cls=cls) + "\n" + text.rstrip("\n") + "\n")
-    kept, skipped = extract_images(pdf, img_dir)
-    return "".join(parts), classes, kept, skipped
+    for n in range(1, pages + 1):
+        probe = run([program("pdftotext"), "-f", n, "-l", n, "-enc", "UTF-8", pdf, "-"], text=True).stdout
+        classes.append("text" if len(re.sub(r"\s", "", probe)) >= MIN_CHARS else "image")
+    return classes
 
 
-STRUCTURED = (".ttl", ".owl", ".rdf")
-SUFFIXES = (".html", ".htm", ".md", ".pdf") + STRUCTURED
-METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
-ACQUISITION_SUFFIX = ".acquisition.json"
+def models_present():
+    """True when the Docling layout model and the Docling table model are in the local Hugging Face cache. The check
+    makes no download and no network call."""
+    from docling.datamodel.pipeline_options import PdfPipelineOptions
+    from huggingface_hub import scan_cache_dir
+    needed = {PdfPipelineOptions().layout_options.model_spec.repo_id, "docling-project/docling-models"}
+    try:
+        cached = {repo.repo_id for repo in scan_cache_dir().repos if any(r.size_on_disk for r in repo.revisions)}
+    except Exception:  # an absent cache folder raises an error of huggingface_hub
+        return False
+    return needed <= cached
+
+
+_converters = {}
+
+
+def converter(kind):
+    """A Docling converter, one per kind ("pdf" or "other") and process. Docling OCR is off for PDF."""
+    if kind not in _converters:
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+        if kind == "pdf":
+            options = PdfPipelineOptions(do_ocr=False)
+            _converters[kind] = DocumentConverter(
+                allowed_formats=[InputFormat.PDF],
+                format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+        else:
+            _converters[kind] = DocumentConverter(allowed_formats=[InputFormat.HTML, InputFormat.MD])
+    return _converters[kind]
+
+
+def convert_other(path):
+    """DoclingDocument of an HTML or Markdown file."""
+    return converter("other").convert(str(path)).document
+
+
+def convert_pdf(path, name, classes, sizes):
+    """DoclingDocument of a PDF. A PDF with no text-layer page gets a document that holds only its pages."""
+    if "text" in classes:
+        return converter("pdf").convert(str(path)).document
+    from docling_core.types.doc import DoclingDocument, Size
+    document = DoclingDocument(name=name)
+    for number, (width, height) in enumerate(sizes, 1):
+        document.add_page(number, Size(width=width, height=height))
+    return document
+
+
+def render(pdf, page, target, box=None, dpi=IMAGE_DPI):
+    """Render page (1-based) of pdf to the PNG target with pdftoppm. box (left, top, right, bottom) in points from the
+    top left crops the page. Returns the size of the PNG in pixels."""
+    args = [program("pdftoppm"), "-png", "-r", dpi, "-f", page, "-l", page, "-singlefile"]
+    if box:
+        scale = dpi / 72
+        left, top, right, bottom = (int(box[0] * scale), int(box[1] * scale),
+                                    int(round(box[2] * scale)), int(round(box[3] * scale)))
+        args += ["-x", left, "-y", top, "-W", max(right - left, 1), "-H", max(bottom - top, 1)]
+    target = Path(target)
+    run(args + [pdf, target.with_suffix("")])
+    with open(target, "rb") as f:
+        return struct.unpack(">II", f.read(24)[16:24])
+
+
+def figure_boxes(document, classes, sizes):
+    """Pictures of the DoclingDocument on pages with a text layer: list of (page, box) with box
+    (left, top, right, bottom) in points from the top left, in document order."""
+    out = []
+    for picture in document.pictures:
+        for prov in picture.prov[:1]:
+            page = prov.page_no
+            if not 1 <= page <= len(classes) or classes[page - 1] != "text":
+                continue
+            height = sizes[page - 1][1]
+            box = prov.bbox.to_top_left_origin(height)
+            out.append((page, (box.l, box.t, box.r, box.b)))
+    return out
+
 
 
 def blank_metadata():
@@ -230,8 +243,9 @@ def html_metadata(raw):
 
 
 def pdf_metadata(pdf, errors=None):
-    """Title and publisher of the PDF information fields (pdfinfo). The edition stays None: pdfinfo gives no edition
-    field, and the field Subject holds a topic. errors: a list that takes the message of a pdfinfo error."""
+    """Title and publisher of the PDF information fields (pdfinfo of Poppler, found on PATH). The edition stays None:
+    pdfinfo gives no edition field, and the field Subject holds a topic. errors: a list that takes the message of a
+    pdfinfo error."""
     out = blank_metadata()
     try:
         info = run([program("pdfinfo"), pdf], text=True).stdout
@@ -320,26 +334,10 @@ def rdf_metadata(path, errors=None):
     return out
 
 
-def acquisition_record(src):
-    """Fields of the optional acquisition record next to SRC (<file name>.acquisition.json). ValueError when the
-    key sha256 of the record differs from the SHA-256 of SRC."""
-    path = src.with_name(src.name + ACQUISITION_SUFFIX)
-    if not path.is_file():
-        return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    digest = sha256_file(src)
-    if data.get("sha256") and data["sha256"] != digest:
-        raise ValueError(f"{path}: sha256 {data['sha256']} differs from the SHA-256 of {src.name} ({digest})")
-    out = {}
-    for key in METADATA_FIELDS:
-        if data.get(key):
-            out[key] = data[key]
-    if data.get("url") and not out.get("download_url"):
-        out["download_url"] = data["url"]
-    return out
 
 
-def source_metadata(src, errors=None):
+def source_metadata(src, entry, errors=None):
+    """Metadata of the entry. A field that the entry leaves empty comes from the file."""
     suffix = src.suffix.lower()
     if suffix == ".pdf":
         meta = pdf_metadata(src, errors)
@@ -347,95 +345,204 @@ def source_metadata(src, errors=None):
         meta = markdown_metadata(src.read_text(encoding="utf-8", errors="replace"))
     elif suffix in STRUCTURED:
         meta = rdf_metadata(src, errors)
-    else:
+    elif suffix in (".html", ".htm"):
         meta = html_metadata(src.read_text(encoding="utf-8", errors="replace"))
-    record = acquisition_record(src)
-    for key in ("licence", "download_url"):
-        if record.get(key):
-            meta[key] = record[key]
+    else:
+        meta = blank_metadata()
     for key in METADATA_FIELDS:
-        if not meta.get(key) and record.get(key):
-            meta[key] = record[key]
+        if entry.get(key):
+            meta[key] = entry[key]
     meta["sha256"] = sha256_file(src)
     return meta
 
 
-def main(source_dir, out_dir, exclude=()):
-    """Extract each source of source_dir to out_dir and write the manifest. exclude: file names of source_dir that
-    are no source. ValueError when source_dir holds no file with an excluded name."""
-    source_dir = Path(source_dir)
-    exclude = sorted(set(exclude))
-    absent = [name for name in exclude if not (source_dir / name).is_file()]
-    if absent:
-        raise ValueError(f"--exclude names no file of {source_dir}: {', '.join(absent)}")
+def entry_class(src):
+    suffix = src.suffix.lower()
+    if suffix in DOCLING_SUFFIXES:
+        return "docling"
+    return "structured" if suffix in STRUCTURED else "unsupported"
+
+
+def image_id(source_id, page, kind, number):
+    return f"{source_id}-p{page:04d}" if kind == "page" else f"{source_id}-p{page:04d}-fig{number:02d}"
+
+
+def main(source_list, out_dir):
+    """Extract each entry of source_list to out_dir and write manifest.json and ocr/images.json. Returns the
+    manifest. ValueError when a file of an entry is missing or two entries share a DoclingDocument file name."""
     out_dir = Path(out_dir)
-    txt_dir = out_dir / "txt"
-    txt_dir.mkdir(parents=True, exist_ok=True)
-    files = sorted(p for p in source_dir.iterdir()
-                   if p.is_file() and p.suffix.lower() in SUFFIXES
-                   and not p.name.endswith(ACQUISITION_SUFFIX) and p.name not in exclude)
-    entries = []
-    for src in files:
-        out = txt_dir / (src.name + ".txt")
+    entries = acquire.read_source_list(source_list)
+    (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
+    ocr_dir = out_dir / OCR_DIR
+    ocr_dir.mkdir(parents=True, exist_ok=True)
+    files, images = [], []
+    for item in entries:
+        src = acquire.entry_path(source_list, item)
+        if not src.is_file():
+            raise ValueError(f"entry {item['id']}: no file at {src}")
         errors = []
-        entry = {"file": src.name, "source_sha256": sha256_file(src), "metadata": source_metadata(src, errors)}
+        kind = entry_class(src)
+        entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": sha256_file(src),
+                 "metadata": source_metadata(src, item, errors)}
         if errors:
             entry["metadata_error"] = "; ".join(errors)
-        if src.suffix.lower() in STRUCTURED:
-            entry["tools"] = {"rdflib": "metadata only, no text output"}
-            entry["output"] = None
-            entry["output_sha256"] = None
-            entries.append(entry)
-            continue
-        if src.suffix.lower() == ".pdf":
-            img_dir = out_dir / "img" / src.name
-            text, classes, kept, skipped = extract_pdf(src, img_dir)
-            entry["tools"] = {n: tool_version(n) for n in ("pdftotext", "pdfinfo", "pdfimages")}
-            args = {
-                "pdftotext": f"-layout -f N -l N -enc UTF-8 (text pages; MIN_CHARS={MIN_CHARS} probe without -layout)",
-                "pdfimages": f"-png -p (images under {MIN_IMAGE_PX}x{MIN_IMAGE_PX} removed)",
-            }
-            if "ocr" in classes:
-                entry["tools"]["pdftoppm"] = tool_version("pdftoppm")
-                entry["tools"]["tesseract"] = tool_version("tesseract")
-                args["pdftoppm"] = f"-r {OCR_DPI} -gray -f N -l N"
-                args["tesseract"] = f"stdout -l {OCR_LANG}"
-            entry["arguments"] = args
-            entry["page_classes"] = classes
-            entry["image_count"] = kept
-            entry["images_skipped_small"] = skipped
-            entry["image_dir"] = f"img/{src.name}" if kept else None
-        elif src.suffix.lower() == ".md":
-            text = src.read_text(encoding="utf-8", errors="replace")
-            entry["tools"] = {"markdown_copy": "kb/extract.py, text copy"}
-            entry["arguments"] = {"markdown_copy": "UTF-8 text, no change"}
+        entry["docling"] = None
+        if kind == "structured":
+            entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
+        elif kind == "unsupported":
+            entry["tools"] = {}
         else:
-            text = html_to_text(src.read_text(encoding="utf-8", errors="replace"))
-            entry["tools"] = {"html_to_text": "kb/extract.py, Python html.parser"}
-            entry["arguments"] = {"html_to_text": "skip script and style; headings, p, li, tr, br as line breaks"}
-        data = text.encode("utf-8")
-        out.write_bytes(data)
-        entry["output"] = f"txt/{out.name}"
-        entry["output_sha256"] = sha256_bytes(data)
-        entries.append(entry)
-    manifest = {"run_date": date.today().isoformat(), "min_chars": MIN_CHARS,
-                "min_image_px": MIN_IMAGE_PX, "excluded": exclude, "files": entries}
+            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
+            if src.suffix.lower() == ".pdf":
+                sizes = pdf_page_sizes(src)
+                classes = page_classes(src, len(sizes))
+                document = convert_pdf(src, item["id"], classes, sizes)
+                entry["tools"] = {"docling": "Docling, OCR off", **{n: tool_version(n) for n in PROGRAMS}}
+                entry["page_classes"] = classes
+                number = {}
+                for page, cls in enumerate(classes, 1):
+                    if cls == "image":
+                        name = image_id(item["id"], page, "page", 0)
+                        path = ocr_dir / "images" / item["id"] / f"{name}.png"
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        width, height = render(src, page, path)
+                        images.append(dict(id=name, source_id=item["id"], kind="page", page=page,
+                                           bbox=[0, 0, sizes[page - 1][0], sizes[page - 1][1]],
+                                           image=str(path.relative_to(out_dir)),
+                                           docling=str(target.relative_to(out_dir)),
+                                           width_px=width, height_px=height, dpi=IMAGE_DPI))
+                for page, box in figure_boxes(document, classes, sizes):
+                    scale = IMAGE_DPI / 72
+                    if (box[2] - box[0]) * scale < MIN_IMAGE_PX or (box[3] - box[1]) * scale < MIN_IMAGE_PX:
+                        continue
+                    number[page] = number.get(page, 0) + 1
+                    name = image_id(item["id"], page, "figure", number[page])
+                    path = ocr_dir / "images" / item["id"] / f"{name}.png"
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    width, height = render(src, page, path, box)
+                    images.append(dict(id=name, source_id=item["id"], kind="figure", page=page,
+                                       bbox=[round(v, 2) for v in box], image=str(path.relative_to(out_dir)),
+                                       docling=str(target.relative_to(out_dir)),
+                                       width_px=width, height_px=height, dpi=IMAGE_DPI))
+            else:
+                document = convert_other(src)
+                entry["tools"] = {"docling": "Docling, no OCR"}
+            document.save_as_json(target)
+            entry["docling"] = str(target.relative_to(out_dir))
+            entry["docling_sha256"] = sha256_file(target)
+        files.append(entry)
+    (ocr_dir / "images.json").write_text(json.dumps({"count": len(images), "images": images}, indent=1) + "\n",
+                                         encoding="utf-8")
+    manifest = {"run_date": date.today().isoformat(), "min_chars": MIN_CHARS, "min_image_px": MIN_IMAGE_PX,
+                "image_dpi": IMAGE_DPI, "files": files}
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
                                            encoding="utf-8")
     return manifest
 
 
+def read_images(out_dir):
+    """The image list OUT/ocr/images.json: {count, images}. ValueError when the file is missing."""
+    path = Path(out_dir) / OCR_DIR / "images.json"
+    if not path.is_file():
+        raise ValueError(f"{path} is missing; run extract first")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def split(out_dir, agents):
+    """Write OUT/ocr/group-K/group.json for K in 1..agents: image i of the list (document order, page order) goes
+    to group i mod agents + 1. Returns the count of images per group."""
+    if agents < 1:
+        raise ValueError("--ocr-agents must be 1 or more")
+    out_dir = Path(out_dir)
+    listing = read_images(out_dir)["images"]
+    for old in (out_dir / OCR_DIR).glob("group-*"):
+        if old.is_dir():
+            shutil.rmtree(old)
+    groups = [[] for _ in range(agents)]
+    for index, image in enumerate(listing):
+        groups[index % agents].append(image)
+    for number, members in enumerate(groups, 1):
+        folder = out_dir / OCR_DIR / f"group-{number}"
+        folder.mkdir(parents=True)
+        (folder / "group.json").write_text(json.dumps({"group": number, "images": members}, indent=1) + "\n",
+                                           encoding="utf-8")
+    return [len(members) for members in groups]
+
+
+def result_path(out_dir, image):
+    """Path of the agent result of an image: the image path with the suffix .ocr.json."""
+    return (Path(out_dir) / image["image"]).with_suffix(".ocr.json")
+
+
+def merge(out_dir):
+    """Write the agent results into the DoclingDocument files. Returns {merged, items, already_merged, missing,
+    skipped_items}: counts, and the ids of the images without a result file."""
+    from docling_core.types.doc import (BaseMeta, BoundingBox, CoordOrigin, DocItemLabel, DoclingDocument,
+                                        ProvenanceItem)
+    out_dir = Path(out_dir)
+    report = dict(merged=0, items=0, already_merged=0, missing=[], skipped_items=0)
+    documents = {}
+    for image in read_images(out_dir)["images"]:
+        result = result_path(out_dir, image)
+        if not result.is_file():
+            report["missing"].append(image["id"])
+            continue
+        target = out_dir / image["docling"]
+        if image["docling"] not in documents:
+            documents[image["docling"]] = DoclingDocument.model_validate_json(target.read_text(encoding="utf-8"))
+        document = documents[image["docling"]]
+        if any(getattr(t.meta, "ocr__image", None) == image["id"] for t in document.texts if t.meta):
+            report["already_merged"] += 1
+            continue
+        data = json.loads(result.read_text(encoding="utf-8"))
+        left, top, right, bottom = image["bbox"]
+        sx = (right - left) / image["width_px"]
+        sy = (bottom - top) / image["height_px"]
+        for item in data.get("items", []):
+            text = (item.get("text") or "").strip()
+            producer = item.get("producer") or data.get("producer")
+            if not text or not producer:
+                report["skipped_items"] += 1
+                continue
+            page = int(item.get("page") or image["page"])
+            box = item.get("bbox") or [0, 0, image["width_px"], image["height_px"]]
+            prov = ProvenanceItem(
+                page_no=page, charspan=(0, len(text)),
+                bbox=BoundingBox(l=left + box[0] * sx, t=top + box[1] * sy, r=left + box[2] * sx,
+                                 b=top + box[3] * sy, coord_origin=CoordOrigin.TOPLEFT))
+            label = item.get("label") if item.get("label") in OCR_LABELS else "text"
+            if label == "section_header":
+                node = document.add_heading(text, level=int(item.get("level") or 1), prov=prov)
+            elif label == "title":
+                node = document.add_title(text, prov=prov)
+            else:
+                node = document.add_text(label=DocItemLabel(label), text=text, prov=prov)
+            node.meta = BaseMeta.model_validate({"ocr__producer": producer, "ocr__image": image["id"]})
+            report["items"] += 1
+        report["merged"] += 1
+    for name, document in documents.items():
+        document.save_as_json(out_dir / name)
+    return report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sources", type=Path, required=True)
+    parser.add_argument("action", nargs="?", choices=["extract", "split", "merge"], default="extract")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--exclude", action="append", default=[], metavar="NAME",
-                        help="file name of --sources that is no source; repeatable")
-    parser.add_argument("--bin", type=Path, metavar="DIR", help="folder of the programs; default: PATH")
+    parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract: JSON Lines source list")
+    parser.add_argument("--ocr-agents", type=int, metavar="N", help="split: count of OCR agents, chosen by the caller")
     args = parser.parse_args()
-    use_bin(args.bin)
     try:
-        result = main(args.sources, args.out, args.exclude)
-    except (OSError, ValueError) as error:
+        if args.action == "extract":
+            if not args.source_list:
+                parser.error("extract requires --source-list")
+            result = main(args.source_list, args.out)
+            print(len(result["files"]), "entries listed")
+        elif args.action == "split":
+            if not args.ocr_agents:
+                parser.error("split requires --ocr-agents")
+            print(json.dumps({"groups": split(args.out, args.ocr_agents)}))
+        else:
+            print(json.dumps(merge(args.out)))
+    except (OSError, ValueError, KeyError) as error:
         raise SystemExit(json.dumps({"error": str(error)}))
-    print(len(result["files"]), "files extracted")

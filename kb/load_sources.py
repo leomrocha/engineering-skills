@@ -1,36 +1,37 @@
 """Load the sources of an ontology creation process into a knowledge base.
 
-Input: --out DIR, the output folder of kb/extract.py (manifest.json, txt/), and --sources DIR, the folder of the
-source files. The command reads the metadata of each source (title, publisher, edition, URL) from the manifest of
-kb/extract.py. It reads no register file and no path outside these two folders. Each file of the manifest becomes
-a source document: option --exclude NAME of kb/extract.py keeps a file out of the manifest.
+Input: --source-list FILE (the JSON Lines source list of kb/acquire.py), --out DIR (the output folder of
+kb/extract.py: manifest.json, docling/) and --db FILE. The command reads the metadata of each source (title,
+publisher, edition, URL) from the entry of the source list; a field that the entry leaves empty comes from the
+manifest of kb/extract.py. It reads no register file and no path outside the source list, its files and --out.
+Each entry of the source list becomes a source document and an edition, also an entry without a DoclingDocument.
 
 Steps (all run by default, in this order):
-  spans       Cut each text of OUT/txt into spans with kb/passages.py. Write, for each text, a span map
-              (OUT/spans/NAME.spans.json: locator, anchor, key, offsets, line range, SHA-256 per span, and the
-              span of each text line) and a passage map (OUT/spans/maps/NAME.map.json: span key -> passage ID).
-              Write OUT/spans/_index.json. The files hold offsets and digests, no text.
+  spans       Cut each DoclingDocument file of OUT/docling into spans with kb/passages.py (format docling).
+              Write, for each file, a span map (OUT/spans/NAME.spans.json: locator, anchor, key, offsets, normalized
+              line range, page, SHA-256 per span) and a passage map (OUT/spans/maps/NAME.map.json: span key ->
+              passage ID). The locator of a span is the document item reference of its section header plus the page
+              (for example `#/texts/12 p.3`); the anchor is the reference. Write OUT/spans/_index.json. The files
+              hold offsets and digests, no text.
   seed        Write the kb_domain row of --domain (default `ontology-engineering`, label from --domain-label, no
-              parent) and kb_namespace rows from the prefixes that the .ttl, .owl and .rdf files of the manifest
-              declare. Table kb_domain then holds two rows: `general`, which ontology.create writes for the
-              meanings without subject domain, and the row of --domain. The step stops when the table holds another
-              domain than `general` and --domain; --add-domain lets it add the row.
+              parent) and kb_namespace rows from the prefixes that the .ttl, .owl and .rdf files of the source list
+              declare. The step stops when table kb_domain holds another domain than `general` and --domain;
+              --add-domain lets it add the row.
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
-              the manifest and the span maps. One document and one edition per source file. One section per text.
-              One passage per span, with the SHA-256 of the span and no summary. The source ID is the file name.
+              the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
+              section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
 The rows follow MODE (ontology.insert): `load` inserts new rows, keeps each existing row and reports the count of
-kept rows per table under the key skipped; `update` writes the values of the manifest over the existing rows.
+kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows.
 The steps seed and load run in one transaction: an error in one of them leaves the rows of the database unchanged.
 
-Command: uv run python -B kb/load_sources.py --sources DIR --out DIR --db FILE [--mode MODE] [--domain ID]
+Command: uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE [--mode MODE] [--domain ID]
          [--domain-label TEXT] [--add-domain] [--archive DIR] [STEP ...]
 The output is one JSON object with the row counts per table.
 """
 import argparse
-import hashlib
 import json
 import re
 import sqlite3
@@ -40,6 +41,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import acquire  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 from ontology import insert, insert_or_fill  # noqa: E402
@@ -47,23 +49,7 @@ from ontology import insert, insert_or_fill  # noqa: E402
 DEFAULT_DOMAIN = 'ontology-engineering'
 DEFAULT_DOMAIN_LABEL = 'Ontology engineering'
 UNKNOWN = 'unknown'
-HTML_HEADING = r'^#\[h[1-6]'
-HTML_MARK = re.compile(r'^\[h([1-6])(?: id=([^\]]*))?\]\s*(.*)$')
-PAGE_MARK = re.compile(r'^=== page (\d+)\b')
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
-
-
-def sha256_file(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def text_format(name):
-    """(format, heading expression) that cuts the text NAME. HTML texts hold heading marks '#[hN id=ID] TITLE'."""
-    if name.endswith(('.html.txt', '.htm.txt')):
-        return 'markdown', HTML_HEADING
-    if name.endswith('.md.txt'):
-        return 'markdown', None
-    return 'text', None
 
 
 def read_manifest(out):
@@ -71,12 +57,13 @@ def read_manifest(out):
 
 
 def source_texts(out):
-    """The texts of the manifest: dicts with source (the file name), file, text, text_sha256, key. key is ''."""
+    """The DoclingDocument files of the manifest: dicts with source (the entry id), file (the file name of the
+    source), text (the file name of the DoclingDocument file), path, text_sha256, key. key is ''."""
     texts = []
     for entry in read_manifest(out)['files']:
-        if entry.get('output'):
-            texts.append(dict(source=entry['file'], file=entry['file'], text=Path(entry['output']).name,
-                              text_sha256=entry['output_sha256'], key=''))
+        if entry.get('docling'):
+            texts.append(dict(source=entry['id'], file=entry['file'], text=Path(entry['docling']).name,
+                              path=Path(out) / entry['docling'], text_sha256=entry['docling_sha256'], key=''))
     return texts
 
 
@@ -85,70 +72,40 @@ def passage_id(source, key, ordinal):
 
 
 def cut_text(path):
-    """Spans of one text file with the line range and the page of each span.
-
-    The locator and the anchor of an HTML text come from the heading mark '#[hN id=ID] TITLE'. The level of an
-    HTML span is N. Lines are numbered from 1 in the file (raw) and in the normalized text of kb/passages.py (norm).
-    Returns (text SHA-256, format, heading, spans, line_raw, line_span, normalized text). line_raw and line_span
-    give, for each normalized line, its file line and the ordinal of its span."""
+    """Spans of one DoclingDocument file with the normalized line range and the page of each span.
+    Returns (file SHA-256, format, heading, spans, normalized text)."""
     path = Path(path)
-    fmt, heading = text_format(path.name)
-    text, cut = passages.spans(path, fmt, heading)
-    raw = path.read_text(encoding='utf-8', errors='replace').split('\n')
-    line_raw = [i + 1 for i, line in enumerate(raw) if ' '.join(line.split())]
-    norm = text.split('\n')[:-1]
-    if len(norm) != len(line_raw):
-        raise ValueError(f'{path}: normalized text has {len(norm)} lines, file has {len(line_raw)} lines with text')
-    page, pages = None, []
-    for line in norm:
-        match = PAGE_MARK.match(line)
-        page = int(match.group(1)) if match else page
-        pages.append(page)
-    seen, keys, out = {}, set(), []
-    line_span = [None] * len(norm)
+    text, cut = passages.spans(path, 'docling')
+    out = []
     for item in cut:
         first = text.count('\n', 0, item['start'])
         last = text.count('\n', 0, item['end']) - 1
-        locator, anchor, level = item['locator'], item['anchor'], item['level']
-        if fmt == 'markdown' and heading == HTML_HEADING and not locator == '(front matter)':
-            mark = HTML_MARK.match(locator)
-            if mark:
-                level, anchor = int(mark.group(1)), mark.group(2) or None
-                locator = mark.group(3).strip() or anchor or '(untitled)'
-        seen[locator] = seen.get(locator, 0) + 1
-        key = anchor or (locator if seen[locator] == 1 else f'{locator} #{seen[locator]}')
-        while key in keys:
-            key += '+'
-        keys.add(key)
-        for n in range(first, last + 1):
-            line_span[n] = item['ordinal']
-        out.append(dict(ordinal=item['ordinal'], level=level, locator=locator, anchor=anchor, key=key,
-                        start=item['start'], end=item['end'], norm_first_line=first + 1, norm_last_line=last + 1,
-                        file_first_line=line_raw[first], file_last_line=line_raw[last], page=pages[first],
+        out.append(dict(ordinal=item['ordinal'], level=item['level'], locator=item['locator'],
+                        anchor=item['anchor'], key=item['key'], start=item['start'], end=item['end'],
+                        norm_first_line=first + 1, norm_last_line=last + 1, page=item.get('page'),
                         span_sha256=item['span_sha256']))
-    return sha256_file(path), fmt, heading, out, line_raw, line_span, text
+    return acquire.sha256_file(path), 'docling', None, out, text
 
 
 def write_spans(out):
-    """Step spans. Returns the index (text name -> summary)."""
+    """Step spans. Returns the index (DoclingDocument file name -> summary)."""
     out = Path(out)
     spans_dir, maps_dir = out / 'spans', out / 'spans' / 'maps'
     maps_dir.mkdir(parents=True, exist_ok=True)
     index = {}
     for entry in source_texts(out):
-        path = out / 'txt' / entry['text']
-        digest, fmt, heading, cut, line_raw, line_span, _ = cut_text(path)
+        digest, fmt, heading, cut, _ = cut_text(entry['path'])
         if digest != entry['text_sha256']:
-            raise ValueError(f"{path}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
+            raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
         for item in cut:
             item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
-                      text_sha256=digest, span_count=len(cut), spans=cut, line_raw=line_raw, line_span=line_span)
+                      text_sha256=digest, span_count=len(cut), spans=cut)
         (spans_dir / f"{entry['text']}.spans.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + '\n')
         mapping = {item['key']: item['passage_id'] for item in cut}
         (maps_dir / f"{entry['text']}.map.json").write_text(json.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
-        index[entry['text']] = dict(source=entry['source'], file=entry['file'], format=fmt, heading=heading,
-                                    text_sha256=digest, span_count=len(cut), lines=len(line_raw))
+        index[entry['text']] = dict(source=entry['source'], file=f"docling/{entry['text']}", format=fmt,
+                                    heading=heading, text_sha256=digest, span_count=len(cut))
     (spans_dir / '_index.json').write_text(json.dumps(index, indent=1, sort_keys=True) + '\n')
     return index
 
@@ -159,13 +116,13 @@ XML_PREFIX = re.compile(r'xmlns:([A-Za-z0-9_.-]+)\s*=\s*["\']([^"\']+)["\']')
 SKIPPED_PREFIXES = {'', 'xml', 'xmlns'}
 
 
-def declared_prefixes(sources, names=None):
-    """Prefix declarations of the .ttl, .owl and .rdf files of SOURCES: list of (file, prefix, iri), file order.
-    names: the file names to read (the files of the manifest); None reads each file of SOURCES."""
+def declared_prefixes(paths):
+    """Prefix declarations of the .ttl, .owl and .rdf files in paths: list of (file name, prefix, iri), in the order
+    of the file names."""
     out = []
-    for path in sorted(p for p in Path(sources).iterdir() if p.is_file()):
+    for path in sorted((Path(p) for p in paths), key=lambda p: p.name):
         suffix = path.suffix.lower()
-        if suffix not in ('.ttl', '.owl', '.rdf') or (names is not None and path.name not in names):
+        if suffix not in ('.ttl', '.owl', '.rdf') or not path.is_file():
             continue
         text = path.read_text(encoding='utf-8', errors='replace')
         pattern = TURTLE_PREFIX if suffix == '.ttl' else XML_PREFIX
@@ -177,7 +134,7 @@ def declared_prefixes(sources, names=None):
     return out
 
 
-def seed(db, sources, domain=DEFAULT_DOMAIN, label=None, add_domain=False, names=None):
+def seed(db, paths, domain=DEFAULT_DOMAIN, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
     the transaction. ValueError when kb_domain holds another domain than `general` and domain, unless add_domain."""
     if label is None:
@@ -189,7 +146,7 @@ def seed(db, sources, domain=DEFAULT_DOMAIN, label=None, add_domain=False, names
     stored = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     by_iri = {iri: prefix for prefix, iri in stored.items()}
     skipped, added = [], []
-    for file, prefix, iri in declared_prefixes(sources, names):
+    for file, prefix, iri in declared_prefixes(paths):
         if prefix in stored and stored[prefix] == iri:
             continue
         if prefix in stored:
@@ -205,17 +162,19 @@ def seed(db, sources, domain=DEFAULT_DOMAIN, label=None, add_domain=False, names
     return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
 
 
-def load(db, out):
+def load(db, out, entries):
     """Step load. Returns the count of passages inserted. The caller holds the transaction."""
     out = Path(out)
-    files = {e['file']: e for e in read_manifest(out)['files']}
+    files = {e['id']: e for e in read_manifest(out)['files']}
     texts = {t['source']: t for t in source_texts(out)}
     before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
-    for name, entry in files.items():
-        meta = entry.get('metadata') or {}
+    for item in entries:
+        name = item['id']
+        meta = dict((files.get(name) or {}).get('metadata') or {})
+        meta.update({k: v for k, v in item.items() if v})
         document, edition = 'doc:' + name, 'ed:' + name
         insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN,
-                                       meta.get('title') or Path(name).stem))
+                                       meta.get('title') or name))
         insert(db, 'document_edition', (edition, document, meta.get('edition') or UNKNOWN, 'unclassified',
                                         meta.get('download_url') or meta.get('url') or ''))
         text = texts.get(name)
@@ -226,9 +185,9 @@ def load(db, out):
         record = json.loads((out / 'spans' / f"{text['text']}.spans.json").read_text())
         if record['text_sha256'] != text['text_sha256']:
             raise ValueError(f"{text['text']}: span map is stale; run step spans")
-        for item in record['spans']:
-            insert_or_fill(db, 'src_source_passage', (item['passage_id'], section, None, item['ordinal'],
-                                                      item['locator'], None, item['span_sha256']))
+        for span in record['spans']:
+            insert_or_fill(db, 'src_source_passage', (span['passage_id'], section, None, span['ordinal'],
+                                                      span['locator'], None, span['span_sha256']))
     return db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before
 
 
@@ -236,23 +195,24 @@ def counts(db):
     return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in TABLES}
 
 
-def run(out, sources, db_path, steps, mode='load', domain=DEFAULT_DOMAIN, domain_label=None, archive=None,
+def run(out, source_list, db_path, steps, mode='load', domain=DEFAULT_DOMAIN, domain_label=None, archive=None,
         add_domain=False):
     """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode)."""
     result = {}
+    entries = acquire.read_source_list(source_list)
     if 'spans' in steps:
         index = write_spans(out)
         result['spans'] = dict(texts=len(index), spans=sum(v['span_count'] for v in index.values()))
     if 'seed' in steps or 'load' in steps:
         db = ontology.open_db(db_path, mode, archive)
         try:
-            names = {e['file'] for e in read_manifest(out)['files']}
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 if 'seed' in steps:
-                    result['seed'] = seed(db, sources, domain, domain_label, add_domain, names)
+                    result['seed'] = seed(db, [acquire.entry_path(source_list, e) for e in entries], domain,
+                                          domain_label, add_domain)
                 if 'load' in steps:
-                    result['passages_inserted'] = load(db, out)
+                    result['passages_inserted'] = load(db, out, entries)
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('foreign key check fails')
             result['skipped'] = dict(db.skipped or {})
@@ -266,7 +226,7 @@ def run(out, sources, db_path, steps, mode='load', domain=DEFAULT_DOMAIN, domain
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
     parser.add_argument('--db', type=Path, required=True)
     parser.add_argument('--mode', choices=['init', 'load', 'update', 'overwrite'], default='load')
     parser.add_argument('--domain', default=DEFAULT_DOMAIN)
@@ -277,7 +237,7 @@ def main():
     parser.add_argument('steps', nargs='*', choices=['spans', 'seed', 'load'])
     a = parser.parse_args()
     steps = a.steps or ['spans', 'seed', 'load']
-    print(json.dumps(run(a.out, a.sources, a.db, steps, a.mode, a.domain, a.domain_label, a.archive, a.add_domain),
+    print(json.dumps(run(a.out, a.source_list, a.db, steps, a.mode, a.domain, a.domain_label, a.archive, a.add_domain),
                      indent=1, ensure_ascii=False))
 
 

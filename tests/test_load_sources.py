@@ -10,8 +10,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 
+import acquire  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
+import passages  # noqa: E402
 
 HTML = ('<html><head><title>First</title><meta name="publisher" content="Org A">'
         '<meta name="version" content="v1"><link rel="canonical" href="https://a.example/"></head><body>'
@@ -29,34 +31,59 @@ class LoadSources(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         base = Path(self.dir.name)
         self.sources, self.out, self.db = base / 'sources', base / 'out', base / 'kb.sqlite3'
+        self.list = base / 'sources.jsonl'
         self.sources.mkdir()
         (self.sources / 'a.html').write_text(HTML)
         (self.sources / 'b.md').write_text(MARKDOWN)
         (self.sources / 'c.ttl').write_text(TURTLE)
-        extract.main(self.sources, self.out)
+        self.write_list(['a', 'b', 'c'])
+
+    def write_list(self, ids):
+        files = dict(a='a.html', b='b.md', c='c.ttl', h='h.htm', R='REGISTER.md')
+        acquire.write_source_list(self.list, [dict(id=i, path=f'sources/{files[i]}') for i in ids])
+        extract.main(self.list, self.out)
 
     def tearDown(self):
         self.dir.cleanup()
 
     def run_all(self, steps=('spans', 'seed', 'load'), mode='init', **kw):
-        return load_sources.run(self.out, self.sources, self.db, list(steps), mode, **kw)
+        return load_sources.run(self.out, self.list, self.db, list(steps), mode, **kw)
 
     def test_spans_html(self):
         load_sources.write_spans(self.out)
-        record = json.loads((self.out / 'spans' / 'a.html.txt.spans.json').read_text())
+        record = json.loads((self.out / 'spans' / 'a.json.spans.json').read_text())
         spans = record['spans']
-        self.assertEqual([s['locator'] for s in spans], ['(front matter)', 'Title', 'Part', 'Part'])
-        self.assertEqual([s['key'] for s in spans], ['(front matter)', 'title', 'Part', 'Part #2'])
-        self.assertEqual([s['level'] for s in spans], [0, 1, 2, 2])
+        self.assertEqual(len(spans), 3)
+        for span in spans:
+            self.assertRegex(span['locator'], r'^#/texts/\d+$')
+            self.assertEqual(span['key'], span['anchor'])
+        self.assertEqual([s['level'] for s in spans], [1, 2, 2])
         self.assertNotIn('body one', json.dumps(record))
-        mapping = json.loads((self.out / 'spans' / 'maps' / 'a.html.txt.map.json').read_text())
-        self.assertEqual(mapping['Part #2'], 'psg:a.html:0004')
+        mapping = json.loads((self.out / 'spans' / 'maps' / 'a.json.map.json').read_text())
+        self.assertEqual(mapping[spans[2]['key']], 'psg:a:0003')
         self.assertEqual(sorted(p.name for p in (self.out / 'spans').glob('*.spans.json')),
-                         ['a.html.txt.spans.json', 'b.md.txt.spans.json'])
+                         ['a.json.spans.json', 'b.json.spans.json'])
+        index = json.loads((self.out / 'spans' / '_index.json').read_text())
+        self.assertEqual(index['a.json']['format'], 'docling')
 
-    def test_stale_text_stops(self):
-        path = self.out / 'txt' / 'a.html.txt'
-        path.write_text(path.read_text() + 'more\n')
+    def test_locator_holds_item_reference_and_page(self):
+        text, spans = passages.spans(self.out / 'docling' / 'a.json', 'docling')
+        self.assertEqual(spans[0]['locator'], spans[0]['anchor'])
+        data = json.loads((self.out / 'docling' / 'a.json').read_text())
+        for item in data['texts']:
+            item['prov'] = [dict(page_no=4, bbox=dict(l=0, t=0, r=1, b=1, coord_origin='TOPLEFT'), charspan=[0, 1])]
+        paged = self.out / 'paged.json'
+        paged.write_text(json.dumps(data))
+        _, spans = passages.spans(paged, 'docling')
+        self.assertTrue(all(s['locator'].endswith(' p.4') for s in spans))
+        self.assertEqual(spans[0]['page'], 4)
+        self.assertEqual(spans[0]['key'], spans[0]['anchor'])
+
+    def test_stale_docling_file_stops(self):
+        path = self.out / 'docling' / 'a.json'
+        data = json.loads(path.read_text())
+        data['name'] = 'changed'
+        path.write_text(json.dumps(data))
         with self.assertRaises(ValueError):
             load_sources.write_spans(self.out)
 
@@ -66,17 +93,16 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(rows['source_document'], 3)
         self.assertEqual(rows['document_edition'], 3)
         self.assertEqual(rows['document_section'], 2)
-        self.assertEqual(rows['kb_domain'], 2)
         db = sqlite3.connect(self.db)
         self.assertEqual(db.execute("SELECT * FROM kb_domain WHERE domain_id<>'general'").fetchall(),
                          [('ontology-engineering', 'Ontology engineering', None, None)])
-        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:a.html'").fetchone(),
+        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:a'").fetchone(),
                          ('Org A', 'First'))
-        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:b.md'").fetchone(),
+        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:b'").fetchone(),
                          ('Org B', 'Second'))
-        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:c.ttl'").fetchone(),
+        self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:c'").fetchone(),
                          ('Org C', 'Onto C'))
-        self.assertEqual(db.execute("SELECT revision,url FROM document_edition WHERE edition_id='ed:a.html'").fetchone(),
+        self.assertEqual(db.execute("SELECT revision,url FROM document_edition WHERE edition_id='ed:a'").fetchone(),
                          ('v1', 'https://a.example/'))
         namespaces = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
         self.assertEqual(namespaces['ex'], 'http://ex.example/')
@@ -95,7 +121,7 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(self.run_all(('seed', 'load'), mode='load')['rows'], first)
 
     def test_reads_no_file_outside_sources_and_out(self):
-        for name in ('load_sources.py', 'extract.py'):
+        for name in ('load_sources.py', 'extract.py', 'acquire.py'):
             source = (ROOT / 'kb' / name).read_text()
             for text in ('_local', 'tmp/', 'REGISTER', 'DEFAULT_ONCE', 'DEFAULT_SOURCES', 'DEFAULT_DB',
                          'DEFAULT_ARCHIVE', 'sources.json'):
@@ -105,33 +131,41 @@ class LoadSources(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             return [r[0] for r in db.execute('SELECT document_id FROM source_document ORDER BY 1')]
 
-    def test_an_excluded_file_gives_no_source_document(self):
+    def test_each_entry_of_the_list_gives_a_source_document(self):
         (self.sources / 'REGISTER.md').write_text('# Register\n| S001 | x |\n')
-        extract.main(self.sources, self.out, exclude=['REGISTER.md'])
-        self.assertEqual(self.run_all()['rows']['source_document'], 3)
-        self.assertEqual(self.documents(), ['doc:a.html', 'doc:b.md', 'doc:c.ttl'])
+        self.write_list(['a', 'b', 'c', 'R'])
+        self.assertEqual(self.run_all()['rows']['source_document'], 4)
+        self.assertEqual(self.documents(), ['doc:R', 'doc:a', 'doc:b', 'doc:c'])
 
-    def test_each_file_of_the_manifest_gives_a_source_document(self):
-        (self.sources / 'REGISTER.md').write_text('# Register\n| S001 | x |\n')
-        extract.main(self.sources, self.out)
+    def test_an_entry_out_of_the_list_gives_no_source_document(self):
+        self.write_list(['a', 'b'])
+        self.assertEqual(self.run_all()['rows']['source_document'], 2)
+        self.assertEqual(self.documents(), ['doc:a', 'doc:b'])
+
+    def test_entry_values_win_over_the_file_values(self):
+        acquire.write_source_list(self.list, [dict(id='a', path='sources/a.html', title='Listed title')])
+        extract.main(self.list, self.out)
         self.run_all()
-        self.assertEqual(self.documents(), ['doc:REGISTER.md', 'doc:a.html', 'doc:b.md', 'doc:c.ttl'])
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:a'").fetchone(),
+                             ('Org A', 'Listed title'))
 
     def test_htm_source_keeps_its_heading_spans(self):
         (self.sources / 'h.htm').write_text(HTML)
-        extract.main(self.sources, self.out)
+        self.write_list(['a', 'b', 'c', 'h'])
         load_sources.write_spans(self.out)
-        spans = json.loads((self.out / 'spans' / 'h.htm.txt.spans.json').read_text())['spans']
-        self.assertEqual([s['locator'] for s in spans], ['(front matter)', 'Title', 'Part', 'Part'])
-        self.assertEqual([s['level'] for s in spans], [0, 1, 2, 2])
+        spans = json.loads((self.out / 'spans' / 'h.json.spans.json').read_text())['spans']
+        self.assertEqual([s['level'] for s in spans], [1, 2, 2])
 
     def change_title(self):
         (self.sources / 'a.html').write_text(HTML.replace('<title>First</title>', '<title>Changed</title>'))
-        extract.main(self.sources, self.out)
+        acquire.write_source_list(self.list, [dict(id='a', path='sources/a.html', title='Changed'),
+                                              dict(id='b', path='sources/b.md'), dict(id='c', path='sources/c.ttl')])
+        extract.main(self.list, self.out)
 
     def title(self):
         with sqlite3.connect(self.db) as db:
-            return db.execute("SELECT title FROM source_document WHERE document_id='doc:a.html'").fetchone()[0]
+            return db.execute("SELECT title FROM source_document WHERE document_id='doc:a'").fetchone()[0]
 
     def test_mode_load_keeps_a_changed_row_and_reports_it(self):
         first = self.run_all()
@@ -152,29 +186,29 @@ class LoadSources(unittest.TestCase):
 
     def domains(self):
         with sqlite3.connect(self.db) as db:
-            return [r[0] for r in db.execute('SELECT domain_id FROM kb_domain ORDER BY 1')]
+            return [r[0] for r in db.execute("SELECT domain_id FROM kb_domain WHERE domain_id<>'general' ORDER BY 1")]
 
     def test_a_second_domain_needs_add_domain(self):
         self.run_all()
         with self.assertRaisesRegex(ValueError, 'add-domain'):
             self.run_all(('seed', 'load'), mode='load', domain='other')
-        self.assertEqual(self.domains(), ['general', 'ontology-engineering'])
+        self.assertEqual(self.domains(), ['ontology-engineering'])
         self.run_all(('seed', 'load'), mode='load', domain='other', add_domain=True)
-        self.assertEqual(self.domains(), ['general', 'ontology-engineering', 'other'])
+        self.assertEqual(self.domains(), ['ontology-engineering', 'other'])
 
     def test_an_error_in_load_leaves_no_row_of_seed(self):
         load_sources.write_spans(self.out)
-        (self.out / 'spans' / 'a.html.txt.spans.json').write_text(json.dumps(dict(text_sha256='stale', spans=[])))
+        (self.out / 'spans' / 'a.json.spans.json').write_text(json.dumps(dict(text_sha256='stale', spans=[])))
         with self.assertRaisesRegex(ValueError, 'stale'):
             self.run_all(('seed', 'load'))
-        self.assertEqual(self.domains(), ['general'])
+        self.assertEqual(self.domains(), [])
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM kb_namespace WHERE prefix=?', ('ex',)).fetchone()[0], 0)
             self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
 
     def test_fails_without_db(self):
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'load_sources.py'),
-                               '--sources', str(self.sources), '--out', str(self.out)],
+                               '--source-list', str(self.list), '--out', str(self.out)],
                               capture_output=True, text=True)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn('--db', done.stderr)

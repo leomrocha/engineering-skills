@@ -88,14 +88,57 @@ class Acquire(unittest.TestCase):
             acquire.acquire('http://publisher.example/spec.html', self.work / 'copy.bin')
         self.assertEqual(list(self.work.iterdir()), [])
 
-    def test_cli_refuses_existing_save_path(self):
+    def test_existing_file_is_not_downloaded_and_enters_the_list(self):
+        path = self.work / 'spec.html'
+        path.write_bytes(b'owner bytes')
+        listing = self.work / 'sources.jsonl'
+        with mock.patch.object(acquire.urllib.request, 'build_opener', side_effect=AssertionError('network call')):
+            result = acquire.fetch(self.URL, path, listing, 'S1', title='Spec', publisher='Org', licence='MIT')
+        self.assertFalse(result['downloaded'])
+        self.assertEqual(path.read_bytes(), b'owner bytes')
+        entries = acquire.read_source_list(listing)
+        self.assertEqual(entries, [dict(id='S1', path='spec.html', title='Spec', publisher='Org', edition=None,
+                                        url=self.URL, download_url=self.URL, licence='MIT',
+                                        sha256=hashlib.sha256(b'owner bytes').hexdigest())])
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['sources.jsonl', 'spec.html'])
+
+    def test_missing_file_is_downloaded_and_a_second_call_updates_the_entry(self):
+        path = self.work / 'spec.html'
+        listing = self.work / 'sources.jsonl'
+        with mock.patch.object(acquire.urllib.request, 'build_opener', return_value=Opener(b'new bytes')):
+            first = acquire.fetch(self.URL, path, listing, 'S1', title='Spec')
+            acquire.fetch(self.URL, self.work / 'other.html', listing, 'S2')
+        self.assertTrue(first['downloaded'])
+        self.assertEqual(path.read_bytes(), b'new bytes')
+        with mock.patch.object(acquire.urllib.request, 'build_opener', side_effect=AssertionError('network call')):
+            second = acquire.fetch(self.URL, path, listing, 'S1', edition='2')
+        self.assertEqual((second['action'], second['downloaded']), ('updated', False))
+        entries = acquire.read_source_list(listing)
+        self.assertEqual([e['id'] for e in entries], ['S1', 'S2'])
+        self.assertEqual((entries[0]['title'], entries[0]['edition']), ('Spec', '2'))
+
+    def test_entry_needs_id_and_path_and_ids_are_unique(self):
+        listing = self.work / 'sources.jsonl'
+        listing.write_text('{"id": "S1"}\n')
+        with self.assertRaisesRegex(ValueError, 'id and path'):
+            acquire.read_source_list(listing)
+        listing.write_text('{"id": "S1", "path": "a"}\n{"id": "S1", "path": "b"}\n')
+        with self.assertRaisesRegex(ValueError, 'twice'):
+            acquire.read_source_list(listing)
+
+    def test_cli_requires_source_list_and_leaves_existing_file(self):
         path = self.work / 'copy.bin'
         path.write_bytes(b'owner bytes')
-        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--save', path],
+        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', path],
                              capture_output=True, text=True)
         self.assertEqual(run.returncode, 2)
-        self.assertIn('save path exists', json.loads(run.stderr)['error'])
+        self.assertIn('--source-list', run.stderr)
+        listing = self.work / 'sources.jsonl'
+        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', path,
+                              '--source-list', listing, '--id', 'S1'], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(path.read_bytes(), b'owner bytes')
+        self.assertEqual(json.loads(run.stdout)['downloaded'], False)
 
 
 if __name__ == '__main__':
