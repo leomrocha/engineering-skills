@@ -14,7 +14,7 @@ Commands:
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
-agent_calls (planned calls, for the cost entry), text_dir (the folder txt of the --out folder of kb/extract.py; the
+text_dir (the folder txt of the --out folder of kb/extract.py; the
 question writer reads the text NAME.txt of a target from it). Key questions: file (a question list), or known
 (files) with bank (folder of the held-out bank) and draw (count), or generate (true: one agent writes the questions
 from the targets). A question file that the profile names and that gives no valid question stops the run.
@@ -41,17 +41,14 @@ holds code, name, title and description.
   M9 variants             Comparison of build configurations: build per variant, each scored with M1 to M7 (only when the
                           profile names variants). Variant kind "skill" builds with the skill. Variant kind "baseline"
                           builds without the skill. Variant kind "export" scores an existing export file.
-  M10 seeded_defects      Known defects that the checks catch: checks on tests/fixtures/ontology_defects.json
-  M11 cost                Cost of the build: agent calls, tokens and seconds from the run log
+  M10 seeded_defects      Known defects that the checks catch: checks on tests/fixtures/ontology_defects.json (code only)
+  M11 cost                Cost of the build: the agent calls that the run made, tokens and seconds from the run log
 
-M10: one seeded_checker agent call when agents run; the entry also keeps the code gate result (code_value). The
-packet holds the records with a defect and the records of the key controls of the fixture (no defect), in an order
-that the seed gives, with identifiers that do not name the group. The agent value is the share of records with the
-right verdict; the entry holds wrong_flags (controls that the agent flagged), recall and precision.
+M10 runs as code only and makes no agent call. M11 reports the agent calls that the run made.
+When agents are on, every measure runs on the main subject and on each variant.
 A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes them from --source-dir,
 --maps-index and --extract-out (the --out folder of kb/extract.py).
 The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
-An iteration makes 5 agent calls: answer, sample_checker, 2 builders, seeded_checker. Variants get code measures only.
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
 """
 import argparse
@@ -750,47 +747,9 @@ def m10_seeded(ctx):
     db.close()
     total = len(fixture['records'])
     missed = [r['class'] for r in fixture['records'] if r['class'] not in found]
-    if not ctx.get('agents') or ctx.get('log') is None:
-        return _entry('seeded_defects', _ratio(len(found), total), len(found), total,
-                      'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
-                      (m10_seeded, seeded_packet, _defect_db, _record_found), found=found, missed=missed)
-    packet, defect_ids, control_ids = seeded_packet(fixture, ctx['seed'])
-    flagged = set(ctx['log'].call('seeded_checker', packet).get('defective', []))
-    agent_found = [name for key, name in defect_ids.items() if key in flagged]
-    wrong = sorted(control_ids[key] for key in control_ids if key in flagged)
-    right = len(agent_found) + len(control_ids) - len(wrong)
-    records = total + len(control_ids)
-    return _entry('seeded_defects', _ratio(right, records), right, records,
-                  'records of tests/fixtures/ontology_defects.json (records with a defect and controls) with the '
-                  'right verdict of the checker agent', ctx['seed'],
-                  ctx['log'].models('seeded_checker'), (m10_seeded, seeded_packet, _defect_db, _record_found),
-                  found=agent_found, missed=[r['class'] for r in fixture['records'] if r['class'] not in agent_found],
-                  wrong_flags=wrong, recall=_ratio(len(agent_found), total),
-                  precision=_ratio(len(agent_found), len(agent_found) + len(wrong)),
-                  code_found=found, code_value=_ratio(len(found), total))
-
-
-def _neutral(load):
-    """The load records without the group name in an identifier (defect-, control-)."""
-    return json.loads(re.sub(r'(defect|control)-', '', json.dumps(load)))
-
-
-def seeded_packet(fixture, seed):
-    """Packet of the seeded_checker agent: the records with a defect (key records) and the records without a defect
-    (key controls), in the order that the seed gives, with the IDs R1, R2, ... Result: (packet, ID to defect
-    class, ID to control name)."""
-    items = [('defect', r['class'], r['load']) for r in fixture['records']]
-    items += [('control', r['name'], r['load']) for r in fixture.get('controls', [])]
-    random.Random(f'{seed}:seeded').shuffle(items)
-    records, defects, controls = [], {}, {}
-    for n, (group, name, load) in enumerate(items, 1):
-        records.append(dict(id=f'R{n}', load=_neutral(load)))
-        (defects if group == 'defect' else controls)[f'R{n}'] = name
-    packet = dict(task='Check each record for a defect. A part of the records holds no defect. Answer '
-                       '{"defective": [record ids with a defect]}.',
-                  source=fixture['source']['text'], source_map=fixture['source']['map'],
-                  passages={f'psg:{sid}': claim for sid, _, claim in FIXTURE_EVIDENCE}, records=records)
-    return packet, defects, controls
+    return _entry('seeded_defects', _ratio(len(found), total), len(found), total,
+                  'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
+                  (m10_seeded, _defect_db, _record_found), found=found, missed=missed)
 
 
 # Builds, M8, M9
@@ -849,7 +808,7 @@ def m9_variants(ctx):
             paths = build_kb(ctx['log'], variant['name'], kind, targets, ctx['domain'], ctx['run_dir'] / 'builds')
             subject = Subject(variant['name'], paths, as_of=ctx['as_of'])
         variant_ctx = dict(ctx, gold=variant.get('gold', ctx['gold']))
-        scored[variant['name']] = score_subject(subject, variant_ctx, include_agents=False)
+        scored[variant['name']] = score_subject(subject, variant_ctx)
         subject.close()
     return _entry('variants', len(scored), len(scored), len(variants), 'variants of the profile', ctx['seed'],
                   ctx['log'].models('builder'), (m9_variants, build_kb), variants=scored)
@@ -863,8 +822,7 @@ def m11_cost(ctx):
                   ctx['log'].models(), (m11_cost,), input_tokens=sum(x['input_tokens'] for x in lines),
                   output_tokens=sum(x['output_tokens'] for x in lines),
                   seconds=round(sum(x['seconds'] for x in lines), 3),
-                  calls_by_role={r: sum(1 for x in lines if x['role'] == r) for r in sorted({x['role'] for x in lines})},
-                  planned=ctx.get('planned_calls'))
+                  calls_by_role={r: sum(1 for x in lines if x['role'] == r) for r in sorted({x['role'] for x in lines})})
 
 
 # Profile and run
@@ -938,8 +896,7 @@ def run(profile, out_root=None, run_id=None):
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
                log=log, run_dir=run_dir, map_entries=map_entries, questions=questions, question_population=population,
-               sample_size=profile['sample_size'], repeat=profile['repeat'], variants=profile['variants'], as_of=as_of,
-               planned_calls=profile.get('agent_calls'))
+               sample_size=profile['sample_size'], repeat=profile['repeat'], variants=profile['variants'], as_of=as_of)
     (run_dir / 'profile.json').write_text(json.dumps(profile, indent=1, sort_keys=True))
     measures = {}
     subject = Subject('main', [ROOT / db] if db else (), as_of=as_of)
@@ -966,7 +923,7 @@ def measure_digests():
                   M4=(m4_structure, oops_titles, *DETECTORS.values()),
                   M5=(m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
                   M6=(m6_questions, score_answer, _norm_set), M7=(m7_sample, clopper_pearson_upper, span_texts),
-                  M8=(m8_repeat,), M9=(m9_variants, build_kb), M10=(m10_seeded, seeded_packet, _defect_db, _record_found),
+                  M8=(m8_repeat,), M9=(m9_variants, build_kb), M10=(m10_seeded, _defect_db, _record_found),
                   M11=(m11_cost,))
     return {k: _digest_of(*v) for k, v in groups.items()}
 
