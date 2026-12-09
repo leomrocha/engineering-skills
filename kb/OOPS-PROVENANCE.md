@@ -25,10 +25,10 @@
 
 1. **Scripts and date**
 
-   Date: 2026-12-09. Work folder: `tmp/once/oops/` (local, not tracked). Index of the outputs: `tmp/once/INDEX.md`.
+   Date: 2026-12-09. Scripts: `tools/oops/`. Each script takes its input and output paths as parameters.
 
-   - `tmp/once/oops/extract_oops.py` reads the Java and JSP files and writes `tmp/once/oops/pitfalls.json` (8 unimplemented pitfalls, 19 categories, importance labels).
-   - `tmp/once/oops/catalogue.py` reads `OC-S035.html` and `pitfalls.json` and writes `tmp/once/oops/catalogue.json` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
+   - `tools/oops/extract_oops.py` reads the Java and JSP files of the folder `--sources` and writes `pitfalls.json` to the path `--out` (8 unimplemented pitfalls, 19 categories, importance labels).
+   - `tools/oops/catalogue.py` reads `OC-S035.html` (`--html`) and `pitfalls.json` (`--pitfalls`) and writes `catalogue.json` to the path `--out` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
    - `kb/ontology-engineering/oops_catalogue.json` is the catalogue file that the repository tracks. Its `header` names the inputs with SHA-256.
 
 2. **Content**
