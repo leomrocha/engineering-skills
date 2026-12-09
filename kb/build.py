@@ -1,42 +1,51 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
-         [--domain ID] [--domain-label TEXT]
+         [--short-pdf-pages N] [--domain ID] [--domain-label TEXT]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
-kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of OCR agents the caller allows.
+kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
+--short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
 --domain is the kb_domain row of the knowledge base (default `ontology-engineering`) and --domain-label its label;
 steps seed and rdfimport use them.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
-  init        Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
-  extract     Code. kb/extract.py extract: DoclingDocument files, manifest.json, OUT/ocr/images.json.
-  ocr-list    Code. Read OUT/ocr/images.json and record the image count.
-  seed        Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
-  ocr         Agent. Runs only when an image of the image list has no valid result file (kb/extract.py
-              result_problem). The command keeps the group files OUT/ocr/group-K/group.json when they hold exactly
-              these waiting images; else it runs kb/extract.py split with min(waiting image count,
-              --max-ocr-agents) groups. Then it stops. Each OCR agent writes one result file per image of its group:
-              the image path with the suffix .ocr.json in place of .png (see kb/EXTRACT.md). The next run continues
-              when every image has a valid result file.
-  merge       Code. kb/extract.py merge: write the OCR items into the DoclingDocument files and their new
-              SHA-256 into manifest.json.
-  spans       Code. kb/load_sources.py spans.
-  load        Code. kb/load_sources.py load: documents, editions, sections and passages.
-  rdfimport   Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
-              manifest.json.
+  init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
+  extract       Code. kb/extract.py extract: DoclingDocument files of HTML and Markdown, manifest.json with the
+                PDF metadata (key pdf).
+  plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
+  seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
+  pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
+                check_output) and records the result (record_result: accept, retry or failed page). Then it lists
+                the open windows (next_windows). It stops while a window is open: next.inputs holds the windows,
+                max_ocr_agents and the prompt file. Each window goes to one extraction agent, which writes the
+                output file of the window. The step fails with exit code 2 when the prompt file
+                skills/knowledge-curation/agents/pdf.md does not exist under the repository root.
+  pdf-stitch    Code. For each PDF: the text of the failed pages and the code stitch (kb/extract.py stitch).
+  pdf-recovery  Agent. For each PDF that needs a recovery (recovery_input): the command checks the recovery output
+                once when it exists (check_recovery) and records the result. It stops while a PDF needs a recovery
+                and its recovery output does not exist: next.inputs holds the recovery input of each such PDF. The
+                step fails with exit code 2 when the prompt file skills/knowledge-curation/agents/pdf-recovery.md
+                does not exist under the repository root.
+  pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
+                into manifest.json. The record of the step holds pdf_gaps of each PDF.
+  spans         Code. kb/load_sources.py spans.
+  load          Code. kb/load_sources.py load: documents, editions, sections and passages.
+  rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
+                manifest.json.
   terms, meanings, facts, checks
-              Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
-              that has no marker file OUT/agent-done/STEP.json. The agent of the step writes that file when
-              the step ends.
+                Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
+                that has no marker file OUT/agent-done/STEP.json. The agent of the step writes that file when
+                the step ends.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
-agent step to run next: step, inputs, marker) and the options of the run (db, source_list, max_ocr_agents, domain,
-domain_label). A later run reads the file, skips each finished step and continues with the first step that is not
-finished. A later run with another value of one of these options stops with exit code 2: the finished steps
-belong to the stored values. A code step that fails stops the run with exit code 2 and stays unfinished.
+agent step to run next: step, inputs, marker) and the options of the run (db, source_list, max_ocr_agents,
+short_pdf_pages, domain, domain_label). A later run reads the file, skips each finished step and continues with the
+first step that is not finished. A later run with another value of one of these options stops with exit code 2: the
+finished steps belong to the stored values. A code step that fails stops the run with exit code 2 and stays
+unfinished.
 
-Dependency order: load needs the span maps, and the span maps need the merged OCR items. Therefore seed runs
-before the OCR stop and load runs after it.
+Dependency order: load needs the span maps, and the span maps need the assembled DoclingDocument file of each PDF.
+Therefore seed runs before the pdf stop and load runs after pdf-assemble.
 """
 import argparse
 import json
@@ -46,6 +55,7 @@ import subprocess
 import sys
 
 KB = Path(__file__).resolve().parent
+ROOT = KB.parent  # repository root: the prompt files of the PDF agents lie under it
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
 import extract  # noqa: E402
@@ -54,10 +64,10 @@ import ontology  # noqa: E402
 
 STATE_FILE = 'build-state.json'
 # Options that the state file stores. A later run with the same --out gives the same values.
-RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'domain', 'domain_label')
+RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label')
 AGENT_DONE_DIR = 'agent-done'
 SKILL = 'skills/knowledge-curation/SKILL.md'
-CODE_STEPS = ['init', 'extract', 'ocr-list', 'seed', 'merge', 'spans', 'load', 'rdfimport']
+CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'rdfimport']
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
     'meanings': 'Give each entity one record and each domain one meaning with a definition.',
@@ -91,18 +101,6 @@ def run_program(script, *arguments):
     return result.stdout
 
 
-def read_images(out):
-    listing = Path(out) / 'ocr' / 'images.json'
-    return json.loads(listing.read_text(encoding='utf-8')) if listing.is_file() else {'count': 0, 'images': []}
-
-
-def missing_ocr_results(out):
-    """Image records without a valid result file (kb/extract.py result_problem)."""
-    if not (Path(out) / 'ocr' / 'images.json').is_file():
-        return []
-    return extract.waiting_images(out)
-
-
 def structured_sources(out, entries):
     """Entries of the source list that manifest.json lists with class structured."""
     manifest = json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))
@@ -127,7 +125,8 @@ def import_structured(db, source_list, out, domain):
     return {'files': [entry['id'] for entry in entries]}
 
 
-def run_step(step, db, source_list, out, domain=load_sources.DEFAULT_DOMAIN, domain_label=None):
+def run_step(step, db, source_list, out, domain=load_sources.DEFAULT_DOMAIN, domain_label=None,
+             short_pdf_pages=extract.SHORT_PDF_PAGES):
     """Run one code step. Returns a small record of what it did."""
     if step == 'init':
         if not Path(db).exists():
@@ -136,11 +135,14 @@ def run_step(step, db, source_list, out, domain=load_sources.DEFAULT_DOMAIN, dom
         return {'created': False}
     if step == 'extract':
         run_program('extract.py', 'extract', '--source-list', source_list, '--out', out)
-    elif step == 'ocr-list':
-        return {'images': read_images(out)['count']}
-    elif step == 'merge':
-        if read_images(out)['count']:
-            run_program('extract.py', 'merge', '--out', out)
+    elif step == 'plan':
+        return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
+    elif step == 'pdf-stitch':
+        return {source_id: {key: len(value) for key, value in extract.stitch(out, source_id).items()
+                            if key in ('outputs', 'overlaps', 'failed_pages')}
+                for source_id in extract.pdf_ids(out)}
+    elif step == 'pdf-assemble':
+        return {source_id: extract.assemble(out, source_id) for source_id in extract.pdf_ids(out)}
     elif step == 'seed':
         label = ['--domain-label', domain_label] if domain_label else []
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
@@ -152,26 +154,45 @@ def run_step(step, db, source_list, out, domain=load_sources.DEFAULT_DOMAIN, dom
     return {}
 
 
-def ocr_stop(out, max_agents):
-    """The OCR agent step: describe the inputs, and split the waiting images into groups when the group files do not
-    hold exactly the waiting images. None when no image waits."""
-    images = read_images(out)
-    waiting = missing_ocr_results(out)
+def prompt_check(root, prompt):
+    """ValueError when the prompt file does not exist under the repository root."""
+    if not (Path(root) / prompt).is_file():
+        raise ValueError(f'prompt file {prompt} does not exist under {root}')
+
+
+def pdf_stop(out, short_pdf_pages, max_agents, root):
+    """The pdf agent step. First check each output file that exists for an open window and record the result. Then
+    describe the open windows. None when no window is open."""
+    for window in extract.next_windows(out, short_pdf_pages):
+        if Path(window['output']).is_file():
+            extract.record_result(window, extract.check_output(window))
+    windows = extract.next_windows(out, short_pdf_pages)
+    if not windows:
+        return None
+    prompt_check(root, extract.PDF_PROMPT)
+    return {'step': 'pdf', 'description': 'Extraction of the PDF windows by agents (kb/EXTRACT.md).',
+            'inputs': {'windows': windows, 'max_ocr_agents': max_agents, 'prompt': extract.PDF_PROMPT}}
+
+
+def recovery_stop(out, root):
+    """The pdf-recovery agent step. For each PDF that needs a recovery: check its recovery output once when the file
+    exists and the check is not recorded. Then describe the PDFs whose recovery output does not exist. None when no
+    PDF waits."""
+    waiting = []
+    for source_id in extract.pdf_ids(out):
+        needed = extract.recovery_input(out, source_id)
+        if needed is None or extract.recovery_state(out, source_id) is not None:
+            continue
+        if Path(needed['output']).is_file():
+            extract.check_recovery(out, source_id)
+        else:
+            waiting.append(needed)
     if not waiting:
         return None
-    stored = extract.read_groups(out)
-    if sorted(image['id'] for group in stored for image in group) != sorted(image['id'] for image in waiting):
-        agents = min(len(waiting), max_agents)
-        run_program('extract.py', 'split', '--out', out, '--ocr-agents', agents)
-        stored = extract.read_groups(out)
-    groups = [len(group) for group in stored]
-    agents = len(groups)
-    problems = {image['id']: extract.result_problem(out, image) for image in waiting}
-    return {'step': 'ocr', 'description': 'OCR of pages without a text layer and of figures (kb/EXTRACT.md).',
-            'inputs': {'image_count': images['count'], 'images_without_result': len(waiting),
-                       'max_ocr_agents': max_agents, 'ocr_agents': agents, 'groups': groups,
-                       'group_files': str(Path(out) / 'ocr' / 'group-K' / 'group.json'),
-                       'result_problems': problems}}
+    prompt_check(root, extract.RECOVERY_PROMPT)
+    return {'step': 'pdf-recovery', 'description': 'Recovery of the failed pages and overlaps of a PDF by one agent '
+                                                   'per PDF (kb/EXTRACT.md).',
+            'inputs': {'recoveries': waiting, 'prompt': extract.RECOVERY_PROMPT}}
 
 
 def agent_stop(out, step, db, source_list, max_agents, domain):
@@ -181,16 +202,20 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
                        'max_ocr_agents': max_agents, 'domain': domain}}
 
 
-def build(db, source_list, out, max_ocr_agents, domain=load_sources.DEFAULT_DOMAIN, domain_label=None):
+def build(db, source_list, out, max_ocr_agents, domain=load_sources.DEFAULT_DOMAIN, domain_label=None,
+          short_pdf_pages=extract.SHORT_PDF_PAGES, root=ROOT):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
-    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call."""
+    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call, or when the prompt file of
+    a waiting PDF agent step does not exist under root (the repository root)."""
     if max_ocr_agents < 1:
         raise ValueError('--max-ocr-agents must be 1 or more')
+    if short_pdf_pages < 1:
+        raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
-    options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents, domain=domain,
-                   domain_label=domain_label)
+    options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
+                   short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label)
     differ = [key for key in RUN_OPTIONS if key in state and state[key] != options[key]]
     if differ:
         raise ValueError(f"{out / STATE_FILE} holds another value of {', '.join(differ)}: "
@@ -209,17 +234,20 @@ def build(db, source_list, out, max_ocr_agents, domain=load_sources.DEFAULT_DOMA
         write_state(out, state)
         return state
 
-    for step in ['init', 'extract', 'ocr-list', 'seed']:
-        if step not in state['finished']:
-            finish(step, run_step(step, db, source_list, out, domain, domain_label))
-    for step in ['merge', 'spans', 'load', 'rdfimport']:
+    for step in ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans',
+                 'load', 'rdfimport']:
         if step in state['finished']:
             continue
-        if step == 'merge':
-            waiting = ocr_stop(out, max_ocr_agents)
-            if waiting:
-                return stop(waiting)
-        finish(step, run_step(step, db, source_list, out, domain, domain_label))
+        if step == 'pdf':
+            waiting = pdf_stop(out, short_pdf_pages, max_ocr_agents, root)
+        elif step == 'pdf-recovery':
+            waiting = recovery_stop(out, root)
+        else:
+            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages))
+            continue
+        if waiting:
+            return stop(waiting)
+        finish(step)
     for step in AGENT_STEPS:
         if step in state['finished']:
             continue
@@ -236,13 +264,17 @@ def main(argv=None):
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
     parser.add_argument('--out', type=Path, required=True, metavar='DIR')
-    parser.add_argument('--max-ocr-agents', type=int, required=True, metavar='N')
+    parser.add_argument('--max-ocr-agents', type=int, required=True, metavar='N',
+                        help='largest count of PDF agents that run at the same time')
+    parser.add_argument('--short-pdf-pages', type=int, default=extract.SHORT_PDF_PAGES, metavar='N',
+                        help='page count of a short PDF and maximum page count of a window')
     parser.add_argument('--domain', default=load_sources.DEFAULT_DOMAIN, metavar='ID',
                         help='kb_domain row of the knowledge base, for steps seed and rdfimport')
     parser.add_argument('--domain-label', metavar='TEXT', help='label of the row of --domain')
     args = parser.parse_args(argv)
     try:
-        state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label)
+        state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
+                      args.short_pdf_pages)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

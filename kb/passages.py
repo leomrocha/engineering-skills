@@ -239,8 +239,8 @@ def normalize_rdf(source):
 
 def _docling_items(source):
     """Items of a DoclingDocument JSON text in span order: list of (item, page). The order is the reading order of
-    the document, then by page: an item without a page takes the page of the item before it, and an item that an
-    OCR agent added (the end of the reading order) moves to the end of its page."""
+    the document, then by page: an item without a page takes the page of the item before it, and the items of one
+    page keep their reading order."""
     from docling_core.types.doc import DoclingDocument, TableItem
     document = DoclingDocument.model_validate_json(source)
     items, page = [], 0
