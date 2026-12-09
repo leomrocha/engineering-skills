@@ -3,7 +3,8 @@ decision_review; current views at the as-of date; extraction_record.verified_on 
 decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
 a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support;
 verify-extraction and the two shares per document of coverage; option values from checks.json and the status
-NONSTANDARD; command gate with the sections source and derived."""
+NONSTANDARD; command gate with the sections source and derived; structure set entity_with_two_names; seeded
+defects of tests/fixtures/ontology_defects.json that gate reports."""
 from datetime import date
 import hashlib
 import json
@@ -1396,9 +1397,8 @@ GATE_QUESTIONS = """| ID | Level | Question |
 """
 
 
-class GateTests(unittest.TestCase):
-    """Point 6: command gate reads checks.json, runs the fixed check list and writes one JSON file with the sections
-    source and derived."""
+class GateFixture:
+    """A folder with a database file, checks.json, one source file with its map, and a competency question file."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1444,6 +1444,11 @@ class GateTests(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db), 'gate',
                                *args], capture_output=True, text=True, cwd=self.folder)
+
+
+class GateTests(GateFixture, unittest.TestCase):
+    """Point 6: command gate reads checks.json, runs the fixed check list and writes one JSON file with the sections
+    source and derived."""
 
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
@@ -1619,6 +1624,133 @@ class GateTests(unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn('gate needs checks.json', out.stderr)
         self.assertFalse((self.folder / 'tmp' / 'gate' / 'gate.json').exists())
+
+
+class TwoNamesTests(unittest.TestCase):
+    """Point 10: structure lists each entity whose current meanings hold two or more names (forms of the language zxx
+    with a colon and different normalized strings)."""
+
+    def setUp(self):
+        self.db = new_db()
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:closed', kind='individual'), dict(entity_id='ex:List', kind='class')],
+            meanings=[meaning('mC', 'ex:closed'), meaning('mL', 'ex:List')],
+            forms=[dict(meaning_id='mC', written_form='closed shape', language='en', form_type='canonical'),
+                   dict(meaning_id='mC', written_form='ex:closed', language='zxx', form_type='variant'),
+                   dict(meaning_id='mC', written_form='ex:ignoredProperties', language='zxx', form_type='synonym'),
+                   dict(meaning_id='mL', written_form='list: a sequence', language='en', form_type='canonical'),
+                   dict(meaning_id='mL', written_form='ex:List', language='zxx', form_type='variant'),
+                   dict(meaning_id='mL', written_form='List', language='zxx', form_type='synonym')]))
+        self.db.commit()
+
+    def test_structure_lists_an_entity_with_two_names(self):
+        out = ontology.structure(self.db)
+        self.assertEqual(out['entity_with_two_names'],
+                         dict(count=1, items=[['ex:closed', 2, 'ex:closed | ex:ignoredProperties']]))
+        self.assertEqual(out['status'], 'INCOMPLETE')
+
+    def test_one_name_in_two_meanings_of_an_entity_is_one_name(self):
+        ontology.load(self.db, dict(
+            meanings=[dict(meaning('mL2', 'ex:List'), definition='e')],
+            forms=[dict(meaning_id='mL2', written_form='ex:List', language='zxx', form_type='variant')]))
+        self.assertEqual([r[0] for r in ontology.structure(self.db)['entity_with_two_names']['items']], ['ex:closed'])
+
+    def test_the_set_reads_the_meanings_that_are_current_at_the_as_of_date(self):
+        with self.db:
+            self.db.execute("UPDATE meaning SET valid_until='2026-12-01' WHERE meaning_id='mC'")
+        self.assertEqual(ontology.structure(self.db)['entity_with_two_names']['count'], 0)
+        ontology.use_as_of(self.db, '2026-11-30')
+        self.assertEqual(ontology.structure(self.db)['entity_with_two_names']['count'], 1)
+
+
+DEFECTS = json.loads((ROOT / 'tests' / 'fixtures' / 'ontology_defects.json').read_text())
+DEFECT_CLASSES = ['wrong inverse', 'one entity for two things', 'citation to a listing span',
+                  'bulk decision on a gold term']
+
+
+class SeededDefectTests(GateFixture, unittest.TestCase):
+    """Point 10: tests/fixtures/ontology_defects.json holds one record per defect class, and gate reports each
+    record."""
+
+    def setUp(self):
+        super().setUp()
+        source = DEFECTS['source']
+        (self.folder / source['file']).write_text(source['text'])
+        index = json.loads((self.folder / 'maps' / '_index.json').read_text())
+        index[source['id']] = dict(root='SOURCE_DIR', file=source['file'], format=None, heading=None)
+        (self.folder / 'maps' / '_index.json').write_text(json.dumps(index))
+        (self.folder / 'maps' / f"{source['id']}.json").write_text(json.dumps(source['map']))
+
+    def seed(self):
+        db = sqlite3.connect(self.db)
+        db.execute('PRAGMA foreign_keys=ON')
+        with db:
+            for record in DEFECTS['records']:
+                ontology.load(db, record['load'])
+        db.close()
+
+    def reported(self):
+        """Run gate. Result: the classes of the fixture records that gate reports. gate reports a record when each
+        list of the key gate of the record holds the record of that key: the count of the list in gate.json is above
+        0, and the defect file of the check holds the record. A record that is a JSON object matches a list record
+        that holds each of its keys with the same value."""
+        out = ontology.gate(self.db, self.out)
+        found = []
+        for record in DEFECTS['records']:
+            hits = []
+            for expected in record['gate']:
+                check = out[expected['section']][expected['check']]
+                entry = check[expected['list']]
+                name = f"{expected['section']}.{expected['check']}"
+                self.assertEqual(check['defects_file'], str(self.out / 'defects' / f'{name}.json'))
+                rows = json.loads((self.out / 'defects' / f'{name}.json').read_text())['lists'][expected['list']]
+                self.assertEqual(entry['count'], len(rows))
+                wanted = expected['record']
+                if isinstance(wanted, dict):
+                    hits.append(any(all(row.get(k) == v for k, v in wanted.items()) for row in rows))
+                else:
+                    hits.append(wanted in rows)
+            if all(hits):
+                found.append(record['class'])
+        return found
+
+    def test_the_fixture_holds_one_record_per_defect_class(self):
+        self.assertEqual([r['class'] for r in DEFECTS['records']], DEFECT_CLASSES)
+        for record in DEFECTS['records']:
+            self.assertTrue(record['load'] and record['gate'], record['class'])
+
+    def test_gate_reports_each_seeded_defect_record(self):
+        self.assertEqual(self.reported(), [])
+        self.seed()
+        self.assertEqual(self.reported(), DEFECT_CLASSES)
+
+    def test_the_cli_writes_each_seeded_defect_record_to_the_defect_files(self):
+        self.seed()
+        out = self.cli()
+        self.assertEqual(out.returncode, 0, out.stderr)
+        written = json.loads(out.stdout)
+        for record in DEFECTS['records']:
+            for expected in record['gate']:
+                check = written[expected['section']][expected['check']]
+                self.assertGreater(check[expected['list']]['count'], 0, record['class'])
+                self.assertNotIn('items', check[expected['list']])
+                self.assertTrue((self.folder / check['defects_file']).is_file())
+
+    def test_gate_reports_a_seeded_defect_record_that_is_current_at_the_key_as_of(self):
+        self.seed()
+        db = sqlite3.connect(self.db)
+        with db:
+            for record in DEFECTS['records']:
+                close = record.get('close')
+                if close:
+                    changed = db.execute(f"UPDATE {close['table']} SET valid_until='2026-12-01' "
+                                         f"WHERE {close['column']}=?", (close['value'],)).rowcount
+                    self.assertEqual(changed, 1, record['class'])
+        db.close()
+        self.write_checks(as_of='2026-12-07')
+        self.assertEqual(self.reported(), ['bulk decision on a gold term'])
+        self.write_checks(as_of='2026-11-30')
+        self.assertEqual(self.reported(), DEFECT_CLASSES)
 
 
 if __name__ == '__main__':

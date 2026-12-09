@@ -378,6 +378,15 @@ CREATE VIEW IF NOT EXISTS property_axiom_on_non_property AS
   WHERE f.origin='asserted' AND f.predicate IN ('owl:inverseOf','rdfs:subPropertyOf','owl:equivalentProperty',
     'owl:propertyDisjointWith','rdfs:domain','rdfs:range')
     AND e.kind NOT IN ('object_property','datatype_property','annotation_property');
+-- An entity whose current meanings hold two or more names: forms of the language zxx with a colon (a prefixed name
+-- or an IRI) and different normalized strings. Two names in one entity show one entity for two things, or a
+-- misspelled name.
+CREATE VIEW IF NOT EXISTS entity_with_two_names AS
+  SELECT n.entity_id,count(*) AS names,group_concat(n.written_form,' | ') AS written_forms
+  FROM (SELECT m.entity_id,f.normalized,min(f.written_form) AS written_form FROM current_meaning m
+      JOIN meaning_form mf USING(meaning_id) JOIN lexical_form f USING(form_id)
+      WHERE f.language='zxx' AND instr(f.written_form,':')>0 GROUP BY m.entity_id,f.normalized ORDER BY 1,3) n
+  GROUP BY n.entity_id HAVING count(*)>1;
 -- A type that only rules prp-dom or prp-rng give: no asserted type of the entity is the class or a subclass of it.
 CREATE VIEW IF NOT EXISTS type_from_domain_only AS
   SELECT f.subject AS entity_id,f.object AS class,t.rule_id FROM current_fact f JOIN fact_trace t USING(fact_id)
