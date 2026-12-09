@@ -22,7 +22,7 @@ Commands (the first argument; the default is extract):
       metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
   plan  --out DIR [--short-pdf-pages N]
       Reads OUT/manifest.json and writes OUT/pdf/<id>/plan.json for each PDF: {source_id, pdf, pages,
-      short_pdf_pages, sequences: [{sequence, first_page, last_page}]}. A PDF with at most N pages (default
+      short_pdf_pages, sequences: [{sequence, start_page, end_page}]}. A PDF with at most N pages (default
       SHORT_PDF_PAGES) is one sequence. A longer PDF holds one sequence per top-level chapter of the outline
       (outline entries of the lowest level number that carry a page): from the first page of the chapter to the
       page before the next chapter. Pages before the first chapter form one sequence. A longer PDF without an
@@ -55,7 +55,7 @@ SHORT_PDF_PAGES = 4  # default of --short-pdf-pages: page count of a short PDF a
 PDF_PROMPT = settings.value("PDF_PROMPT", "skills/knowledge-curation/agents/pdf.md")  # prompt file of the extraction agent
 RECOVERY_PROMPT = settings.value("RECOVERY_PROMPT", "skills/knowledge-curation/agents/pdf-recovery.md")  # prompt file of the recovery agent
 # Keys of the output file of an extraction agent and of the recovery agent (kb/EXTRACT.md).
-OUTPUT_KEYS = ("producer", "source_id", "sequence", "first_page", "last_page", "start", "end", "texts", "tables",
+OUTPUT_KEYS = ("producer", "source_id", "sequence", "start_page", "end_page", "start", "end", "texts", "tables",
                "pictures", "empty_pages", "not_found")
 RECOVERY_KEYS = ("producer", "source_id", "texts", "tables", "pictures", "not_found")
 ITEM_LISTS = ("texts", "tables", "pictures")
@@ -378,10 +378,10 @@ def pdf_folder(out_dir, source_id):
 
 
 def sequences(record, short_pdf_pages):
-    """The sequences of one PDF (key "pdf" of its manifest entry): [{sequence, first_page, last_page}]."""
+    """The sequences of one PDF (key "pdf" of its manifest entry): [{sequence, start_page, end_page}]."""
     pages = record["pages"]
     if pages <= short_pdf_pages:
-        return [{"sequence": 1, "first_page": 1, "last_page": pages}]
+        return [{"sequence": 1, "start_page": 1, "end_page": pages}]
     marks = [mark for mark in record["outline"] if mark["page"] and 1 <= mark["page"] <= pages]
     starts = []
     if marks:
@@ -389,8 +389,8 @@ def sequences(record, short_pdf_pages):
         starts = sorted({mark["page"] for mark in marks if mark["level"] == top})
     if not starts or starts[0] != 1:
         starts = [1] + starts
-    return [{"sequence": number, "first_page": first,
-             "last_page": starts[number] - 1 if number < len(starts) else pages}
+    return [{"sequence": number, "start_page": first,
+             "end_page": starts[number] - 1 if number < len(starts) else pages}
             for number, first in enumerate(starts, 1)]
 
 
@@ -413,14 +413,14 @@ def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
 
 def read_progress(folder, plan_data):
     """OUT/pdf/<id>/progress.json, or the start state of the plan when the file does not exist. Per sequence:
-    next (the start of the open window: first_page, start cursor, attempt; for attempt 2 also last_page and failed,
+    next (the start of the open window: start_page, start cursor, attempt; for attempt 2 also end_page and failed,
     the first page and the defects of the failed window), accepted (the accepted windows with their end cursor),
     failed_pages ({page, defects}), outputs (each output path that record_result read) and ended."""
     path = Path(folder) / "progress.json"
     if path.is_file():
         return read_json(path)
     return {"source_id": plan_data["source_id"],
-            "sequences": {str(part["sequence"]): {"next": {"first_page": part["first_page"], "start": None,
+            "sequences": {str(part["sequence"]): {"next": {"start_page": part["start_page"], "start": None,
                                                            "attempt": 1},
                                                   "accepted": [], "failed_pages": [], "outputs": [], "ended": False}
                           for part in plan_data["sequences"]}}
@@ -428,7 +428,7 @@ def read_progress(folder, plan_data):
 
 def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
     """The open windows: one per sequence that has not ended, for each PDF of the manifest. A window holds
-    source_id, pdf (path), sequence, attempt (1 or 2), first_page, last_page, start (cursor {page, text} or None),
+    source_id, pdf (path), sequence, attempt (1 or 2), start_page, end_page, start (cursor {page, text} or None),
     output (path of the agent output file) and prompt (path of the prompt file, relative to the repository root).
     An attempt-1 window holds at most short_pdf_pages pages."""
     windows = []
@@ -441,14 +441,14 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
             if state["ended"]:
                 continue
             following = state["next"]
-            first = following["first_page"]
-            last = following.get("last_page") or min(first + short_pdf_pages - 1, part["last_page"])
+            first = following["start_page"]
+            last = following.get("end_page") or min(first + short_pdf_pages - 1, part["end_page"])
             name = f"{part['sequence']}-{first}-{following['attempt']}"
             output, number = folder / f"{name}.json", 2
             while str(output) in state["outputs"]:
                 output, number = folder / f"{name}-{number}.json", number + 1
             windows.append({"source_id": source_id, "pdf": plan_data["pdf"], "sequence": part["sequence"],
-                            "attempt": following["attempt"], "first_page": first, "last_page": last,
+                            "attempt": following["attempt"], "start_page": first, "end_page": last,
                             "start": following["start"], "output": str(output), "prompt": PDF_PROMPT})
     return windows
 
@@ -505,7 +505,7 @@ def item_pages(item):
 
 def check_output(window):
     """Defects of the agent output file of the window (kb/EXTRACT.md). An empty list means the output is valid.
-    (a) schema: the keys OUTPUT_KEYS, the values of source_id, sequence, first_page and last_page of the window, a
+    (a) schema: the keys OUTPUT_KEYS, the values of source_id, sequence, start_page and end_page of the window, a
     producer, and items that validate with check_items. (b) continuity: start repeats the start cursor of the
     window; the end cursor page lies inside the window; its text equals the end of the text of the last item of
     texts after whitespace normalization; the end cursor differs from the start cursor. (c) coverage: each page from
@@ -523,7 +523,7 @@ def check_output(window):
     if missing:
         return [f"{path.name}: no key {key}" for key in missing]
     defects = [f"{key} {data[key]!r} differs from the window value {window[key]!r}"
-               for key in ("source_id", "sequence", "first_page", "last_page") if data[key] != window[key]]
+               for key in ("source_id", "sequence", "start_page", "end_page") if data[key] != window[key]]
     if not isinstance(data["producer"], str) or not data["producer"].strip():
         defects.append("no producer")
     defects += check_items(data)
@@ -538,7 +538,7 @@ def check_output(window):
         defects.append(f"start {data['start']!r} differs from the start cursor of the window {start!r}")
     if not isinstance(end, dict) or not isinstance(end.get("page"), int) or not isinstance(end.get("text"), str):
         return defects + ["end: no cursor {page, text}"]
-    if not window["first_page"] <= end["page"] <= window["last_page"]:
+    if not window["start_page"] <= end["page"] <= window["end_page"]:
         defects.append(f"end page {end['page']} lies outside the window")
     last = data["texts"][-1]["text"] if data["texts"] else None
     if last is None or not normalize(end["text"]) or not normalize(last).endswith(normalize(end["text"])):
@@ -549,7 +549,7 @@ def check_output(window):
     for kind in ITEM_LISTS:
         for item in data[kind]:
             covered |= item_pages(item)
-    first = start["page"] if start else window["first_page"]
+    first = start["page"] if start else window["start_page"]
     for page in range(first, end["page"] + 1):
         if page not in covered:
             defects.append(f"page {page} has no item and is not listed in empty_pages")
@@ -570,39 +570,39 @@ def record_result(window, defects):
     part = next(p for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
     state = progress["sequences"][str(window["sequence"])]
     following = state["next"]
-    if state["ended"] or following["first_page"] != window["first_page"] or \
+    if state["ended"] or following["start_page"] != window["start_page"] or \
             following["attempt"] != window["attempt"]:
         raise ValueError(f"{window['output']}: the window is not the open window of sequence {window['sequence']}")
     state["outputs"].append(window["output"])
 
     def fail(page, reasons):
         state["failed_pages"].append({"page": page, "defects": reasons})
-        if page + 1 > part["last_page"]:
+        if page + 1 > part["end_page"]:
             state.update(next=None, ended=True)
         else:
-            state["next"] = {"first_page": page + 1, "start": None, "attempt": 1}
+            state["next"] = {"start_page": page + 1, "start": None, "attempt": 1}
 
     if not defects:
         end = read_json(window["output"])["end"]
-        state["accepted"].append({key: window[key] for key in ("output", "attempt", "first_page", "last_page",
+        state["accepted"].append({key: window[key] for key in ("output", "attempt", "start_page", "end_page",
                                                                 "start")} | {"end": end})
-        if end["page"] >= part["last_page"] and window["last_page"] >= part["last_page"]:
+        if end["page"] >= part["end_page"] and window["end_page"] >= part["end_page"]:
             state.update(next=None, ended=True)
         else:
-            state["next"] = {"first_page": end["page"], "start": end, "attempt": 1}
+            state["next"] = {"start_page": end["page"], "start": end, "attempt": 1}
     elif window["attempt"] == 1:
-        first, last = window["first_page"], window["last_page"]
-        failed = {"first_page": first, "defects": list(defects)}
+        first, last = window["start_page"], window["end_page"]
+        failed = {"start_page": first, "defects": list(defects)}
         if last - first + 1 >= 2:
-            state["next"] = {"first_page": first, "last_page": last - 1, "start": window["start"], "attempt": 2,
+            state["next"] = {"start_page": first, "end_page": last - 1, "start": window["start"], "attempt": 2,
                              "failed": failed}
-        elif first - 1 >= part["first_page"]:
-            state["next"] = {"first_page": first - 1, "last_page": last, "start": None, "attempt": 2,
+        elif first - 1 >= part["start_page"]:
+            state["next"] = {"start_page": first - 1, "end_page": last, "start": None, "attempt": 2,
                              "failed": failed}
         else:
             fail(first, list(defects))
     else:
-        fail(following["failed"]["first_page"], following["failed"]["defects"] + list(defects))
+        fail(following["failed"]["start_page"], following["failed"]["defects"] + list(defects))
     write_json(folder / "progress.json", progress)
     return state
 
@@ -646,8 +646,8 @@ def item_key(kind, item):
     return normalize(((item.get("meta") or {}).get("description") or {}).get("text"))
 
 
-def start_page(window):
-    return window["start"]["page"] if window["start"] else window["first_page"]
+def cursor_page(window):
+    return window["start"]["page"] if window["start"] else window["start_page"]
 
 
 def stitch(out_dir, source_id):
@@ -666,9 +666,9 @@ def stitch(out_dir, source_id):
     outputs = accepted_outputs(folder, plan_data, progress)
     dropped, overlaps = {}, []
     for before, after in zip(outputs, outputs[1:]):
-        if after["start"] is not None or after["first_page"] > before["end"]["page"]:
+        if after["start"] is not None or after["start_page"] > before["end"]["page"]:
             continue
-        pages = set(range(after["first_page"], before["end"]["page"] + 1))
+        pages = set(range(after["start_page"], before["end"]["page"] + 1))
         earlier, later = read_json(before["output"]), read_json(after["output"])
         known = {(page, kind, item_key(kind, item)) for kind in ITEM_LISTS for item in earlier[kind]
                  for page in item_pages(item) if page in pages}
@@ -692,7 +692,7 @@ def stitch(out_dir, source_id):
         overlaps.append({"before": before["output"], "after": after["output"], "pages": sorted(pages),
                          "dropped": count, "resolved": not conflict and not (count == 0 and known and later_items)})
     result = {"source_id": source_id, "pdf": plan_data["pdf"],
-              "outputs": [{key: window[key] for key in ("output", "sequence", "first_page", "last_page", "start",
+              "outputs": [{key: window[key] for key in ("output", "sequence", "start_page", "end_page", "start",
                                                          "end")} for window in outputs],
               "dropped": dropped, "overlaps": overlaps, "failed_pages": failed_page_text(out_dir, source_id)}
     write_json(folder / "stitch.json", result)
@@ -711,7 +711,7 @@ def recovery_input(out_dir, source_id):
     sides = []
     for failed in data["failed_pages"]:
         before = [w["output"] for w in data["outputs"] if w["end"]["page"] <= failed["page"]]
-        after = [w["output"] for w in data["outputs"] if start_page(w) > failed["page"]]
+        after = [w["output"] for w in data["outputs"] if cursor_page(w) > failed["page"]]
         sides.append({"failed_page": failed["page"], "before": before[-1] if before else None,
                       "after": after[0] if after else None})
     for overlap in unresolved:

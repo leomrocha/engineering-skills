@@ -110,7 +110,7 @@ def text_item(text, page, label="text", top=100):
 def write_output(window, texts, end, tables=(), pictures=(), empty_pages=(), start="window"):
     """Write the agent output file of the window."""
     data = {"producer": "model-x", "source_id": window["source_id"], "sequence": window["sequence"],
-            "first_page": window["first_page"], "last_page": window["last_page"],
+            "start_page": window["start_page"], "end_page": window["end_page"],
             "start": window["start"] if start == "window" else start, "end": end, "texts": list(texts),
             "tables": list(tables), "pictures": list(pictures), "empty_pages": list(empty_pages), "not_found": []}
     Path(window["output"]).write_text(json.dumps(data))
@@ -204,16 +204,16 @@ class ExtractTest(unittest.TestCase):
         def record(pages, outline=()):
             return {"pages": pages, "outline": list(outline)}
 
-        self.assertEqual(extract.sequences(record(4), 4), [{"sequence": 1, "first_page": 1, "last_page": 4}])
-        self.assertEqual(extract.sequences(record(10), 4), [{"sequence": 1, "first_page": 1, "last_page": 10}])
+        self.assertEqual(extract.sequences(record(4), 4), [{"sequence": 1, "start_page": 1, "end_page": 4}])
+        self.assertEqual(extract.sequences(record(10), 4), [{"sequence": 1, "start_page": 1, "end_page": 10}])
         outline = [{"title": "Ch 1", "level": 1, "page": 2}, {"title": "Ch 1.1", "level": 2, "page": 3},
                    {"title": "Ch 2", "level": 1, "page": 6}, {"title": "Ch 3", "level": 1, "page": 9},
                    {"title": "No page", "level": 1, "page": None}]
-        self.assertEqual([(s["first_page"], s["last_page"]) for s in extract.sequences(record(10, outline), 4)],
+        self.assertEqual([(s["start_page"], s["end_page"]) for s in extract.sequences(record(10, outline), 4)],
                          [(1, 1), (2, 5), (6, 8), (9, 10)])
         self.assertEqual(len(extract.sequences(record(4, outline), 4)), 1)
         plan = write_pdf_state(self.tmp / "out", self.tmp / "p.pdf", 10, 4, outline[2:4])
-        self.assertEqual([(s["sequence"], s["first_page"], s["last_page"]) for s in plan["sequences"]],
+        self.assertEqual([(s["sequence"], s["start_page"], s["end_page"]) for s in plan["sequences"]],
                          [(1, 1, 5), (2, 6, 8), (3, 9, 10)])
         self.assertEqual((plan["source_id"], plan["short_pdf_pages"]), ("p", 4))
         with self.assertRaises(ValueError):
@@ -224,15 +224,15 @@ class ExtractTest(unittest.TestCase):
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4)
         windows = extract.next_windows(out, 4)
         self.assertEqual(windows, [{"source_id": "p", "pdf": str(self.tmp / "p.pdf"), "sequence": 1, "attempt": 1,
-                                    "first_page": 1, "last_page": 4, "start": None,
+                                    "start_page": 1, "end_page": 4, "start": None,
                                     "output": str(out / "pdf" / "p" / "1-1-1.json"),
                                     "prompt": "skills/knowledge-curation/agents/pdf.md"}])
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4, [{"title": "A", "level": 1, "page": 1},
                                                           {"title": "B", "level": 1, "page": 8}])
-        self.assertEqual([(w["sequence"], w["first_page"], w["last_page"]) for w in extract.next_windows(out, 4)],
+        self.assertEqual([(w["sequence"], w["start_page"], w["end_page"]) for w in extract.next_windows(out, 4)],
                          [(1, 1, 4), (2, 8, 10)])
         write_pdf_state(out, self.tmp / "p.pdf", 3, 4)
-        self.assertEqual([(w["first_page"], w["last_page"]) for w in extract.next_windows(out, 4)], [(1, 3)])
+        self.assertEqual([(w["start_page"], w["end_page"]) for w in extract.next_windows(out, 4)], [(1, 3)])
 
     def test_check_output_finds_schema_continuity_and_coverage_defects(self):
         out = self.tmp / "out"
@@ -267,27 +267,27 @@ class ExtractTest(unittest.TestCase):
         write_output(window, texts, end, empty_pages=[2])
         self.assertEqual(extract.check_output(window), [])
 
-    def test_record_result_retry_and_failed_first_page(self):
+    def test_record_result_retry_and_failed_start_page(self):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4)
         window = extract.next_windows(out, 4)[0]
         # attempt 1 fails: retry with one page fewer from the same point
         extract.record_result(window, ["defect 1"])
         retry = extract.next_windows(out, 4)[0]
-        self.assertEqual((retry["attempt"], retry["first_page"], retry["last_page"], retry["start"]), (2, 1, 3, None))
+        self.assertEqual((retry["attempt"], retry["start_page"], retry["end_page"], retry["start"]), (2, 1, 3, None))
         self.assertEqual(Path(retry["output"]).name, "1-1-2.json")
         # attempt 2 fails: page 1 fails, the next window starts at page 2 with no cursor
         state = extract.record_result(retry, ["defect 2"])
         self.assertEqual(state["failed_pages"], [{"page": 1, "defects": ["defect 1", "defect 2"]}])
         following = extract.next_windows(out, 4)[0]
-        self.assertEqual((following["attempt"], following["first_page"], following["last_page"],
+        self.assertEqual((following["attempt"], following["start_page"], following["end_page"],
                           following["start"]), (1, 2, 5, None))
         # an accepted window: the next window starts at the end cursor
         write_output(following, [text_item("Text two.", 2), text_item("Text three.", 3)],
                      {"page": 3, "text": "Text three."})
         extract.record_result(following, extract.check_output(following))
         cursor = extract.next_windows(out, 4)[0]
-        self.assertEqual((cursor["first_page"], cursor["last_page"], cursor["start"]),
+        self.assertEqual((cursor["start_page"], cursor["end_page"], cursor["start"]),
                          (3, 6, {"page": 3, "text": "Text three."}))
         with self.assertRaises(ValueError):
             extract.record_result(following, [])
@@ -297,22 +297,22 @@ class ExtractTest(unittest.TestCase):
         write_pdf_state(out, self.tmp / "p.pdf", 3, 1)
         # a one-page window without a page before it: no changed window, page 1 fails
         first = extract.next_windows(out, 1)[0]
-        self.assertEqual((first["first_page"], first["last_page"]), (1, 1))
+        self.assertEqual((first["start_page"], first["end_page"]), (1, 1))
         state = extract.record_result(first, ["defect"])
         self.assertEqual([f["page"] for f in state["failed_pages"]], [1])
         # a one-page window with a page before it: retry with the pre-page and no cursor
         second = extract.next_windows(out, 1)[0]
-        self.assertEqual((second["first_page"], second["last_page"]), (2, 2))
+        self.assertEqual((second["start_page"], second["end_page"]), (2, 2))
         extract.record_result(second, ["defect"])
         retry = extract.next_windows(out, 1)[0]
-        self.assertEqual((retry["attempt"], retry["first_page"], retry["last_page"], retry["start"]),
+        self.assertEqual((retry["attempt"], retry["start_page"], retry["end_page"], retry["start"]),
                          (2, 1, 2, None))
         self.assertEqual(Path(retry["output"]).name, "1-1-2.json")
         # the next window starts on a page whose output name the sequence used: it gets another output name
         write_output(retry, [text_item("One.", 1), text_item("Two.", 2)], {"page": 2, "text": "Two."})
         extract.record_result(retry, extract.check_output(retry))
         following = extract.next_windows(out, 1)[0]
-        self.assertEqual((following["first_page"], following["start"]), (2, {"page": 2, "text": "Two."}))
+        self.assertEqual((following["start_page"], following["start"]), (2, {"page": 2, "text": "Two."}))
         self.assertEqual(Path(following["output"]).name, "1-2-1-2.json")
         write_output(following, [text_item("Two more.", 2)], {"page": 2, "text": "Two more."})
         extract.record_result(following, extract.check_output(following))
@@ -334,10 +334,10 @@ class ExtractTest(unittest.TestCase):
         extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
         # window 3-3 fails, retry with the pre-page 2-3 is accepted and repeats B on page 2
         w3 = extract.next_windows(out, 2)[0]
-        self.assertEqual((w3["first_page"], w3["last_page"]), (3, 3))
+        self.assertEqual((w3["start_page"], w3["end_page"]), (3, 3))
         extract.record_result(w3, ["defect"])
         w4 = extract.next_windows(out, 2)[0]
-        self.assertEqual((w4["attempt"], w4["first_page"], w4["last_page"], w4["start"]), (2, 2, 3, None))
+        self.assertEqual((w4["attempt"], w4["start_page"], w4["end_page"], w4["start"]), (2, 2, 3, None))
         write_output(w4, [text_item("B.", 2), text_item("C.", 2, top=200), text_item("D.", 3)],
                      {"page": 3, "text": "D."})
         extract.record_result(w4, extract.check_output(w4))
@@ -404,7 +404,7 @@ class ExtractTest(unittest.TestCase):
                               text=True)
         self.assertEqual(json.loads(done.stdout), {"sequences": {"scan": 1}})
         self.assertEqual(json.loads((out / "pdf" / "scan" / "plan.json").read_text())["sequences"],
-                         [{"sequence": 1, "first_page": 1, "last_page": 3}])
+                         [{"sequence": 1, "start_page": 1, "end_page": 3}])
         done = subprocess.run(base + ["--out", str(out)], capture_output=True, text=True)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--source-list", done.stderr)
