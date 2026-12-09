@@ -25,7 +25,9 @@ Commands (JSON output):
                              level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations,
                              declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
                              review lists (plural canonical forms, phrase forms).
-                             Without --declaration: the key declaration of checks.json in the folder of --db.
+                             Declaration predicates: rdf:type, rdfs:isDefinedBy and the key declaration of
+                             checks.json in the folder of --db (--declaration gives other predicates for one run).
+                             No record of the knowledge base adds a declaration predicate.
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
@@ -1281,8 +1283,11 @@ def structure(db, declarations=(), upper=()):
     """Structure check: hierarchy, relations, domains and ranges, property axioms, types from domain or range
     only, rule versions and filters, OWL 2 RL rules of the code, and active inconsistencies (kb:violates).
 
-    declarations: further predicates that declare an entity and give no domain relation (view
-    declaration_predicate lists the built-in ones). An entity with facts of these predicates only is unconnected.
+    declarations: further predicates that declare an entity and give no domain relation. View declaration_predicate
+    holds the two fixed ones, rdf:type and rdfs:isDefinedBy, and reads no table. The caller takes the further ones
+    from the key declaration of checks.json (or from --declaration for one run). No record of the knowledge base adds
+    a declaration predicate: neither the kind annotation_property nor a fact 'P rdfs:subPropertyOf rdfs:isDefinedBy'.
+    An entity with facts of the fixed and the further predicates only is unconnected.
     The set declaration_without_isdefinedby lists each of these predicates with no current fact
     'P rdfs:subPropertyOf rdfs:isDefinedBy'. The set changes the status.
     upper: upper-level classes; each class must reach one of them through asserted rdfs:subClassOf facts.

@@ -316,12 +316,11 @@ CREATE VIEW IF NOT EXISTS cited_passage_without_summary AS
 CREATE VIEW IF NOT EXISTS class_without_superclass AS
   SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
     AND f.subject=e.entity_id AND f.predicate='rdfs:subClassOf' AND f.object<>e.entity_id);
--- Predicates that declare or describe an entity and give no domain relation: rdf:type, rdfs:isDefinedBy,
--- each annotation property, and each property with a fact 'rdfs:subPropertyOf rdfs:isDefinedBy'.
+-- Predicates that declare an entity and give no domain relation: the two fixed names rdf:type and
+-- rdfs:isDefinedBy. The view reads no table: no record of the knowledge base adds a declaration predicate.
+-- structure adds the predicates of the key declaration of checks.json (or of --declaration for one run).
 CREATE VIEW IF NOT EXISTS declaration_predicate AS
-  SELECT 'rdf:type' AS predicate UNION SELECT 'rdfs:isDefinedBy'
-  UNION SELECT entity_id FROM current_entity WHERE kind='annotation_property'
-  UNION SELECT subject FROM current_fact WHERE predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' AND object_kind='entity';
+  SELECT 'rdf:type' AS predicate UNION SELECT 'rdfs:isDefinedBy';
 CREATE VIEW IF NOT EXISTS entity_without_relation AS
   SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted'
     AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
