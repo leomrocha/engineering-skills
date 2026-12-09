@@ -1,5 +1,5 @@
-"""Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; current
-views at the as-of date."""
+"""Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
+decision_review; current views at the as-of date."""
 import json
 from pathlib import Path
 import sqlite3
@@ -191,6 +191,120 @@ class DecisionKeyTests(unittest.TestCase):
         ontology.load(self.db, dict(decisions=[dict(written_form='zebra node', language='en', decision='not_a_term',
                                                     reason='r')]))
         self.assertEqual(self.db.execute('SELECT count(*) FROM untriaged_candidate').fetchone()[0], 0)
+
+
+class DecisionReviewTests(unittest.TestCase):
+    """Point 12: table decision_review holds the key columns of form_decision, reviewer and reviewed_on."""
+
+    def setUp(self):
+        self.db = new_db()
+        self.document = document(self.db)
+        ontology.load(self.db, dict(
+            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term')],
+            decisions=[dict(written_form='Zebra node', language='en', decision='not_a_term', reason='URL part.',
+                            triage_rule_id='tr:noise'),
+                       dict(document_id=self.document, written_form='zebra node', language='en', decision='not_a_term',
+                            reason='A phrase.')]))
+
+    def review(self, **fields):
+        return dict(dict(written_form='Zebra node', language='en', reviewer='run:reader-1', reviewed_on=AS_OF), **fields)
+
+    def test_decision_review_holds_the_decision_key_reviewer_and_reviewed_on(self):
+        info = self.db.execute('PRAGMA table_info(decision_review)').fetchall()
+        self.assertEqual([r[1] for r in info], list(ontology.DECISION_KEY) + ['reviewer', 'reviewed_on'])
+        self.assertEqual([r[1] for r in sorted(info, key=lambda r: r[5]) if r[5]], list(ontology.DECISION_KEY) + ['reviewer'])
+        self.assertTrue(all(r[3] for r in info))
+        self.assertNotIn('form_id', [r[1] for r in info])
+        foreign = self.db.execute('PRAGMA foreign_key_list(decision_review)').fetchall()
+        self.assertEqual({r[2] for r in foreign}, {'form_decision'})
+        self.assertEqual([r[3] for r in sorted(foreign, key=lambda r: r[1])], list(ontology.DECISION_KEY))
+        self.assertIn('decision_review', ontology.ONTOLOGY_TABLES)
+        self.assertIn('decision_review', ontology.LATER_TABLES)
+
+    def test_load_writes_one_review_per_decision_and_reviewer(self):
+        records = dict(decision_reviews=[self.review(), self.review(reviewer='run:reader-2', reviewed_on='2026-12-08'),
+                                         self.review(written_form='zebra node', document_id=self.document)])
+        result = ontology.load(self.db, records)
+        self.assertEqual(result['inserted'], {'decision_review': 3})
+        self.assertEqual(self.db.execute('SELECT * FROM decision_review ORDER BY 1,2,3,4,5').fetchall(), [
+            ('', 'zebra node', 'en', 'Zebra node', 'run:reader-1', AS_OF),
+            ('', 'zebra node', 'en', 'Zebra node', 'run:reader-2', '2026-12-08'),
+            (self.document, 'zebra node', 'en', 'zebra node', 'run:reader-1', AS_OF)])
+        self.assertEqual(ontology.load(self.db, records)['inserted'], {})
+        with self.assertRaises(sqlite3.IntegrityError):
+            ontology.load(self.db, dict(decision_reviews=[self.review(reviewed_on='2026-12-09')]))
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_load_refuses_a_review_without_decision_reviewer_or_date(self):
+        for fields, message in ((dict(written_form='zebra node'), 'no form decision'),
+                                (dict(document_id=self.document), 'no form decision'),
+                                (dict(reviewer=' '), 'reviewer is missing'),
+                                (dict(reviewer=None), 'reviewer is missing'),
+                                (dict(reviewed_on='2026-12-7'), 'reviewed_on is no date'),
+                                (dict(reviewed_on=None), 'reviewed_on is no date')):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, message):
+                ontology.load(self.db, dict(decision_reviews=[self.review(**fields)]))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM decision_review').fetchone()[0], 0)
+
+    def test_the_table_refuses_a_row_without_decision_reviewer_or_date(self):
+        key = ('', 'zebra node', 'en', 'Zebra node')
+        for row in (('', 'no decision', 'en', 'No decision', 'run:reader-1', AS_OF), key + ('', AS_OF),
+                    key + ('run:reader-1', '07.12.2026'), key + ('run:reader-1', None)):
+            with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
+                with self.db:
+                    self.db.execute('INSERT INTO decision_review VALUES (?,?,?,?,?,?)', row)
+
+    def test_export_and_load_keep_the_reviews(self):
+        ontology.load(self.db, dict(decision_reviews=[
+            self.review(), self.review(reviewer='run:reader-2'),
+            self.review(written_form='zebra node', document_id=self.document)]))
+        exported = ontology.export_records(self.db)[0]
+        self.assertEqual(exported['decision_reviews'], [
+            dict(written_form='Zebra node', language='en', reviewer='run:reader-1', reviewed_on=AS_OF),
+            dict(written_form='Zebra node', language='en', reviewer='run:reader-2', reviewed_on=AS_OF),
+            dict(written_form='zebra node', language='en', document_id=self.document, reviewer='run:reader-1',
+                 reviewed_on=AS_OF)])
+        copy = new_db()
+        ontology.load(copy, exported)
+        self.assertEqual(copy.execute('SELECT * FROM decision_review ORDER BY 1,2,3,4,5').fetchall(),
+                         self.db.execute('SELECT * FROM decision_review ORDER BY 1,2,3,4,5').fetchall())
+        self.assertEqual(ontology.rows_digest(copy), ontology.rows_digest(self.db))
+
+    def test_a_review_changes_the_release_digest_and_an_empty_table_does_not(self):
+        before = ontology.rows_digest(self.db)
+        with self.db:
+            self.db.execute('DROP TABLE decision_review')
+        self.assertEqual(ontology.rows_digest(self.db), before)
+        ontology.load(self.db, dict(decision_reviews=[self.review()]))
+        self.assertNotEqual(ontology.rows_digest(self.db), before)
+
+    def test_withdraw_of_a_decision_removes_its_reviews(self):
+        ontology.load(self.db, dict(decision_reviews=[
+            self.review(), self.review(reviewer='run:reader-2'),
+            self.review(written_form='zebra node', document_id=self.document)]))
+        self.assertEqual([r[:3] for r in ontology.screen(self.db, ['zebra'])['items'] if r[0] == 'decision_review'],
+                         [['decision_review', ontology.form_id(w, 'en') + d + ' ' + r, 'written_form']
+                          for w, d, r in (('Zebra node', '', 'run:reader-1'), ('Zebra node', '', 'run:reader-2'),
+                                          ('zebra node', ' ' + self.document, 'run:reader-1'))])
+        result = ontology.withdraw(self.db, dict(reason='Protected string.', date=AS_OF, decisions=[
+            dict(written_form='Zebra node', language='en', protected=True)]))
+        self.assertEqual(result['removed'], {'triage_assignment': 1, 'decision_review': 2, 'form_decision': 1})
+        self.assertEqual(self.db.execute('SELECT document_id,reviewer FROM decision_review').fetchall(),
+                         [(self.document, 'run:reader-1')])
+        stored = [json.loads(r[0]) for r in self.db.execute(
+            "SELECT record FROM record_withdrawal WHERE table_name='decision_review' ORDER BY record")]
+        self.assertEqual([(r['reviewer'], r['reviewed_on']) for r in stored],
+                         [('run:reader-1', AS_OF), ('run:reader-2', AS_OF)])
+        self.assertNotIn('zebra', json.dumps(stored).casefold())
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_init_adds_the_table_to_a_layer_without_it(self):
+        with self.db:
+            self.db.execute('DROP TABLE decision_review')
+        self.assertNotIn('decision_reviews', ontology.export_records(self.db)[0])
+        ontology.create(self.db)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM decision_review').fetchone()[0], 0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM form_decision').fetchone()[0], 2)
 
 
 class DecisionUpgradeTests(unittest.TestCase):

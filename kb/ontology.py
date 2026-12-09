@@ -381,7 +381,11 @@ def load_rules(db, rules):
 
 
 def load(db, data):
-    """Import ontology records. Identical rows are skipped; a changed row with an existing key fails."""
+    """Import ontology records. Identical rows are skipped; a changed row with an existing key fails.
+
+    List decision_reviews: written_form, language, optional document_id (the key of a stored form decision),
+    reviewer (the agent run identifier that the workflow script records) and reviewed_on (YYYY-MM-DD).
+    """
     create(db)
     before = counts(db)
     with db:
@@ -442,6 +446,20 @@ def load(db, data):
                     raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: triage rule "
                                      f"{d['triage_rule_id']} is missing or gives another decision")
                 insert(db, 'triage_assignment', key + (d['triage_rule_id'],))
+        for r in data.get('decision_reviews', []):
+            key = decision_key(r)
+            name = (form_id(r['written_form'], r['language']) + ' ' + key[0]).strip()
+            if not db.execute('SELECT 1 FROM form_decision WHERE ' + ' AND '.join(f'{c}=?' for c in DECISION_KEY),
+                              key).fetchone():
+                raise ValueError(f'decision review {name}: no form decision with this key')
+            reviewer, reviewed_on = r.get('reviewer'), r.get('reviewed_on')
+            if not isinstance(reviewer, str) or not reviewer.strip():
+                raise ValueError(f'decision review {name}: reviewer is missing')
+            try:
+                valid_as_of(reviewed_on)
+            except ValueError:
+                raise ValueError(f'decision review {name}: reviewed_on is no date YYYY-MM-DD') from None
+            insert(db, 'decision_review', key + (reviewer, reviewed_on))
         for w in data.get('edition_watch', []):
             insert(db, 'edition_watch', (w['document_id'], w['announcement_uri'], w['method'], w.get('last_checked'),
                                          w.get('last_seen_edition_id')))
@@ -504,6 +522,7 @@ def withdraw(db, data):
       occurrences: occurrence_id, or passage_id, written_form, language, start_offset;
       decisions: written_form, language, optional document_id (the decision of one document);
                  "protected": true stores only the digest of the string in record_withdrawal;
+                 the triage assignment and the decision reviews of the decision leave with it;
       candidates: document_id (optional), term.
     A lexical form without attachment and without occurrence is removed. Meanings, entities, facts and rules
     are not removed: set their valid_until with `load`.
@@ -549,6 +568,9 @@ def withdraw(db, data):
         for d in data.get('decisions', []):
             where, params, mask = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d)), bool(d.get('protected'))
             count('triage_assignment', _withdraw_row(db, 'triage_assignment', where, params, reason, today, mask))
+            reviews = _withdraw_row(db, 'decision_review', where, params, reason, today, mask)
+            if reviews:
+                count('decision_review', reviews)
             count('form_decision', _withdraw_row(db, 'form_decision', where, params, reason, today, mask))
         for c in data.get('candidates', []):
             where, params = 'normalized=?', [normalize(c['term'])]
@@ -1231,6 +1253,9 @@ def export_records(db):
     out['decisions'] = table("SELECT d.written_form,d.language,NULLIF(d.document_id,'') AS document_id,d.decision,d.reason,"
                              'a.triage_rule_id FROM form_decision d LEFT JOIN triage_assignment a '
                              'USING(document_id,normalized,language,written_form) ORDER BY 1,2,d.document_id')
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='decision_review'").fetchone():
+        out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
+                                        'reviewed_on FROM decision_review ORDER BY 1,2,document_id,reviewer')
     out['edition_watch'] = table('SELECT * FROM edition_watch ORDER BY document_id')
     out['exclusions'] = table('SELECT term_sha256,decision,reason FROM excluded_form ORDER BY term_sha256')
     names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM term_candidate '
@@ -1259,6 +1284,7 @@ SCREEN_SQL = (
     ('entity', 'entity_id', 'iri'), ('fact', 'fact_id', 'object'), ('inference_rule', "rule_id||' v'||version",
                                                                     "condition||' '||action"),
     ('form_decision', DECISION_ID, 'written_form'), ('form_decision', DECISION_ID, 'reason'), ('domain', 'domain_id', 'label'),
+    ('decision_review', DECISION_ID + "||' '||reviewer", 'written_form'),
     ('record_withdrawal', 'withdrawal_id', 'record'))
 
 
@@ -1411,7 +1437,7 @@ def check_owl(path):
 # Tables added after the first release. They enter the digest only when they hold rows,
 # so the digest of an earlier release stays valid.
 LATER_TABLES = ('form_decision', 'term_candidate', 'excluded_form', 'record_withdrawal', 'extraction_record',
-                'triage_rule', 'triage_assignment')
+                'triage_rule', 'triage_assignment', 'decision_review')
 
 
 def rows_digest(db):

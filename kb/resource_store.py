@@ -53,7 +53,7 @@ BASE_TABLES=('source_document','document_edition','document_section','source_sta
 ONTOLOGY_TABLES=('namespace','source_passage','domain','entity','meaning','lexical_form','meaning_form',
                  'entity_occurrence','reasoning_run','fact','inference_rule','rule_exception','fact_trace',
                  'fact_premise','edition_watch','ontology_release','form_decision','term_candidate',
-                 'excluded_form','record_withdrawal','extraction_record','triage_rule','triage_assignment')
+                 'excluded_form','record_withdrawal','extraction_record','triage_rule','triage_assignment','decision_review')
 
 
 def public_only(db):
