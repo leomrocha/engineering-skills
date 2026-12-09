@@ -1,5 +1,6 @@
 """Tests of kb/extract.py on a temporary folder: HTML, Markdown, the PDF metadata step, the plan, the windows,
-the output check, the retry, the stitch, the recovery check and the assembly."""
+the window files, the page conversion, the output check, the retry, the stitch, the recovery check and the
+assembly."""
 import json
 import shutil
 import socket
@@ -108,11 +109,14 @@ def text_item(text, page, label="text", top=100):
 
 
 def write_output(window, texts, end, tables=(), pictures=(), empty_pages=(), start="window"):
-    """Write the agent output file of the window."""
+    """Write the agent output file of the window. texts, tables, pictures, end and empty_pages hold pages of the
+    original PDF; the function writes them as pages of the window file, as an agent writes them."""
     data = {"producer": "model-x", "source_id": window["source_id"], "sequence": window["sequence"],
-            "start_page": window["start_page"], "end_page": window["end_page"],
-            "start": window["start"] if start == "window" else start, "end": end, "texts": list(texts),
-            "tables": list(tables), "pictures": list(pictures), "empty_pages": list(empty_pages), "not_found": []}
+            "start_page": window["start_page"], "end_page": window["end_page"], "start": None, "end": end,
+            "texts": list(texts), "tables": list(tables), "pictures": list(pictures),
+            "empty_pages": list(empty_pages), "not_found": []}
+    data = extract.to_original(data, 1 - window["start_page"])
+    data["start"] = window["start"] if start == "window" else start
     Path(window["output"]).write_text(json.dumps(data))
     return data
 
@@ -223,8 +227,9 @@ class ExtractTest(unittest.TestCase):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4)
         windows = extract.next_windows(out, 4)
-        self.assertEqual(windows, [{"source_id": "p", "pdf": str(self.tmp / "p.pdf"), "sequence": 1, "attempt": 1,
+        self.assertEqual(windows, [{"source_id": "p", "sequence": 1, "attempt": 1,
                                     "start_page": 1, "end_page": 4, "start": None,
+                                    "window_file": str(out / "pdf" / "p" / "windows" / "000001-000004_p.pdf"),
                                     "output": str(out / "pdf" / "p" / "1-1-1.json"),
                                     "prompt": "skills/knowledge-curation/agents/pdf.md"}])
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4, [{"title": "A", "level": 1, "page": 1},
@@ -288,7 +293,7 @@ class ExtractTest(unittest.TestCase):
         extract.record_result(following, extract.check_output(following))
         cursor = extract.next_windows(out, 4)[0]
         self.assertEqual((cursor["start_page"], cursor["end_page"], cursor["start"]),
-                         (3, 6, {"page": 3, "text": "Text three."}))
+                         (3, 6, {"page": 1, "text": "Text three."}))
         with self.assertRaises(ValueError):
             extract.record_result(following, [])
 
@@ -312,7 +317,7 @@ class ExtractTest(unittest.TestCase):
         write_output(retry, [text_item("One.", 1), text_item("Two.", 2)], {"page": 2, "text": "Two."})
         extract.record_result(retry, extract.check_output(retry))
         following = extract.next_windows(out, 1)[0]
-        self.assertEqual((following["start_page"], following["start"]), (2, {"page": 2, "text": "Two."}))
+        self.assertEqual((following["start_page"], following["start"]), (2, {"page": 1, "text": "Two."}))
         self.assertEqual(Path(following["output"]).name, "1-2-1-2.json")
         write_output(following, [text_item("Two more.", 2)], {"page": 2, "text": "Two more."})
         extract.record_result(following, extract.check_output(following))
@@ -349,7 +354,11 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(result["dropped"], {w4["output"]: {"texts": [0]}})
         self.assertEqual([(o["pages"], o["dropped"], o["resolved"]) for o in result["overlaps"]], [([2], 1, True)])
         recovery = extract.recovery_input(out, "p")
-        self.assertEqual(recovery["outputs"], [{"failed_page": 2, "before": w1["output"], "after": None}])
+        window_file = out / "pdf" / "p" / "windows" / "000001-000003_p.pdf"
+        self.assertEqual(recovery["outputs"], [{"failed_page": 2, "before": w1["output"], "after": None,
+                                                "window_file": str(window_file), "start_page": 1, "end_page": 3,
+                                                "window_pages": [2]}])
+        self.assertNotIn("pdf", recovery)
         self.assertEqual(recovery["prompt"], "skills/knowledge-curation/agents/pdf-recovery.md")
         self.assertEqual(recovery["output"], str(out / "pdf" / "p" / "recovery.json"))
         # assembly without a recovery output: the failed page goes into pdf_gaps
@@ -367,9 +376,10 @@ class ExtractTest(unittest.TestCase):
         # recovery output with a defect, then a valid recovery output that gives page 2
         (out / "pdf" / "p" / "recovery.json").write_text(json.dumps({"producer": "model-y", "source_id": "p"}))
         self.assertTrue(extract.check_recovery(out, "p"))
+        recovered = dict(text_item("Page two text", 2), meta={extract.WINDOW_META: window_file.name})
         (out / "pdf" / "p" / "recovery.json").write_text(json.dumps(
-            {"producer": "model-y", "source_id": "p", "texts": [text_item("Page two text", 2)], "tables": [],
-             "pictures": [], "not_found": [{"page": 2, "description": "figure 1"}]}))
+            {"producer": "model-y", "source_id": "p", "texts": [recovered], "tables": [], "pictures": [],
+             "not_found": [{"page": 2, "description": "figure 1", "window_file": window_file.name}]}))
         self.assertEqual(extract.check_recovery(out, "p"), [])
         gaps = extract.assemble(out, "p")
         self.assertEqual(gaps["failed_pages"], [])
@@ -393,7 +403,100 @@ class ExtractTest(unittest.TestCase):
             result = extract.stitch(out, "p")
         self.assertEqual([(o["pages"], o["resolved"]) for o in result["overlaps"]], [([2], False)])
         recovery = extract.recovery_input(out, "p")
-        self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": w1["output"], "after": w4["output"]}])
+        window_file = out / "pdf" / "p" / "windows" / "000001-000003_p.pdf"
+        self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": w1["output"], "after": w4["output"],
+                                                "window_file": str(window_file),
+                                                "start_page": 1, "end_page": 3, "window_pages": [2]}])
+
+    def test_window_name(self):
+        self.assertEqual(extract.window_name(1, 1, "OC-S026.pdf"), "000001_OC-S026.pdf")
+        self.assertEqual(extract.window_name(21, 25, "OC-S026.pdf"), "000021-000025_OC-S026.pdf")
+
+    def test_cut_window_copies_the_pages_and_the_content_check_finds_a_difference(self):
+        import pypdfium2
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, f"Page {n} text") for n in range(1, 6)])
+        window_file = self.tmp / "windows" / extract.window_name(2, 4, "p.pdf")
+        self.assertEqual(extract.cut_window(pdf, window_file, 2, 4), {})
+        self.assertEqual(sorted(p.name for p in window_file.parent.iterdir()), ["000002-000004_p.pdf"])
+        document = pypdfium2.PdfDocument(str(window_file))
+        try:
+            self.assertEqual(len(document), 3)
+            page = document.get_page(0)
+            textpage = page.get_textpage()
+            self.assertIn("Page 2 text", textpage.get_text_range())
+            textpage.close()
+            page.close()
+        finally:
+            document.close()
+        self.assertEqual(extract.window_differences(pdf, window_file, 2, 4), {})
+        # page 1 of the window file holds the text of page 2 of the PDF: each page differs
+        self.assertEqual(sorted(extract.window_differences(pdf, window_file, 1, 3)), [1, 2, 3])
+        # a window file with another page count
+        differences = extract.window_differences(pdf, window_file, 1, 2)
+        self.assertTrue(all("holds 3 pages" in defects[0] for defects in differences.values()))
+
+    def test_open_windows_cuts_once_deletes_after_the_check_and_records_a_failed_cut(self):
+        out = self.tmp / "out"
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, f"Page {n} text") for n in range(1, 7)])
+        write_pdf_state(out, pdf, 6, 2)
+        [window] = extract.open_windows(out, 2)
+        self.assertTrue(Path(window["window_file"]).is_file())
+        self.assertNotIn("pdf", window)
+        # the window file exists: a second call cuts no file
+        with mock.patch.object(extract, "cut_window", side_effect=AssertionError("second cut")):
+            self.assertEqual(extract.open_windows(out, 2), [window])
+        write_output(window, [text_item("One.", 1), text_item("Two.", 2)], {"page": 2, "text": "Two."})
+        extract.record_result(window, extract.check_output(window))
+        self.assertFalse(Path(window["window_file"]).exists())
+        self.assertFalse((out / "pdf" / "p" / "windows").exists())
+        # the cut of window 2-3 fails on page 3: page 3 fails, the next window starts at page 4 with no cursor
+        with mock.patch.object(extract, "cut_window", side_effect=[{3: ["cut: text differs"]}, {}]):
+            [following] = extract.open_windows(out, 2)
+        self.assertEqual((following["start_page"], following["end_page"], following["start"]), (4, 5, None))
+        progress = json.loads((out / "pdf" / "p" / "progress.json").read_text())
+        self.assertEqual(progress["sequences"]["1"]["failed_pages"], [{"page": 3, "defects": ["cut: text differs"]}])
+
+    def test_page_conversion_of_an_agent_output(self):
+        out = self.tmp / "out"
+        write_pdf_state(out, self.tmp / "p.pdf", 30, 4, [{"title": "A", "level": 1, "page": 21}])
+        window = extract.next_windows(out, 4)[1]
+        self.assertEqual((window["start_page"], window["end_page"]), (21, 24))
+        data = {"producer": "model-x", "source_id": "p", "sequence": 2, "start_page": 21, "end_page": 24,
+                "start": None, "end": {"page": 2, "text": "Two."},
+                "texts": [text_item("One.", 1), text_item("Two.", 2)],
+                "tables": [], "pictures": [], "empty_pages": [], "not_found": [{"page": 2, "description": "x"}]}
+        Path(window["output"]).write_text(json.dumps(data))
+        self.assertEqual(extract.check_output(window), [])
+        converted = extract.read_output(window)
+        self.assertEqual([t["prov"][0]["page_no"] for t in converted["texts"]], [21, 22])
+        self.assertEqual((converted["end"]["page"], converted["not_found"][0]["page"]), (22, 22))
+        # an agent that writes the pages of the original PDF: the end page lies outside the window
+        Path(window["output"]).write_text(json.dumps(dict(data, end={"page": 22, "text": "Two."})))
+        self.assertTrue(any("outside the window" in d for d in extract.check_output(window)))
+        # the start cursor of a window counts in the window file
+        self.assertEqual(extract.shift_cursor({"page": 23, "text": "x"}, 1 - 23), {"page": 1, "text": "x"})
+
+    def test_recovery_page_conversion_and_window_file_check(self):
+        recovery = {"outputs": [{"failed_page": 12, "window_file": "/w/000011-000013_p.pdf", "start_page": 11,
+                                 "end_page": 13, "window_pages": [2]},
+                                {"failed_page": 30, "window_file": None, "start_page": 29, "end_page": 30,
+                                 "window_pages": [2], "cut_defects": ["cut: x"]}]}
+        item = dict(text_item("Twelve.", 2), meta={extract.WINDOW_META: "000011-000013_p.pdf"})
+        data = {"texts": [item], "tables": [], "pictures": [],
+                "not_found": [{"page": 3, "description": "x", "window_file": "/w/000011-000013_p.pdf"}]}
+        self.assertEqual(extract.window_defects(data, recovery), [])
+        converted = extract.recovery_to_original(data, recovery)
+        self.assertEqual(converted["texts"][0]["prov"][0]["page_no"], 12)
+        self.assertNotIn(extract.WINDOW_META, converted["texts"][0]["meta"])
+        self.assertEqual(converted["not_found"], [{"page": 13, "description": "x"}])
+        bad = dict(data, texts=[dict(text_item("X.", 4), meta={extract.WINDOW_META: "000011-000013_p.pdf"}),
+                                dict(text_item("Y.", 1), meta={extract.WINDOW_META: "000029-000030_p.pdf"})])
+        defects = extract.window_defects(bad, recovery)
+        self.assertEqual(len(defects), 2)
+        self.assertIn("outside the 3 pages", defects[0])
+        self.assertIn("names no window file", defects[1])
 
     def test_cli_extract_and_plan(self):
         listing, out = make_sources(self.tmp)

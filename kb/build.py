@@ -16,15 +16,17 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
   seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
   pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
-                check_output) and records the result (record_result: accept, retry or failed page). Then it lists
-                the open windows (next_windows). It stops while a window is open: next.inputs holds the windows,
-                max_ocr_agents and the prompt file. Each window goes to one extraction agent, which writes the
-                output file of the window. The step fails with exit code 2 when the prompt file
+                check_output) and records the result (record_result: accept, retry or failed page; deletes the
+                window file). Then it lists the open windows and cuts the window file of each (open_windows). It
+                stops while a window is open: next.inputs holds the windows, max_ocr_agents and the prompt file.
+                Each window goes to one extraction agent, which reads the window file and writes the output file of
+                the window. The step fails with exit code 2 when the prompt file
                 skills/knowledge-curation/agents/pdf.md does not exist under the repository root.
   pdf-stitch    Code. For each PDF: the text of the failed pages and the code stitch (kb/extract.py stitch).
   pdf-recovery  Agent. For each PDF that needs a recovery (recovery_input): the command checks the recovery output
                 once when it exists (check_recovery) and records the result. It stops while a PDF needs a recovery
-                and its recovery output does not exist: next.inputs holds the recovery input of each such PDF. The
+                and its recovery output does not exist: next.inputs holds the recovery input of each such PDF, with
+                the window files around each gap (open_recovery). The
                 step fails with exit code 2 when the prompt file skills/knowledge-curation/agents/pdf-recovery.md
                 does not exist under the repository root.
   pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
@@ -163,11 +165,12 @@ def prompt_check(root, prompt):
 
 def pdf_stop(out, short_pdf_pages, max_agents, root):
     """The pdf agent step. First check each output file that exists for an open window and record the result. Then
-    describe the open windows. None when no window is open."""
+    cut the window file of each open window that has none (open_windows) and describe the open windows. None when no
+    window is open."""
     for window in extract.next_windows(out, short_pdf_pages):
         if Path(window['output']).is_file():
             extract.record_result(window, extract.check_output(window))
-    windows = extract.next_windows(out, short_pdf_pages)
+    windows = extract.open_windows(out, short_pdf_pages)
     if not windows:
         return None
     prompt_check(root, extract.PDF_PROMPT)
@@ -177,8 +180,8 @@ def pdf_stop(out, short_pdf_pages, max_agents, root):
 
 def recovery_stop(out, root):
     """The pdf-recovery agent step. For each PDF that needs a recovery: check its recovery output once when the file
-    exists and the check is not recorded. Then describe the PDFs whose recovery output does not exist. None when no
-    PDF waits."""
+    exists and the check is not recorded. Then describe the PDFs whose recovery output does not exist, with the
+    window files around each gap (open_recovery). None when no PDF waits."""
     waiting = []
     for source_id in extract.pdf_ids(out):
         needed = extract.recovery_input(out, source_id)
@@ -187,7 +190,7 @@ def recovery_stop(out, root):
         if Path(needed['output']).is_file():
             extract.check_recovery(out, source_id)
         else:
-            waiting.append(needed)
+            waiting.append(extract.open_recovery(out, source_id))
     if not waiting:
         return None
     prompt_check(root, extract.RECOVERY_PROMPT)

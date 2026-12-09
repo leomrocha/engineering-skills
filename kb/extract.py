@@ -11,8 +11,8 @@ Commands (the first argument; the default is extract):
         PdfDocument.get_toc() of pypdfium2; level 1 is the top level; page is None when the bookmark has no page)
         and info (PdfDocument.get_metadata_dict() of pypdfium2: the keys Title, Author, Subject, Keywords, Creator,
         Producer, CreationDate and ModDate; an empty string for an absent value; the dates in the PDF form
-        D:YYYYMMDDHHmmSS). The step extracts no text. Agents read the PDF file (kb/EXTRACT.md); the function assemble writes the
-        DoclingDocument file of the PDF.
+        D:YYYYMMDDHHmmSS). The step extracts no text. Agents read window files with the pages of the PDF, never the
+        PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of the PDF.
       .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
         They are not converted.
       Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
@@ -27,13 +27,16 @@ Commands (the first argument; the default is extract):
       (outline entries of the lowest level number that carry a page): from the first page of the chapter to the
       page before the next chapter. Pages before the first chapter form one sequence. A longer PDF without an
       outline is one sequence. plan.json is code state, no task file for an agent.
-Functions for kb/build.py: next_windows, check_output, record_result, failed_page_text, stitch, recovery_input,
-check_recovery and assemble (kb/EXTRACT.md describes the windows, the agent output format, the retry, the recovery
-and the assembly). State files: OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json.
+Functions for kb/build.py: next_windows, open_windows, check_output, record_result, failed_page_text, stitch,
+recovery_input, open_recovery, check_recovery and assemble (kb/EXTRACT.md describes the windows, the window files,
+the agent output format, the page conversion, the retry, the recovery and the assembly). State files:
+OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json. Window files: OUT/pdf/<id>/windows/ (cut_window writes them;
+record_result and check_recovery delete them).
 Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
 import argparse
+import copy
 import json
 import re
 import sys
@@ -48,6 +51,7 @@ import settings  # noqa: E402
 
 DOCLING_DIR = "docling"
 PDF_DIR = "pdf"
+WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
 STRUCTURED = (".ttl", ".owl", ".rdf")
 METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
@@ -60,6 +64,7 @@ OUTPUT_KEYS = ("producer", "source_id", "sequence", "start_page", "end_page", "s
 RECOVERY_KEYS = ("producer", "source_id", "texts", "tables", "pictures", "not_found")
 ITEM_LISTS = ("texts", "tables", "pictures")
 PRODUCER_META = "pdf__producer"  # item meta key of the assembled DoclingDocument: the producer of the item
+WINDOW_META = "pdf__window_file"  # item meta key of a recovery output: the window file of the page numbers
 
 
 def sha256_file(path):
@@ -415,7 +420,9 @@ def read_progress(folder, plan_data):
     """OUT/pdf/<id>/progress.json, or the start state of the plan when the file does not exist. Per sequence:
     next (the start of the open window: start_page, start cursor, attempt; for attempt 2 also end_page and failed,
     the first page and the defects of the failed window), accepted (the accepted windows with their end cursor),
-    failed_pages ({page, defects}), outputs (each output path that record_result read) and ended."""
+    failed_pages ({page, defects}), outputs (each output path that record_result read) and ended. The key
+    recovery_cuts ({window file name: defects}) holds each failed cut of a recovery window file (open_recovery).
+    Each page number counts in the original PDF."""
     path = Path(folder) / "progress.json"
     if path.is_file():
         return read_json(path)
@@ -428,11 +435,14 @@ def read_progress(folder, plan_data):
 
 def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
     """The open windows: one per sequence that has not ended, for each PDF of the manifest. A window holds
-    source_id, pdf (path), sequence, attempt (1 or 2), start_page, end_page, start (cursor {page, text} or None),
+    source_id, sequence, attempt (1 or 2), start_page, end_page (the pages of the original PDF), start (cursor
+    {page, text} or None; its page counts in the window file), window_file (path of the window file, window_name),
     output (path of the agent output file) and prompt (path of the prompt file, relative to the repository root).
-    An attempt-1 window holds at most short_pdf_pages pages."""
+    A window holds no path of the original PDF. An attempt-1 window holds at most short_pdf_pages pages. The
+    function cuts no window file (open_windows)."""
     windows = []
-    for source_id in pdf_ids(out_dir):
+    files = {entry["id"]: entry["file"] for entry in read_manifest(out_dir)["files"] if entry.get("pdf")}
+    for source_id, pdf_name in files.items():
         folder = pdf_folder(out_dir, source_id)
         plan_data = read_json(folder / "plan.json")
         progress = read_progress(folder, plan_data)
@@ -447,10 +457,166 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
             output, number = folder / f"{name}.json", 2
             while str(output) in state["outputs"]:
                 output, number = folder / f"{name}-{number}.json", number + 1
-            windows.append({"source_id": source_id, "pdf": plan_data["pdf"], "sequence": part["sequence"],
+            windows.append({"source_id": source_id, "sequence": part["sequence"],
                             "attempt": following["attempt"], "start_page": first, "end_page": last,
-                            "start": following["start"], "output": str(output), "prompt": PDF_PROMPT})
+                            "start": shift_cursor(following["start"], 1 - first),
+                            "window_file": str(folder / WINDOW_DIR / window_name(first, last, pdf_name)),
+                            "output": str(output), "prompt": PDF_PROMPT})
     return windows
+
+
+def window_name(start_page, end_page, pdf_name):
+    """The file name of the window file of the pages start_page to end_page of the PDF file pdf_name (key file of
+    the manifest entry): the page range with 6 digits per page number, "_", then pdf_name. One page:
+    000001_OC-S026.pdf. Pages 21 to 25: 000021-000025_OC-S026.pdf."""
+    pages = f"{start_page:06d}" if start_page == end_page else f"{start_page:06d}-{end_page:06d}"
+    return f"{pages}_{pdf_name}"
+
+
+def page_content(document, page_no):
+    """The text lines and the image count of the page page_no (from 1) of a docling-parse document."""
+    from docling_core.types.doc.page import TextCellUnit
+    page = document.get_page(page_no)
+    return [cell.text for cell in page.iterate_cells(TextCellUnit.LINE)], len(page.bitmap_resources)
+
+
+def window_differences(pdf, window_file, start_page, end_page):
+    """Compare each page of the window file with its page of the original PDF. docling-parse reads both files, as a
+    reader independent of PDFium: page k of the window file against page start_page + k - 1 of pdf, the text lines
+    and the image count. Returns {page of the original PDF: [defect]}. An empty dict means no difference."""
+    from docling_parse.pdf_parser import ContentConfig, DoclingPdfParser, PdfLoadError
+    pages = range(start_page, end_page + 1)
+    parser = DoclingPdfParser(loglevel="fatal")
+    documents = []
+    try:
+        for path in (pdf, window_file):
+            documents.append(parser.load(path_or_stream=str(path), lazy=True,
+                                         content_config=ContentConfig(include_bitmap_bytes=False)))
+        original, window = documents
+        if window.number_of_pages() != len(pages):
+            return {page: [f"cut: the window file holds {window.number_of_pages()} pages, not {len(pages)}"]
+                    for page in pages}
+        differences = {}
+        for number, page in enumerate(pages, 1):
+            lines, images = page_content(window, number)
+            original_lines, original_images = page_content(original, page)
+            defects = []
+            if lines != original_lines:
+                defects.append(f"cut: the text of page {number} of the window file differs from page {page} of the PDF")
+            if images != original_images:
+                defects.append(f"cut: page {number} of the window file holds {images} images, page {page} of the "
+                               f"PDF holds {original_images}")
+            if defects:
+                differences[page] = defects
+        return differences
+    except (PdfLoadError, RuntimeError) as error:  # PdfLoadError is a RuntimeError; get_page raises RuntimeError
+        return {page: [f"cut: docling-parse: {' '.join(str(error).split())[:300]}"] for page in pages}
+    finally:
+        for document in documents:
+            document.unload()
+
+
+def remove_empty(folder):
+    """Remove the folder when it is empty."""
+    try:
+        Path(folder).rmdir()
+    except OSError:
+        pass
+
+
+def delete_window_file(window_file):
+    """Delete the window file and its folder when the folder is empty."""
+    Path(window_file).unlink(missing_ok=True)
+    remove_empty(Path(window_file).parent)
+
+
+def cut_window(pdf, window_file, start_page, end_page):
+    """Copy the pages start_page to end_page of pdf, unchanged, into one PDF file (PdfDocument.import_pages of
+    pypdfium2), then compare its pages with the original pages (window_differences). Code writes the file under the
+    name window_file + ".part" and gives it the name window_file only when no page holds a difference; else code
+    deletes it. Returns {page of pdf: [defect]}. An empty dict means a valid window file."""
+    import pypdfium2
+    window_file = Path(window_file)
+    window_file.parent.mkdir(parents=True, exist_ok=True)
+    part = window_file.with_name(window_file.name + ".part")
+    try:
+        source = pypdfium2.PdfDocument(str(pdf))
+        try:
+            target = pypdfium2.PdfDocument.new()
+            try:
+                target.import_pages(source, pages=list(range(start_page - 1, end_page)))
+                target.save(str(part))
+            finally:
+                target.close()
+        finally:
+            source.close()
+    except (OSError, pypdfium2.PdfiumError) as error:
+        differences = {page: [f"cut: pypdfium2: {error}"] for page in range(start_page, end_page + 1)}
+    else:
+        differences = window_differences(pdf, part, start_page, end_page)
+    if differences:
+        delete_window_file(part)
+    else:
+        part.replace(window_file)
+    return differences
+
+
+def open_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
+    """The open windows of next_windows after the cut of each window file that does not exist (cut_window). A window
+    file that exists belongs to a window that waits for its agent: code cuts it no second time. A failed cut gives
+    no window to an agent: record_cut_failure records it, and code cuts the next window of the sequence."""
+    while True:
+        windows, cut_failed = next_windows(out_dir, short_pdf_pages), False
+        for window in windows:
+            if Path(window["window_file"]).is_file():
+                continue
+            pdf = read_json(Path(window["output"]).parent / "plan.json")["pdf"]
+            differences = cut_window(pdf, window["window_file"], window["start_page"], window["end_page"])
+            if differences:
+                record_cut_failure(window, differences)
+                cut_failed = True
+        if not cut_failed:
+            return windows
+
+
+def shift_cursor(cursor, offset):
+    """The cursor or point (a dict with an integer page) with offset added to its page. Another value stays
+    unchanged."""
+    if isinstance(cursor, dict) and type(cursor.get("page")) is int:
+        return dict(cursor, page=cursor["page"] + offset)
+    return cursor
+
+
+def shift_prov(item, offset):
+    """Add offset to page_no of each prov of the item (a dict). Another value stays unchanged."""
+    for prov in item.get("prov") if isinstance(item.get("prov"), list) else []:
+        if isinstance(prov, dict) and type(prov.get("page_no")) is int:
+            prov["page_no"] += offset
+
+
+def to_original(data, offset):
+    """A copy of an agent output whose page numbers count in the window file, with offset (start_page - 1 of the
+    window) added to each page number: page_no of each prov of each item, the page of start and of end, each page of
+    empty_pages and the page of each not_found point. A value of another type stays unchanged for the check."""
+    data = copy.deepcopy(data)
+    for kind in ITEM_LISTS:
+        for item in data.get(kind) if isinstance(data.get(kind), list) else []:
+            if isinstance(item, dict):
+                shift_prov(item, offset)
+    for key in ("start", "end"):
+        if key in data:
+            data[key] = shift_cursor(data[key], offset)
+    if isinstance(data.get("empty_pages"), list):
+        data["empty_pages"] = [page + offset if type(page) is int else page for page in data["empty_pages"]]
+    if isinstance(data.get("not_found"), list):
+        data["not_found"] = [shift_cursor(point, offset) for point in data["not_found"]]
+    return data
+
+
+def read_output(window):
+    """The agent output file of the window (an accepted window or an output of stitch.json) with the page numbers of
+    the original PDF (to_original)."""
+    return to_original(read_json(window["output"]), window["start_page"] - 1)
 
 
 def normalize(text):
@@ -509,7 +675,9 @@ def check_output(window):
     producer, and items that validate with check_items. (b) continuity: start repeats the start cursor of the
     window; the end cursor page lies inside the window; its text equals the end of the text of the last item of
     texts after whitespace normalization; the end cursor differs from the start cursor. (c) coverage: each page from
-    the start page to the end cursor page has an item or is listed in empty_pages."""
+    the start page to the end cursor page has an item or is listed in empty_pages. The page numbers of the output
+    count in the window file; code converts them to the pages of the original PDF (to_original) after the check of
+    start and before the checks of the pages."""
     path = Path(window["output"])
     if not path.is_file():
         return [f"no output file {path.name}"]
@@ -533,9 +701,10 @@ def check_output(window):
         defects.append("not_found: no list")
     if defects:
         return defects
-    start, end = window["start"], data["end"]
-    if data["start"] != start:
-        defects.append(f"start {data['start']!r} differs from the start cursor of the window {start!r}")
+    if data["start"] != window["start"]:
+        defects.append(f"start {data['start']!r} differs from the start cursor of the window {window['start']!r}")
+    data = to_original(data, window["start_page"] - 1)
+    start, end = shift_cursor(window["start"], window["start_page"] - 1), data["end"]
     if not isinstance(end, dict) or not isinstance(end.get("page"), int) or not isinstance(end.get("text"), str):
         return defects + ["end: no cursor {page, text}"]
     if not window["start_page"] <= end["page"] <= window["end_page"]:
@@ -562,17 +731,10 @@ def record_result(window, defects):
     window and the end cursor reach the last page of the sequence. Defects at attempt 1: one retry (attempt 2) from
     the same point with one page fewer (2 or more pages), else with one page earlier as a pre-page and no cursor
     (when the sequence holds that page). Defects at attempt 2, or no changed window: the first page of the window
-    fails with the defects, and the next window starts at the page after it with no cursor. Returns the state of
-    the sequence."""
-    folder = Path(window["output"]).parent
-    plan_data = read_json(folder / "plan.json")
-    progress = read_progress(folder, plan_data)
-    part = next(p for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
-    state = progress["sequences"][str(window["sequence"])]
+    fails with the defects, and the next window starts at the page after it with no cursor. Code then deletes the
+    window file of the window. Returns the state of the sequence."""
+    folder, progress, part, state = window_state(window)
     following = state["next"]
-    if state["ended"] or following["start_page"] != window["start_page"] or \
-            following["attempt"] != window["attempt"]:
-        raise ValueError(f"{window['output']}: the window is not the open window of sequence {window['sequence']}")
     state["outputs"].append(window["output"])
 
     def fail(page, reasons):
@@ -583,9 +745,9 @@ def record_result(window, defects):
             state["next"] = {"start_page": page + 1, "start": None, "attempt": 1}
 
     if not defects:
-        end = read_json(window["output"])["end"]
-        state["accepted"].append({key: window[key] for key in ("output", "attempt", "start_page", "end_page",
-                                                                "start")} | {"end": end})
+        end = read_output(window)["end"]
+        state["accepted"].append({key: window[key] for key in ("output", "attempt", "start_page", "end_page")}
+                                 | {"start": following["start"], "end": end})
         if end["page"] >= part["end_page"] and window["end_page"] >= part["end_page"]:
             state.update(next=None, ended=True)
         else:
@@ -594,7 +756,7 @@ def record_result(window, defects):
         first, last = window["start_page"], window["end_page"]
         failed = {"start_page": first, "defects": list(defects)}
         if last - first + 1 >= 2:
-            state["next"] = {"start_page": first, "end_page": last - 1, "start": window["start"], "attempt": 2,
+            state["next"] = {"start_page": first, "end_page": last - 1, "start": following["start"], "attempt": 2,
                              "failed": failed}
         elif first - 1 >= part["start_page"]:
             state["next"] = {"start_page": first - 1, "end_page": last, "start": None, "attempt": 2,
@@ -603,6 +765,42 @@ def record_result(window, defects):
             fail(first, list(defects))
     else:
         fail(following["failed"]["start_page"], following["failed"]["defects"] + list(defects))
+    write_json(folder / "progress.json", progress)
+    delete_window_file(window["window_file"])
+    return state
+
+
+def window_state(window):
+    """(folder, progress, sequence of the plan, state of the sequence) of the open window. ValueError when the
+    window is not the open window of its sequence."""
+    folder = Path(window["output"]).parent
+    plan_data = read_json(folder / "plan.json")
+    progress = read_progress(folder, plan_data)
+    part = next(p for p in plan_data["sequences"] if p["sequence"] == window["sequence"])
+    state = progress["sequences"][str(window["sequence"])]
+    following = state["next"]
+    if state["ended"] or following["start_page"] != window["start_page"] or \
+            following["attempt"] != window["attempt"]:
+        raise ValueError(f"{window['output']}: the window is not the open window of sequence {window['sequence']}")
+    return folder, progress, part, state
+
+
+def record_cut_failure(window, differences):
+    """Record a failed cut of the open window (cut_window) into OUT/pdf/<id>/progress.json. Each page with a
+    difference fails with its defects. For an attempt-2 window, the start page of the failed attempt-1 window also
+    fails with its defects. The next window starts at the page after the window with no cursor; the sequence ends
+    when the window reaches the last page of the sequence. Code runs no second cut of the window. Returns the state
+    of the sequence."""
+    folder, progress, part, state = window_state(window)
+    pages = {page: list(defects) for page, defects in differences.items()}
+    earlier = state["next"].get("failed")
+    if earlier:
+        pages[earlier["start_page"]] = earlier["defects"] + pages.get(earlier["start_page"], [])
+    state["failed_pages"] += [{"page": page, "defects": pages[page]} for page in sorted(pages)]
+    if window["end_page"] + 1 > part["end_page"]:
+        state.update(next=None, ended=True)
+    else:
+        state["next"] = {"start_page": window["end_page"] + 1, "start": None, "attempt": 1}
     write_json(folder / "progress.json", progress)
     return state
 
@@ -669,7 +867,7 @@ def stitch(out_dir, source_id):
         if after["start"] is not None or after["start_page"] > before["end"]["page"]:
             continue
         pages = set(range(after["start_page"], before["end"]["page"] + 1))
-        earlier, later = read_json(before["output"]), read_json(after["output"])
+        earlier, later = read_output(before), read_output(after)
         known = {(page, kind, item_key(kind, item)) for kind in ITEM_LISTS for item in earlier[kind]
                  for page in item_pages(item) if page in pages}
         drop, count, matched_text, unmatched_text, conflict, later_items = {}, 0, False, False, False, False
@@ -701,29 +899,122 @@ def stitch(out_dir, source_id):
 
 def recovery_input(out_dir, source_id):
     """The input of the recovery agent of one PDF, or None when the stitch holds no failed page and no unresolved
-    overlap: {source_id, pdf, outputs (for each failed page and each unresolved overlap the output paths before and
-    after it), failed_pages (with text), stitch (path of stitch.json), output (path of recovery.json), prompt}."""
+    overlap: {source_id, outputs, failed_pages (with text), stitch (path of stitch.json), output (path of
+    recovery.json), prompt}. outputs holds one entry per failed page and per unresolved overlap: the output paths
+    before and after it, window_file (path of the window file of the gap: the pages of the gap, the page before and
+    the page after, inside the PDF), start_page and end_page of the window file (pages of the original PDF) and
+    window_pages (the pages of the gap, counted in the window file). After a failed cut (key recovery_cuts of
+    progress.json), window_file is None and cut_defects holds the defects. The input holds no path of the original
+    PDF. The function cuts no window file (open_recovery)."""
     folder = pdf_folder(out_dir, source_id)
     data = read_json(folder / "stitch.json")
     unresolved = [overlap for overlap in data["overlaps"] if not overlap["resolved"]]
     if not data["failed_pages"] and not unresolved:
         return None
+    plan_data = read_json(folder / "plan.json")
+    cuts = read_progress(folder, plan_data).get("recovery_cuts", {})
+    pdf_name = next(e["file"] for e in read_manifest(out_dir)["files"] if e["id"] == source_id)
+
+    def window(side, pages):
+        start, end = max(1, min(pages) - 1), min(plan_data["pages"], max(pages) + 1)
+        name = window_name(start, end, pdf_name)
+        side.update(window_file=str(folder / WINDOW_DIR / name), start_page=start, end_page=end,
+                    window_pages=[page - start + 1 for page in pages])
+        if name in cuts:
+            side.update(window_file=None, cut_defects=cuts[name])
+        return side
+
     sides = []
     for failed in data["failed_pages"]:
         before = [w["output"] for w in data["outputs"] if w["end"]["page"] <= failed["page"]]
         after = [w["output"] for w in data["outputs"] if cursor_page(w) > failed["page"]]
-        sides.append({"failed_page": failed["page"], "before": before[-1] if before else None,
-                      "after": after[0] if after else None})
+        sides.append(window({"failed_page": failed["page"], "before": before[-1] if before else None,
+                             "after": after[0] if after else None}, [failed["page"]]))
     for overlap in unresolved:
-        sides.append({"overlap_pages": overlap["pages"], "before": overlap["before"], "after": overlap["after"]})
-    return {"source_id": source_id, "pdf": data["pdf"], "outputs": sides, "failed_pages": data["failed_pages"],
+        sides.append(window({"overlap_pages": overlap["pages"], "before": overlap["before"],
+                             "after": overlap["after"]}, overlap["pages"]))
+    return {"source_id": source_id, "outputs": sides, "failed_pages": data["failed_pages"],
             "stitch": str(folder / "stitch.json"), "output": str(folder / "recovery.json"), "prompt": RECOVERY_PROMPT}
 
 
+def open_recovery(out_dir, source_id):
+    """The recovery input of one PDF (recovery_input) after the cut of each of its window files that does not exist
+    (cut_window: same cut, name rule and content check as a window of an extraction agent). A failed cut goes into
+    the key recovery_cuts of progress.json; code cuts that window file no second time. None when the PDF needs no
+    recovery."""
+    recovery = recovery_input(out_dir, source_id)
+    if recovery is None:
+        return None
+    folder = pdf_folder(out_dir, source_id)
+    plan_data = read_json(folder / "plan.json")
+    failed = {}
+    for side in recovery["outputs"]:
+        if side["window_file"] and not Path(side["window_file"]).is_file():
+            differences = cut_window(plan_data["pdf"], side["window_file"], side["start_page"], side["end_page"])
+            if differences:
+                failed[Path(side["window_file"]).name] = [defect for page in sorted(differences)
+                                                          for defect in differences[page]]
+    if not failed:
+        return recovery
+    progress = read_progress(folder, plan_data)
+    progress.setdefault("recovery_cuts", {}).update(failed)
+    write_json(folder / "progress.json", progress)
+    return recovery_input(out_dir, source_id)
+
+
+def recovery_windows(recovery):
+    """{file name of the window file: side of the recovery input} for each side with a window file."""
+    return {Path(side["window_file"]).name: side for side in (recovery or {}).get("outputs", [])
+            if side["window_file"]}
+
+
+def window_defects(data, recovery):
+    """Defects of the window file references of a recovery output. Each item names a window file of the recovery
+    input in its meta key pdf__window_file, and each not_found point in its key window_file (the path or the file
+    name). Each page number lies in that window file."""
+    windows, defects = recovery_windows(recovery), []
+
+    def check(where, name, pages):
+        side = windows.get(Path(name).name) if isinstance(name, str) else None
+        if side is None:
+            defects.append(f"{where}: {name!r} names no window file of the recovery input")
+            return
+        count = side["end_page"] - side["start_page"] + 1
+        for page in pages:
+            if type(page) is not int or not 1 <= page <= count:
+                defects.append(f"{where}: page {page!r} lies outside the {count} pages of the window file {name}")
+
+    for kind in ITEM_LISTS:
+        for index, item in enumerate(data[kind]):
+            check(f"{kind}[{index}]", (item.get("meta") or {}).get(WINDOW_META),
+                  [prov["page_no"] for prov in item["prov"]])
+    for index, point in enumerate(data["not_found"]):
+        if not isinstance(point, dict):
+            defects.append(f"not_found[{index}]: no JSON object")
+        else:
+            check(f"not_found[{index}]", point.get("window_file"), [point.get("page")])
+    return defects
+
+
+def recovery_to_original(data, recovery):
+    """A copy of a valid recovery output with the page numbers of the original PDF: code adds start_page - 1 of the
+    window file that each item names (meta key pdf__window_file) or that each not_found point names (key
+    window_file), and removes these two keys."""
+    windows, data = recovery_windows(recovery), copy.deepcopy(data)
+    for kind in ITEM_LISTS:
+        for item in data[kind]:
+            shift_prov(item, windows[Path(item["meta"].pop(WINDOW_META)).name]["start_page"] - 1)
+    data["not_found"] = [shift_cursor({key: value for key, value in point.items() if key != "window_file"},
+                                      windows[Path(point["window_file"]).name]["start_page"] - 1)
+                         for point in data["not_found"]]
+    return data
+
+
 def check_recovery(out_dir, source_id):
-    """Check the recovery output OUT/pdf/<id>/recovery.json once: the keys RECOVERY_KEYS, the source_id, a producer
-    and items that validate with check_items. Records {output, defects} under the key recovery of progress.json.
-    Returns the defects; an empty list means the output is valid."""
+    """Check the recovery output OUT/pdf/<id>/recovery.json once: the keys RECOVERY_KEYS, the source_id, a producer,
+    items that validate with check_items and the window file references (window_defects). Records {output, defects}
+    under the key recovery of progress.json, then deletes the window files of the recovery input. Returns the
+    defects; an empty list means the output is valid."""
     folder = pdf_folder(out_dir, source_id)
     path = folder / "recovery.json"
     defects = []
@@ -743,10 +1034,16 @@ def check_recovery(out_dir, source_id):
             if not isinstance(data["not_found"], list):
                 defects.append("not_found: no list")
             defects += check_items(data)
+    recovery = recovery_input(out_dir, source_id)
+    if data is not None and not defects:
+        defects = window_defects(data, recovery)
     plan_data = read_json(folder / "plan.json")
     progress = read_progress(folder, plan_data)
     progress["recovery"] = {"output": str(path), "defects": defects}
     write_json(folder / "progress.json", progress)
+    for side in (recovery or {}).get("outputs", []):
+        if side["window_file"]:
+            delete_window_file(side["window_file"])
     return defects
 
 
@@ -780,7 +1077,8 @@ def ordered_items(data, heights):
 def assemble(out_dir, source_id):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
     DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each page that
-    it holds; the extraction items of that page are dropped. The document holds the body tree, texts, tables,
+    it holds; the extraction items of that page are dropped. Code converts the page numbers of each output to the
+    pages of the original PDF (read_output, recovery_to_original). The document holds the body tree, texts, tables,
     pictures, the pages with the page sizes of the manifest and the origin with the SHA-256 of the PDF. Each item
     gets the meta key pdf__producer. Validates the document with DoclingDocument.model_validate, writes
     OUT/docling/<id>.json and writes into the manifest entry docling, docling_sha256 and pdf_gaps (failed pages
@@ -795,11 +1093,12 @@ def assemble(out_dir, source_id):
     record = entry["pdf"]
     heights = {number: size[1] for number, size in enumerate(record["page_sizes"], 1)}
     checked = recovery_state(out_dir, source_id)
-    recovery = read_json(checked["output"]) if checked and not checked["defects"] else None
+    recovery = recovery_to_original(read_json(checked["output"]), recovery_input(out_dir, source_id)) \
+        if checked and not checked["defects"] else None
     recovered = {page for kind in ITEM_LISTS for item in (recovery or {}).get(kind, []) for page in item_pages(item)}
     parts, not_found = [], []
     for window in data["outputs"]:
-        output = read_json(window["output"])
+        output = read_output(window)
         parts.append((output, data["dropped"].get(window["output"], {})))
         not_found += [dict(point, output=window["output"]) for point in output["not_found"]]
     if recovery:

@@ -102,6 +102,9 @@ class BuildTest(unittest.TestCase):
         [window] = inputs['windows']
         self.assertEqual((window['source_id'], window['start_page'], window['end_page'], window['start']),
                          ('p', 1, 2, None))
+        self.assertNotIn('pdf', window)
+        self.assertEqual(Path(window['window_file']).name, '000001-000002_p.pdf')
+        self.assertTrue(Path(window['window_file']).is_file())
         state = build.build(self.db, listing, self.out, 3, root=root)
         self.assertEqual(state['next']['inputs']['windows'], [window])
         texts = [{'label': 'section_header', 'text': 'Scope', 'orig': 'Scope', 'level': 1, 'prov': [
@@ -118,6 +121,7 @@ class BuildTest(unittest.TestCase):
             'end': {'page': 2, 'text': 'Page two.'}, 'texts': texts, 'tables': [], 'pictures': [],
             'empty_pages': [], 'not_found': []}))
         state = build.build(self.db, listing, self.out, 3, root=root)
+        self.assertFalse(Path(window['window_file']).exists())
         self.assertEqual(state['next']['step'], 'terms')
         self.assertTrue({'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load'} <= set(state['finished']))
         self.assertEqual(state['records']['pdf-assemble'],
