@@ -172,6 +172,17 @@ class BuildFileTests(unittest.TestCase):
         for tool in ('Python 3.', 'Poppler', 'Tesseract', 'SQLite'):
             self.assertIn(tool, text)
 
+    def test_build_md_names_the_checks_after_a_build(self):
+        text = (OC / 'BUILD.md').read_text()
+        db = 'kb/ontology-creation/ontology-creation.sqlite3'
+        self.assertIn(f'python3 -B kb/ontology.py --db {db} verify-extraction FILE', text)
+        self.assertIn(f'python3 -B kb/ontology.py --db {db} gate\n', text)
+        commands = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '-h'], capture_output=True,
+                                  text=True)
+        self.assertEqual(commands.returncode, 0, commands.stderr)
+        for command in ('verify-extraction', 'gate'):
+            self.assertIn(command, commands.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
