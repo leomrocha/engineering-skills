@@ -2,7 +2,7 @@
 
 Commands:
   run [--profile FILE] [--targets F...] [--domain D] [--out DIR] [--db FILE] [--gold F...] [--questions FILE]
-      [--arms FILE] [--repeat 2] [--no-agents]
+      [--variants FILE] [--repeat 2] [--no-agents]
       Run the measures whose inputs exist and write OUT/PROFILE/RUN/result.json. Append one line to
       OUT/PROFILE/history.jsonl. A measure without inputs has no entry in result.json.
   rescore RUN_DIR
@@ -13,7 +13,7 @@ Commands:
       when a digest changed.
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
-built KB), gold (files), questions, arms, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
+built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
 agent_calls (planned calls, for the cost entry), text_dir (the folder txt of the --out folder of kb/extract.py; the
 question writer reads the text NAME.txt of a target from it). Key questions: file (a question list), or known
 (files) with bank (folder of the held-out bank) and draw (count), or generate (true: one agent writes the questions
@@ -23,18 +23,26 @@ and source_dir.
 A locator of a question names a file relative to the repository root, or with a parameter: {source_dir}/NAME or
 {extract_out}/txt/NAME.txt. A locator with a parameter that the run does not give makes the question invalid.
 
-Measures:
-  M1 gate defects            closure, coverage and structure checks of kb/ontology.py on the built KB
-  M2 grounding               share of definitions that pass quote_check and support (kb/passages.py)
-  M3 coverage                share of candidate terms and passages in the KB or in a recorded decision
-  M4 structure               OOPS! pitfalls that code detects, and check-owl of the export
-  M5 gold comparison         recall, precision and F1 of terms, subclass pairs, domain and range, definitions
-  M6 closed questions        one agent answers from the KB alone; code scores the answers
-  M7 sample check            one agent checks a code-drawn sample; code computes the upper bound of the defect share
-  M8 reproducibility         two builds of the same targets; agreement of the exported triples (repeat 2)
-  M9 arms                    build per arm, each scored with M1 to M7 (only when the profile names arms)
-  M10 seeded defects         checks on tests/fixtures/ontology_defects.json
-  M11 cost                   agent calls, tokens and seconds from the run log
+Measures. Each measure has a code (key in result.json), a name, a title and a description. The entry in result.json
+holds code, name, title and description.
+  M1 gate_defects         Defects found by gate: closure, coverage and structure checks of kb/ontology.py on the built KB
+  M2 grounding            Records supported by their source: share of definitions that pass quote_check and support
+                          (kb/passages.py)
+  M3 coverage             Source terms that reach the KB: share of candidate terms and passages in the KB or in a
+                          recorded decision
+  M4 structure            Modelling pitfalls: OOPS! pitfalls that code detects, and check-owl of the export
+  M5 gold_comparison      Agreement with a reference ontology: recall, precision and F1 of terms, subclass pairs,
+                          domain and range, definitions
+  M6 questions            Questions answered correctly: one agent answers from the KB alone; code scores the answers
+  M7 sample_check         Defect share in a sample: one agent checks a code-drawn sample; code computes the upper bound
+                          of the defect share
+  M8 reproducibility      Agreement of two builds: two builds of the same targets; agreement of the exported triples
+                          (repeat 2)
+  M9 variants             Comparison of build configurations: build per variant, each scored with M1 to M7 (only when the
+                          profile names variants). Variant kind "skill" builds with the skill. Variant kind "baseline"
+                          builds without the skill. Variant kind "export" scores an existing export file.
+  M10 seeded_defects      Known defects that the checks catch: checks on tests/fixtures/ontology_defects.json
+  M11 cost                Cost of the build: agent calls, tokens and seconds from the run log
 
 M10: one seeded_checker agent call when agents run; the entry also keeps the code gate result (code_value). The
 packet holds the records with a defect and the records of the key controls of the fixture (no defect), in an order
@@ -43,7 +51,7 @@ right verdict; the entry holds wrong_flags (controls that the agent flagged), re
 A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes them from --source-dir,
 --maps-index and --extract-out (the --out folder of kb/extract.py).
 The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
-An iteration makes 5 agent calls: answer, sample_checker, 2 builders, seeded_checker. Arms get code measures only.
+An iteration makes 5 agent calls: answer, sample_checker, 2 builders, seeded_checker. Variants get code measures only.
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
 """
 import argparse
@@ -182,8 +190,27 @@ def _digest_of(*functions):
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+MEASURES = {
+    'M1': ('gate_defects', 'Defects found by gate', 'Count of rows of kb_entity, kb_meaning and kb_fact that the closure, coverage and structure checks of kb/ontology.py report.'),
+    'M2': ('grounding', 'Records supported by their source', 'Share of definitions that pass quote_check and support of kb/passages.py.'),
+    'M3': ('coverage', 'Source terms that reach the KB', 'Share of candidate terms and source passages that the KB or a recorded decision holds.'),
+    'M4': ('structure', 'Modelling pitfalls', 'Count of OOPS! pitfalls that a code detector finds in the KB, with the check-owl result of the export.'),
+    'M5': ('gold_comparison', 'Agreement with a reference ontology', 'Recall, precision and F1 of terms, subclass pairs, domain and range, and definitions against the gold files.'),
+    'M6': ('questions', 'Questions answered correctly', 'Share of closed questions that one agent answers correctly from the KB alone. Code scores the answers.'),
+    'M7': ('sample_check', 'Defect share in a sample', 'Upper bound of the defect share, from one agent check of a code-drawn sample (Clopper-Pearson).'),
+    'M8': ('reproducibility', 'Agreement of two builds', 'Share of exported triples that two builds of the same targets have in common.'),
+    'M9': ('variants', 'Comparison of build configurations', 'Build per variant of the profile, each scored with M1 to M7. A variant of kind baseline builds without the skill.'),
+    'M10': ('seeded_defects', 'Known defects that the checks catch', 'Share of seeded defects of tests/fixtures/ontology_defects.json that the checks find.'),
+    'M11': ('cost', 'Cost of the build', 'Agent calls, tokens and seconds from the run log.'),
+}
+MEASURE_CODE = {v[0]: k for k, v in MEASURES.items()}
+
+
 def _entry(name, value, numerator, denominator, population, seed, model, code, **extra):
-    return dict(name=name, value=value, numerator=numerator, denominator=denominator, population=population,
+    """Entry of a measure. name is the readable name of the measure (key of MEASURE_CODE)."""
+    key = MEASURE_CODE[name]
+    return dict(code=key, name=name, title=MEASURES[key][1], description=MEASURES[key][2], value=value,
+                numerator=numerator, denominator=denominator, population=population,
                 seed=seed, model=model, digest=_digest_of(*code), **extra)
 
 
@@ -217,7 +244,7 @@ def m1_gate_defects(subject, ctx):
                 per[f'{check}.{key}'] = per.get(f'{check}.{key}', 0) + count
                 total += count
         rows += sum(db.execute(f'SELECT count(*) FROM {t}').fetchone()[0] for t in ('kb_entity', 'kb_meaning', 'kb_fact'))
-    return _entry('gate defects', total, total, rows, 'rows of kb_entity, kb_meaning and kb_fact', ctx['seed'], 'code',
+    return _entry('gate_defects', total, total, rows, 'rows of kb_entity, kb_meaning and kb_fact', ctx['seed'], 'code',
                   (m1_gate_defects, _defect_counts), by_list={k: v for k, v in sorted(per.items()) if v})
 
 
@@ -491,7 +518,7 @@ def m5_gold(subject, ctx):
                   and _definition_match(d, found['definitions'][t]))
     parts['definitions'] = _scores(set(gold['definitions']), set(found['definitions']), matched)
     mean = round(sum(p['f1'] for p in parts.values()) / len(parts), 4)
-    return _entry('gold comparison', mean, sum(p['matched'] for p in parts.values()),
+    return _entry('gold_comparison', mean, sum(p['matched'] for p in parts.values()),
                   sum(p['gold'] for p in parts.values()), 'terms, subclass pairs, domain and range, definitions of the gold files',
                   ctx['seed'], 'code', (m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
                   components=parts)
@@ -611,7 +638,7 @@ def m6_questions(subject, ctx):
                   kb_turtle=subject.turtle)
     answers = ctx['log'].call('answer', packet).get('answers', {})
     right = sum(score_answer(q, answers[q['id']]) for q in questions if q['id'] in answers)
-    return _entry('closed questions', _ratio(right, len(questions)), right, len(questions), ctx['question_population'],
+    return _entry('questions', _ratio(right, len(questions)), right, len(questions), ctx['question_population'],
                   ctx['seed'], ctx['log'].models('answer'), (m6_questions, score_answer, _norm_set))
 
 
@@ -659,7 +686,7 @@ def m7_sample(subject, ctx):
                        'the record is a defect.', records=sample)
     verdicts = ctx['log'].call('sample_checker', packet).get('verdicts', {})
     defects = sum(1 for r in sample if verdicts.get(r['meaning_id']) is True)
-    return _entry('sample check', clopper_pearson_upper(defects, size), defects, size,
+    return _entry('sample_check', clopper_pearson_upper(defects, size), defects, size,
                   f'{size} of {len(records)} records with a mapped span', ctx['seed'],
                   ctx['log'].models('sample_checker'), (m7_sample, clopper_pearson_upper, span_texts),
                   confidence=0.95)
@@ -724,7 +751,7 @@ def m10_seeded(ctx):
     total = len(fixture['records'])
     missed = [r['class'] for r in fixture['records'] if r['class'] not in found]
     if not ctx.get('agents') or ctx.get('log') is None:
-        return _entry('seeded defects', _ratio(len(found), total), len(found), total,
+        return _entry('seeded_defects', _ratio(len(found), total), len(found), total,
                       'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
                       (m10_seeded, seeded_packet, _defect_db, _record_found), found=found, missed=missed)
     packet, defect_ids, control_ids = seeded_packet(fixture, ctx['seed'])
@@ -733,7 +760,7 @@ def m10_seeded(ctx):
     wrong = sorted(control_ids[key] for key in control_ids if key in flagged)
     right = len(agent_found) + len(control_ids) - len(wrong)
     records = total + len(control_ids)
-    return _entry('seeded defects', _ratio(right, records), right, records,
+    return _entry('seeded_defects', _ratio(right, records), right, records,
                   'records of tests/fixtures/ontology_defects.json (records with a defect and controls) with the '
                   'right verdict of the checker agent', ctx['seed'],
                   ctx['log'].models('seeded_checker'), (m10_seeded, seeded_packet, _defect_db, _record_found),
@@ -808,24 +835,24 @@ def score_subject(subject, ctx, include_agents=True):
     return out
 
 
-def m9_arms(ctx):
-    arms = ctx['arms']
-    if not arms or not ctx['agents']:
+def m9_variants(ctx):
+    variants = ctx['variants']
+    if not variants or not ctx['agents']:
         return None
     scored = {}
-    for arm in arms:
-        kind = arm.get('kind', 'skill')
+    for variant in variants:
+        kind = variant.get('kind', 'skill')
         if kind == 'export':
-            subject = Subject(arm['name'], graph_file=ROOT / arm['export'], as_of=ctx['as_of'])
+            subject = Subject(variant['name'], graph_file=ROOT / variant['export'], as_of=ctx['as_of'])
         else:
-            targets = [ROOT / t for t in arm['targets']]
-            paths = build_kb(ctx['log'], arm['name'], kind, targets, ctx['domain'], ctx['run_dir'] / 'builds')
-            subject = Subject(arm['name'], paths, as_of=ctx['as_of'])
-        arm_ctx = dict(ctx, gold=arm.get('gold', ctx['gold']))
-        scored[arm['name']] = score_subject(subject, arm_ctx, include_agents=False)
+            targets = [ROOT / t for t in variant['targets']]
+            paths = build_kb(ctx['log'], variant['name'], kind, targets, ctx['domain'], ctx['run_dir'] / 'builds')
+            subject = Subject(variant['name'], paths, as_of=ctx['as_of'])
+        variant_ctx = dict(ctx, gold=variant.get('gold', ctx['gold']))
+        scored[variant['name']] = score_subject(subject, variant_ctx, include_agents=False)
         subject.close()
-    return _entry('arms', len(scored), len(scored), len(arms), 'arms of the profile', ctx['seed'],
-                  ctx['log'].models('builder'), (m9_arms, build_kb), arms=scored)
+    return _entry('variants', len(scored), len(scored), len(variants), 'variants of the profile', ctx['seed'],
+                  ctx['log'].models('builder'), (m9_variants, build_kb), variants=scored)
 
 
 def m11_cost(ctx):
@@ -866,7 +893,7 @@ def load_profile(path=None, params=None, **options):
     profile.setdefault('targets', [])
     profile.setdefault('domain', 'general')
     profile.setdefault('gold', [])
-    profile.setdefault('arms', [])
+    profile.setdefault('variants', [])
     profile.setdefault('repeat', 1)
     profile.setdefault('agents', True)
     profile.setdefault('seed', DEFAULT_SEED)
@@ -911,7 +938,7 @@ def run(profile, out_root=None, run_id=None):
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
                log=log, run_dir=run_dir, map_entries=map_entries, questions=questions, question_population=population,
-               sample_size=profile['sample_size'], repeat=profile['repeat'], arms=profile['arms'], as_of=as_of,
+               sample_size=profile['sample_size'], repeat=profile['repeat'], variants=profile['variants'], as_of=as_of,
                planned_calls=profile.get('agent_calls'))
     (run_dir / 'profile.json').write_text(json.dumps(profile, indent=1, sort_keys=True))
     measures = {}
@@ -920,7 +947,7 @@ def run(profile, out_root=None, run_id=None):
     if db:
         snapshot(subject, run_dir)
     subject.close()
-    for key, entry in (('M8', m8_repeat(ctx)), ('M9', m9_arms(ctx)), ('M10', m10_seeded(ctx)), ('M11', m11_cost(ctx))):
+    for key, entry in (('M8', m8_repeat(ctx)), ('M9', m9_variants(ctx)), ('M10', m10_seeded(ctx)), ('M11', m11_cost(ctx))):
         if entry is not None:
             measures[key] = entry
     result = dict(profile=profile['name'], run=stamp, version=json.loads(VERSION_FILE.read_text()).get('version')
@@ -939,7 +966,7 @@ def measure_digests():
                   M4=(m4_structure, oops_titles, *DETECTORS.values()),
                   M5=(m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
                   M6=(m6_questions, score_answer, _norm_set), M7=(m7_sample, clopper_pearson_upper, span_texts),
-                  M8=(m8_repeat,), M9=(m9_arms, build_kb), M10=(m10_seeded, seeded_packet, _defect_db, _record_found),
+                  M8=(m8_repeat,), M9=(m9_variants, build_kb), M10=(m10_seeded, seeded_packet, _defect_db, _record_found),
                   M11=(m11_cost,))
     return {k: _digest_of(*v) for k, v in groups.items()}
 
@@ -992,7 +1019,7 @@ def main(argv=None):
                                          '--out folder of kb/extract.py')
     r.add_argument('--gold', nargs='+')
     r.add_argument('--questions', help='JSON file of questions')
-    r.add_argument('--arms', type=Path, help='JSON file with the list of arms')
+    r.add_argument('--variants', type=Path, help='JSON file with the list of variants')
     r.add_argument('--repeat', type=int, choices=(1, 2))
     r.add_argument('--no-agents', action='store_true')
     s = sub.add_parser('rescore')
@@ -1004,8 +1031,8 @@ def main(argv=None):
         options = dict(targets=a.targets, domain=a.domain, db=a.db, gold=a.gold, repeat=a.repeat)
         if a.questions:
             options['questions'] = dict(file=a.questions)
-        if a.arms:
-            options['arms'] = json.loads(a.arms.read_text())
+        if a.variants:
+            options['variants'] = json.loads(a.variants.read_text())
         if a.no_agents:
             options['agents'] = False
         params = {k: v for k, v in (('source_dir', a.source_dir), ('maps_index', a.maps_index),

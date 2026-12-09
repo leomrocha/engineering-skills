@@ -9,7 +9,7 @@
  },
  "text_dir": "{extract_out}/txt",
  "maps": {"index": "{maps_index}", "source_dir": "{source_dir}"},
- "arms": [
+ "variants": [
   {"name": "skill_prov_o", "kind": "skill", "targets": ["{source_dir}/OC-S021.html"], "gold": ["{source_dir}/OC-S021-prov-o.owl"]},
   {"name": "skill_dcat3", "kind": "skill", "targets": ["{source_dir}/OC-S022.html"], "gold": ["{source_dir}/OC-S022-dcat3.ttl"]}
  ],
