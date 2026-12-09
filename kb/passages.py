@@ -35,8 +35,8 @@ Commands (JSON output):
       references), when it holds none of the forms of the meaning, or when it holds less than the share S
       (default 0.3) of the content words of the definition. Key findings lists these records.
   Counts of quote-check and support: definitions (current meanings that cite a passage of the document), checked
-      and skipped, and skipped_by_cause. A definition is checked when a span of FILE maps to its passage. Each other
-      definition is skipped: cause no_digest when its passage has a null span_sha256, else cause no_map_entry.
+      and skipped, and skipped_by_cause. The check reads a definition when a span of FILE maps to its passage. The check
+      skips each other definition: cause no_digest when its passage has a null span_sha256, else cause no_map_entry.
       Key skipped_definitions lists each skipped definition with its cause. Status: PARTIAL when skipped is above 0,
       else ALL_CHECKED. The document is --document ID, else each document of the passages that MAP names.
       Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
@@ -627,8 +627,8 @@ def definition_scope(db, mapping, document=None):
 def _definitions(db, mapping, items, as_of, document, need_text):
     """The current meanings of the documents of a check run, split into checked and skipped.
 
-    Returns (documents, spans by passage, meanings by passage, skipped records). A meaning is checked when a span of
-    the file maps to its passage. Each other meaning is skipped: cause no_digest when its passage has a null
+    Returns (documents, spans by passage, meanings by passage, skipped records). The check reads a meaning when a span
+    of the file maps to its passage. The check skips each other meaning: cause no_digest when its passage has a null
     span_sha256, else cause no_map_entry. need_text: leave out each meaning with an empty definition.
     """
     documents, scope = definition_scope(db, mapping, document)
