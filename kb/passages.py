@@ -76,8 +76,10 @@ Formats:
   text      lines that match --heading start spans (default: a numbered heading such as '4.3 Title')
   rdf       RDF/XML (.owl, .rdf): one span per top-level resource with rdf:about; locator is the IRI, anchor is
             the local name; the span text is the literal values of the resource
-PDF and scanned sources: convert them to text with a declared external tool first (for example pdftotext of
-Poppler, and tesseract for a scan), into a local file outside the repository, then use the text format.
+  docling   DoclingDocument JSON (.json, written by kb/extract.py): a section header or a title starts a span.
+            anchor is the document item reference of the header (for example '#/texts/12'); locator is that
+            reference plus ' p.N' with the page N. Each span of the output also holds `page`.
+PDF and scanned sources: kb/extract.py converts them to DoclingDocument JSON; use the docling format.
 
 Normalized text: one line per block element (HTML line breaks outside <pre> count as spaces), runs of white
 space collapsed to one space, empty lines removed.
@@ -236,9 +238,50 @@ def normalize_rdf(source):
     return '\n'.join(lines) + '\n', marks
 
 
+def _docling_items(source):
+    """Items of a DoclingDocument JSON text in span order: list of (item, page). The order is the reading order of
+    the document, then by page: an item without a page takes the page of the item before it, and an item that an
+    OCR agent added (the end of the reading order) moves to the end of its page."""
+    from docling_core.types.doc import DoclingDocument, TableItem
+    document = DoclingDocument.model_validate_json(source)
+    items, page = [], 0
+    for item, _ in document.iterate_items():
+        if not isinstance(item, TableItem) and not getattr(item, 'text', None):
+            continue
+        if item.prov:
+            page = item.prov[0].page_no
+        items.append((page, len(items), item))
+    items.sort(key=lambda entry: entry[:2])
+    return [(item, page) for page, _, item in items]
+
+
+def normalize_docling(source):
+    """Return (text, heading marks) of a DoclingDocument JSON text. One line per item (a table gives one line per
+    row, cells joined by ' | '). A title starts a span of level 1; a section header of Docling level L starts a span of level L + 1. A mark has level, anchor (the document
+    item reference, for example '#/texts/12'), line, locator (the reference plus ' p.N' with the page N, when the
+    item has a page) and page."""
+    from docling_core.types.doc import TableItem
+    lines, marks = [], []
+    for item, page in _docling_items(source):
+        if isinstance(item, TableItem):
+            body = _lines('\n'.join(' | '.join(' '.join(cell.text.split()) for cell in row)
+                                    for row in item.data.grid))
+        else:
+            body = _lines(item.text) if item.label.value not in ('section_header', 'title') else \
+                [' '.join(item.text.split())] if ' '.join(item.text.split()) else []
+        if not body:
+            continue
+        if item.label.value in ('section_header', 'title'):
+            level = 1 if item.label.value == 'title' else max(int(getattr(item, 'level', 1) or 1), 1) + 1
+            marks.append(dict(level=level, anchor=item.self_ref, line=len(lines), page=page or None,
+                              locator=f'{item.self_ref} p.{page}' if page else item.self_ref))
+        lines += body
+    return '\n'.join(lines) + '\n', marks
+
+
 def file_format(path, fmt=None):
-    return fmt or {'.html': 'html', '.htm': 'html', '.md': 'markdown', '.owl': 'rdf', '.rdf': 'rdf'}.get(
-        Path(path).suffix.lower(), 'text')
+    return fmt or {'.html': 'html', '.htm': 'html', '.md': 'markdown', '.owl': 'rdf', '.rdf': 'rdf',
+                   '.json': 'docling'}.get(Path(path).suffix.lower(), 'text')
 
 
 def spans(path, fmt=None, heading=None):
@@ -253,6 +296,8 @@ def _spans(path, fmt=None, heading=None):
     fmt = file_format(path, fmt)
     if fmt == 'rdf':
         text, marks = normalize_rdf(source)
+    elif fmt == 'docling':
+        text, marks = normalize_docling(source)
     elif fmt == 'html':
         text, marks = normalize_html(source)
     elif fmt == 'markdown':
@@ -278,6 +323,8 @@ def _spans(path, fmt=None, heading=None):
         key = mark['anchor'] or (locator if seen[locator] == 1 else f'{locator} #{seen[locator]}')
         out.append(dict(ordinal=len(out), level=mark['level'], locator=locator, anchor=mark['anchor'], key=key,
                         start=start, end=end, span_sha256=hashlib.sha256(span.encode()).hexdigest()))
+        if mark.get('page'):
+            out[-1]['page'] = mark['page']
         bound_of.append(i)
     return text, out, bound_of
 
@@ -1000,7 +1047,7 @@ def main():
     for name in ('terms', 'cut', 'find', 'quote-check', 'support', 'map', 'inspect'):
         command = sub.add_parser(name)
         command.add_argument('file', type=Path)
-        command.add_argument('--format', choices=['html', 'markdown', 'text', 'rdf'])
+        command.add_argument('--format', choices=['html', 'markdown', 'text', 'rdf', 'docling'])
         command.add_argument('--heading', help='regular expression for a heading line (text and markdown formats)')
         if name == 'terms':
             command.add_argument('--min-count', type=int, help='default: key terms.min_count of kb/checks.json, '
