@@ -2,6 +2,12 @@
  "header": {
   "source": "OOPS! pitfall catalogue (OC-S035), https://oops.linkeddata.es/catalogue.jsp; Java and README files of the OOPS! repository",
   "archive_url": "https://github.com/oeg-upm/OOPS",
+  "title": "OOPS! pitfall catalogue, extracted knowledge",
+  "description": "Knowledge that scripts extracted from the OOPS! catalogue page and from the OOPS! repository files. The file holds extracted knowledge, not the original files. Provenance, extraction method and licence are in kb/OOPS-PROVENANCE.md.",
+  "provenance_document": "kb/OOPS-PROVENANCE.md",
+  "wayback_machine": "https://web.archive.org/web/2026*/https://oops.linkeddata.es/catalogue.jsp (snapshot of 2026-12-04; the exact snapshot URL is not recorded)",
+  "extraction_scripts": ["extract_oops.py", "catalogue.py"],
+  "licence_statement": "SPDX-License-Identifier: Apache-2.0 (OC-S035-oops-README.md:5; OC-S035-oops-catalogue.jsp:6; OC-S035-oops-CheckersCatalogue.java:5; OC-S035-oops-PitfallCategory.java:4; OC-S035-oops-PitfallId.java:4; OC-S035-oops-PitfallInfo.java:4). No OOPS! file states another licence.",
   "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
   "extraction_date": "2026-12-09",
   "licence_evidence": {

@@ -257,7 +257,7 @@ class IterationProfileTests(Base):
     def test_profile_declares_5_agent_calls(self):
         profile = self.iteration()
         self.assertEqual(sum(profile['agent_calls'].values()), 5)
-        self.assertEqual(len(profile['arms']), profile['agent_calls']['builder'])
+        self.assertEqual(len(profile['variants']), profile['agent_calls']['builder'])
         self.assertEqual(profile['questions']['known'], ['tests/ontology_creation_competency_expect.json'])
 
     def test_profile_file_holds_no_local_path(self):
@@ -274,7 +274,7 @@ class IterationProfileTests(Base):
             with self.assertRaises(SystemExit):
                 benchmark.main(argv)
 
-    def test_iteration_makes_5_agent_calls_and_arms_get_code_measures(self):
+    def test_iteration_makes_5_agent_calls_and_variants_get_code_measures(self):
         qfile = self.dir / 'q.json'
         qfile.write_text(json.dumps([question(1)]))
         (self.dir / 'g.html').write_text('<html><body><h2 id="g">Node</h2><p>A node under test in the graph. '
@@ -294,8 +294,8 @@ class IterationProfileTests(Base):
         profile = self.iteration()
         profile['questions'] = dict(file=str(qfile))
         profile['gold'] = [str(self.dir / 'gold.ttl')]
-        for arm in profile['arms']:
-            arm['gold'] = profile['gold']
+        for variant in profile['variants']:
+            variant['gold'] = profile['gold']
         measures = benchmark.run(profile, self.dir / 'out')['measures']
         self.assertEqual(sorted(calls), ['answer', 'builder', 'builder', 'sample_checker', 'seeded_checker'])
         self.assertEqual(len(calls), 5)
@@ -306,9 +306,13 @@ class IterationProfileTests(Base):
         self.assertEqual(measures['M11']['value'], 5)
         self.assertEqual([r['meaning_id'] for r in packets['sample_checker']['records']], ['mN', 'mP'])
         self.assertEqual((measures['M7']['numerator'], measures['M7']['denominator']), (1, 2))
-        for arm in measures['M9']['arms'].values():
-            self.assertNotIn('M6', arm)
-            self.assertNotIn('M7', arm)
+        for variant in measures['M9']['variants'].values():
+            self.assertNotIn('M6', variant)
+            self.assertNotIn('M7', variant)
+        for key, entry in measures.items():
+            self.assertEqual(entry['code'], key)
+            self.assertEqual(entry['name'], benchmark.MEASURES[key][0])
+            self.assertTrue(entry['title'] and entry['description'])
         self.assertIn('code_value', measures['M10'])
         self.assertEqual(measures['M10']['model'], ['stub'])
 
