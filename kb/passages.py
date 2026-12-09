@@ -114,6 +114,8 @@ import sqlite3
 import sys
 import xml.etree.ElementTree as ET
 
+import settings
+
 RDF = '{http://www.w3.org/1999/02/22-rdf-syntax-ns#}'
 XML_LANG = '{http://www.w3.org/XML/1998/namespace}lang'
 LABELS = {'{http://www.w3.org/2000/01/rdf-schema#}label', '{http://www.w3.org/2004/02/skos/core#}prefLabel',
@@ -591,7 +593,7 @@ def _words(text):
     return re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", text.casefold())
 
 
-CHECKS_FILE = Path(__file__).resolve().parent / 'checks.json'
+CHECKS_FILE = settings.path('CHECKS_FILE', 'kb/checks.json')
 _checks_file = [CHECKS_FILE]
 
 

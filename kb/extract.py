@@ -45,6 +45,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
+import settings  # noqa: E402
 
 PROGRAMS = ("pdftotext", "pdfinfo")
 
@@ -63,8 +64,8 @@ DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
 STRUCTURED = (".ttl", ".owl", ".rdf")
 METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
 SHORT_PDF_PAGES = 4  # default of --short-pdf-pages: page count of a short PDF and maximum page count of a window
-PDF_PROMPT = "skills/knowledge-curation/agents/pdf.md"  # prompt file of the extraction agent
-RECOVERY_PROMPT = "skills/knowledge-curation/agents/pdf-recovery.md"  # prompt file of the recovery agent
+PDF_PROMPT = settings.value("PDF_PROMPT", "skills/knowledge-curation/agents/pdf.md")  # prompt file of the extraction agent
+RECOVERY_PROMPT = settings.value("RECOVERY_PROMPT", "skills/knowledge-curation/agents/pdf-recovery.md")  # prompt file of the recovery agent
 # Keys of the output file of an extraction agent and of the recovery agent (kb/EXTRACT.md).
 OUTPUT_KEYS = ("producer", "source_id", "sequence", "first_page", "last_page", "start", "end", "texts", "tables",
                "pictures", "empty_pages", "not_found")

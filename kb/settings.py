@@ -1,0 +1,40 @@
+"""Default paths of the repository: the file .env at the repository root and a default value in the code.
+
+The repository root is the folder above kb/. In an installed runtime, the root is the runtime folder.
+The file .env holds one pair KEY=VALUE on each line. An empty line and a line that starts with # hold no pair.
+A value is a path relative to the root. The name of a key is the name of the constant that holds the path.
+The order of the sources of a path: the command option (the caller gives it), then the value of .env, then the
+default value in the code. When .env is absent or holds no value for the key, the code uses the default value.
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV_FILE = ROOT / '.env'
+
+
+def read_env(path=ENV_FILE):
+    """The pairs of the file path as a dict. An empty dict when the file is absent. ValueError for a line with no
+    pair."""
+    path = Path(path)
+    pairs = {}
+    if not path.is_file():
+        return pairs
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        key, sep, value = line.partition('=')
+        if not sep or not key.strip():
+            raise ValueError(f'{path}:{number}: the line holds no pair KEY=VALUE')
+        pairs[key.strip()] = value.strip()
+    return pairs
+
+
+def value(key, default):
+    """The text of key: the value of .env, else default."""
+    return read_env().get(key) or default
+
+
+def path(key, default):
+    """The path of key: the value of .env, else default, as an absolute path. A relative value starts at ROOT."""
+    return (ROOT / value(key, default)).resolve()

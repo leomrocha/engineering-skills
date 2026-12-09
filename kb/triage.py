@@ -23,7 +23,9 @@ import hashlib
 import json
 from pathlib import Path
 
-RULES_FILE = Path(__file__).resolve().parent / 'triage_rules.json'
+import settings
+
+RULES_FILE = settings.path('RULES_FILE', 'kb/triage_rules.json')
 DECISIONS = ('not_a_term',)
 LIST_KEYS = ('noise', 'method', 'language', 'document_id', 'prefix', 'passage_prefix')
 TEST_KEYS = LIST_KEYS + ('max_occurrences',)

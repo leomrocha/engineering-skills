@@ -77,12 +77,13 @@ import owl2rl  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
 import relational  # noqa: E402
+import settings  # noqa: E402
 
-BENCH_DIR = ROOT / 'kb' / 'benchmark'
+BENCH_DIR = settings.path('BENCH_DIR', 'kb/benchmark')
 VERSION_FILE = BENCH_DIR / 'version.json'
 STATES_FILE = BENCH_DIR / 'question_states.json'
-CATALOGUE = ROOT / 'kb' / 'ontology-engineering' / 'oops_catalogue.json'
-DEFECTS_FIXTURE = ROOT / 'tests' / 'fixtures' / 'ontology_defects.json'
+CATALOGUE = settings.path('CATALOGUE', 'kb/ontology-engineering/oops_catalogue.json')
+DEFECTS_FIXTURE = settings.path('DEFECTS_FIXTURE', 'tests/fixtures/ontology_defects.json')
 QUESTION_STATES = ('held_out', 'known', 'retired')
 LEVELS = ('L1', 'L2')
 ANSWER_KINDS = ('iri_set', 'label_set', 'number', 'yes_no')

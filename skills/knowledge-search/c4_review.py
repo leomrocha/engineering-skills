@@ -11,6 +11,7 @@ ROOT=Path(os.environ.get('ENGINEERING_SKILLS_RUNTIME', Path(__file__).resolve().
 sys.path.insert(0,str(ROOT/'kb'))
 from resources import query
 from resource_store import dbopen,parse_json,verify_common
+import settings
 
 def review(db,request):
     if not isinstance(request,dict) or set(request)!={'snapshot','items'} or not isinstance(request['items'],dict):
@@ -52,7 +53,7 @@ def review(db,request):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--db',type=Path,default=ROOT/'kb/engineering/engineering.sqlite3')
+    p.add_argument('--db',type=Path,default=settings.path('DATABASE','kb/engineering/engineering.sqlite3'))
     a=p.parse_args()
     try:
         with contextlib.closing(dbopen(a.db)) as db:

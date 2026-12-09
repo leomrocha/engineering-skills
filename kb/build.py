@@ -61,12 +61,13 @@ import acquire  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
+import settings  # noqa: E402
 
 STATE_FILE = 'build-state.json'
 # Options that the state file stores. A later run with the same --out gives the same values.
 RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label')
 AGENT_DONE_DIR = 'agent-done'
-SKILL = 'skills/knowledge-curation/SKILL.md'
+SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'rdfimport']
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
