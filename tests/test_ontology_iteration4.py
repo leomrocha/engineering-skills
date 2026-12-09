@@ -1,7 +1,10 @@
 """Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
 decision_review; current views at the as-of date; extraction_record.verified_on and span_count; closure sets
 decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
-a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support."""
+a file; counts of definitions, checked and skipped, and status PARTIAL of quote-check and support;
+verify-extraction and the two shares per document of coverage."""
+from datetime import date
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -789,6 +792,138 @@ class ExtractionCheckColumnTests(unittest.TestCase):
         ontology.create(self.db)
         self.assertEqual(len(self.db.execute('PRAGMA table_info(extraction_record)').fetchall()), len(EXTRACTION_COLUMNS))
         self.assertEqual(ontology.coverage(self.db)['document_without_extraction']['count'], 0)
+
+
+EXTRACTED = """front line
+1 Scope
+The scope text.
+2 Terms
+A term text.
+2.1 Class
+A class text.
+"""
+
+
+class ExtractionVerifyTests(unittest.TestCase):
+    """Point 15: verify-extraction FILE computes text_sha256 and the span count and sets verified_on; coverage
+    reports two shares per document."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / 'extract.txt'
+        self.path.write_text(EXTRACTED)
+        self.digest = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        self.db = new_db()
+        self.edition, self.section = self.db.execute(
+            'SELECT s.edition_id,s.section_id FROM source_passage p JOIN document_section s USING(section_id) '
+            'WHERE p.passage_id=?', (P3,)).fetchone()
+        self.spans = passages.spans(self.path)[1]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def extraction(self, **fields):
+        return dict(dict(edition_id=self.edition, tool='pdftotext', tool_version='26.06.0', arguments='-layout',
+                         heading=None, text_sha256=self.digest, extracted_on=AS_OF), **fields)
+
+    def rows(self):
+        return self.db.execute('SELECT arguments,span_count,verified_on FROM extraction_record ORDER BY 1').fetchall()
+
+    def test_verify_sets_the_span_count_and_verified_on_of_each_record_with_the_digest_of_the_file(self):
+        ontology.load(self.db, dict(extractions=[
+            self.extraction(), self.extraction(arguments='-raw', heading='^\\d+ '),
+            self.extraction(arguments='-other', text_sha256='c' * 64)]))
+        result = ontology.verify_extraction(self.db, self.path, on='2026-12-09')
+        self.assertEqual(result['text_sha256'], self.digest)
+        self.assertEqual(result['text_sha256'], passages.inspect(self.path)['text_sha256'])
+        self.assertEqual(len(self.spans), 4)
+        self.assertEqual(len(passages.spans(self.path, heading='^\\d+ ')[1]), 3)
+        self.assertEqual(self.rows(), [('-layout', 4, '2026-12-09'), ('-other', None, None), ('-raw', 3, '2026-12-09')])
+        self.assertEqual([(r['arguments'], r['span_count']) for r in result['verified']], [('-layout', 4), ('-raw', 3)])
+
+    def test_verify_without_date_sets_the_date_of_today_and_a_second_run_sets_the_new_date(self):
+        ontology.load(self.db, dict(extractions=[self.extraction()]))
+        ontology.verify_extraction(self.db, self.path)
+        self.assertEqual(self.rows(), [('-layout', 4, date.today().isoformat())])
+        ontology.verify_extraction(self.db, self.path, on='2027-01-02')
+        self.assertEqual(self.rows(), [('-layout', 4, '2027-01-02')])
+
+    def test_verify_stops_when_no_record_holds_the_digest_of_the_file(self):
+        ontology.load(self.db, dict(extractions=[self.extraction(text_sha256='c' * 64)]))
+        with self.assertRaisesRegex(ValueError, 'no extraction record holds the text_sha256 ' + self.digest):
+            ontology.verify_extraction(self.db, self.path)
+        with self.assertRaisesRegex(ValueError, 'records of the edition: .*' + 'c' * 64):
+            ontology.verify_extraction(self.db, self.path, edition=self.edition)
+        ontology.load(self.db, dict(extractions=[self.extraction(arguments='-raw')]))
+        with self.assertRaisesRegex(ValueError, 'no extraction record of edition other'):
+            ontology.verify_extraction(self.db, self.path, edition='other')
+        for bad in ('2026-13-01', '9 December 2026', '20261209'):
+            with self.subTest(on=bad), self.assertRaisesRegex(ValueError, 'is not a date YYYY-MM-DD'):
+                ontology.verify_extraction(self.db, self.path, on=bad)
+        self.assertEqual(self.rows(), [('-layout', None, None), ('-raw', None, None)])
+
+    def test_verify_stops_on_a_table_without_the_columns(self):
+        self.db.commit()
+        self.db.executescript(OLD_EXTRACTION)
+        with self.assertRaisesRegex(ValueError, 'run init first'):
+            ontology.verify_extraction(self.db, self.path)
+        self.assertIsNone(next(r for r in ontology.document_shares(self.db) if r['edition_id'] == self.edition)['spans'])
+
+    def test_coverage_reports_the_span_share_and_the_passage_share_of_each_document(self):
+        digests = [s['span_sha256'] for s in self.spans]
+        ontology.load(self.db, dict(
+            passages=[dict(passage_id=f'psg:v{n}', section_id=self.section, ordinal=20 + n, locator=f'v{n}',
+                           span_sha256=digest) for n, digest in enumerate([digests[1], digests[1], digests[2]])],
+            occurrences=[dict(passage_id='psg:v0', written_form='scope', language='en', start_offset=0, method='pattern')],
+            extractions=[self.extraction()]))
+        passages_of_edition = self.db.execute('SELECT count(*) FROM source_passage JOIN document_section USING(section_id) '
+                                              'WHERE edition_id=?', (self.edition,)).fetchone()[0]
+
+        def share():
+            report = ontology.coverage(self.db)
+            self.assertIn(report['status'], ('COVERED', 'PARTIAL'))
+            return next(r for r in report['document_shares'] if r['edition_id'] == self.edition)
+
+        before = share()
+        self.assertEqual((before['spans'], before['span_share'], before['verified_on']), (None, None, None))
+        self.assertEqual(before['spans_with_passage'], 2)
+        self.assertEqual((before['passages'], before['passages_without_occurrence']),
+                         (passages_of_edition, passages_of_edition - 1))
+        self.assertEqual(before['passage_without_occurrence_share'],
+                         round((passages_of_edition - 1) / passages_of_edition, 4))
+        ontology.verify_extraction(self.db, self.path, on=AS_OF)
+        after = share()
+        self.assertEqual((after['spans'], after['spans_with_passage'], after['span_share'], after['verified_on']),
+                         (4, 2, 0.5, AS_OF))
+        documents = {r['document_id'] for r in ontology.coverage(self.db)['document_shares']}
+        self.assertEqual(documents, {d for d, in self.db.execute(
+            'SELECT DISTINCT document_id FROM source_passage JOIN document_section USING(section_id) '
+            'JOIN document_edition USING(edition_id)')})
+
+    def test_the_cli_sets_verified_on_in_the_database_file_and_coverage_prints_the_shares(self):
+        ontology.load(self.db, dict(extractions=[self.extraction()]))
+        self.db.commit()
+        path = Path(self.tmp.name) / 'kb.sqlite3'
+        target = sqlite3.connect(path)
+        self.db.backup(target)
+        target.close()
+        run = lambda *args: subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),  # noqa: E731
+                                            '--as-of', AS_OF, *args], capture_output=True, text=True)
+        done = run('verify-extraction', str(self.path), '--edition', self.edition, '--on', '2026-12-09')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout)['verified'][0]['span_count'], 4)
+        with sqlite3.connect(path) as stored:
+            self.assertEqual(stored.execute('SELECT span_count,verified_on FROM extraction_record').fetchall(),
+                             [(4, '2026-12-09')])
+        done = run('coverage', '--defects', str(Path(self.tmp.name) / 'coverage.json'))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        shares = next(r for r in json.loads(done.stdout)['document_shares'] if r['edition_id'] == self.edition)
+        self.assertEqual((shares['spans'], shares['verified_on']), (4, '2026-12-09'))
+        other = Path(self.tmp.name) / 'other.txt'
+        other.write_text('1 Other\n')
+        done = run('verify-extraction', str(other))
+        self.assertEqual(done.returncode, 2)
+        self.assertIn('no extraction record holds the text_sha256', json.loads(done.stderr)['error'])
 
 
 class DefectFileTests(unittest.TestCase):

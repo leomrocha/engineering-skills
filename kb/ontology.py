@@ -12,7 +12,12 @@ Commands (JSON output):
   term-digest TEXT           SHA-256 of the normalized text, for an excluded form
   closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
                              triage rules without sample, form decisions without review, shared reason texts
-  coverage [--defects FILE]  documents without recognition or term run, cited passages without summary
+  coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
+                             without extraction record; two shares per document (document_shares)
+  verify-extraction FILE [--edition ID] [--format F] [--on DATE]
+                             compute text_sha256 and the span count of an extracted file, set span_count and
+                             verified_on of each extraction record with that text_sha256. The workflow script runs it;
+                             a checker does not run it, because it writes to the knowledge base
   structure [--declaration P] [--upper CLASS] [--defects FILE]
                              classes without superclass, entities without relation, properties without domain or
                              range, canonical forms shared in one domain, origin properties with a domain, property
@@ -54,7 +59,7 @@ import re
 import sqlite3
 import sys
 
-from passages import CHECKS_FILE, checks_as_of, valid_as_of
+from passages import CHECKS_FILE, checks_as_of, spans as cut_spans, valid_as_of
 from relational import identity, insert
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -1116,13 +1121,94 @@ def closure(db):
 
 
 def coverage(db):
-    """Coverage check: documents with passages and no occurrence, cited passages without summary."""
-    return _report(db, {
+    """Coverage check: documents with passages and no occurrence, cited passages without summary.
+
+    The key document_shares holds the two shares of each document (document_shares). The shares do not change the
+    status.
+    """
+    out = _report(db, {
         'document_without_recognition': 'SELECT document_id,passages FROM document_without_recognition ORDER BY 1',
         'document_without_term_run': 'SELECT document_id,passages FROM document_without_term_run ORDER BY 1',
         'cited_passage_without_summary': 'SELECT passage_id FROM cited_passage_without_summary ORDER BY 1',
         'document_without_extraction': 'SELECT document_id,edition_id,passages FROM document_without_extraction ORDER BY 1,2',
     }, 'COVERED', 'PARTIAL')
+    out['document_shares'] = document_shares(db)
+    return out
+
+
+def _share(part, whole):
+    return round(part / whole, 4) if part is not None and whole else None
+
+
+def document_shares(db):
+    """Two shares for each document and edition with passages (point 15).
+
+    span_share: spans_with_passage / spans. spans: span_count of the verified extraction record of the edition (the
+    record with the last verified_on; null without a verified record). spans_with_passage: the count of distinct
+    span_sha256 values of the passages of the edition. Two spans with the same text have one digest and count once.
+    passage_without_occurrence_share: passages_without_occurrence / passages. passages_without_occurrence: the
+    passages of the edition with no entity_occurrence row.
+    A share is null when its divisor is null or 0.
+    """
+    verified = 'span_count' in _columns(db, 'extraction_record') and 'verified_on' in _columns(db, 'extraction_record')
+    out = []
+    for document, edition, passages, without, mapped in db.execute("""SELECT e.document_id,e.edition_id,count(*),
+            sum(NOT EXISTS(SELECT 1 FROM entity_occurrence o WHERE o.passage_id=p.passage_id)),count(DISTINCT p.span_sha256)
+            FROM source_passage p JOIN document_section s USING(section_id) JOIN document_edition e USING(edition_id)
+            GROUP BY e.document_id,e.edition_id ORDER BY 1,2""").fetchall():
+        record = (db.execute('SELECT span_count,verified_on FROM extraction_record WHERE edition_id=? AND verified_on '
+                             'IS NOT NULL ORDER BY verified_on DESC,tool,arguments LIMIT 1', (edition,)).fetchone()
+                  if verified else None)
+        spans, verified_on = record or (None, None)
+        out.append(dict(document_id=document, edition_id=edition, verified_on=verified_on, spans=spans,
+                        spans_with_passage=mapped, span_share=_share(mapped, spans), passages=passages,
+                        passages_without_occurrence=without,
+                        passage_without_occurrence_share=_share(without, passages)))
+    return out
+
+
+def _is_date(value):
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def verify_extraction(db, path, fmt=None, edition=None, on=None):
+    """Compute text_sha256 and the span count of the extracted file path and set verified_on (point 15).
+
+    text_sha256: SHA-256 of the file bytes, as passages.py inspect computes it. The command finds each extraction
+    record whose text_sha256 equals the digest of the file; --edition limits the search to one edition. For each such
+    record the command counts the spans of the file with the heading expression of the record (passages.spans; fmt:
+    --format, else the file extension) and sets span_count and verified_on (on, else the date of today).
+    The command stops with an error when no record holds the digest of the file. With an edition, the error names
+    the digests of the records of that edition.
+    The workflow script runs this command. A checker does not run it: the command writes to the knowledge base that
+    the checker reads.
+    """
+    if not {'verified_on', 'span_count'} <= set(_columns(db, 'extraction_record')):
+        raise ValueError('extraction_record has no column verified_on or span_count; run init first')
+    on = on or date.today().isoformat()
+    if not isinstance(on, str) or not _is_date(on):
+        raise ValueError(f'verified_on {on!r} is not a date YYYY-MM-DD')
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    where, args = ('edition_id=?', (edition,)) if edition else ('1', ())
+    rows = db.execute(f'SELECT edition_id,tool,arguments,heading,text_sha256 FROM extraction_record WHERE {where} '
+                      'ORDER BY 1,2,3', args).fetchall()
+    matched = [r for r in rows if r[4] == digest]
+    if not matched:
+        if edition:
+            raise ValueError(f'no extraction record of edition {edition} holds the text_sha256 {digest} of {path}; '
+                             f'records of the edition: {[list(r[1:3]) + [r[4]] for r in rows]}')
+        raise ValueError(f'no extraction record holds the text_sha256 {digest} of {path}')
+    out = []
+    for edition_id, tool, arguments, heading, _ in matched:
+        count = len(cut_spans(path, fmt, heading)[1])
+        db.execute('UPDATE extraction_record SET span_count=?,verified_on=? WHERE edition_id=? AND tool=? AND arguments=?',
+                   (count, on, edition_id, tool, arguments))
+        out.append(dict(edition_id=edition_id, tool=tool, arguments=arguments, heading=heading, span_count=count,
+                        verified_on=on))
+    return dict(file=str(path), text_sha256=digest, verified=out)
 
 
 STOP_WORDS = frozenset("""a an and are as at be been but by can do does each for from has have if in into is it its may
@@ -1585,6 +1671,11 @@ def main():
                     help='predicate that declares an entity and gives no domain relation; default: key declaration '
                          'of checks.json in the folder of --db')
     st.add_argument('--upper', action='append', default=[], help='upper-level class that every class must reach')
+    ve = sub.add_parser('verify-extraction')
+    ve.add_argument('file', type=Path)
+    ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
+    ve.add_argument('--format', choices=('html', 'markdown', 'text', 'rdf'), help='format of FILE; default: by extension')
+    ve.add_argument('--on', help='date YYYY-MM-DD for verified_on; default: today')
     x = sub.add_parser('export-records')
     x.add_argument('records', type=Path)
     x.add_argument('occurrences', type=Path)
@@ -1619,7 +1710,7 @@ def main():
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
-    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw')
+    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction')
     as_of = a.as_of or checks_as_of(a.db)
     if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
         raise ValueError(NO_AS_OF)
@@ -1657,6 +1748,8 @@ def main():
             result = coverage(db)
         elif a.action == 'structure':
             result = structure(db, a.declaration or checks_declarations(a.db), a.upper)
+        elif a.action == 'verify-extraction':
+            result = verify_extraction(db, a.file, a.format, a.edition, a.on)
         elif a.action == 'export-records':
             records, occurrences = export_records(db)
             for path, data in ((a.records, records), (a.occurrences, occurrences)):
