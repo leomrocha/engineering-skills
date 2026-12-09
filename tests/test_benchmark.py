@@ -119,6 +119,8 @@ class RunTests(Base):
 
         def stub(role, packet):
             calls.append(role)
+            if role == 'seeded_checker':
+                return dict(result=dict(defective=[]), model='stub')
             self.assertIn('kb_turtle', packet)
             return dict(result=dict(answers={'Q-01': 'Yes', 'Q-02': 'no'}), usage=dict(input_tokens=5, output_tokens=2),
                         model='stub')
@@ -126,15 +128,67 @@ class RunTests(Base):
         profile = self.profile(agents=True)
         profile['questions'] = dict(file=str(qfile))
         measures = benchmark.run(profile, self.dir / 'out')['measures']
-        self.assertEqual(calls, ['answer'])
+        self.assertEqual(calls, ['answer', 'seeded_checker'])
         self.assertEqual(measures['M6']['numerator'], 1)
         self.assertEqual(measures['M6']['model'], ['stub'])
-        self.assertEqual(measures['M11']['value'], 1)
+        self.assertEqual(measures['M11']['value'], 2)
         self.assertEqual(measures['M11']['input_tokens'], 5)
 
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
         self.assertEqual(stored['measures'], benchmark.measure_digests())
+
+
+class IterationProfileTests(Base):
+    def iteration(self):
+        params = dict(source_dir=str(self.dir), maps_index=str(self.dir / 'maps' / '_index.json'))
+        return benchmark.load_profile(benchmark.BENCH_DIR / 'iteration.json', params, db=str(self.db), as_of=AS_OF)
+
+    def test_profile_plans_5_agent_calls(self):
+        profile = self.iteration()
+        self.assertEqual(sum(profile['agent_calls'].values()), 5)
+        self.assertEqual(len(profile['arms']), profile['agent_calls']['builder'])
+        self.assertEqual(profile['questions']['known'], ['tests/ontology_creation_competency_expect.json'])
+
+    def test_profile_file_holds_no_local_path(self):
+        text = (benchmark.BENCH_DIR / 'iteration.json').read_text()
+        self.assertNotIn('_local/', text)
+        self.assertNotIn('tmp/', text)
+
+    def test_missing_parameter_raises(self):
+        with self.assertRaises(ValueError):
+            benchmark.load_profile(benchmark.BENCH_DIR / 'iteration.json', {})
+
+    def test_run_requires_db_and_out_on_the_command_line(self):
+        for argv in (['run', '--out', str(self.dir)], ['run', '--db', str(self.db)]):
+            with self.assertRaises(SystemExit):
+                benchmark.main(argv)
+
+    def test_iteration_makes_5_agent_calls_and_arms_get_code_measures(self):
+        qfile = self.dir / 'q.json'
+        qfile.write_text(json.dumps([question(1)]))
+        calls = []
+
+        def stub(role, packet):
+            calls.append(role)
+            result = dict(answer=dict(answers={'Q-01': 'yes'}), builder=dict(db=str(self.db)),
+                          seeded_checker=dict(defective=['R1']), sample_checker=dict(verdicts={})).get(role, {})
+            return dict(result=result, usage=dict(input_tokens=1, output_tokens=1), model='stub')
+        benchmark.ADAPTER = stub
+        profile = self.iteration()
+        profile['questions'] = dict(file=str(qfile))
+        profile['maps'] = None
+        profile['gold'] = [str(self.dir / 'gold.ttl')]
+        for arm in profile['arms']:
+            arm['gold'] = profile['gold']
+        measures = benchmark.run(profile, self.dir / 'out')['measures']
+        self.assertEqual(sorted(calls), sorted(['answer', 'builder', 'builder', 'seeded_checker']))
+        self.assertEqual(measures['M11']['planned'], profile['agent_calls'])
+        for arm in measures['M9']['arms'].values():
+            self.assertNotIn('M6', arm)
+            self.assertNotIn('M7', arm)
+        self.assertIn('code_value', measures['M10'])
+        self.assertEqual(measures['M10']['model'], ['stub'])
 
 
 class DrawTests(unittest.TestCase):
