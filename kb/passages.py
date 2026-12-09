@@ -34,12 +34,12 @@ Commands (JSON output):
       words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
       references), when it holds none of the forms of the meaning, or when it holds less than the share S
       (default 0.3) of the content words of the definition. Key findings lists these records.
+      Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
   Counts of quote-check and support: definitions (current meanings that cite a passage of the document), checked
       and skipped, and skipped_by_cause. The check reads a definition when a span of FILE maps to its passage. The check
       skips each other definition: cause no_digest when its passage has a null span_sha256, else cause no_map_entry.
       Key skipped_definitions lists each skipped definition with its cause. Status: PARTIAL when skipped is above 0,
       else ALL_CHECKED. The document is --document ID, else each document of the passages that MAP names.
-      Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
   cut FILE [--format F] [--heading REGEX]
       List the spans of FILE. A span starts at a heading and ends before the next heading.
       Fields: ordinal, level, locator (heading text), anchor (HTML id or null), key, start, end, span_sha256.
