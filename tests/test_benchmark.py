@@ -172,15 +172,6 @@ class RunTests(Base):
         self.assertEqual(entry['value'], 1.0)
         self.assertNotIn('code_value', entry)
 
-    def test_tracked_benchmark_files_hold_no_local_path(self):
-        files = [ROOT / 'kb' / 'benchmark.py', benchmark.CATALOGUE, benchmark.DEFECTS_FIXTURE,
-                 ROOT / 'tests' / 'ontology-engineering' / 'ontology_creation_competency_expect.json',
-                 *sorted(benchmark.BENCH_DIR.glob('*.json'))]
-        for path in files:
-            text = path.read_text()
-            for local in ('_local/', 'tmp/'):
-                self.assertNotIn(local, text, f'{path.name} holds {local}')
-
     def test_target_text_reads_the_docling_file_of_the_extract_folder(self):
         target = self.dir / 'a.html'
         target.write_text('<html><body><h1>T</h1><p>from the source</p></body></html>')

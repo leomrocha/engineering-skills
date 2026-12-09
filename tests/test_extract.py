@@ -452,6 +452,47 @@ class ExtractTest(unittest.TestCase):
         document = DoclingDocument.model_validate(json.loads(target.read_text()))
         self.assertEqual([t.text for t in document.texts], ["Scope", "A.", "Page two text", "D."])
 
+    def test_open_recovery_cuts_once_check_recovery_deletes_and_a_failed_cut_gives_no_window_file(self):
+        out = self.tmp / "out"
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, "Page one"), (612, 792, "Page two text"), (612, 792, "Page three")])
+        write_pdf_state(out, pdf, 3, 2)
+        # window 1-2 accepted; page 2 fails; window 3-3 fails; the pre-page retry 2-3 is accepted
+        w1 = extract.next_windows(out, 2)[0]
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."})
+        extract.record_result(w1, extract.check_output(w1))
+        extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
+        extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
+        extract.record_result(extract.next_windows(out, 2)[0], ["defect"])
+        w4 = extract.next_windows(out, 2)[0]
+        write_output(w4, [text_item("B.", 2), text_item("D.", 3)], {"page": 3, "text": "D."}, sequence_end=True)
+        extract.record_result(w4, extract.check_output(w4))
+        extract.stitch(out, "p")
+        windows = out / "pdf" / "p" / "windows"
+        window_file = windows / "000001-000003_p.pdf"
+        # open_recovery cuts the window file of the gap
+        recovery = extract.open_recovery(out, "p")
+        self.assertEqual(recovery["outputs"][0]["window_file"], str(window_file))
+        self.assertTrue(window_file.is_file())
+        # the window file exists: a second call cuts no file
+        with mock.patch.object(extract, "cut_window", side_effect=AssertionError("second cut")):
+            self.assertEqual(extract.open_recovery(out, "p"), recovery)
+        # check_recovery deletes the window file and the folder windows
+        self.assertTrue(extract.check_recovery(out, "p"))
+        self.assertFalse(window_file.exists())
+        self.assertFalse(windows.exists())
+        # a failed cut: recovery_cuts records it, window_file is None and cut_defects holds the defects
+        with mock.patch.object(extract, "cut_window", return_value={2: ["cut: text differs"]}):
+            recovery = extract.open_recovery(out, "p")
+        self.assertIsNone(recovery["outputs"][0]["window_file"])
+        self.assertEqual(recovery["outputs"][0]["cut_defects"], ["cut: text differs"])
+        progress = json.loads((out / "pdf" / "p" / "progress.json").read_text())
+        self.assertEqual(progress["recovery_cuts"], {window_file.name: ["cut: text differs"]})
+        # code cuts the failed window file no second time
+        with mock.patch.object(extract, "cut_window", side_effect=AssertionError("second cut")):
+            self.assertEqual(extract.open_recovery(out, "p"), recovery)
+        self.assertFalse(window_file.exists())
+
     def test_stitch_records_an_unresolved_overlap(self):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 3, 2)
