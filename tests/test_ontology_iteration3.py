@@ -1,4 +1,4 @@
-"""Ontology layer, iteration 3 patch: extraction records, triage rules, record export, structure
+"""Ontology layer, iteration 3 patch: extraction records, triage rules (kb/triage.py), record export, structure
 checks, competency-question anchoring, explanation walk, and the term and citation checks of kb/passages.py."""
 import json
 from pathlib import Path
@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
+import triage  # noqa: E402
 from test_ontology import AS_OF, P3, facts, kb_rule, new_db  # noqa: E402
 
 DIGEST = 'a' * 64
@@ -50,41 +51,101 @@ class ExtractionAndTriageTests(unittest.TestCase):
                                                       extracted_on=AS_OF)]))
         self.assertEqual(ontology.coverage(self.db)['document_without_extraction']['count'], 0)
 
+    def candidates(self, *terms, method='statistical', count=1):
+        document = self.db.execute('SELECT document_id FROM source_document ORDER BY 1').fetchone()[0]
+        ontology.load(self.db, dict(candidates=[dict(document_id=document, term=t, language='en', method=method,
+                                                     count=count, passage_id=P3) for t in terms]))
+        return document
+
     def test_a_bulk_triage_rule_needs_a_read_sample_without_terms(self):
-        rule = dict(triage_rule_id='tr:tail', test='statistical candidate with spans 1 and count below 4', decision='not_a_term')
-        decisions = [dict(written_form=f'word {n}', language='en', decision='not_a_term', reason='Rule tr:tail.',
-                          triage_rule_id='tr:tail') for n in range(5)]
-        ontology.load(self.db, dict(triage_rules=[rule], decisions=decisions))
-        report = ontology.closure(self.db)
+        self.candidates(*[f'word {n}' for n in range(5)])
+        self.candidates('graph pattern', count=9)
+        rule = dict(triage_rule_id='tr:tail', test=dict(method=['statistical'], max_occurrences=3), decision='not_a_term',
+                    reason='Statistical candidate with count below 4.')
+        report = ontology.closure(self.db, [rule])
         self.assertEqual(report['triage_rule_unchecked']['items'], [['tr:tail', None, None, 5]])
         self.assertEqual(report['status'], 'OPEN')
-        sample = ontology.triage_sample(self.db, 'tr:tail', 3, 'seed-1')
+        self.assertEqual(triage.apply(self.db, [rule]), dict(inserted={}, skipped=['tr:tail']))
+        sample = triage.sample(self.db, [rule], 'tr:tail', 3, 'seed-1')
         self.assertEqual(sample['decided'], 5)
         self.assertEqual(len(sample['sample']), 3)
-        self.assertEqual(sample, ontology.triage_sample(self.db, 'tr:tail', 3, 'seed-1'))
-        ontology.load(self.db, dict(triage_rules=[dict(rule, sample_seed='seed-1', sample_size=3, sample_terms=0,
-                                                       checked_on=AS_OF)]))
-        self.assertEqual(ontology.closure(self.db)['triage_rule_unchecked']['count'], 1)
-        with self.assertRaisesRegex(ValueError, 'different value'):
-            ontology.load(self.db, dict(triage_rules=[dict(rule, sample_seed='seed-1', sample_size=5, sample_terms=0,
-                                                           checked_on=AS_OF)]))
+        self.assertEqual(sample, triage.sample(self.db, [rule], 'tr:tail', 3, 'seed-1'))
+        small = dict(rule, sample=dict(seed='seed-1', size=3, terms=0, checked_on=AS_OF))
+        self.assertEqual(ontology.closure(self.db, [small])['triage_rule_unchecked']['count'], 1)
+        checked = dict(rule, sample=dict(seed='seed-1', size=5, terms=0, checked_on=AS_OF))
+        self.assertEqual(triage.apply(self.db, [checked]), dict(inserted={'tr:tail': 5}, skipped=[]))
+        self.assertEqual(triage.apply(self.db, [checked]), dict(inserted={}, skipped=[]))
+        report = ontology.closure(self.db, [checked])
+        self.assertEqual(report['triage_rule_unchecked']['count'], 0)
+        self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern'])
+        self.assertEqual(report['decision_without_review']['count'], 0)
+        self.assertEqual(self.db.execute('SELECT DISTINCT reason FROM form_decision').fetchall(),
+                         [('triage rule tr:tail: Statistical candidate with count below 4.',)])
+        # Without the rule, the decisions count as read one by one.
+        self.assertEqual(ontology.closure(self.db)['decision_without_review']['count'], 5)
 
-    def test_a_sample_with_a_term_keeps_the_rule_open_and_a_withdrawal_removes_the_assignment(self):
-        rule = dict(triage_rule_id='tr:phrase', test='phrase', decision='not_a_term', sample_seed='s', sample_size=2,
-                    sample_terms=1, checked_on=AS_OF)
-        ontology.load(self.db, dict(triage_rules=[rule], decisions=[
-            dict(written_form='graph isomorphism', language='en', decision='not_a_term', reason='Rule tr:phrase.',
-                 triage_rule_id='tr:phrase'),
-            dict(written_form='of the', language='en', decision='not_a_term', reason='Rule tr:phrase.',
-                 triage_rule_id='tr:phrase')]))
-        self.assertEqual(ontology.closure(self.db)['triage_rule_unchecked']['items'], [['tr:phrase', 2, 1, 2]])
-        result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
-            dict(written_form='graph isomorphism', language='en')]))
-        self.assertEqual(result['removed']['triage_assignment'], 1)
-        self.assertEqual(result['removed']['form_decision'], 1)
-        with self.assertRaisesRegex(ValueError, 'triage rule'):
+    def test_a_sample_with_a_term_keeps_the_rule_open(self):
+        self.candidates('graph isomorphism', 'of the')
+        rule = dict(triage_rule_id='tr:phrase', test=dict(method=['statistical']), decision='not_a_term', reason='Phrase.',
+                    sample=dict(seed='s', size=2, terms=1, checked_on=AS_OF))
+        self.assertEqual(ontology.closure(self.db, [rule])['triage_rule_unchecked']['items'], [['tr:phrase', 2, 1, 2]])
+        self.assertEqual(triage.apply(self.db, [rule]), dict(inserted={}, skipped=['tr:phrase']))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM form_decision').fetchone()[0], 0)
+
+    def test_the_test_conditions_and_the_rule_file(self):
+        candidate = dict(document_id='d', normalized='www example', language='en', method='statistical', occurrences=2,
+                         passage_id='psg:list-1', noise='url')
+        self.assertTrue(triage.matches(dict(noise=['url'], prefix=['www '], passage_prefix=['psg:list']), candidate))
+        self.assertFalse(triage.matches(dict(max_occurrences=1), candidate))
+        self.assertFalse(triage.matches(dict(method=['parser']), candidate))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / triage.RULES_FILE
+            self.assertEqual(triage.read_rules(path), dict(file=None, sha256=None, rules=[]))
+            rule = dict(triage_rule_id='tr:noise', test=dict(noise=['url']), decision='not_a_term', reason='URL part.')
+            path.write_text(json.dumps(dict(rules=[rule])))
+            self.assertEqual(triage.read_rules(path)['rules'], [rule])
+            for bad, message in ((dict(rule, test=dict(spans=['1'])), 'unknown test condition'),
+                                 (dict(rule, decision='term'), 'decision'),
+                                 (dict(rule, sample=dict(seed='s', size=1, terms=2, checked_on=AS_OF)), 'sample terms')):
+                path.write_text(json.dumps(dict(rules=[bad])))
+                with self.assertRaisesRegex(ValueError, message):
+                    triage.read_rules(path)
+            path.write_text(json.dumps(dict(rules=[rule, rule])))
+            with self.assertRaisesRegex(ValueError, 'twice'):
+                triage.read_rules(path)
+
+    def test_load_refuses_triage_records(self):
+        with self.assertRaisesRegex(ValueError, 'triage_rules.json'):
+            ontology.load(self.db, dict(triage_rules=[dict(triage_rule_id='tr:x')]))
+        with self.assertRaisesRegex(ValueError, 'triage_rule_id'):
             ontology.load(self.db, dict(decisions=[dict(written_form='x y', language='en', decision='not_a_term',
                                                         reason='r', triage_rule_id='tr:absent')]))
+
+    def test_cli_triage_reads_the_rule_file_of_the_database_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'c.sqlite3'
+            db = sqlite3.connect(path)
+            new_db().backup(db)
+            document = db.execute('SELECT document_id FROM source_document ORDER BY 1').fetchone()[0]
+            ontology.load(db, dict(candidates=[dict(document_id=document, term='www example', language='en',
+                                                    method='statistical', noise='url')]))
+            db.close()
+            rule = dict(triage_rule_id='tr:noise', test=dict(noise=['url']), decision='not_a_term', reason='URL part.')
+            (Path(tmp) / triage.RULES_FILE).write_text(json.dumps(dict(rules=[rule])))
+            run = lambda *args: json.loads(subprocess.run(  # noqa: E731
+                [sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
+                capture_output=True, text=True, check=True, cwd=tmp).stdout)
+            self.assertEqual(run('triage-sample', 'tr:noise', '--seed', 's')['sample'], ['www example'])
+            self.assertEqual(run('triage'), dict(inserted={}, skipped=['tr:noise']))
+            out = run('--as-of', AS_OF, 'closure')
+            self.assertEqual(out['triage_rule_unchecked']['count'], 1)
+            self.assertEqual(out['triage_rules']['file'], str((Path(tmp) / triage.RULES_FILE).resolve()))
+            rule['sample'] = dict(seed='s', size=1, terms=0, checked_on=AS_OF)
+            (Path(tmp) / triage.RULES_FILE).write_text(json.dumps(dict(rules=[rule])))
+            self.assertEqual(run('triage'), dict(inserted={'tr:noise': 1}, skipped=[]))
+            out = run('--as-of', AS_OF, 'closure')
+            self.assertEqual((out['untriaged_candidate']['count'], out['decision_without_review']['count'],
+                              out['triage_rule_unchecked']['count']), (0, 0, 0))
 
 
 class RecordExportTests(unittest.TestCase):
@@ -105,10 +166,7 @@ class RecordExportTests(unittest.TestCase):
                            ['?a', reasoning.VIOLATION, 'ex:cycle', 'literal'], [['?a', '<>', '?b']])],
             extractions=[dict(edition_id=edition, tool='kb/passages.py', tool_version='1', arguments='cut --format html',
                               text_sha256=DIGEST, extracted_on=AS_OF)],
-            triage_rules=[dict(triage_rule_id='tr:noise', test='noise url', decision='not_a_term', sample_seed='s',
-                               sample_size=1, sample_terms=0, checked_on=AS_OF)],
-            decisions=[dict(written_form='www example', language='en', decision='not_a_term', reason='URL part.',
-                            triage_rule_id='tr:noise'),
+            decisions=[dict(written_form='www example', language='en', decision='not_a_term', reason='URL part.'),
                        dict(written_form='the method', language='en', decision='not_a_term', reason='A phrase.')],
             candidates=[dict(document_id=document, term='graph pattern', language='en', method='statistical', count=9,
                              passage_id=P3)])

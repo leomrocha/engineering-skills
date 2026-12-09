@@ -10,7 +10,8 @@ Commands (JSON output):
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
   closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
-                             triage rules without sample, form decisions without review, shared reason texts
+                             triage rules without valid sample, form decisions without review, shared reason texts.
+                             The triage rules come from triage_rules.json in the folder of --db (kb/triage.py)
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
                              without extraction record; two shares per document (document_shares)
   verify-extraction FILE [--edition ID] [--format F] [--on DATE]
@@ -30,7 +31,10 @@ Commands (JSON output):
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
-  triage-sample RULE --seed S [--size N]  reproducible sample of the strings that a triage rule decided
+  triage-sample RULE --seed S [--size N]  reproducible sample of the strings of a triage rule of
+                             triage_rules.json in the folder of --db
+  triage                     write the form decisions of each triage rule of triage_rules.json with a valid sample
+                             for the untriaged candidates (kb/triage.py)
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
   check-owl FILE             OWL 2 RL consistency check of a Turtle file (needs owlrl)
@@ -78,6 +82,7 @@ import relational
 from relational import identity, insert
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
+import triage
 
 ROOT = Path(__file__).resolve().parent
 NAMESPACES = {
@@ -183,15 +188,14 @@ def upgrade_decisions(db, script, today=None):
     """Move each form decision from the key form_id to its own key (DECISION_KEY). Runs once.
 
     Each decision keeps its decision and reason and gets document_id '', and the normalized string, language and
-    written form of its lexical form. Each triage assignment moves to the same key. The lexical form of a decision
-    leaves lexical_form when no meaning uses it. `record_withdrawal` keeps each occurrence without meaning of such
-    a form, with the written form and the language. A lexical form stays when an occurrence with a meaning uses
-    it. The step stops when the count of decisions or of triage assignments changes.
+    written form of its lexical form. The lexical form of a decision leaves lexical_form when no meaning uses it.
+    `record_withdrawal` keeps each occurrence without meaning of such a form, with the written form and the
+    language. A lexical form stays when an occurrence with a meaning uses it. The step stops when the count of
+    decisions changes.
     """
     if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='form_decision'").fetchone() or not decision_key_is_old(db):
         return None
     today = today or date.today().isoformat()
-    has_triage = db.execute("SELECT 1 FROM sqlite_schema WHERE name='triage_assignment'").fetchone() is not None
     db.commit()
     db.execute('PRAGMA foreign_keys=OFF')
     try:
@@ -208,16 +212,8 @@ def upgrade_decisions(db, script, today=None):
             db.execute(_table_sql(script, 'form_decision', 'form_decision_upgrade'))
             db.execute("INSERT INTO form_decision_upgrade SELECT '',f.normalized,f.language,f.written_form,d.decision,d.reason "
                        'FROM form_decision d JOIN lexical_form f USING(form_id)')
-            assignments = db.execute(
-                "SELECT '',f.normalized,f.language,f.written_form,a.triage_rule_id FROM triage_assignment a "
-                'JOIN lexical_form f USING(form_id)').fetchall() if has_triage else []
-            assigned = db.execute('SELECT count(*) FROM triage_assignment').fetchone()[0] if has_triage else 0
-            if has_triage:
-                db.execute('DROP TABLE triage_assignment')
             db.execute('DROP TABLE form_decision')
             db.execute('ALTER TABLE form_decision_upgrade RENAME TO form_decision')
-            db.execute(_table_sql(script, 'triage_assignment'))
-            db.executemany('INSERT INTO triage_assignment VALUES (?,?,?,?,?)', assignments)
             db.execute(_table_sql(script, 'record_withdrawal'))
             columns = _columns(db, 'entity_occurrence')
             used, occurrences = set(), 0
@@ -237,16 +233,46 @@ def upgrade_decisions(db, script, today=None):
             db.executemany('DELETE FROM lexical_form WHERE form_id=?', removed)
             forms = len(removed)
             after = db.execute('SELECT count(*) FROM form_decision').fetchone()[0]
-            if after != before or len(assignments) != assigned:
-                raise ValueError(f'form decision upgrade: {before} decisions and {assigned} triage assignments before, '
-                                 f'{after} and {len(assignments)} after')
+            if after != before:
+                raise ValueError(f'form decision upgrade: {before} decisions before, {after} after')
             if db.execute('PRAGMA foreign_key_check').fetchall():
                 raise ValueError('form decision upgrade breaks a foreign key')
     finally:
         db.execute('PRAGMA foreign_keys=ON')
-    return dict(form_decision_before=before, form_decision_after=after, triage_assignment=assigned,
+    return dict(form_decision_before=before, form_decision_after=after,
                 lexical_form_before=forms_before, lexical_form_after=forms_before - forms,
                 lexical_form_removed=forms, entity_occurrence_withdrawn=occurrences)
+
+
+# Tables and views of earlier layers that left the schema. The triage rules live in the rule file of kb/triage.py.
+REMOVED_TABLES = ('triage_assignment', 'triage_rule')
+REMOVED_VIEWS = ('triage_rule_unchecked', 'shared_reason')
+REMOVED_REASON = ('Row of a table that left the ontology layer: the triage rules live in triage_rules.json in the '
+                  'folder of the database (kb/triage.py).')
+
+
+def drop_removed_tables(db, script, today=None):
+    """Drop the views of REMOVED_VIEWS and the tables of REMOVED_TABLES. `record_withdrawal` keeps each row of a
+    dropped table. The form decisions stay. Runs once. Result: table name to the count of kept rows."""
+    for name in REMOVED_VIEWS:
+        db.execute(f'DROP VIEW IF EXISTS main.{name}')
+    present = [t for t in REMOVED_TABLES if db.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (t,)).fetchone()]
+    if not present:
+        return {}
+    today = today or date.today().isoformat()
+    kept = {}
+    db.commit()
+    db.execute('PRAGMA foreign_keys=OFF')
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(_table_sql(script, 'record_withdrawal'))
+            for table in present:
+                kept[table] = _withdraw_row(db, table, '1=1', [], REMOVED_REASON, today)
+                db.execute(f'DROP TABLE {table}')
+    finally:
+        db.execute('PRAGMA foreign_keys=ON')
+    return kept
 
 
 def upgrade(db):
@@ -257,7 +283,9 @@ def upgrade(db):
        each fact with a datatype or a language is recomputed in fact, fact_trace and fact_premise.
     3. Every view of ontology.sql is created again.
     4. extraction_record.verified_on and span_count (null on each existing row).
-    5. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
+    5. The tables triage_rule and triage_assignment and the views triage_rule_unchecked and shared_reason leave
+       the layer (drop_removed_tables).
+    6. form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
@@ -293,6 +321,7 @@ def upgrade(db):
         finally:
             db.execute('PRAGMA foreign_keys=ON')
     upgrade_extractions(db, script)
+    drop_removed_tables(db, script)
     return upgrade_decisions(db, script)
 
 
@@ -367,16 +396,14 @@ FILLABLE = {'source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'meaning': (('meaning_id',), ('valid_until',)),
             'entity': (('entity_id',), ('replaced_by', 'valid_until')),
             'fact': (('fact_id',), ('valid_until',)),
-            'inference_rule': (('rule_id', 'version'), ('valid_until',)),
-            'triage_rule': (('triage_rule_id',), ('sample_seed', 'sample_size', 'sample_terms', 'checked_on'))}
+            'inference_rule': (('rule_id', 'version'), ('valid_until',))}
 
 
 def insert_or_fill(db, table, values):
     """Insert a row. For an existing key, set the fillable columns that are null; refuse any other change.
 
     Fillable columns: source_passage.summary and span_sha256, entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, fact.valid_until, inference_rule.valid_until, and the sample fields of
-    triage_rule. An entity status can change
+    entity.replaced_by and valid_until, fact.valid_until and inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only.
     """
     keys, fillable = FILLABLE[table]
@@ -476,20 +503,17 @@ def load(db, data):
             insert(db, 'extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
                                              x['text_sha256'], x['extracted_on'], x.get('verified_on'),
                                              x.get('span_count')))
-        for t in data.get('triage_rules', []):
-            insert_or_fill(db, 'triage_rule', (t['triage_rule_id'], t['test'], t['decision'], t.get('sample_seed'),
-                                               t.get('sample_size'), t.get('sample_terms'), t.get('checked_on')))
+        if 'triage_rules' in data:
+            raise ValueError('load takes no list triage_rules: write the triage rules into triage_rules.json in the '
+                             'folder of the database and run triage')
         for d in data.get('decisions', []):
             key = decision_key(d)
             if key[0] and not db.execute('SELECT 1 FROM source_document WHERE document_id=?', key[:1]).fetchone():
                 raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: no document {key[0]}")
+            if 'triage_rule_id' in d:
+                raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: a decision takes no "
+                                 'triage_rule_id; run triage to write the decisions of a triage rule')
             insert(db, 'form_decision', key + (d['decision'], d['reason']))
-            if d.get('triage_rule_id'):
-                rule = db.execute('SELECT decision FROM triage_rule WHERE triage_rule_id=?', (d['triage_rule_id'],)).fetchone()
-                if rule is None or rule[0] != d['decision']:
-                    raise ValueError(f"decision {form_id(d['written_form'], d['language'])}: triage rule "
-                                     f"{d['triage_rule_id']} is missing or gives another decision")
-                insert(db, 'triage_assignment', key + (d['triage_rule_id'],))
         for r in data.get('decision_reviews', []):
             key = decision_key(r)
             name = (form_id(r['written_form'], r['language']) + ' ' + key[0]).strip()
@@ -535,7 +559,7 @@ def withdraw(db, data):
              resolved through it; "all_occurrences": true removes every occurrence of the form;
       occurrences: occurrence_id, or passage_id, written_form, language, start_offset;
       decisions: written_form, language, optional document_id (the decision of one document);
-                 the triage assignment and the decision reviews of the decision leave with it;
+                 the decision reviews of the decision leave with it;
       candidates: document_id (optional), term.
     A lexical form without attachment and without occurrence is removed. Meanings, entities, facts and rules
     are not removed: set their valid_until with `load`.
@@ -577,7 +601,6 @@ def withdraw(db, data):
             count('entity_occurrence', _withdraw_row(db, 'entity_occurrence', where, params, reason, today))
         for d in data.get('decisions', []):
             where, params = ' AND '.join(f'{c}=?' for c in DECISION_KEY), list(decision_key(d))
-            count('triage_assignment', _withdraw_row(db, 'triage_assignment', where, params, reason, today))
             reviews = _withdraw_row(db, 'decision_review', where, params, reason, today)
             if reviews:
                 count('decision_review', reviews)
@@ -1052,16 +1075,24 @@ def write_defects(result, path, check, as_of):
     return counts
 
 
-def closure(db):
+def _items(rows):
+    return dict(count=len(rows), items=[list(r) for r in rows])
+
+
+def closure(db, rules=()):
     """Closure check. Every list must be empty for a closed ontology.
 
     The check sees only recognized occurrences. `coverage` reports the sources and passages that recognition
     and summaries do not cover yet. The check reads the entities, meanings and facts that are current at the as-of
     date of the connection (use_as_of). On a database with views other than ontology.sql, the check reads the views
     of ontology.sql (schema_views) and the key 'schema_views' reports them; the key does not change the status.
-    decision_without_review: each form decision with no triage_assignment row and no decision_review row.
-    shared_reason: each reason text that 20 or more form decisions with no triage_assignment row share, with the
-    count of these decisions.
+    rules: the triage rules of the rule file (kb/triage.py; default: no rule). A rule decision: a form decision
+    with the key, the decision and the reason that a rule gives (triage.decisions).
+    triage_rule_unchecked: each rule with strings and without a valid sample (triage.unchecked): rule ID, sample
+    size, sample terms and the count of strings of the rule.
+    decision_without_review: each form decision with no decision_review row, other than a rule decision.
+    shared_reason: each reason text that 20 or more form decisions other than rule decisions share, with the count
+    of these decisions.
     """
     as_of_of(db)
     views = schema_views(db)
@@ -1074,11 +1105,24 @@ def closure(db):
         'pointer_meaning': 'SELECT meaning_id,entity_id FROM pointer_meaning ORDER BY 1',
         'meaning_without_label': 'SELECT meaning_id FROM meaning_without_label ORDER BY 1',
         'fact_unknown_term': 'SELECT fact_id,term FROM fact_unknown_term WHERE term<>? ORDER BY 1,2',
-        'triage_rule_unchecked': 'SELECT triage_rule_id,sample_size,sample_terms,decided FROM triage_rule_unchecked ORDER BY 1',
         'decision_without_review': 'SELECT document_id,normalized,language,written_form,decision,reason '
                                    'FROM decision_without_review ORDER BY 1,2,3,4',
-        'shared_reason': 'SELECT reason,decisions FROM shared_reason ORDER BY 2 DESC,1',
     }, 'CLOSED', 'OPEN')
+    if 'normalized' not in _columns(db, 'form_decision') or 'noise' not in _columns(db, 'term_candidate'):
+        out['triage_rule_unchecked'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
+        out['shared_reason'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
+    else:
+        given = {key + value[:2] for key, value in triage.decisions(db, rules).items()}
+        out['triage_rule_unchecked'] = _items(triage.unchecked(db, rules))
+        if 'note' not in out['decision_without_review']:
+            out['decision_without_review'] = _items([r for r in out['decision_without_review']['items']
+                                                     if tuple(r) not in given])
+        shared = {}
+        for row in db.execute('SELECT document_id,normalized,language,written_form,decision,reason FROM form_decision'):
+            if row not in given:
+                shared[row[5]] = shared.get(row[5], 0) + 1
+        out['shared_reason'] = _items(sorted(([k, v] for k, v in shared.items() if v >= 20), key=lambda r: (-r[1], r[0])))
+    out['status'] = 'CLOSED' if all(v['count'] == 0 for k, v in out.items() if k != 'status') else 'OPEN'
     if views:
         out['schema_views'] = views
     return out
@@ -1395,12 +1439,10 @@ def export_records(db):
             record['exceptions'] = exceptions
         out['rules'].append(record)
     out['extractions'] = table('SELECT * FROM extraction_record ORDER BY edition_id,tool,arguments')
-    out['triage_rules'] = table('SELECT * FROM triage_rule ORDER BY triage_rule_id')
     if decision_key_is_old(db):
         raise ValueError('form_decision has the key form_id; run init first')
-    out['decisions'] = table("SELECT d.written_form,d.language,NULLIF(d.document_id,'') AS document_id,d.decision,d.reason,"
-                             'a.triage_rule_id FROM form_decision d LEFT JOIN triage_assignment a '
-                             'USING(document_id,normalized,language,written_form) ORDER BY 1,2,d.document_id')
+    out['decisions'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,decision,reason "
+                             'FROM form_decision ORDER BY 1,2,form_decision.document_id')
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='decision_review'").fetchone():
         out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
                                         'reviewed_on FROM decision_review ORDER BY 1,2,document_id,reviewer')
@@ -1420,17 +1462,6 @@ def counts_report(db):
     for origin in ('asserted', 'derived'):
         out['fact_' + origin] = db.execute('SELECT count(*) FROM fact WHERE origin=?', (origin,)).fetchone()[0]
     return out
-
-
-def triage_sample(db, rule_id, size, seed):
-    """A reproducible sample of the strings that one triage rule decided: the first `size` strings in the order
-    of SHA-256(seed + normalized string). Read each string and record the count of terms of the KB subject in
-    the triage rule (sample_size, sample_terms)."""
-    if 'form_id' in _columns(db, 'triage_assignment'):
-        raise ValueError('triage_assignment has the key form_id; run init first')
-    strings = [n for n, in db.execute('SELECT normalized FROM triage_assignment WHERE triage_rule_id=?', (rule_id,))]
-    strings.sort(key=lambda n: hashlib.sha256((seed + n).encode()).hexdigest())
-    return dict(triage_rule_id=rule_id, seed=seed, decided=len(strings), sample=strings[:size])
 
 
 # Turtle export
@@ -1529,8 +1560,7 @@ def check_owl(path):
 
 # Tables added after the first release. They enter the digest only when they hold rows,
 # so the digest of an earlier release stays valid.
-LATER_TABLES = ('form_decision', 'term_candidate', 'record_withdrawal', 'extraction_record',
-                'triage_rule', 'triage_assignment', 'decision_review')
+LATER_TABLES = ('form_decision', 'term_candidate', 'record_withdrawal', 'extraction_record', 'decision_review')
 
 
 def rows_digest(db):
@@ -1843,10 +1873,13 @@ def gate(db_path, folder=GATE_DIR):
                 result['verified_extraction'] = dict(verified=None, editions=None,
                                                      note='extraction_record has no column verified_on; run init')
             return result
+        def closure_record():
+            rules = triage.read_rules(triage.rules_path(db_path))
+            return dict(closure(source, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
         structure_source = lambda: structure_sets(structure(source, values['declaration'], values['upper']),  # noqa: E731
                                                   SOURCE_STRUCTURE)
         out['source'] = dict(
-            closure=run('source', 'closure', lambda: closure(source)),
+            closure=run('source', 'closure', closure_record),
             coverage=run('source', 'coverage', coverage_record),
             structure=run('source', 'structure', structure_source),
             quote_check=run('source', 'quote_check', lambda: gate_passages(
@@ -1915,8 +1948,9 @@ def main():
     sub.add_parser('counts')
     ts = sub.add_parser('triage-sample')
     ts.add_argument('rule')
-    ts.add_argument('--size', type=int, default=100)
+    ts.add_argument('--size', type=int, default=triage.SAMPLE_MIN)
     ts.add_argument('--seed', required=True)
+    sub.add_parser('triage')
     sub.add_parser('owl2rl-seed')
     c = sub.add_parser('compare-editions')
     c.add_argument('old')
@@ -1943,7 +1977,7 @@ def main():
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
-    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction')
+    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction', 'triage')
     options = None
     if a.action in check_parsers:
         given = dict(as_of=a.as_of)
@@ -1984,7 +2018,8 @@ def main():
         elif a.action == 'cq':
             result = competency(db, a.file)
         elif a.action == 'closure':
-            result = closure(db)
+            rules = triage.read_rules(triage.rules_path(a.db))
+            result = dict(closure(db, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
         elif a.action == 'coverage':
             result = coverage(db)
         elif a.action == 'structure':
@@ -2000,7 +2035,11 @@ def main():
         elif a.action == 'counts':
             result = counts_report(db)
         elif a.action == 'triage-sample':
-            result = triage_sample(db, a.rule, a.size, a.seed)
+            result = triage.sample(db, triage.read_rules(triage.rules_path(a.db))['rules'], a.rule, a.size, a.seed)
+        elif a.action == 'triage':
+            rules = triage.read_rules(triage.rules_path(a.db))['rules']
+            create(db)
+            result = triage.apply(db, rules)
         elif a.action == 'compare-editions':
             result = compare_editions(db, a.old, a.new)
         elif a.action == 'export-owl':

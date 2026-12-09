@@ -2373,6 +2373,7 @@
     "kb/seed.json",
     "kb/source_representation.sql",
     "kb/table72.py",
+    "kb/triage.py",
     "profiles/README.md",
     "profiles/disciplines.md",
     "profiles/evidence.md",
