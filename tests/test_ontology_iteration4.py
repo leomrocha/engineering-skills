@@ -862,6 +862,26 @@ class ExtractionVerifyTests(unittest.TestCase):
                 ontology.verify_extraction(self.db, self.path, on=bad)
         self.assertEqual(self.rows(), [('-layout', None, None), ('-raw', None, None)])
 
+    def test_verify_stops_on_a_record_with_a_heading_that_is_not_a_regular_expression(self):
+        ontology.load(self.db, dict(extractions=[self.extraction(), self.extraction(arguments='-raw', heading='(')]))
+        with self.assertRaisesRegex(ValueError, "extraction record .* -raw holds the heading expression '\\(', "
+                                                'which is not a regular expression'):
+            ontology.verify_extraction(self.db, self.path, on='2026-12-09')
+        self.assertEqual(self.rows(), [('-layout', None, None), ('-raw', None, None)])
+        self.db.commit()
+        path = Path(self.tmp.name) / 'kb.sqlite3'
+        target = sqlite3.connect(path)
+        self.db.backup(target)
+        target.close()
+        done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                               'verify-extraction', str(self.path), '--on', '2026-12-09'], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
+        self.assertIn('is not a regular expression', json.loads(done.stderr)['error'])
+        with sqlite3.connect(path) as stored:
+            self.assertEqual(stored.execute('SELECT span_count,verified_on FROM extraction_record').fetchall(),
+                             [(None, None), (None, None)])
+
     def test_verify_stops_on_a_table_without_the_columns(self):
         self.db.commit()
         self.db.executescript(OLD_EXTRACTION)

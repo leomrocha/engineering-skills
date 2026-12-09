@@ -1182,7 +1182,8 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     record the command counts the spans of the file with the heading expression of the record (passages.spans; fmt:
     --format, else the file extension) and sets span_count and verified_on (on, else the date of today).
     The command stops with an error when no record holds the digest of the file. With an edition, the error names
-    the digests of the records of that edition.
+    the digests of the records of that edition. The command also stops with an error, before any change, when the
+    heading expression of a record with the digest is not a regular expression.
     The workflow script runs this command. A checker does not run it: the command writes to the knowledge base that
     the checker reads.
     """
@@ -1201,6 +1202,13 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
             raise ValueError(f'no extraction record of edition {edition} holds the text_sha256 {digest} of {path}; '
                              f'records of the edition: {[list(r[1:3]) + [r[4]] for r in rows]}')
         raise ValueError(f'no extraction record holds the text_sha256 {digest} of {path}')
+    for edition_id, tool, arguments, heading, _ in matched:
+        if heading:
+            try:
+                re.compile(heading)
+            except re.error as error:
+                raise ValueError(f'extraction record {edition_id} {tool} {arguments} holds the heading expression '
+                                 f'{heading!r}, which is not a regular expression: {error}') from None
     out = []
     for edition_id, tool, arguments, heading, _ in matched:
         count = len(cut_spans(path, fmt, heading)[1])
