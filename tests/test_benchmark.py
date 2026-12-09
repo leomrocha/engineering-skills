@@ -49,6 +49,7 @@ def make_db(path):
             forms=[dict(meaning_id='mN', written_form='node', language='en', form_type='canonical'),
                    dict(meaning_id='mP', written_form='part', language='en', form_type='canonical')],
             facts=[dict(triple=['ex:Part', 'rdfs:subClassOf', 'ex:Node'], object_kind='entity', passage_id=P3)]))
+    ontology.write_marker(db)
     db.close()
 
 
@@ -134,6 +135,84 @@ class RunTests(Base):
         self.assertEqual(measures['M11']['value'], 2)
         self.assertEqual(measures['M11']['input_tokens'], 5)
 
+    def test_a_database_file_without_the_marker_row_is_refused(self):
+        plain = self.dir / 'plain.sqlite3'
+        sqlite3.connect(plain).close()
+        with self.assertRaisesRegex(ValueError, 'kb_meta'):
+            self.run_it(db=str(plain))
+
+    def test_seeded_packet_mixes_controls_and_hides_the_group(self):
+        fixture = json.loads(benchmark.DEFECTS_FIXTURE.read_text())
+        packet, defects, controls = benchmark.seeded_packet(fixture, 's')
+        self.assertEqual(len(defects), len(fixture['records']))
+        self.assertEqual(len(controls), len(fixture['controls']))
+        self.assertGreaterEqual(len(controls), len(defects))
+        self.assertFalse(set(defects) & set(controls))
+        self.assertEqual(sorted(r['id'] for r in packet['records']), sorted(defects | controls))
+        text = json.dumps(packet['records'])
+        self.assertNotIn('defect', text)
+        self.assertNotIn('control', text)
+        self.assertEqual(benchmark.seeded_packet(fixture, 's')[1], defects)
+        ids = [r['id'] for r in packet['records']]
+        groups = ['d' if i in defects else 'c' for i in ids]
+        self.assertNotEqual(groups, sorted(groups, reverse=True))
+
+    def test_the_controls_of_the_fixture_load_and_give_no_gate_defect(self):
+        fixture = json.loads(benchmark.DEFECTS_FIXTURE.read_text())
+        db = benchmark._defect_db(AS_OF)
+        before = {k: v['count'] for k, v in ontology.structure(db).items() if isinstance(v, dict) and 'count' in v}
+        before_closure = {k: v['count'] for k, v in ontology.closure(db).items() if isinstance(v, dict) and 'count' in v}
+        with db:
+            for record in fixture['controls']:
+                ontology.load(db, record['load'])
+        names = [e['entity_id'] for r in fixture['controls'] for e in r['load'].get('entities', [])]
+        self.assertTrue(names)
+        for check, counts in ((ontology.structure, before), (ontology.closure, before_closure)):
+            result = check(db)
+            for key in ('property_axiom_on_non_property', 'shared_reason_text'):
+                if key in counts:
+                    self.assertEqual(result[key]['count'], counts[key], key)
+        db.close()
+
+    def checker_run(self, answer):
+        """M10 of a run whose checker agent flags the records that answer(defect IDs, control IDs) returns."""
+        fixture = json.loads(benchmark.DEFECTS_FIXTURE.read_text())
+        _, defects, controls = benchmark.seeded_packet(fixture, 's')
+        benchmark.ADAPTER = lambda role, packet: dict(result=dict(defective=answer(sorted(defects), sorted(controls))),
+                                                      model='stub')
+        return benchmark.run(self.profile(agents=True), self.dir / 'out')['measures']['M10'], defects, controls
+
+    def test_an_agent_that_flags_every_record_gets_a_low_value(self):
+        entry, defects, controls = self.checker_run(lambda d, c: d + c)
+        total = len(defects) + len(controls)
+        self.assertEqual((entry['numerator'], entry['denominator']), (len(defects), total))
+        self.assertEqual(entry['value'], round(len(defects) / total, 4))
+        self.assertLess(entry['value'], 1.0)
+        self.assertEqual(entry['recall'], 1.0)
+        self.assertEqual(entry['precision'], round(len(defects) / total, 4))
+        self.assertEqual(sorted(entry['wrong_flags']), sorted(controls.values()))
+
+    def test_an_agent_that_flags_the_defects_only_gets_1(self):
+        entry, defects, controls = self.checker_run(lambda d, c: d)
+        self.assertEqual((entry['value'], entry['wrong_flags'], entry['precision']), (1.0, [], 1.0))
+        self.assertEqual(sorted(entry['found']), sorted(defects.values()))
+
+    def test_tracked_benchmark_files_hold_no_local_path(self):
+        files = [ROOT / 'kb' / 'benchmark.py', benchmark.CATALOGUE, benchmark.DEFECTS_FIXTURE,
+                 ROOT / 'tests' / 'ontology_creation_competency_expect.json', *sorted(benchmark.BENCH_DIR.glob('*.json'))]
+        for path in files:
+            text = path.read_text()
+            for local in ('_local/', 'tmp/'):
+                self.assertNotIn(local, text, f'{path.name} holds {local}')
+
+    def test_target_text_takes_the_text_folder_from_a_parameter(self):
+        target = self.dir / 'a.html'
+        target.write_text('<html><body><h1>T</h1><p>from the source</p></body></html>')
+        (self.dir / 'txt').mkdir()
+        (self.dir / 'txt' / 'a.html.txt').write_text('from the text folder\n')
+        self.assertIn('from the source', benchmark.target_text(target))
+        self.assertEqual(benchmark.target_text(target, str(self.dir / 'txt')), 'from the text folder\n')
+
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
         self.assertEqual(stored['measures'], benchmark.measure_digests())
@@ -141,10 +220,41 @@ class RunTests(Base):
 
 class IterationProfileTests(Base):
     def iteration(self):
-        params = dict(source_dir=str(self.dir), maps_index=str(self.dir / 'maps' / '_index.json'))
+        params = dict(source_dir=str(self.dir), maps_index=str(self.dir / 'maps' / '_index.json'),
+                      extract_out=str(self.dir / 'out_extract'))
         return benchmark.load_profile(benchmark.BENCH_DIR / 'iteration.json', params, db=str(self.db), as_of=AS_OF)
 
-    def test_profile_plans_5_agent_calls(self):
+    def test_locators_take_their_folder_from_the_parameters(self):
+        (self.dir / 'out_extract' / 'txt').mkdir(parents=True)
+        (self.dir / 'out_extract' / 'txt' / 'S.pdf.txt').write_text('one\ntwo\n')
+        (self.dir / 'S.html').write_text('one\n')
+        record = question(1)
+        record['locators'] = [dict(file='{extract_out}/txt/S.pdf.txt', line=2), dict(file='{source_dir}/S.html', line=1)]
+        params = self.iteration()['params']
+        self.assertTrue(benchmark.validate_question(record, params))
+        self.assertFalse(benchmark.validate_question(record, {}))
+        self.assertFalse(benchmark.validate_question(record, dict(params, extract_out=str(self.dir / 'absent'))))
+
+    def test_expect_file_locators_name_a_parameter(self):
+        expect = json.loads((ROOT / 'tests' / 'ontology_creation_competency_expect.json').read_text())
+        files = {loc['file'] for q in expect for loc in q['locators']}
+        self.assertTrue(files)
+        for name in files:
+            self.assertTrue(name.startswith(('{extract_out}/txt/', '{source_dir}/')), name)
+
+    def test_a_named_question_file_without_valid_question_stops_the_run(self):
+        profile = self.iteration()
+        with self.assertRaisesRegex(ValueError, '0 valid'):
+            benchmark.run(profile, self.dir / 'out')
+        qfile = self.dir / 'bad.json'
+        bad = question(1)
+        bad['locators'] = [dict(file='absent.txt', line=1)]
+        qfile.write_text(json.dumps([bad]))
+        profile['questions'] = dict(file=str(qfile))
+        with self.assertRaisesRegex(ValueError, '0 valid'):
+            benchmark.run(profile, self.dir / 'out')
+
+    def test_profile_declares_5_agent_calls(self):
         profile = self.iteration()
         self.assertEqual(sum(profile['agent_calls'].values()), 5)
         self.assertEqual(len(profile['arms']), profile['agent_calls']['builder'])
@@ -167,23 +277,35 @@ class IterationProfileTests(Base):
     def test_iteration_makes_5_agent_calls_and_arms_get_code_measures(self):
         qfile = self.dir / 'q.json'
         qfile.write_text(json.dumps([question(1)]))
-        calls = []
+        (self.dir / 'g.html').write_text('<html><body><h2 id="g">Node</h2><p>A node under test in the graph. '
+                                         'A part of a node.</p></body></html>')
+        (self.dir / 'maps').mkdir()
+        (self.dir / 'maps' / '_index.json').write_text(json.dumps({'G': dict(file='g.html', format=None, heading=None)}))
+        (self.dir / 'maps' / 'G.json').write_text(json.dumps({'g': P3}))
+        calls, packets = [], {}
 
         def stub(role, packet):
             calls.append(role)
+            packets[role] = packet
             result = dict(answer=dict(answers={'Q-01': 'yes'}), builder=dict(db=str(self.db)),
-                          seeded_checker=dict(defective=['R1']), sample_checker=dict(verdicts={})).get(role, {})
+                          seeded_checker=dict(defective=['R1']), sample_checker=dict(verdicts={'mN': True})).get(role, {})
             return dict(result=result, usage=dict(input_tokens=1, output_tokens=1), model='stub')
         benchmark.ADAPTER = stub
         profile = self.iteration()
         profile['questions'] = dict(file=str(qfile))
-        profile['maps'] = None
         profile['gold'] = [str(self.dir / 'gold.ttl')]
         for arm in profile['arms']:
             arm['gold'] = profile['gold']
         measures = benchmark.run(profile, self.dir / 'out')['measures']
-        self.assertEqual(sorted(calls), sorted(['answer', 'builder', 'builder', 'seeded_checker']))
+        self.assertEqual(sorted(calls), ['answer', 'builder', 'builder', 'sample_checker', 'seeded_checker'])
+        self.assertEqual(len(calls), 5)
+        real = {role: calls.count(role) for role in set(calls)}
+        self.assertEqual(real, profile['agent_calls'])
+        self.assertEqual(measures['M11']['calls_by_role'], profile['agent_calls'])
         self.assertEqual(measures['M11']['planned'], profile['agent_calls'])
+        self.assertEqual(measures['M11']['value'], 5)
+        self.assertEqual([r['meaning_id'] for r in packets['sample_checker']['records']], ['mN', 'mP'])
+        self.assertEqual((measures['M7']['numerator'], measures['M7']['denominator']), (1, 2))
         for arm in measures['M9']['arms'].values():
             self.assertNotIn('M6', arm)
             self.assertNotIn('M7', arm)

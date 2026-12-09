@@ -53,12 +53,187 @@ class OpenDbTests(unittest.TestCase):
                     for t in ('kb_entity', 'kb_meaning', 'kb_fact', 'kb_namespace')]
 
     def test_every_command_without_db_fails(self):
-        out = subprocess.run([sys.executable, '-B', ONTOLOGY_PY, 'counts'], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 2)
-        self.assertIn('--db', out.stderr)
-        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'rdfimport.py'), 'write', 'x.ttl', 'S'],
-                             capture_output=True, text=True)
-        self.assertNotEqual(out.returncode, 0)
+        """Each command that needs --db stops without it and names --db on stderr. knowledge.py and catalog.py:
+        the write commands."""
+        kb = ROOT / 'kb'
+        commands = [
+            [kb / 'ontology.py', 'counts'],
+            [kb / 'ontology.py', 'load', 'x.json'],
+            [kb / 'ontology.py', 'gate', '--out', self.dir / 'gate'],
+            [kb / 'rdfimport.py', 'write', 'x.ttl', 'S'],
+            [kb / 'load_sources.py', '--sources', self.dir, '--out', self.dir],
+            [kb / 'benchmark.py', 'run', '--out', self.dir / 'bench'],
+            [kb / 'passages.py', 'quote-check', 'x.html', '--map', 'm.json'],
+            [kb / 'passages.py', 'support', 'x.html', '--map', 'm.json'],
+            [kb / 'passages.py', 'find', 'x.html', '--map', 'm.json'],
+            [kb / 'knowledge.py', 'build', '--seed', kb / 'seed.json'],
+            [kb / 'knowledge.py', 'migrate-03', 'old.sqlite3'],
+            [kb / 'catalog.py', 'restore', 'x.jsonl'],
+            [kb / 'catalog.py', 'reindex'],
+        ]
+        for command in commands:
+            with self.subTest(command=' '.join(str(c) for c in command[:2])):
+                out = subprocess.run([sys.executable, '-B', *map(str, command)], capture_output=True, text=True,
+                                     cwd=self.dir)
+                self.assertNotEqual(out.returncode, 0)
+                self.assertIn('--db', out.stderr)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), [])
+
+    def meaning(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute('SELECT valid_until,definition FROM kb_meaning').fetchone()
+
+    def entity(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute('SELECT status,valid_until FROM kb_entity').fetchone()
+
+    def summary(self):
+        with sqlite3.connect(self.path) as db:
+            return db.execute('SELECT summary FROM src_source_passage').fetchone()[0]
+
+    def filled(self):
+        data = records()
+        data['meanings'][0]['valid_until'] = '2026-01-01'
+        data['entities'][0].update(status='deprecated', valid_until='2026-01-01')
+        data['passages'] = [dict(passage_id=P, section_id='S', locator='l', summary='sum')]
+        return data
+
+    def test_load_fills_the_null_columns_and_counts_no_skip_for_a_filled_row(self):
+        self.make()
+        db = ontology.open_db(self.path, 'load')
+        ontology.load(db, records())
+        result = ontology.load(db, self.filled())
+        db.close()
+        self.assertEqual(self.meaning(), ('2026-01-01', 'first'))
+        self.assertEqual(self.entity(), ('deprecated', '2026-01-01'))
+        self.assertEqual(self.summary(), 'sum')
+        self.assertEqual(result['skipped'], {})
+        db = ontology.open_db(self.path, 'load')
+        again = ontology.load(db, self.filled())
+        db.close()
+        self.assertEqual(again['skipped'], dict(kb_meaning=1, kb_entity=1, src_source_passage=1))
+
+    def test_load_keeps_a_filled_column_and_a_deprecated_status(self):
+        self.make()
+        db = ontology.open_db(self.path, 'load')
+        ontology.load(db, self.filled())
+        other = self.filled()
+        other['meanings'][0]['valid_until'] = '2027-01-01'
+        other['entities'][0]['status'] = 'active'
+        other['passages'][0]['summary'] = 'other'
+        result = ontology.load(db, other)
+        db.close()
+        self.assertEqual(self.meaning(), ('2026-01-01', 'first'))
+        self.assertEqual(self.entity(), ('deprecated', '2026-01-01'))
+        self.assertEqual(self.summary(), 'sum')
+        self.assertEqual(result['skipped'], dict(kb_meaning=1, kb_entity=1, src_source_passage=1))
+
+    def test_update_keeps_the_values_that_the_record_does_not_give(self):
+        self.make()
+        db = ontology.open_db(self.path, 'load')
+        ontology.load(db, self.filled())
+        db.close()
+        db = ontology.open_db(self.path, 'update')
+        data = records('second')
+        data['passages'] = [dict(passage_id=P, section_id='S', locator='l2')]
+        ontology.load(db, data)
+        db.close()
+        self.assertEqual(self.meaning(), ('2026-01-01', 'second'))
+        self.assertEqual(self.entity(), ('deprecated', '2026-01-01'))
+        self.assertEqual(self.summary(), 'sum')
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT locator FROM src_source_passage').fetchone()[0], 'l2')
+
+    def test_update_writes_a_status_that_the_record_gives(self):
+        self.make()
+        db = ontology.open_db(self.path, 'load')
+        ontology.load(db, self.filled())
+        db.close()
+        db = ontology.open_db(self.path, 'update')
+        data = records()
+        data['entities'][0]['status'] = 'active'
+        ontology.load(db, data)
+        db.close()
+        self.assertEqual(self.entity()[0], 'active')
+
+    def overwrite_load(self, file):
+        return subprocess.run([sys.executable, '-B', ONTOLOGY_PY, '--db', str(self.path), '--overwrite', '--archive',
+                               str(self.dir / 'archive'), 'load', str(file)], capture_output=True, text=True)
+
+    def test_overwrite_load_with_a_missing_or_wrong_file_keeps_the_database(self):
+        self.make()
+        before = digest(self.path)
+        bad = self.dir / 'bad.json'
+        bad.write_text('{"entities": [')
+        for file in (self.dir / 'missing.json', bad):
+            with self.subTest(file=file.name):
+                done = self.overwrite_load(file)
+                self.assertEqual(done.returncode, 2)
+                self.assertEqual(digest(self.path), before)
+                self.assertFalse((self.dir / 'archive').exists())
+
+    def test_overwrite_load_with_a_refused_record_restores_the_archive_copy(self):
+        self.make()
+        before = digest(self.path)
+        refused = self.dir / 'refused.json'
+        refused.write_text(json.dumps(dict(triage_rules=[])))
+        done = self.overwrite_load(refused)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(f'kb.{before[:12]}.sqlite3', done.stderr)
+        self.assertEqual(digest(self.path), before)
+        self.assertEqual(digest(self.dir / 'archive' / f'kb.{before[:12]}.sqlite3'), before)
+
+    def test_overwrite_load_with_a_good_file_loads_into_a_new_database(self):
+        self.make()
+        good = self.dir / 'good.json'
+        good.write_text(json.dumps(dict(namespaces=dict(ex='http://ex.example/'))))
+        done = self.overwrite_load(good)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT iri FROM kb_namespace WHERE prefix='ex'").fetchone()[0],
+                             'http://ex.example/')
+            self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
+
+    def test_open_db_reports_another_schema_digest(self):
+        self.make()
+        db = ontology.open_db(self.path, 'read')
+        self.assertIsNone(db.schema_digest_differs)
+        db.close()
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE kb_meta SET value='old' WHERE key='schema_digest'")
+        done = subprocess.run([sys.executable, '-B', ONTOLOGY_PY, '--db', str(self.path), 'counts'],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        line = json.loads(done.stderr.splitlines()[0])['schema_digest']
+        self.assertEqual((line['stored'], line['current']), ('old', digest(ROOT / 'kb' / 'ontology.sql')))
+
+    def test_passages_commands_refuse_a_file_without_the_marker(self):
+        plain = self.dir / 'plain.sqlite3'
+        sqlite3.connect(plain).close()
+        source, mapping = self.dir / 'x.html', self.dir / 'm.json'
+        source.write_text('<html><body><h1 id="a">A</h1><p>text</p></body></html>')
+        mapping.write_text('{}')
+        for command in ('quote-check', 'support'):
+            with self.subTest(command=command):
+                done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), command, str(source),
+                                       '--db', str(plain), '--map', str(mapping)], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn('kb_meta', done.stderr)
+
+    def test_terms_without_db_reads_the_checks_file(self):
+        source, checks = self.dir / 'x.html', self.dir / 'checks.json'
+        source.write_text('<html><body><h1 id="a">A</h1><p>text</p></body></html>')
+        checks.write_text(json.dumps(dict(as_of='2026-01-01', terms=dict(min_count=7))))
+        base = [sys.executable, '-B', str(ROOT / 'kb' / 'passages.py')]
+        done = subprocess.run(base + ['--checks', str(checks), 'terms', str(source)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        options = json.loads(done.stderr.splitlines()[-1])['options']
+        self.assertEqual(options, dict(status='STANDARD', checks_file=str(checks.resolve()), values=dict(min_count=7),
+                                       nonstandard={}))
+        done = subprocess.run(base + ['terms', str(source)], capture_output=True, text=True)
+        options = json.loads(done.stderr.splitlines()[-1])['options']
+        self.assertEqual((options['status'], options['checks_file']),
+                         ('STANDARD', str(ROOT / 'kb' / 'checks.json')))
 
     def test_init_writes_the_marker_and_refuses_an_existing_file(self):
         self.make()

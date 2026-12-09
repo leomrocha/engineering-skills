@@ -95,10 +95,14 @@ support.min_share (support --min-words, --min-share). A file without the key of 
 Each of the three commands prints the record 'options': status, checks_file, values (the values of the run) and
 nonstandard (each value of the run that differs from the value of checks.json, with both values). status is
 NONSTANDARD when one value differs or when the checks file is absent,
-else STANDARD. quote-check and support print the record under the key 'options' of the output. terms prints it as
+else STANDARD. terms without --db reads the checks file in the same way. quote-check and support print the record under the key 'options' of the output. terms prints it as
 one JSON line on stderr, because its output is a list or a load file.
+
+A command with --db opens the file read-only with ontology.open_db: a file without the row ('kind','ontology') in
+table kb_meta is refused.
 """
 import argparse
+from contextlib import closing
 from datetime import date
 from html.parser import HTMLParser
 import hashlib
@@ -545,6 +549,11 @@ CHECKS_FILE = Path(__file__).resolve().parent / 'checks.json'
 _checks_file = [CHECKS_FILE]
 
 
+def checks_file():
+    """The path of checks.json that the later calls read: kb/checks.json, or the file of use_checks."""
+    return _checks_file[0]
+
+
 def use_checks(path):
     """Read checks.json from path in the later calls of this process. path None restores kb/checks.json."""
     _checks_file[0] = CHECKS_FILE if path is None else Path(path).resolve()
@@ -560,7 +569,7 @@ def valid_as_of(value):
     raise ValueError(f'as-of date {value!r} is not a date YYYY-MM-DD')
 
 
-def checks_as_of(db_path):
+def checks_as_of():
     """The key as_of of checks.json (kb/checks.json, or the file of use_checks), or None when that file is absent."""
     path = _checks_file[0]
     if not path.exists():
@@ -580,11 +589,9 @@ OPTION_DEFAULTS = {'declaration': [], 'upper': [], 'min_count': 3, 'min_words': 
 STANDARD, NONSTANDARD = 'STANDARD', 'NONSTANDARD'
 
 
-def read_checks(db_path):
-    """checks.json (kb/checks.json, or the file of use_checks): (path, content). (None, None) when db_path is None or the
-    file is absent. ValueError when the file holds another value than a JSON object."""
-    if db_path is None:
-        return None, None
+def read_checks():
+    """checks.json (kb/checks.json, or the file of use_checks): (path, content). (None, None) when the file is
+    absent. ValueError when the file holds another value than a JSON object."""
     path = _checks_file[0]
     if not path.exists():
         return None, None
@@ -627,7 +634,7 @@ def checks_option(path, checks, name):
     return _option_value(name, node[keys[-1]], f'{path}: key ')
 
 
-def check_options(db_path, given):
+def check_options(given):
     """Option values of one check run and their comparison with checks.json (kb/checks.json, or the file of use_checks).
 
     given: option name (a key of OPTION_KEYS) -> the value of the command line, or None when the command line
@@ -637,7 +644,7 @@ def check_options(db_path, given):
     checks.json, else STANDARD), checks_file (the path, or None), values, and nonstandard (option name -> value of
     the run and value of checks.json, for each value that differs). Two lists are equal when they hold the same
     members."""
-    path, checks = read_checks(db_path)
+    path, checks = read_checks()
     values, differ = {}, {}
     for name, value in given.items():
         standard = checks_option(path, checks, name) if checks is not None else OPTION_DEFAULTS.get(name)
@@ -979,6 +986,13 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
 CHECK_OPTIONS = {'terms': ('min_count',), 'quote-check': ('as_of',), 'support': ('as_of', 'min_words', 'min_share')}
 
 
+def _open_read(path):
+    """The database file of --db, read-only, through ontology.open_db: a file without the marker row of kb_meta is
+    refused. ontology imports this module, so the import is here."""
+    import ontology
+    return closing(ontology.open_db(path, 'read'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--checks', type=Path, help='checks file; default: kb/checks.json')
@@ -1024,10 +1038,10 @@ def main():
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()
     use_checks(a.checks)
-    as_of = (a.as_of or checks_as_of(a.db)) if a.action == 'find' else None
+    as_of = (a.as_of or checks_as_of()) if a.action == 'find' else None
     options = None
     if a.action in CHECK_OPTIONS:
-        values, options = check_options(a.db, {name: getattr(a, name) for name in CHECK_OPTIONS[a.action]})
+        values, options = check_options({name: getattr(a, name) for name in CHECK_OPTIONS[a.action]})
         as_of = values.get('as_of')
     if a.action == 'cut':
         result = spans(a.file, a.format, a.heading)[1]
@@ -1036,17 +1050,17 @@ def main():
     elif a.action == 'inspect':
         result = inspect(a.file, a.format, a.heading)
     elif a.action == 'quote-check':
-        with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
+        with _open_read(a.db) as db:
             result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, as_of, a.document)
         result['options'] = options
     elif a.action == 'support':
-        with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
+        with _open_read(a.db) as db:
             result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, values['min_words'],
                              values['min_share'], as_of, a.document)
         result['options'] = options
     elif a.action == 'terms':
         if a.db:
-            with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
+            with _open_read(a.db) as db:
                 result = terms(a.file, a.format, values['min_count'], db, a.language, a.heading, a.document)
         else:
             result = terms(a.file, a.format, values['min_count'], None, a.language, a.heading)
@@ -1057,7 +1071,7 @@ def main():
         candidate_terms = json.loads(a.terms.read_text()) if a.terms else ()
         stop_forms = json.loads(a.stop_forms.read_text()) if a.stop_forms else ()
         resolutions = json.loads(a.resolve.read_text()) if a.resolve else None
-        with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
+        with _open_read(a.db) as db:
             result = find(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_length, a.domain,
                           a.first, a.candidates, candidate_terms, a.language, stop_forms, resolutions, as_of)
     print(json.dumps(result, indent=1, ensure_ascii=False))

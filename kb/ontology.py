@@ -48,9 +48,13 @@ Commands (JSON output):
                              source, open_work and derived. Each option value comes from checks.json; the input
                              paths come from the parameters. class_without_superclass is open work: it fails no check
 
-Every command needs --db FILE. open_db opens the file. A write command inserts new rows and reports the skipped rows
-(key skipped). --update lets it change existing rows. --overwrite (init and load) archives the file to --archive
-DIR, then creates it again. A file without the row ('kind','ontology') in table kb_meta is refused.
+Every command needs --db FILE. open_db opens the file. A write command inserts new rows and keeps the values of the
+existing rows; load fills the null fillable columns of an existing row (insert_or_fill). The command reports the
+rows without a change (key skipped). --update lets it change existing rows: a row takes each value that the record
+gives. --overwrite (init and load) archives the file to --archive DIR, then creates it again. load reads its file
+before that; when the load into the new file fails, load copies the archive copy back. A file without the row
+('kind','ontology') in table kb_meta is refused. open_db prints one JSON line (key schema_digest) on stderr when
+kb/ontology.sql differs from the layer that created the file.
 
 As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of kb/checks.json.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
@@ -116,9 +120,13 @@ ENGINEERING_DB = ROOT / 'engineering.sqlite3'
 
 class OntologyConnection(sqlite3.Connection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
-    that a load skipped because a row with the same key exists."""
+    that a load skipped because a row with the same key exists. archive_copy: the path of the archive copy that
+    mode 'overwrite' wrote, else None. schema_digest_differs: the stored digest and the digest of kb/ontology.sql
+    when they differ, else None."""
     write_mode = None
     skipped = None
+    archive_copy = None
+    schema_digest_differs = None
 
 
 def schema_digest():
@@ -135,6 +143,14 @@ def _has_marker(db):
         return db.execute("SELECT 1 FROM kb_meta WHERE key='kind' AND value='ontology'").fetchone() is not None
     except sqlite3.Error:
         return False
+
+
+def _digest_difference(db):
+    """(stored, current) when the row schema_digest of kb_meta differs from the digest of kb/ontology.sql, else
+    None. A file without the row gives (None, current)."""
+    row = db.execute("SELECT value FROM kb_meta WHERE key='schema_digest'").fetchone()
+    stored, current = (row[0] if row else None), schema_digest()
+    return None if stored == current else (stored, current)
 
 
 def write_marker(db):
@@ -172,7 +188,11 @@ def open_db(path, mode='load', archive=None):
     copy has the digest of the original, then create the file again as in mode 'init'.
     mode 'read': open an existing file read-only.
     Every mode except 'init' refuses a file without the row ('kind','ontology') in kb_meta. A write mode refuses
-    kb/engineering.sqlite3."""
+    kb/engineering.sqlite3.
+    Modes 'load', 'update' and 'read' compare the row schema_digest with the SHA-256 of kb/ontology.sql. On a
+    difference open_db sets db.schema_digest_differs to (stored, current) and prints one JSON line with the key
+    schema_digest on stderr; the file opens, because init of a later layer changes the tables and keeps the row.
+    Mode 'overwrite' sets db.archive_copy to the path of the archive copy."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
@@ -207,6 +227,7 @@ def open_db(path, mode='load', archive=None):
         db = _create_file(path)
         db.execute('PRAGMA foreign_keys=ON')
         db.write_mode = 'load'
+        db.archive_copy = copy
         return db
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
@@ -215,6 +236,12 @@ def open_db(path, mode='load', archive=None):
         raise ValueError(f"{path}: no row ('kind','ontology') in kb_meta; open_db refuses the file")
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else mode
+    db.schema_digest_differs = _digest_difference(db)
+    if db.schema_digest_differs:
+        stored, current = db.schema_digest_differs
+        print(json.dumps(dict(schema_digest=dict(file=str(path), stored=stored, current=current,
+                                                 note='kb/ontology.sql differs from the layer that created the file'))),
+              file=sys.stderr)
     return db
 
 
@@ -228,9 +255,11 @@ def _skip(db, table):
     db.skipped[table] = db.skipped.get(table, 0) + 1
 
 
-def insert(db, table, values):
+def insert(db, table, values, defaults=()):
     """Insert a row. A plain connection keeps the rule of relational.insert. A connection of open_db in mode load
-    skips a row whose key exists and counts it (db.skipped); in mode update the row with the key takes the values."""
+    skips a row whose key exists and counts it (db.skipped). In mode update the row with the key takes each value
+    that is not None; a column with the value None keeps the stored value. defaults: the columns whose value the
+    record did not give (the caller filled a default value); mode update keeps the stored value of these columns."""
     mode = getattr(db, 'write_mode', None)
     key = _primary_key(db, table) if mode in ('load', 'update') else None
     if not key:
@@ -243,7 +272,7 @@ def insert(db, table, values):
     elif mode == 'load':
         _skip(db, table)
     else:
-        rest = [c for c in columns if c not in key]
+        rest = [c for c in columns if c not in key and c not in defaults and values[columns.index(c)] is not None]
         if rest:
             db.execute(f'UPDATE {table} SET {",".join(c + "=?" for c in rest)} WHERE {where}',
                        [values[columns.index(c)] for c in rest] + key_values)
@@ -548,33 +577,45 @@ FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
 
 
-def insert_or_fill(db, table, values):
-    """Insert a row. For an existing key, set the fillable columns that are null; refuse any other change.
+def insert_or_fill(db, table, values, defaults=()):
+    """Insert a row. For an existing key, set the fillable columns that are null.
 
     Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
     entity.replaced_by and valid_until, fact.valid_until and kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only.
+    Another change of an existing row: a plain connection refuses it (ValueError). A connection of open_db in mode
+    load keeps the stored value; it counts the row as skipped (db.skipped) when the call fills no column. Mode
+    update writes the values (insert). defaults: see insert.
     """
     keys, fillable = FILLABLE[table]
     columns = _columns(db, table)
     key_values = [values[columns.index(k)] for k in keys]
     where = ' AND '.join(f'{k}=?' for k in keys)
     stored = db.execute(f'SELECT * FROM {table} WHERE {where}', key_values).fetchone()
-    if stored is None:
-        insert(db, table, values)
+    mode = getattr(db, 'write_mode', None)
+    if stored is None or mode == 'update':
+        insert(db, table, values, defaults)
         return
-    if getattr(db, 'write_mode', None) in ('load', 'update'):
-        insert(db, table, values)
-        return
+    filled = False
     for column, old, new in zip(columns, stored, values):
         if old == new or new is None:
             continue
         if (column in fillable and old is None) or (table == 'kb_entity' and column == 'status'
                                                     and (old, new) == ('active', 'deprecated')):
             db.execute(f'UPDATE {table} SET {column}=? WHERE {where}', [new] + key_values)
+            filled = True
+        elif mode == 'load':
+            continue
         else:
             raise ValueError(f'{table} {"/".join(map(str, key_values))}: column {column} holds a different value; '
                              'add a new record')
+    if mode == 'load' and not filled:
+        _skip(db, table)
+
+
+def _absent(record, **columns):
+    """The columns whose record key is absent. columns: column name -> record key."""
+    return tuple(column for column, key in columns.items() if key not in record)
 
 
 def counts(db):
@@ -593,7 +634,8 @@ def load_rules(db, rules):
         insert_or_fill(db, 'kb_inference_rule', (r['rule_id'], r['version'], r['kind'], r.get('stratum', 0),
                                               r.get('priority', 0), r['condition'], r['action'], r.get('head_predicate'),
                                               r.get('body_pattern'), r.get('body_sql'), r['passage_id'],
-                                              r.get('status', 'active'), r.get('valid_from'), r.get('valid_until')))
+                                              r.get('status', 'active'), r.get('valid_from'), r.get('valid_until')),
+                       _absent(r, stratum='stratum', priority='priority', status='status'))
         if r.get('valid_from'):
             db.execute('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version<? AND valid_until IS NULL',
                        (r['valid_from'], r['rule_id'], r['version']))
@@ -603,7 +645,10 @@ def load_rules(db, rules):
 
 
 def load(db, data):
-    """Import ontology records. Identical rows are skipped; a changed row with an existing key fails.
+    """Import ontology records. A plain connection skips an identical row, fills a null fillable column
+    (insert_or_fill) and refuses another change of a row with an existing key. A connection of open_db in mode load
+    inserts new rows, fills the null fillable columns, keeps each other stored value and counts the rows without a
+    change under the key skipped. Mode update writes each value that the record gives over the stored value.
 
     List decision_reviews: written_form, language, optional document_id (the key of a stored form decision),
     reviewer (the agent run identifier that the workflow script records) and reviewed_on (YYYY-MM-DD).
@@ -619,18 +664,20 @@ def load(db, data):
             insert(db, 'kb_namespace', (prefix, iri))
         for p in data.get('passages', []):
             insert_or_fill(db, 'src_source_passage', (p['passage_id'], p['section_id'], p.get('statement_id'), p.get('ordinal', 0),
-                                          p['locator'], p.get('summary'), p.get('span_sha256')))
+                                          p['locator'], p.get('summary'), p.get('span_sha256')),
+                           _absent(p, ordinal='ordinal'))
         for d in data.get('domains', []):
             insert(db, 'kb_domain', (d['domain_id'], d['label'], d.get('parent_domain_id'), d.get('subject_id')))
         for e in data.get('entities', []):
             insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'), e.get('replaced_by'),
-                                  e.get('valid_from'), e.get('valid_until')))
+                                  e.get('valid_from'), e.get('valid_until')), _absent(e, status='status'))
         for m in data.get('meanings', []):
             insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], m['definition'],
                                    m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
                                    m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
                                    m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'),
-                                   m.get('definition_status', 'defined')))
+                                   m.get('definition_status', 'defined')),
+                           _absent(m, definition_kind='definition_kind', definition_status='definition_status'))
         for f in data.get('forms', []):
             fid = form_id(f['written_form'], f['language'])
             insert(db, 'kb_lexical_form', (fid, f['written_form'], f['language'], normalize(f['written_form'])))
@@ -1710,7 +1757,7 @@ def check_owl(path):
         import owlrl
         import rdflib
     except ImportError as error:
-        raise ValueError('owlrl is not installed; see kb/requirements-reasoning.txt') from error
+        raise ValueError('owlrl is not installed; pyproject.toml declares it: run uv sync') from error
     graph = rdflib.Graph()
     graph.parse(str(path), format='turtle')
     asserted = len(graph)
@@ -1991,23 +2038,31 @@ def gate(db_path, folder, inputs=None):
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
-    of the output holds the path, the SHA-256 and the content of checks.json, and the record options: status
-    STANDARD. The database file stays unchanged.
+    of the output holds the path, the SHA-256 and the content of checks.json, and the record options: checks_file,
+    rules_file, nonstandard and status. status is NONSTANDARD when the checks file differs from kb/checks.json
+    (passages.CHECKS_FILE) or the triage rule file differs from kb/triage_rules.json (triage.RULES_FILE); nonstandard
+    then holds the file of the run and the standard file. Else status is STANDARD. The database file stays unchanged.
     Result: the content of gate.json."""
     inputs = dict(inputs or {})
-    checks_file, checks = passages.read_checks(db_path)
+    checks_file, checks = passages.read_checks()
     if checks is None:
-        raise ValueError('gate needs checks.json: kb/checks.json is absent')
+        raise ValueError(f'gate needs checks.json: {passages.checks_file()} is absent')
     as_of = passages.checks_option(checks_file, checks, 'as_of')
     values = {name: passages.checks_option(checks_file, checks, name)
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
     db_file = Path(db_path).resolve()
+    rules_file = triage.rules_path(inputs.get('rules'))
     nonstandard = {}
+    if checks_file != passages.CHECKS_FILE:
+        nonstandard['checks_file'] = dict(value=str(checks_file), standard=str(passages.CHECKS_FILE))
+    if rules_file != triage.RULES_FILE:
+        nonstandard['rules_file'] = dict(value=str(rules_file), standard=str(triage.RULES_FILE))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = dict(checks=dict(file=str(checks_file), sha256=hashlib.sha256(checks_file.read_bytes()).hexdigest(),
                            content=checks, db=str(db_file), as_of=as_of,
                            options=dict(status=passages.NONSTANDARD if nonstandard else passages.STANDARD,
+                                        checks_file=str(checks_file), rules_file=str(rules_file),
                                         nonstandard=nonstandard)))
     with closing(open_db(db_file, 'read')) as db, closing(sqlite3.connect(':memory:')) as source:
         public_only(db)
@@ -2161,15 +2216,15 @@ def main():
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
     writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction', 'triage')
-    options = None
+    options = values = None
     if a.action in check_parsers:
         given = dict(as_of=a.as_of)
         if a.action == 'structure':
             given.update(declaration=a.declaration or None, upper=a.upper or None)
-        values, options = check_options(a.db, given)
+        values, options = check_options(given)
         as_of = values['as_of']
     else:
-        as_of = a.as_of or checks_as_of(a.db)
+        as_of = a.as_of or checks_as_of()
     if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
         raise ValueError(NO_AS_OF)
     if a.overwrite and a.action not in ('init', 'load'):
@@ -2186,7 +2241,39 @@ def main():
         open_mode = 'overwrite'
     else:
         open_mode = 'update' if a.update else 'load' if writes else 'read'
-    with open_db(a.db, open_mode, a.archive) as db:
+    # A command reads and parses its input file before open_db: --overwrite empties the database file.
+    data = None
+    if a.action in ('load', 'withdraw'):
+        data = json.loads(a.file.read_text())
+        if not isinstance(data, dict):
+            raise ValueError(f'{a.file}: not a JSON object')
+    elif a.action == 'seal':
+        data = json.loads(a.review.read_text())
+    db = open_db(a.db, open_mode, a.archive)
+    try:
+        result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
+    except BaseException as error:
+        copy = db.archive_copy
+        db.close()
+        if copy is None or a.action != 'load' or not isinstance(error, Exception):
+            raise
+        # The load into the new file failed: the archive copy becomes the database file again.
+        for suffix in ('-wal', '-shm', '-journal'):
+            Path(str(a.db) + suffix).unlink(missing_ok=True)
+        shutil.copyfile(copy, a.db)
+        raise ValueError(f'{error}. load wrote nothing: {a.db} holds the content of before the command again '
+                         f'(archive copy {copy})') from error
+    db.close()
+    if a.action in check_parsers:
+        result = write_defects(result, a.defects, a.action, as_of)
+        result['options'] = options
+    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+
+
+def _run(a, db, data, as_of, writes, values):
+    """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
+    load, withdraw and seal."""
+    with db:
         if as_of is not None:
             use_as_of(db, as_of)
         public_only(db)
@@ -2199,11 +2286,11 @@ def main():
         if a.action == 'init':
             result = migrate(db)
         elif a.action == 'load':
-            result = load(db, json.loads(a.file.read_text()))
+            result = load(db, data)
         elif a.action == 'load-owl2rl':
             result = load_owl2rl(db, a.valid_from)
         elif a.action == 'withdraw':
-            result = withdraw(db, json.loads(a.file.read_text()))
+            result = withdraw(db, data)
         elif a.action == 'reason':
             result = reasoning.reason(db, as_of)
         elif a.action == 'explain':
@@ -2242,13 +2329,10 @@ def main():
                 out.write(export_turtle(db, a.derived))
             result = dict(written=str(a.file))
         elif a.action == 'seal':
-            result = seal(db, a.release, json.loads(a.review.read_text()))
+            result = seal(db, a.release, data)
         else:
             result = verify(db)
-        if a.action in check_parsers:
-            result = write_defects(result, a.defects, a.action, as_of)
-            result['options'] = options
-    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    return result
 
 
 if __name__ == '__main__':

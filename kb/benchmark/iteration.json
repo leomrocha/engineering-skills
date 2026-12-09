@@ -7,6 +7,7 @@
  "questions": {
   "known": ["tests/ontology_creation_competency_expect.json"]
  },
+ "text_dir": "{extract_out}/txt",
  "maps": {"index": "{maps_index}", "source_dir": "{source_dir}"},
  "arms": [
   {"name": "skill_prov_o", "kind": "skill", "targets": ["{source_dir}/OC-S021.html"], "gold": ["{source_dir}/OC-S021-prov-o.owl"]},

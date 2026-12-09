@@ -3,7 +3,56 @@
   "source": "OOPS! pitfall catalogue (OC-S035), https://oops.linkeddata.es/catalogue.jsp; Java and README files of the OOPS! repository",
   "archive_url": "https://github.com/oeg-upm/OOPS",
   "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
-  "extraction_date": "2026-12-09"
+  "extraction_date": "2026-12-09",
+  "licence_evidence": {
+   "statement": "The Apache-2.0 headers are in the README, Java and JSP files of the OOPS! repository. The page OC-S035.html holds no licence statement.",
+   "pitfalls_with_text_in_a_file_with_an_apache_2_0_header": [
+    "P01",
+    "P03",
+    "P09",
+    "P14",
+    "P15",
+    "P16",
+    "P17",
+    "P18",
+    "P23"
+   ],
+   "pitfalls_with_text_in_the_page_only": [
+    "P02",
+    "P04",
+    "P05",
+    "P06",
+    "P07",
+    "P08",
+    "P10",
+    "P11",
+    "P12",
+    "P13",
+    "P19",
+    "P20",
+    "P21",
+    "P22",
+    "P24",
+    "P25",
+    "P26",
+    "P27",
+    "P28",
+    "P29",
+    "P30",
+    "P31",
+    "P32",
+    "P33",
+    "P34",
+    "P35",
+    "P36",
+    "P37",
+    "P38",
+    "P39",
+    "P40",
+    "P41"
+   ],
+   "open_point": "The licence of the page text of the pitfalls of the second list has no recorded evidence. The owner of this repository decides: record a locator in the Apache-2.0 repository for each of these texts, or remove these entries. The repository holds no copy of the Apache-2.0 licence text and no change notice for this file."
+  }
  },
  "detection_logic": "not in the sources; the Checker classes of OOPS! are absent",
  "pitfalls": [
@@ -2481,19 +2530,23 @@
  ],
  "inputs": [
   {
-   "path": "_local/sources/OC-S035.html",
+   "name": "OC-S035.html",
+   "role": "source file: the saved page https://oops.linkeddata.es/catalogue.jsp",
    "sha256": "dca72686d2135bcf9da3e457f48cb1d0fdf569ea4a8a7bf4de128ea839e7ba96"
   },
   {
-   "path": "tmp/once/oops/pitfalls.json",
+   "name": "pitfalls.json",
+   "role": "work file of the catalogue build: the pitfall records that extract_oops.py wrote; not in the repository",
    "sha256": "f7cdee3ccb00568707b394276f9d99be78faa425a00c9b4dba77fbf7a827e9de"
   },
   {
-   "path": "tmp/once/oops/extract_oops.py",
+   "name": "extract_oops.py",
+   "role": "work script of the catalogue build; not in the repository",
    "sha256": "4a269f2d274969ffe51632c02208be3f640e708305d7cf2239c45cc5c4a9b615"
   },
   {
-   "path": "tmp/once/manifest.json",
+   "name": "manifest.json",
+   "role": "manifest of kb/extract.py for the source folder; not in the repository",
    "sha256": "4ff8c25e861266c9b7ea8b712115d406176929b28a35eb2130cb765a97d0555e"
   }
  ],
@@ -2554,5 +2607,5 @@
   "The HTML page lists no categories or dimensions per pitfall. Categories come only from the Java file, for 8 pitfalls.",
   "No pitfall id has a flavour suffix such as P40-A."
  ],
- "generated_by": "tmp/once/oops/catalogue.py"
+ "generated_by": "catalogue.py, a work script of the catalogue build; not in the repository"
 }

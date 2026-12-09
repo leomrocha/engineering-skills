@@ -30,8 +30,9 @@ class Knowledge(unittest.TestCase):
     def test_rebuild(self):
         self.db = self.work/'new.sqlite3'
         seed = json.loads((ROOT/'kb/seed.json').read_text())
-        self.assertEqual(self.cli('build')['inserted'],len(seed['evidence'])+len(seed['rules']))
-        self.assertEqual(self.cli('build')['inserted'],0)
+        build=('build','--seed',ROOT/'kb/seed.json')
+        self.assertEqual(self.cli(*build)['inserted'],len(seed['evidence'])+len(seed['rules']))
+        self.assertEqual(self.cli(*build)['inserted'],0)
         self.test_citations()
 
     def test_chain(self):

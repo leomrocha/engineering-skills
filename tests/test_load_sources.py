@@ -100,8 +100,77 @@ class LoadSources(unittest.TestCase):
             for text in ('_local', 'tmp/', 'REGISTER', 'DEFAULT_ONCE', 'DEFAULT_SOURCES', 'DEFAULT_DB',
                          'DEFAULT_ARCHIVE', 'sources.json'):
                 self.assertNotIn(text, source, f'{name} holds {text}')
-        (self.sources / 'REGISTER.md').write_text('| S001 | x |')
+
+    def documents(self):
+        with sqlite3.connect(self.db) as db:
+            return [r[0] for r in db.execute('SELECT document_id FROM source_document ORDER BY 1')]
+
+    def test_an_excluded_file_gives_no_source_document(self):
+        (self.sources / 'REGISTER.md').write_text('# Register\n| S001 | x |\n')
+        extract.main(self.sources, self.out, exclude=['REGISTER.md'])
         self.assertEqual(self.run_all()['rows']['source_document'], 3)
+        self.assertEqual(self.documents(), ['doc:a.html', 'doc:b.md', 'doc:c.ttl'])
+
+    def test_each_file_of_the_manifest_gives_a_source_document(self):
+        (self.sources / 'REGISTER.md').write_text('# Register\n| S001 | x |\n')
+        extract.main(self.sources, self.out)
+        self.run_all()
+        self.assertEqual(self.documents(), ['doc:REGISTER.md', 'doc:a.html', 'doc:b.md', 'doc:c.ttl'])
+
+    def test_htm_source_keeps_its_heading_spans(self):
+        (self.sources / 'h.htm').write_text(HTML)
+        extract.main(self.sources, self.out)
+        load_sources.write_spans(self.out)
+        spans = json.loads((self.out / 'spans' / 'h.htm.txt.spans.json').read_text())['spans']
+        self.assertEqual([s['locator'] for s in spans], ['(front matter)', 'Title', 'Part', 'Part'])
+        self.assertEqual([s['level'] for s in spans], [0, 1, 2, 2])
+
+    def change_title(self):
+        (self.sources / 'a.html').write_text(HTML.replace('<title>First</title>', '<title>Changed</title>'))
+        extract.main(self.sources, self.out)
+
+    def title(self):
+        with sqlite3.connect(self.db) as db:
+            return db.execute("SELECT title FROM source_document WHERE document_id='doc:a.html'").fetchone()[0]
+
+    def test_mode_load_keeps_a_changed_row_and_reports_it(self):
+        first = self.run_all()
+        self.assertEqual(first['skipped'], {})
+        self.change_title()
+        result = self.run_all(mode='load')
+        self.assertEqual(result['rows'], first['rows'])
+        self.assertEqual(result['skipped']['source_document'], 3)
+        self.assertEqual(result['skipped']['src_source_passage'], first['rows']['src_source_passage'])
+        self.assertEqual(self.title(), 'First')
+
+    def test_mode_update_changes_the_row(self):
+        first = self.run_all()
+        self.change_title()
+        result = self.run_all(mode='update')
+        self.assertEqual(result['rows'], first['rows'])
+        self.assertEqual(self.title(), 'Changed')
+
+    def domains(self):
+        with sqlite3.connect(self.db) as db:
+            return [r[0] for r in db.execute('SELECT domain_id FROM kb_domain ORDER BY 1')]
+
+    def test_a_second_domain_needs_add_domain(self):
+        self.run_all()
+        with self.assertRaisesRegex(ValueError, 'add-domain'):
+            self.run_all(('seed', 'load'), mode='load', domain='other')
+        self.assertEqual(self.domains(), ['general', 'ontology-engineering'])
+        self.run_all(('seed', 'load'), mode='load', domain='other', add_domain=True)
+        self.assertEqual(self.domains(), ['general', 'ontology-engineering', 'other'])
+
+    def test_an_error_in_load_leaves_no_row_of_seed(self):
+        load_sources.write_spans(self.out)
+        (self.out / 'spans' / 'a.html.txt.spans.json').write_text(json.dumps(dict(text_sha256='stale', spans=[])))
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self.run_all(('seed', 'load'))
+        self.assertEqual(self.domains(), ['general'])
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM kb_namespace WHERE prefix=?', ('ex',)).fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
 
     def test_fails_without_db(self):
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'load_sources.py'),
