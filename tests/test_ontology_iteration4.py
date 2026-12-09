@@ -1,6 +1,7 @@
 """Ontology layer, iteration 4: own key of form_decision and the upgrade of a layer with the key form_id; table
 decision_review; current views at the as-of date; extraction_record.verified_on and span_count; closure sets
-decision_without_review and shared_reason; structure set declaration_without_isdefinedby."""
+decision_without_review and shared_reason; structure set declaration_without_isdefinedby; full defect lists in
+a file."""
 import json
 from pathlib import Path
 import sqlite3
@@ -509,7 +510,7 @@ class AsOfTests(unittest.TestCase):
             def run(*args):
                 return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
                                        '--as-of', '2026-05-31', *args], capture_output=True, text=True)
-            out = run('structure', '--upper', 'ex:B', '--declaration', 'ex:q')
+            out = run('structure', '--upper', 'ex:B', '--declaration', 'ex:q', '--defects', str(Path(tmp) / 'd.json'))
             self.assertEqual(out.returncode, 0, out.stderr)
             self.assertEqual(json.loads(out.stdout)['schema_views']['missing'], ['current_entity', 'current_fact'])
             out = run('query', "SELECT meaning_id FROM current_meaning WHERE entity_id='ex:A' ORDER BY 1")
@@ -544,19 +545,24 @@ INSERT INTO meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-06-0
             dated_layer().backup(target)
             target.close()
 
+            defects = Path(tmp) / 'defects.json'
+
             def run(*args):
                 return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
                                       capture_output=True, text=True)
+
+            def items(*args):
+                out = run(*args, '--defects', str(defects))
+                self.assertEqual(out.returncode, 0, out.stderr)
+                return json.loads(defects.read_text())['lists']['class_without_superclass']
             out = run('structure')
             self.assertEqual(out.returncode, 2)
             self.assertIn('no as-of date', out.stderr)
             checks = Path(tmp) / 'checks.json'
             for as_of, expected in (('2026-05-31', False), ('2026-06-01', True)):
                 checks.write_text(json.dumps(dict(as_of=as_of)))
-                items = json.loads(run('structure').stdout)['class_without_superclass']['items']
-                self.assertEqual(['ex:A'] in items, expected)
-            option = json.loads(run('--as-of', '2026-05-31', 'structure').stdout)['class_without_superclass']['items']
-            self.assertNotIn(['ex:A'], option)
+                self.assertEqual(['ex:A'] in items('structure'), expected)
+            self.assertNotIn(['ex:A'], items('--as-of', '2026-05-31', 'structure'))
             self.assertEqual(json.loads(run('reason').stdout)['as_of'], '2026-06-01')
             self.assertEqual(json.loads(run('reason', '--as-of', '2026-05-31').stdout)['as_of'], '2026-05-31')
             checks.write_text(json.dumps(dict(upper=[])))
@@ -689,9 +695,11 @@ class DeclarationCheckTests(unittest.TestCase):
             self.layer().backup(target)
             target.close()
 
+            defects = Path(tmp) / 'defects.json'
+
             def run(*args):
-                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args],
-                                     capture_output=True, text=True)
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path), *args,
+                                      '--defects', str(defects)], capture_output=True, text=True)
                 return out, (json.loads(out.stdout) if out.returncode == 0 else None)
             checks = Path(tmp) / 'checks.json'
             checks.write_text(json.dumps(dict(as_of=AS_OF)))
@@ -699,7 +707,9 @@ class DeclarationCheckTests(unittest.TestCase):
             checks.write_text(json.dumps(dict(as_of=AS_OF, declaration=['ex:declaredIn', 'ex:definedBy'])))
             result = run('structure')[1]
             self.assertEqual(result['declaration_without_isdefinedby'],
-                             dict(count=1, items=[['ex:declaredIn']], declarations=['ex:declaredIn', 'ex:definedBy']))
+                             dict(count=1, declarations=['ex:declaredIn', 'ex:definedBy']))
+            self.assertEqual(json.loads(defects.read_text())['lists']['declaration_without_isdefinedby'],
+                             [['ex:declaredIn']])
             self.assertEqual(result['entity_without_relation']['declarations'], ['ex:declaredIn', 'ex:definedBy'])
             option = run('structure', '--declaration', 'ex:definedBy')[1]
             self.assertEqual(option['declaration_without_isdefinedby']['declarations'], ['ex:definedBy'])
@@ -779,6 +789,66 @@ class ExtractionCheckColumnTests(unittest.TestCase):
         ontology.create(self.db)
         self.assertEqual(len(self.db.execute('PRAGMA table_info(extraction_record)').fetchall()), len(EXTRACTION_COLUMNS))
         self.assertEqual(ontology.coverage(self.db)['document_without_extraction']['count'], 0)
+
+
+class DefectFileTests(unittest.TestCase):
+    """Point 28: each check writes every record of each defect list to a file and prints the counts."""
+
+    def setUp(self):
+        self.db = new_db()
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id=f'ex:C{i:02}', kind='class') for i in range(60)],
+            decisions=[decision(f'zebra bulk {i:02}', 'Part of an identifier.') for i in range(60)],
+            forms=[dict(meaning_id=f'm{i:02}', written_form=f'the kind {i:02}', language='en', form_type='synonym')
+                   for i in range(60)],
+            meanings=[meaning(f'm{i:02}', f'ex:C{i:02}') for i in range(60)]))
+        self.db.commit()
+
+    def test_check_functions_return_every_record(self):
+        closure = ontology.closure(self.db)
+        self.assertEqual(closure['decision_without_review']['count'], 60)
+        self.assertEqual(len(closure['decision_without_review']['items']), 60)
+        shape = ontology.structure(self.db, ['ex:q'], ['ex:Top'])
+        for name in ('class_without_superclass', 'entity_without_relation', 'class_outside_upper'):
+            self.assertGreaterEqual(shape[name]['count'], 60, name)
+            self.assertEqual(len(shape[name]['items']), shape[name]['count'], name)
+        phrases = shape['review']['phrase_form']
+        self.assertEqual((phrases['count'], len(phrases['items'])), (60, 60))
+
+    def test_split_defects_moves_each_list_and_keeps_the_counts(self):
+        counts, lists = ontology.split_defects(dict(
+            status='OPEN', a=dict(count=2, items=[[1], [2]], upper=['ex:T']), views=dict(stale=['v']),
+            review=dict(p=dict(count=1, items=[['x', 'en']]))))
+        self.assertEqual(counts, dict(status='OPEN', a=dict(count=2, upper=['ex:T']), views=dict(stale=['v']),
+                                      review=dict(p=dict(count=1))))
+        self.assertEqual(lists, {'a': [[1], [2]], 'review.p': [['x', 'en']]})
+
+    def test_the_cli_writes_every_record_to_the_file_and_prints_the_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'kb.sqlite3'
+            target = sqlite3.connect(path)
+            self.db.backup(target)
+            target.close()
+            for check, expected in (('closure', ontology.closure(self.db)), ('coverage', ontology.coverage(self.db)),
+                                    ('structure', ontology.structure(self.db))):
+                defects = Path(tmp) / 'out' / f'{check}.json'
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(path),
+                                      '--as-of', AS_OF, check, '--defects', str(defects)], capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                printed = json.loads(out.stdout)
+                written = json.loads(defects.read_text())
+                self.assertEqual((written['check'], written['as_of']), (check, AS_OF))
+                self.assertEqual(printed['defects_file'], str(defects))
+                self.assertNotIn('"items"', out.stdout)
+                counts, lists = ontology.split_defects(expected)
+                self.assertEqual(written['lists'], json.loads(json.dumps(lists)))
+                self.assertEqual({k: v for k, v in printed.items() if k != 'defects_file'}, json.loads(json.dumps(counts)))
+                for name, records in written['lists'].items():
+                    head, _, tail = name.partition('.')
+                    entry = printed[head][tail] if tail else printed[head]
+                    self.assertEqual(entry['count'], len(records), name)
+            self.assertEqual(len(json.loads((Path(tmp) / 'out' / 'closure.json').read_text())['lists']
+                                 ['decision_without_review']), 60)
 
 
 if __name__ == '__main__':
