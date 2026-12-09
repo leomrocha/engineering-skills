@@ -32,6 +32,9 @@ Measures:
   M10 seeded defects         checks on tests/fixtures/ontology_defects.json
   M11 cost                   agent calls, tokens and seconds from the run log
 
+M10: one seeded_checker agent call when agents run; the entry also keeps the code gate result (code_value).
+A profile string may hold {source_dir} or {maps_index}; run takes them from --source-dir and --maps-index.
+An iteration makes 5 agent calls: answer, sample_checker, 2 builders, seeded_checker. Arms get code measures only.
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
 """
 import argparse
@@ -62,7 +65,7 @@ import relational  # noqa: E402
 BENCH_DIR = ROOT / 'kb' / 'benchmark'
 VERSION_FILE = BENCH_DIR / 'version.json'
 STATES_FILE = BENCH_DIR / 'question_states.json'
-CATALOGUE = ROOT / 'tmp' / 'once' / 'oops' / 'catalogue.json'
+CATALOGUE = ROOT / 'kb' / 'oops_catalogue.json'
 DEFECTS_FIXTURE = ROOT / 'tests' / 'fixtures' / 'ontology_defects.json'
 QUESTION_STATES = ('held_out', 'known', 'retired')
 LEVELS = ('L1', 'L2')
@@ -215,7 +218,7 @@ def read_map_index(maps):
     if not maps or not Path(ROOT / maps['index']).is_file():
         return []
     index_path = ROOT / maps['index']
-    source_dir = ROOT / maps.get('source_dir', '_local/sources')
+    source_dir = ROOT / maps['source_dir']
     out = []
     for document, entry in sorted(json.loads(index_path.read_text()).items()):
         mapping_file = index_path.parent / f'{document}.json'
@@ -696,10 +699,21 @@ def m10_seeded(ctx):
             found.append(record['class'])
     db.close()
     total = len(fixture['records'])
-    return _entry('seeded defects', _ratio(len(found), total), len(found), total,
-                  'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
-                  (m10_seeded, _defect_db, _record_found), found=found,
-                  missed=[r['class'] for r in fixture['records'] if r['class'] not in found])
+    missed = [r['class'] for r in fixture['records'] if r['class'] not in found]
+    if not ctx.get('agents') or ctx.get('log') is None:
+        return _entry('seeded defects', _ratio(len(found), total), len(found), total,
+                      'defect classes of tests/fixtures/ontology_defects.json', ctx['seed'], 'code',
+                      (m10_seeded, _defect_db, _record_found), found=found, missed=missed)
+    packet = dict(task='Check each record for a defect. Answer {"defective": [record ids with a defect]}.',
+                  source=fixture['source']['text'],
+                  records=[dict(id=f'R{n}', load=r['load']) for n, r in enumerate(fixture['records'], 1)])
+    flagged = set(ctx['log'].call('seeded_checker', packet).get('defective', []))
+    agent_found = [r['class'] for n, r in enumerate(fixture['records'], 1) if f'R{n}' in flagged]
+    return _entry('seeded defects', _ratio(len(agent_found), total), len(agent_found), total,
+                  'defect classes of tests/fixtures/ontology_defects.json found by the checker agent', ctx['seed'],
+                  ctx['log'].models('seeded_checker'), (m10_seeded, _defect_db, _record_found), found=agent_found,
+                  missed=[r['class'] for r in fixture['records'] if r['class'] not in agent_found],
+                  code_found=found, code_value=_ratio(len(found), total))
 
 
 # Builds, M8, M9
@@ -758,7 +772,7 @@ def m9_arms(ctx):
             paths = build_kb(ctx['log'], arm['name'], kind, targets, ctx['domain'], ctx['run_dir'] / 'builds')
             subject = Subject(arm['name'], paths, as_of=ctx['as_of'])
         arm_ctx = dict(ctx, gold=arm.get('gold', ctx['gold']))
-        scored[arm['name']] = score_subject(subject, arm_ctx)
+        scored[arm['name']] = score_subject(subject, arm_ctx, include_agents=False)
         subject.close()
     return _entry('arms', len(scored), len(scored), len(arms), 'arms of the profile', ctx['seed'],
                   ctx['log'].models('builder'), (m9_arms, build_kb), arms=scored)
@@ -777,11 +791,26 @@ def m11_cost(ctx):
 
 
 # Profile and run
-def load_profile(path=None, **options):
-    profile = json.loads(Path(path).read_text()) if path else {}
+def fill_params(value, params):
+    """Replace {name} in each string of a profile with params[name]. An unknown name raises ValueError."""
+    if isinstance(value, str):
+        def one(match):
+            if match.group(1) not in params:
+                raise ValueError(f'profile parameter {match.group(1)} has no value')
+            return str(params[match.group(1)])
+        return re.sub(r'\{([a-z_]+)\}', one, value)
+    if isinstance(value, list):
+        return [fill_params(v, params) for v in value]
+    if isinstance(value, dict):
+        return {k: fill_params(v, params) for k, v in value.items()}
+    return value
+
+
+def load_profile(path=None, params=None, **options):
+    profile = fill_params(json.loads(Path(path).read_text()), params or {}) if path else {}
     profile.setdefault('name', Path(path).stem if path else 'manual')
     for key, value in options.items():
-        if value not in (None, [], False):
+        if value is not None and value != []:
             profile[key] = value
     profile.setdefault('targets', [])
     profile.setdefault('domain', 'general')
@@ -816,7 +845,9 @@ def snapshot(subject, run_dir):
 def run(profile, out_root=None, run_id=None):
     """Run the measures of a profile. Result: the result record, also written to RUN_DIR/result.json."""
     stamp = run_id or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
-    folder = Path(out_root) if out_root else ROOT / 'tmp' / 'benchmark'
+    if not out_root:
+        raise ValueError('out_root is required')
+    folder = Path(out_root)
     profile_dir = folder / profile['name']
     run_dir = profile_dir / stamp
     run_dir.mkdir(parents=True)
@@ -902,8 +933,10 @@ def main(argv=None):
     r.add_argument('--profile', type=Path)
     r.add_argument('--targets', nargs='+')
     r.add_argument('--domain')
-    r.add_argument('--out', type=Path)
-    r.add_argument('--db')
+    r.add_argument('--out', type=Path, required=True, help='output folder; no default')
+    r.add_argument('--db', required=True, help='KB database under measure; no default')
+    r.add_argument('--source-dir', help='value of {source_dir} in the profile')
+    r.add_argument('--maps-index', help='value of {maps_index} in the profile')
     r.add_argument('--gold', nargs='+')
     r.add_argument('--questions', help='JSON file of questions')
     r.add_argument('--arms', type=Path, help='JSON file with the list of arms')
@@ -922,7 +955,8 @@ def main(argv=None):
             options['arms'] = json.loads(a.arms.read_text())
         if a.no_agents:
             options['agents'] = False
-        result = run(load_profile(a.profile, **options), a.out)
+        params = {k: v for k, v in (('source_dir', a.source_dir), ('maps_index', a.maps_index)) if v}
+        result = run(load_profile(a.profile, params, **options), a.out)
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))
     elif a.action == 'rescore':

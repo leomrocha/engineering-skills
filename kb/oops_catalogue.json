@@ -1,0 +1,2558 @@
+{
+ "header": {
+  "source": "OOPS! pitfall catalogue (OC-S035), https://oops.linkeddata.es/catalogue.jsp; Java and README files of the OOPS! repository",
+  "archive_url": "https://github.com/oeg-upm/OOPS",
+  "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
+  "extraction_date": "2026-12-09"
+ },
+ "detection_logic": "not in the sources; the Checker classes of OOPS! are absent",
+ "pitfalls": [
+  {
+   "id": "P01",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Creating polysemous elements",
+   "description": "Creating polysemous elements: An ontology element (class, object property or datatype property) whose identifier has different senses is included in the ontology to represent more than one conceptual idea or property.",
+   "importance": "CRITICAL",
+   "categories": [
+    "N1",
+    "N7",
+    "S4"
+   ],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Creating polysemous elements",
+     "description": "Creating polysemous elements: An ontology element (class, object property or datatype property) whose identifier has different senses is included in the ontology to represent more than one conceptual idea or property."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Creating polysemous elements",
+     "description": "Creating polysemous elements:\nAn ontology element (class, object property or datatype property) whose identifier has different senses is included in the ontology to represent more than one conceptual idea or property."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 65,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading0.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 69,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading0.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 76,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse0.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 24
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 24
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 24
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 24
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P02",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Creating synonyms as classes",
+   "description": "Several classes whose identifiers are synonyms are created and defined as equivalent (owl:equivalentClass) in the same namespace. This pitfall is related to the guidelines presented in [2], which explain that synonyms for the same concept do not represent different classes.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 95,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse1.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Creating synonyms as classes",
+     "description": "Several classes whose identifiers are synonyms are created and defined as equivalent (owl:equivalentClass) in the same namespace. This pitfall is related to the guidelines presented in [2], which explain that synonyms for the same concept do not represent different classes."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 84,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading1.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 88,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading1.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 95,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse1.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P03",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-catalogue.jsp"
+   ],
+   "title": "Creating the relationship \"is\" instead of using \"rdfs:subClassOf\", \"rdf:type\" or \"owl:sameAs \"",
+   "description": "The relationship \"is\" is created in the ontology instead of using OWL primitives for representing the subclass relationship (rdfs:subClassOf), class membership (rdf:type), or the equality between instances (owl:sameAs). When concerning a class hierarchy, this pitfall is related to the guidelines for understanding the \"is-a\" relation provided in [2].",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 114,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse2.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Creating the relationship \"is\" instead of using \"rdfs:subClassOf\", \"rdf:type\" or \"owl:sameAs \"",
+     "description": "The relationship \"is\" is created in the ontology instead of using OWL primitives for representing the subclass relationship (rdfs:subClassOf), class membership (rdf:type), or the equality between instances (owl:sameAs). When concerning a class hierarchy, this pitfall is related to the guidelines for understanding the \"is-a\" relation provided in [2]."
+    },
+    "OC-S035-oops-catalogue.jsp": {
+     "title": "Creating the relationship \"is\" instead of using \"rdfs:subClassOf\", \"rdf:type\" or \"owl:sameAs\""
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 103,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading2.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 107,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading2.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 114,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse2.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-catalogue.jsp": {
+     "title": {
+      "file": "OC-S035-oops-catalogue.jsp",
+      "line": 82
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P04",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Creating unconnected ontology elements",
+   "description": "Ontology elements (classes, object properties and datatype properties) are created isolated, with no relation to the rest of the ontology.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Creating unconnected ontology elements",
+     "description": "Ontology elements (classes, object properties and datatype properties) are created isolated, with no relation to the rest of the ontology."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 122,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading3.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 126,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading3.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 133,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse3.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P05",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining wrong inverse relationships",
+   "description": "Two relationships are defined as inverse relations when they are not necessarily inverse.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining wrong inverse relationships",
+     "description": "Two relationships are defined as inverse relations when they are not necessarily inverse."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 141,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading4.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 145,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading4.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 152,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse4.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P06",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Including cycles in a class hierarchy",
+   "description": "A cycle between two classes in a hierarchy is included in the ontology. A cycle appears when some class A has a subclass (directly or indirectly) B, and at the same time B is a superclass (directly or indirectly) of A. This pitfall was first identified in [3]. Guidelines presented in [2] also provide recommendations to avoid this pitfall.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 171,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse5.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 3,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 171,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse5.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Including cycles in a class hierarchy",
+     "description": "A cycle between two classes in a hierarchy is included in the ontology. A cycle appears when some class A has a subclass (directly or indirectly) B, and at the same time B is a superclass (directly or indirectly) of A. This pitfall was first identified in [3]. Guidelines presented in [2] also provide recommendations to avoid this pitfall."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 160,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading5.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 164,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading5.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 171,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse5.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P07",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Merging different concepts in the same class",
+   "description": "A class whose name refers to two or more different concepts is created.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Merging different concepts in the same class",
+     "description": "A class whose name refers to two or more different concepts is created."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 179,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading6.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 183,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading6.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 190,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse6.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P08",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Missing annotations",
+   "description": "This pitfall consists in creating an ontology element and failing to provide human readable annotations attached to it. Consequently, ontology elements lack annotation properties that label them (e.g. rdfs:label, lemon:LexicalEntry, skos:prefLabel or skos:altLabel) or that define them (e.g. rdfs:comment or dc:description). This pitfall is related to the guidelines provided in [5].",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [
+    {
+     "text": "Consequently, ontology elements lack annotation properties that label them (e.g.",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 209,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse7.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "text": "rdfs:label, lemon:LexicalEntry, skos:prefLabel or skos:altLabel) or that define them (e.g.",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 209,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse7.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "references": [
+    {
+     "ref": 5,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 209,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse7.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Missing annotations",
+     "description": "This pitfall consists in creating an ontology element and failing to provide human readable annotations attached to it. Consequently, ontology elements lack annotation properties that label them (e.g. rdfs:label, lemon:LexicalEntry, skos:prefLabel or skos:altLabel) or that define them (e.g. rdfs:comment or dc:description). This pitfall is related to the guidelines provided in [5]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 198,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading7.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 202,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading7.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 209,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse7.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P09",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Missing domain information",
+   "description": "Part of the information needed for modeling the intended domain is not included in the ontology. This pitfall may be related to (a) the requirements included in the Ontology Requirement Specification Document (ORSD) that are not covered by the ontology, or (b) to the lack of knowledge that can be added to the ontology to make it more complete.",
+   "importance": "MINOR",
+   "categories": [
+    "N5"
+   ],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Missing domain information",
+     "description": "Part of the information needed for modeling the intended domain is not included in the ontology. This pitfall may be related to (a) the requirements included in the Ontology Requirement Specification Document (ORSD) that are not covered by the ontology, or (b) to the lack of knowledge that can be added to the ontology to make it more complete."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Missing domain information",
+     "description": "Part of the information needed for modeling the intended domain is not included in the ontology.\n\nThis pitfall may be related to\n(a) the requirements included in the Ontology Requirement Specification Document (ORSD) that are not covered by the ontology, or\n(b) to the lack of knowledge that can be added to the ontology to make it more complete."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 217,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading8.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 221,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading8.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 228,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse8.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 31
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 31
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 31
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 31
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ZERO",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P10",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Missing disjointness",
+   "description": "The ontology lacks disjoint axioms between classes or between properties that should be defined as disjoint. This pitfall is related with the guidelines provided in [6], [2] and [7].",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 247,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse9.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 6,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 247,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse9.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 247,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse9.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Missing disjointness",
+     "description": "The ontology lacks disjoint axioms between classes or between properties that should be defined as disjoint. This pitfall is related with the guidelines provided in [6], [2] and [7]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 236,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading9.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 240,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading9.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 247,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse9.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P11",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Missing domain or range in properties",
+   "description": "Object and/or datatype properties without domain or range (or none of them) are included in the ontology.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Missing domain or range in properties",
+     "description": "Object and/or datatype properties without domain or range (or none of them) are included in the ontology."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 255,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading10.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 259,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading10.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 266,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse10.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P12",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Equivalent properties not explicitly declared",
+   "description": "The ontology lacks information about equivalent properties (owl:equivalentProperty) in the cases of duplicated relationships and/or attributes.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Equivalent properties not explicitly declared",
+     "description": "The ontology lacks information about equivalent properties (owl:equivalentProperty) in the cases of duplicated relationships and/or attributes."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 274,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading11.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 278,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading11.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 285,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse11.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P13",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Inverse relationships not explicitly declared",
+   "description": "This pitfall appears when any relationship (except for those that are defined as symmetric properties using owl:SymmetricProperty) does not have an inverse relationship (owl:inverseOf) defined within the ontology.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Inverse relationships not explicitly declared",
+     "description": "This pitfall appears when any relationship (except for those that are defined as symmetric properties using owl:SymmetricProperty) does not have an inverse relationship (owl:inverseOf) defined within the ontology."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 293,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading12.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 297,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading12.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 304,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse12.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P14",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Misusing \"owl:allValuesFrom\"",
+   "description": "This pitfall consists in using the universal restriction (owl:allValuesFrom) as the default qualifier instead of the existential restriction (owl:someValuesFrom). Additional information about this pitfall is provided in [7].",
+   "importance": "CRITICAL",
+   "categories": [
+    "N1",
+    "S4"
+   ],
+   "examples": [],
+   "references": [
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 323,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse13.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Misusing \"owl:allValuesFrom\"",
+     "description": "This pitfall consists in using the universal restriction (owl:allValuesFrom) as the default qualifier instead of the existential restriction (owl:someValuesFrom). Additional information about this pitfall is provided in [7]."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Misusing \"owl:allValuesFrom\"",
+     "description": "This pitfall consists in using the universal restriction (owl:allValuesFrom) as the default qualifier instead of the existential restriction (owl:someValuesFrom).\n\nAdditional information about this pitfall is provided in [7]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 312,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading13.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 316,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading13.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 323,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse13.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 38
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 38
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 38
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 38
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P15",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Using \"some not\" in place of \"not some\"",
+   "description": "The pitfall consists in using a \"some not\" structure when a \"not some\" is required. This is due to the misplacement of the existential quantifier (owl:someValuesFrom) and the negative operator (owl:complementOf). (a) When to use a \"some not\" structure (DrelationshipS: ClassA): to state that there is at least one individual acting as object of the relationship \"relationshipS\" and such individual do not belong to class \"ClassA\". This implies that there must be at least one instantiation of the relationshipsS whose target does not belong to \"ClassA\". This does not prevent instances from ClassA acting as objects of the relationships. (b) When to use a \"not some\" structure ( DrelationshipS:ClassA): to state that no individuals in class \"ClassA\" act as objects of the relationship \"relationshipS\". This does not imply the existence of individuals from other classes acting as objects of the relationship. This pitfall is explained in more detail in [7].",
+   "importance": "CRITICAL",
+   "categories": [
+    "S4"
+   ],
+   "examples": [],
+   "references": [
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 342,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse14.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Using \"some not\" in place of \"not some\"",
+     "description": "The pitfall consists in using a \"some not\" structure when a \"not some\" is required. This is due to the misplacement of the existential quantifier (owl:someValuesFrom) and the negative operator (owl:complementOf). (a) When to use a \"some not\" structure (DrelationshipS: ClassA): to state that there is at least one individual acting as object of the relationship \"relationshipS\" and such individual do not belong to class \"ClassA\". This implies that there must be at least one instantiation of the relationshipsS whose target does not belong to \"ClassA\". This does not prevent instances from ClassA acting as objects of the relationships. (b) When to use a \"not some\" structure ( DrelationshipS:ClassA): to state that no individuals in class \"ClassA\" act as objects of the relationship \"relationshipS\". This does not imply the existence of individuals from other classes acting as objects of the relationship. This pitfall is explained in more detail in [7]."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Using \"some not\" in place of \"not some\"",
+     "description": "The pitfall consists in using a \"some not\" structure when a \"not some\" is required. This is due to the misplacement of the existential quantifier (owl:someValuesFrom) and the negative operator (owl:complementOf).\n(a) When to use a \"some not\" structure (DrelationshipS: ClassA): to state that there is at least one individual acting as object of the relationship \"relationshipS\" and such individual do not belong to class \"ClassA\". This implies that there must be at least one instantiation of the relationshipsS whose target does not belong to \"ClassA\". This does not prevent instances from ClassA acting as objects of the relationships.\n(b) When to use a \"not some\" structure ( DrelationshipS:ClassA): to state that no individuals in class \"ClassA\" act as objects of the relationship \"relationshipS\". This does not imply the existence of individuals from other classes acting as objects of the relationship.\n\nThis pitfall is explained in more detail in [7]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 331,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading14.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 335,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading14.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 342,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse14.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 44
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 44
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 44
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 44
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P16",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Using a primitive class in place of a defined one",
+   "description": "\"Primitive\" classes are those for which there are only necessary conditions [7]. They are described using rdfs:subClassOf. \"Defined\" classes are those for which there are necessary and sufficient conditions [7]. They are described using owl:equivalentClass. This pitfall implies creating a primitive class rather than a defined one in case automatic classification of individuals is intended. It should be clarified that, in general, nothing will be inferred to be subsumed under a primitive class by the classifier [7]. This pitfall is related to the open world assumption.",
+   "importance": "CRITICAL",
+   "categories": [
+    "N3",
+    "S5"
+   ],
+   "examples": [],
+   "references": [
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 361,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse15.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Using a primitive class in place of a defined one",
+     "description": "\"Primitive\" classes are those for which there are only necessary conditions [7]. They are described using rdfs:subClassOf. \"Defined\" classes are those for which there are necessary and sufficient conditions [7]. They are described using owl:equivalentClass. This pitfall implies creating a primitive class rather than a defined one in case automatic classification of individuals is intended. It should be clarified that, in general, nothing will be inferred to be subsumed under a primitive class by the classifier [7]. This pitfall is related to the open world assumption."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Using a primitive class in place of a defined one",
+     "description": "\"Primitive\" classes are those for which there are only necessary conditions [7]. They are described using rdfs:subClassOf. \"Defined\" classes are those for which there are necessary and sufficient conditions [7]. They are described using owl:equivalentClass. This pitfall implies creating a primitive class rather than a defined one in case automatic classification of individuals is intended. It should be clarified that, in general, nothing will be inferred to be subsumed under a primitive class by the classifier [7].\n\nThis pitfall is related to the open world assumption."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 350,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading15.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 354,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading15.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 361,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse15.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 59
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 59
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 59
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 59
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P17",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Overspecializing a hierarchy",
+   "description": "The hierarchy in the ontology is specialized in such a way that the final leaves are defined as classes and these classes will not have instances. Authors in [e] provide guidelines for distinguishing between a class and an instance when modeling hierarchies.",
+   "importance": "IMPORTANT",
+   "categories": [
+    "N1"
+   ],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Overspecializing a hierarchy",
+     "description": "The hierarchy in the ontology is specialized in such a way that the final leaves are defined as classes and these classes will not have instances. Authors in [e] provide guidelines for distinguishing between a class and an instance when modeling hierarchies."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Overspecializing a hierarchy",
+     "description": "The hierarchy in the ontology is specialized in such a way that the final leaves are defined as classes and these classes will not have instances.\n\nAuthors in [e] provide guidelines for distinguishing between a class and an instance when modeling hierarchies."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 369,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading16.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 373,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading16.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 380,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse16.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 71
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 71
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 71
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 71
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P18",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java"
+   ],
+   "title": "Overspecializing the domain or range",
+   "description": "This pitfall consists in defining a domain or range not general enough for a property, i.e, no considering all the individuals or datatypes that might be involved in such a domain or range. This pitfall is related to the guidelines provided in [2] and [7].",
+   "importance": "IMPORTANT",
+   "categories": [
+    "N2",
+    "S4"
+   ],
+   "examples": [],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 399,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse17.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 399,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse17.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Overspecializing the domain or range",
+     "description": "This pitfall consists in defining a domain or range not general enough for a property, i.e, no considering all the individuals or datatypes that might be involved in such a domain or range. This pitfall is related to the guidelines provided in [2] and [7]."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Overspecializing the domain or range",
+     "description": "This pitfall consists in defining a domain or range not general enough for a property, i.e no considering all the individuals or datatypes that might be involved in such a domain or range.\n\nThis pitfall is related to the guidelines provided in [2] and [7]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 388,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading17.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 392,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading17.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 399,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse17.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 78
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 78
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 78
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 78
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": true,
+   "titles_differ": false
+  },
+  {
+   "id": "P19",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining multiple domains or ranges in properties",
+   "description": "The domain or range (or both) of a property (relationships and attributes) is defined by stating more than one rdfs:domain or rdfs:range statements. In OWL multiple rdfs:domain or rdfs:range axioms are allowed, but they are interpreted as conjunction, being, therefore, equivalent to the construct owl:intersectionOf. This pitfall is related to the common error that appears when defining domains and ranges described in [7].",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 7,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 418,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse18.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining multiple domains or ranges in properties",
+     "description": "The domain or range (or both) of a property (relationships and attributes) is defined by stating more than one rdfs:domain or rdfs:range statements. In OWL multiple rdfs:domain or rdfs:range axioms are allowed, but they are interpreted as conjunction, being, therefore, equivalent to the construct owl:intersectionOf. This pitfall is related to the common error that appears when defining domains and ranges described in [7]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 407,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading18.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 411,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading18.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 418,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse18.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P20",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Misusing ontology annotations",
+   "description": "The contents of some annotation properties are swapped or misused. This pitfall might affect annotation properties related to natural language information (for example, annotations for naming such as rdfs:label or for providing descriptions such as rdfs:comment). Other types of annotation could also be affected as temporal, versioning information, among others.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [
+    {
+     "text": "This pitfall might affect annotation properties related to natural language information (for example, annotations for naming such as rdfs:label or for providing descriptions such as rdfs:comment).",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 437,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse19.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Misusing ontology annotations",
+     "description": "The contents of some annotation properties are swapped or misused. This pitfall might affect annotation properties related to natural language information (for example, annotations for naming such as rdfs:label or for providing descriptions such as rdfs:comment). Other types of annotation could also be affected as temporal, versioning information, among others."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 426,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading19.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 430,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading19.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 437,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse19.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P21",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Using a miscellaneous class",
+   "description": "This pitfall refers to the creation of a class with the only goal of classifying the instances that do not belong to any of its sibling classes (classes with which the miscellaneous problematic class shares a common direct ancestor).",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Using a miscellaneous class",
+     "description": "This pitfall refers to the creation of a class with the only goal of classifying the instances that do not belong to any of its sibling classes (classes with which the miscellaneous problematic class shares a common direct ancestor)."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 445,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading20.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 449,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading20.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 456,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse20.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P22",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Using different naming conventions in the ontology",
+   "description": "The ontology elements are not named following the same convention (for example CamelCase or use of delimiters as \"-\" or \"_\") . Some notions about naming conventions are provided in [2].",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [
+    {
+     "text": "The ontology elements are not named following the same convention (for example CamelCase or use of delimiters as \"-\" or \"_\") .",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 475,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse21.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "references": [
+    {
+     "ref": 2,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 475,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse21.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Using different naming conventions in the ontology",
+     "description": "The ontology elements are not named following the same convention (for example CamelCase or use of delimiters as \"-\" or \"_\") . Some notions about naming conventions are provided in [2]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 464,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading21.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 468,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading21.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 475,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse21.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P23",
+   "source_files": [
+    "OC-S035.html",
+    "OC-S035-oops-CheckersCatalogue.java",
+    "OC-S035-oops-catalogue.jsp"
+   ],
+   "title": "Duplicating a datatype already provided by the implementation language",
+   "description": "A class and its corresponding individuals are created to represent existing datatypes in the implementation language.",
+   "importance": "IMPORTANT",
+   "categories": [
+    "N1"
+   ],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Duplicating a datatype already provided by the implementation language",
+     "description": "A class and its corresponding individuals are created to represent existing datatypes in the implementation language."
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": "Duplicating a datatype already provided by the implementation language",
+     "description": "A class and its corresponding individuals are created to represent existing datatypes in the implementation language."
+    },
+    "OC-S035-oops-catalogue.jsp": {
+     "title": "Duplicating a datatype already provided by the implementation language"
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 483,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading22.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 487,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading22.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 494,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse22.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    "OC-S035-oops-CheckersCatalogue.java": {
+     "title": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 84
+     },
+     "description": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 84
+     },
+     "importance": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 84
+     },
+     "categories": {
+      "file": "OC-S035-oops-CheckersCatalogue.java",
+      "line": 84
+     }
+    },
+    "OC-S035-oops-catalogue.jsp": {
+     "title": {
+      "file": "OC-S035-oops-catalogue.jsp",
+      "line": 84
+     }
+    }
+   },
+   "implementation_status": "unimplemented (listed in CHECKER_INFOS_UNIMPLEMENTED)",
+   "arity": "ONE",
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P24",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Using recursive definitions",
+   "description": "An ontology element (a class, an object property or a datatype property) is used in its own definition. Some examples of this would be: (a) the definition of a class as the enumeration of several classes including itself; (b) the appearance of a class within its owl:equivalentClass or rdfs:subClassOf axioms; (c) the appearance of an object property in its rdfs:domain or range rdfs:range definitions; or (d) the appearance of a datatype property in its rdfs:domain definition.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [
+    {
+     "text": "Some examples of this would be: (a) the definition of a class as the enumeration of several classes including itself;",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 513,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse23.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Using recursive definitions",
+     "description": "An ontology element (a class, an object property or a datatype property) is used in its own definition. Some examples of this would be: (a) the definition of a class as the enumeration of several classes including itself; (b) the appearance of a class within its owl:equivalentClass or rdfs:subClassOf axioms; (c) the appearance of an object property in its rdfs:domain or range rdfs:range definitions; or (d) the appearance of a datatype property in its rdfs:domain definition."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 502,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading23.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 506,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading23.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 513,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse23.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P25",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining a relationship as inverse to itself",
+   "description": "A relationship is defined as inverse of itself. In this case, this relationship could have been defined as owl:SymmetricProperty instead.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining a relationship as inverse to itself",
+     "description": "A relationship is defined as inverse of itself. In this case, this relationship could have been defined as owl:SymmetricProperty instead."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 521,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading24.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 525,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading24.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 532,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse24.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P26",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining inverse relationships for a symmetric one",
+   "description": "A symmetric object property (owl:SymmetricProperty) is defined as inverse of another object property (using owl:inverseOf).",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining inverse relationships for a symmetric one",
+     "description": "A symmetric object property (owl:SymmetricProperty) is defined as inverse of another object property (using owl:inverseOf)."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 540,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading25.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 544,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading25.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 551,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse25.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P27",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining wrong equivalent properties",
+   "description": "Two object properties or two datatype properties are defined as equivalent, using owl:equivalentProperty, even though they do not have the same semantics.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining wrong equivalent properties",
+     "description": "Two object properties or two datatype properties are defined as equivalent, using owl:equivalentProperty, even though they do not have the same semantics."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 559,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading26.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 563,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading26.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 570,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse26.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P28",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining wrong symmetric relationships",
+   "description": "A relationship is defined as symmetric, using owl:SymmetricProperty, when the relationship is not necessarily symmetric.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining wrong symmetric relationships",
+     "description": "A relationship is defined as symmetric, using owl:SymmetricProperty, when the relationship is not necessarily symmetric."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 578,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading27.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 582,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading27.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 589,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse27.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P29",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining wrong transitive relationships",
+   "description": "A relationship is defined as transitive, using owl:TransitiveProperty, when the relationship is not necessarily transitive.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining wrong transitive relationships",
+     "description": "A relationship is defined as transitive, using owl:TransitiveProperty, when the relationship is not necessarily transitive."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 597,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading28.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 601,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading28.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 608,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse28.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P30",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Equivalent classes not explicitly declared",
+   "description": "This pitfall consists in missing the definition of equivalent classes (owl:equivalentClass) in case of duplicated concepts. When an ontology reuses terms from other ontologies, classes that have the same meaning should be defined as equivalent in order to benefit the interoperability between both ontologies.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Equivalent classes not explicitly declared",
+     "description": "This pitfall consists in missing the definition of equivalent classes (owl:equivalentClass) in case of duplicated concepts. When an ontology reuses terms from other ontologies, classes that have the same meaning should be defined as equivalent in order to benefit the interoperability between both ontologies."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 616,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading29.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 620,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading29.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 627,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse29.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P31",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Defining wrong equivalent classes",
+   "description": "Two classes are defined as equivalent, using owl:equivalentClass, when they are not necessarily equivalent.",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Defining wrong equivalent classes",
+     "description": "Two classes are defined as equivalent, using owl:equivalentClass, when they are not necessarily equivalent."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 635,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading30.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 639,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading30.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 646,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse30.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P32",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Several classes with the same label",
+   "description": "Two or more classes have the same content for natural language annotations for naming, for example the rdfs:label annotation. This pitfall might involve lack of accuracy when defining terms.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [
+    {
+     "text": "Two or more classes have the same content for natural language annotations for naming, for example the rdfs:label annotation.",
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 665,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse31.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Several classes with the same label",
+     "description": "Two or more classes have the same content for natural language annotations for naming, for example the rdfs:label annotation. This pitfall might involve lack of accuracy when defining terms."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 654,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading31.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 658,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading31.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 665,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse31.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P33",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Creating a property chain with just one property",
+   "description": "The OWL 2 construct owl:propertyChainAxiom allows a property to be defined as the composition of several properties (see http://www.w3.org/TR/owl2-new-features/F8:_Property_Chain_Inclusion for additional details). In this sense, when an individual \"a\" is connected with an individual \"b\" by a chain of two or more object properties (specified in the antecedent of the chain), it is necessary to connect \"a\" with \"b\" by using the object property in the consequent of the chain. This pitfall consists in creating a property chain (owl:propertyChainAxiom) that includes only one property in the antecedent part.",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Creating a property chain with just one property",
+     "description": "The OWL 2 construct owl:propertyChainAxiom allows a property to be defined as the composition of several properties (see http://www.w3.org/TR/owl2-new-features/F8:_Property_Chain_Inclusion for additional details). In this sense, when an individual \"a\" is connected with an individual \"b\" by a chain of two or more object properties (specified in the antecedent of the chain), it is necessary to connect \"a\" with \"b\" by using the object property in the consequent of the chain. This pitfall consists in creating a property chain (owl:propertyChainAxiom) that includes only one property in the antecedent part."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 673,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading32.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 677,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading32.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 684,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse32.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P34",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Untyped class",
+   "description": "An ontology element is used as a class without having been explicitly declared as such using the primitives owl:Class or rdfs:Class. This pitfall is related with the common problems listed in [8].",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 8,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 703,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse33.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Untyped class",
+     "description": "An ontology element is used as a class without having been explicitly declared as such using the primitives owl:Class or rdfs:Class. This pitfall is related with the common problems listed in [8]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 692,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading33.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 696,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading33.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 703,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse33.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P35",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Untyped property",
+   "description": "An ontology element is used as a property without having been explicitly declared as such using the primitives rdf:Property, owl:ObjectProperty or owl:DatatypeProperty. This pitfall is related with the common problems listed in [8].",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 8,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 722,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse34.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Untyped property",
+     "description": "An ontology element is used as a property without having been explicitly declared as such using the primitives rdf:Property, owl:ObjectProperty or owl:DatatypeProperty. This pitfall is related with the common problems listed in [8]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 711,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading34.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 715,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading34.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 722,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse34.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P36",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "URI contains file extension",
+   "description": "This pitfall occurs if file extensions such as \".owl\", \".rdf\", \".ttl\", \".n3\" and \".rdfxml\" are included in an ontology URI. This pitfall is related with the recommendations provided in [9].",
+   "importance": "MINOR",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 9,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 741,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse35.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "URI contains file extension",
+     "description": "This pitfall occurs if file extensions such as \".owl\", \".rdf\", \".ttl\", \".n3\" and \".rdfxml\" are included in an ontology URI. This pitfall is related with the recommendations provided in [9]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 730,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading35.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 734,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading35.accordion-header/button.accordion-button.collapsed/span.badge.bg-warning"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 741,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse35.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P37",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Ontology not available on the Web",
+   "description": "This pitfall occurs when the ontology code (OWL encoding) or its documentation (HTML document) is missing when looking up its URI. This pitfall deals with the first point from the Linked Data star system that states \"On the web\" ([10] and [11]). Guidelines in [12] also recommends to \"Publish your vocabulary on the Web at a stable URI\". This pitfall is also related to the problems listed in [8] and [5].",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 5,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 8,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 10,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 11,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 12,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Ontology not available on the Web",
+     "description": "This pitfall occurs when the ontology code (OWL encoding) or its documentation (HTML document) is missing when looking up its URI. This pitfall deals with the first point from the Linked Data star system that states \"On the web\" ([10] and [11]). Guidelines in [12] also recommends to \"Publish your vocabulary on the Web at a stable URI\". This pitfall is also related to the problems listed in [8] and [5]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 749,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading36.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 753,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading36.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 760,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse36.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P38",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "No OWL ontology declaration",
+   "description": "This pitfall consists in not declaring the owl:Ontology tag, which provides the ontology metadata. The owl:Ontology tag aims at gathering metadata about a given ontology such as version information, license, provenance, creation date, and so on. It is also used to declare the inclusion of other ontologies.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "No OWL ontology declaration",
+     "description": "This pitfall consists in not declaring the owl:Ontology tag, which provides the ontology metadata. The owl:Ontology tag aims at gathering metadata about a given ontology such as version information, license, provenance, creation date, and so on. It is also used to declare the inclusion of other ontologies."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 768,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading37.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 772,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading37.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 779,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse37.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P39",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Ambiguous namespace",
+   "description": "This pitfall consists in declaring neither the ontology URI nor the xml:base namespace. If this is the case, the ontology namespace is matched to the file location. This situation is not desirable, as the location of a file might change while the ontology should remain stable, as proposed in [12].",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 12,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 798,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse38.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Ambiguous namespace",
+     "description": "This pitfall consists in declaring neither the ontology URI nor the xml:base namespace. If this is the case, the ontology namespace is matched to the file location. This situation is not desirable, as the location of a file might change while the ontology should remain stable, as proposed in [12]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 787,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading38.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 791,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading38.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 798,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse38.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P40",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "Namespace hijacking",
+   "description": "It refers to reusing or referring to terms from another namespace that are not defined in such namespace. This is an undesirable situation as no information can be retrieved when looking up those undefined terms. This pitfall is related to the Linked Data publishing guidelines provided in [11]: \"Only define new terms in a namespace that you control\" and to the guidelines provided in [5].",
+   "importance": "CRITICAL",
+   "categories": [],
+   "examples": [],
+   "references": [
+    {
+     "ref": 5,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 817,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse39.accordion-collapse.collapse/div.accordion-body"
+     }
+    },
+    {
+     "ref": 11,
+     "source_file": "OC-S035.html",
+     "locator": {
+      "file": "OC-S035.html",
+      "line": 817,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse39.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   ],
+   "texts": {
+    "OC-S035.html": {
+     "title": "Namespace hijacking",
+     "description": "It refers to reusing or referring to terms from another namespace that are not defined in such namespace. This is an undesirable situation as no information can be retrieved when looking up those undefined terms. This pitfall is related to the Linked Data publishing guidelines provided in [11]: \"Only define new terms in a namespace that you control\" and to the guidelines provided in [5]."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 806,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading39.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 810,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading39.accordion-header/button.accordion-button.collapsed/span.badge.bg-danger"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 817,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse39.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  },
+  {
+   "id": "P41",
+   "source_files": [
+    "OC-S035.html"
+   ],
+   "title": "No license declared",
+   "description": "The ontology metadata omits information about the license that applies to the ontology.",
+   "importance": "IMPORTANT",
+   "categories": [],
+   "examples": [],
+   "references": [],
+   "texts": {
+    "OC-S035.html": {
+     "title": "No license declared",
+     "description": "The ontology metadata omits information about the license that applies to the ontology."
+    }
+   },
+   "locators": {
+    "OC-S035.html": {
+     "title": {
+      "file": "OC-S035.html",
+      "line": 825,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading40.accordion-header/button.accordion-button.collapsed"
+     },
+     "importance": {
+      "file": "OC-S035.html",
+      "line": 829,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/h2#panelsStayOpen-heading40.accordion-header/button.accordion-button.collapsed/span.badge"
+     },
+     "description": {
+      "file": "OC-S035.html",
+      "line": 836,
+      "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item/div#panelsStayOpen-collapse40.accordion-collapse.collapse/div.accordion-body"
+     }
+    }
+   },
+   "texts_differ": false,
+   "titles_differ": false
+  }
+ ],
+ "categories": [
+  {
+   "id": "H0",
+   "parent": null,
+   "title": null,
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 95
+   }
+  },
+  {
+   "id": "C1",
+   "parent": "H0",
+   "title": "Classification by Dimension",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 96
+   }
+  },
+  {
+   "id": "S1",
+   "parent": "C1",
+   "title": "Structural Dimension",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 98
+   }
+  },
+  {
+   "id": "N1",
+   "parent": "S1",
+   "title": "Modelling Decisions",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 99
+   }
+  },
+  {
+   "id": "N2",
+   "parent": "S1",
+   "title": "Wrong Inference",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 100
+   }
+  },
+  {
+   "id": "N3",
+   "parent": "S1",
+   "title": "No Inference",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 101
+   }
+  },
+  {
+   "id": "N41",
+   "parent": "S1",
+   "title": "Ontology language",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 102
+   }
+  },
+  {
+   "id": "S2",
+   "parent": "C1",
+   "title": "Functional Dimension",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 103
+   }
+  },
+  {
+   "id": "N4",
+   "parent": "S2",
+   "title": "Real World Modelling or Common Sense",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 104
+   }
+  },
+  {
+   "id": "N5",
+   "parent": "S2",
+   "title": "Requirements Completeness",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 106
+   }
+  },
+  {
+   "id": "N51",
+   "parent": "S2",
+   "title": "Application context",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 107
+   }
+  },
+  {
+   "id": "S3",
+   "parent": "C1",
+   "title": "Usability-Profiling Dimension",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 108
+   }
+  },
+  {
+   "id": "N6",
+   "parent": "S3",
+   "title": "Ontology Clarity",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 110
+   }
+  },
+  {
+   "id": "N7",
+   "parent": "S3",
+   "title": "Ontology Understanding",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 111
+   }
+  },
+  {
+   "id": "N8",
+   "parent": "S3",
+   "title": "Ontology Metadata",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 112
+   }
+  },
+  {
+   "id": "C2",
+   "parent": "H0",
+   "title": "Classification by Evaluation Criteria",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 113
+   }
+  },
+  {
+   "id": "S4",
+   "parent": "C2",
+   "title": "Consistency",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 115
+   }
+  },
+  {
+   "id": "S5",
+   "parent": "C2",
+   "title": "Completeness",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 116
+   }
+  },
+  {
+   "id": "S6",
+   "parent": "C2",
+   "title": "Consciseness",
+   "locator": {
+    "file": "OC-S035-oops-PitfallCategory.java",
+    "line": 117
+   }
+  }
+ ],
+ "importance_levels": [
+  {
+   "java": "CRITICAL",
+   "page_label": "Critical",
+   "locator": {
+    "file": "OC-S035-oops-catalogue.jsp",
+    "line": 91
+   }
+  },
+  {
+   "java": "IMPORTANT",
+   "page_label": "Important",
+   "locator": {
+    "file": "OC-S035-oops-catalogue.jsp",
+    "line": 91
+   }
+  },
+  {
+   "java": "MINOR",
+   "page_label": "Minor",
+   "locator": {
+    "file": "OC-S035-oops-catalogue.jsp",
+    "line": 91
+   }
+  }
+ ],
+ "html_references": [
+  {
+   "ref": 1,
+   "authors_year": "Aguado-De Cea, G., Montiel-Ponsoda, E., Poveda-Villalón, M., and Giraldo-Pasmin, O.X. (2015).",
+   "title_text": "Lexicalizing Ontologies: The issues behind the labels. In Multimodal communication in the 21st century: Professional and academic challenges. 33rd Conference of the Spanish Association of Applied Linguistics (AESLA), XXXIII AESLA.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 849,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 2,
+   "authors_year": "Noy, N. F., McGuinness, D. L., et al. (2001).",
+   "title_text": "Ontology development 101: A guide to creating your first ontology.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 865,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 3,
+   "authors_year": "Gómez-Pérez, A. (1999).",
+   "title_text": "Evaluation of Taxonomic Knowledge in Ontologies and Knowledge Bases. Proceedings of the Banff Knowledge Acquisition for Knowledge-Based Systems Workshop. Alberta, Canada.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 881,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 4,
+   "authors_year": "Montiel-Ponsoda, E., Vila Suero, D., Villazón-Terrazas, B., Dunsire, G., Escolano Rodríguez, E., Gómez-Pérez, A. (2011).",
+   "title_text": "Style guidelines for naming and labeling ontologies in the multilingual web.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 897,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 5,
+   "authors_year": "Vrandecic, D. (2010).",
+   "title_text": "Ontology Evaluation. PhD thesis.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 913,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 6,
+   "authors_year": "Gómez-Pérez, A. (2004).",
+   "title_text": "Ontology evaluation. In Handbook on ontologies, pages 251-273. Springer.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 929,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 7,
+   "authors_year": "Rector, A., Drummond, N., Horridge, M., Rogers, J., Knublauch, H., Stevens, R., Wang, H., and Wroe, C. (2004).",
+   "title_text": "Owl pizzas: Practical experience of teaching owl-dl: Common errors & common patterns. In Engineering Knowledge in the Age of the Semantic Web, pages 63-81. Springer.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 945,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 8,
+   "authors_year": "Hogan, A., Harth, A., Passant, A., Decker, S., and Polleres, A. (2010).",
+   "title_text": "Weaving the pedantic web. In Proceedings of the WWW2010 Workshop on Linked Data on the Web, LDOW 2010, Raleigh, USA, April 27, 2010.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 961,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 9,
+   "authors_year": "Archer, P., Goedertier, S., and Loutas, N. (2012).",
+   "title_text": "D7. 1.3-study on persistent URIs, with identification of best practices and recommendations on the topic for the Mss and the EC. PwC EU Services.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 977,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 10,
+   "authors_year": "Bernes-Lee Tim. (2006).",
+   "title_text": "“Linked Data - Design issues”. http://www.w3.org/DesignIssues/LinkedData.html",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 993,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 11,
+   "authors_year": "Heath, T. and Bizer, C. (2011).",
+   "title_text": "Linked Data: Evolving the Web into a Global Data Space. Morgan & Claypool, 1st edition.",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 1009,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  },
+  {
+   "ref": 12,
+   "authors_year": "Vatant, B. (2012).",
+   "title_text": "Is your linked data vocabulary 5-star?. http://bvatant.blogspot.fr/2012/02/is-your-linked-data-vocabulary-5-star_9588.html",
+   "locator": {
+    "file": "OC-S035.html",
+    "line": 1025,
+    "path": "body/div#wrap/div#main/div#accordion-wrap.scrollspy-example/div#accordionPanelsStayOpenExample.accordion/div.accordion-item"
+   }
+  }
+ ],
+ "inputs": [
+  {
+   "path": "_local/sources/OC-S035.html",
+   "sha256": "dca72686d2135bcf9da3e457f48cb1d0fdf569ea4a8a7bf4de128ea839e7ba96"
+  },
+  {
+   "path": "tmp/once/oops/pitfalls.json",
+   "sha256": "f7cdee3ccb00568707b394276f9d99be78faa425a00c9b4dba77fbf7a827e9de"
+  },
+  {
+   "path": "tmp/once/oops/extract_oops.py",
+   "sha256": "4a269f2d274969ffe51632c02208be3f640e708305d7cf2239c45cc5c4a9b615"
+  },
+  {
+   "path": "tmp/once/manifest.json",
+   "sha256": "4ff8c25e861266c9b7ea8b712115d406176929b28a35eb2130cb765a97d0555e"
+  }
+ ],
+ "checks": {
+  "pitfall_count": 41,
+  "html_pitfall_count": 41,
+  "java_pitfall_count": 8,
+  "ids_unique": true,
+  "every_pitfall_has_title": true,
+  "every_pitfall_has_description": true,
+  "ids_in_html_only": [
+   "P02",
+   "P03",
+   "P04",
+   "P05",
+   "P06",
+   "P07",
+   "P08",
+   "P10",
+   "P11",
+   "P12",
+   "P13",
+   "P19",
+   "P20",
+   "P21",
+   "P22",
+   "P24",
+   "P25",
+   "P26",
+   "P27",
+   "P28",
+   "P29",
+   "P30",
+   "P31",
+   "P32",
+   "P33",
+   "P34",
+   "P35",
+   "P36",
+   "P37",
+   "P38",
+   "P39",
+   "P40",
+   "P41"
+  ],
+  "ids_in_java_only": [],
+  "ids_P01_to_P41_complete": true,
+  "ids_with_differing_description_text_after_whitespace_normalisation": [
+   "P18"
+  ],
+  "ids_with_differing_titles_across_files": [],
+  "ids_with_importance_conflict": [],
+  "category_count": 19,
+  "flavour_ids_present": [],
+  "dimensions_in_html": false
+ },
+ "notes": [
+  "The HTML page lists no categories or dimensions per pitfall. Categories come only from the Java file, for 8 pitfalls.",
+  "No pitfall id has a flavour suffix such as P40-A."
+ ],
+ "generated_by": "tmp/once/oops/catalogue.py"
+}
