@@ -61,7 +61,7 @@ From any project directory, use the absolute helper path recorded from the loade
 ```sh
 uv run python -B /path/to/project/.engineering-skills/run.py scripts/package.py route mechanical-engineer --mode local-retrieval
 printf '%s\n' '{"term":"NASA","snapshot":"nasa-base-03"}' | uv run python -B /path/to/project/.engineering-skills/run.py kb/resources.py discover
-uv run python -B /path/to/project/.engineering-skills/run.py kb/catalog.py --db /path/to/project/.engineering-skills/runtime/VERSION/kb/engineering.sqlite3 find --method exact R-SEH-NTRS-C4-ORDERED
+uv run python -B /path/to/project/.engineering-skills/run.py kb/catalog.py --db /path/to/project/.engineering-skills/runtime/VERSION/kb/engineering/engineering.sqlite3 find --method exact R-SEH-NTRS-C4-ORDERED
 ```
 
 An owner-authorized private database path must be explicit and outside the common runtime. Retrieval, skill installation, and discovery do not authorize engineering actions.

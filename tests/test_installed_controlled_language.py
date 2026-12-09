@@ -132,7 +132,7 @@ class ControlledLanguageTests(unittest.TestCase):
                     ('profiles/', 'skills/')
                 ):
                     release.extract(path, runtime)
-        database = runtime / 'kb/engineering.sqlite3'
+        database = runtime / 'kb/engineering/engineering.sqlite3'
         database.parent.mkdir()
         with sqlite3.connect(database) as connection:
             connection.execute('CREATE TABLE fixture (label TEXT)')

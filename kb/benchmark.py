@@ -81,7 +81,7 @@ import relational  # noqa: E402
 BENCH_DIR = ROOT / 'kb' / 'benchmark'
 VERSION_FILE = BENCH_DIR / 'version.json'
 STATES_FILE = BENCH_DIR / 'question_states.json'
-CATALOGUE = ROOT / 'kb' / 'oops_catalogue.json'
+CATALOGUE = ROOT / 'kb' / 'ontology-engineering' / 'oops_catalogue.json'
 DEFECTS_FIXTURE = ROOT / 'tests' / 'fixtures' / 'ontology_defects.json'
 QUESTION_STATES = ('held_out', 'known', 'retired')
 LEVELS = ('L1', 'L2')

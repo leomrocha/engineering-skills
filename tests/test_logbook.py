@@ -20,7 +20,7 @@ import zipfile
 
 PKG=Path(__file__).resolve().parents[1]
 SCRIPT=PKG/'skills/verified-improvement/logbook.py'
-KB=PKG/'kb/engineering.sqlite3'
+KB=PKG/'kb/engineering/engineering.sqlite3'
 spec=importlib.util.spec_from_file_location('logbook',SCRIPT)
 log=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)

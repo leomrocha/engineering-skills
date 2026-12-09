@@ -52,7 +52,7 @@ class SystemsHandoff(unittest.TestCase):
         self.assertEqual(result['outcome'],'FAIL')
         self.assertTrue(result['source']['locator'])
         self.assertEqual(self.evaluate(task,dict(facts,report_task='T-7'))['outcome'],'PASS')
-        common=ROOT/'kb/engineering.sqlite3'
+        common=ROOT/'kb/engineering/engineering.sqlite3'
         before=hashlib.sha256(common.read_bytes()).digest()
         localdb=self.work/'private.sqlite3'
         self.call('kb/resources.py','private-init',localdb)

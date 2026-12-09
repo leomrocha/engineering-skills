@@ -40,7 +40,7 @@ class SetupTests(unittest.TestCase):
         install(self.tmp/'separate-source',['knowledge-search'],runtime=source)
         project=self.tmp/'separate-source'
         binding=json.loads((project/'.engineering-skills/binding.json').read_text())
-        self.assertEqual(binding['database_sha256'],hashlib.sha256((project/binding['runtime_path']/'kb/engineering.sqlite3').read_bytes()).hexdigest())
+        self.assertEqual(binding['database_sha256'],hashlib.sha256((project/binding['runtime_path']/'kb/engineering/engineering.sqlite3').read_bytes()).hexdigest())
         sub=project/'nested/subdir';sub.mkdir(parents=True)
         helper=project/'.engineering-skills/run.py'
         source.rename(hidden)
@@ -142,7 +142,7 @@ class SetupTests(unittest.TestCase):
 
     def test_database_digest_mismatch_blocks_runtime_and_text_skill_is_independent(self):
         project=self.tmp/'digest';install(project,['knowledge-search'])
-        db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
+        db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
         result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
         self.assertEqual(result.returncode,3);self.assertIn('digest mismatch',result.stderr)
         db.write_bytes(original)

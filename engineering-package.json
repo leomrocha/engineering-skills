@@ -65,7 +65,7 @@
     "kb/controlled_language.py",
     "kb/controlled_language.sql",
     "kb/corpus.jsonl",
-    "kb/engineering.sqlite3",
+    "kb/engineering/engineering.sqlite3",
     "kb/example.json",
     "kb/knowledge.py",
     "kb/nasa-acquisition.json",

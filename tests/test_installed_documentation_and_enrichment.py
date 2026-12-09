@@ -69,7 +69,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
         assess(facts, 'NOT_APPLICABLE', record['scope'])
 
     def test_existing_dbpedia_link(self):
-        links = call('kb/catalog.py', '--db', ROOT / 'kb/engineering.sqlite3', 'links', 'DBP-SE')
+        links = call('kb/catalog.py', '--db', ROOT / 'kb/engineering/engineering.sqlite3', 'links', 'DBP-SE')
         related = next(row for row in links if row['predicate'] == 'related_primary' and row['object_id'] == 'NASA-VR')
         self.assertEqual(related['scope'], 'concept identifier')
         self.assertIn('Product verification reports', related['locator'])

@@ -69,7 +69,7 @@ class LineageHandoff(unittest.TestCase):
         self.assertTrue(primary['checks'])
         self.assertIn('adopts',primary['scope'])
         private=self.cwd/'private.sqlite3'
-        common=ROOT/'kb/engineering.sqlite3'
+        common=ROOT/'kb/engineering/engineering.sqlite3'
         before=hashlib.sha256(common.read_bytes()).digest()
         self.cmd('kb/resources.py','private-init',private)
         self.cmd('kb/resources.py','private-add',private,payload=dict(id='event',rev=1,kind='decision',access_scope='PROJECT',

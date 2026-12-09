@@ -1,6 +1,6 @@
-# Provenance of kb/oops_catalogue.json
+# Provenance of kb/ontology-engineering/oops_catalogue.json
 
-`kb/oops_catalogue.json` holds extracted knowledge about the OOPS! (OntOlogy Pitfall Scanner) pitfall catalogue. It does not hold the original files.
+`kb/ontology-engineering/oops_catalogue.json` holds extracted knowledge about the OOPS! (OntOlogy Pitfall Scanner) pitfall catalogue. It does not hold the original files.
 
 ## Source of the catalogue
 
@@ -29,7 +29,7 @@
 
    - `tmp/once/oops/extract_oops.py` reads the Java and JSP files and writes `tmp/once/oops/pitfalls.json` (8 unimplemented pitfalls, 19 categories, importance labels).
    - `tmp/once/oops/catalogue.py` reads `OC-S035.html` and `pitfalls.json` and writes `tmp/once/oops/catalogue.json` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
-   - `kb/oops_catalogue.json` is the catalogue file that the repository tracks. Its `header` names the inputs with SHA-256.
+   - `kb/ontology-engineering/oops_catalogue.json` is the catalogue file that the repository tracks. Its `header` names the inputs with SHA-256.
 
 2. **Content**
 
@@ -53,5 +53,5 @@
 
 2. **Open limits**
 
-   - The page `OC-S035.html` holds no licence statement. The statements above come from the repository files. The `header.licence_evidence` field of `kb/oops_catalogue.json` lists the pitfalls whose text comes from the page only.
+   - The page `OC-S035.html` holds no licence statement. The statements above come from the repository files. The `header.licence_evidence` field of `kb/ontology-engineering/oops_catalogue.json` lists the pitfalls whose text comes from the page only.
    - The repository holds no copy of the Apache-2.0 licence text and no change notice for this file.

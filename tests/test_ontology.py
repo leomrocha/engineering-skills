@@ -661,7 +661,7 @@ class ExportMappingTests(unittest.TestCase):
         self.assertEqual(text.count('kb:hasMeaning'), 2)
 
 
-@unittest.skip('kb/engineering.sqlite3 holds the ontology tables under their names before the kb_, src_, tmp_build_ and hist_ prefixes')
+@unittest.skip('kb/engineering/engineering.sqlite3 holds the ontology tables under their names before the kb_, src_, tmp_build_ and hist_ prefixes')
 class ShippedDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

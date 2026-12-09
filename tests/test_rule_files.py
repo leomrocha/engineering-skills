@@ -64,7 +64,7 @@ class ChecksTest(unittest.TestCase):
         text = (FOLDER / "checks.json").read_text()
         for word in ("_local", "tmp/", '"db"'):
             self.assertNotIn(word, text)
-        self.assertEqual(self.checks["oops_catalogue"], "kb/oops_catalogue.json")
+        self.assertEqual(self.checks["oops_catalogue"], "kb/ontology-engineering/oops_catalogue.json")
 
     def test_class_without_superclass_is_open_work(self):
         entry = next(c for c in self.checks["checks"] if c["id"] == "source.structure.class_without_superclass")

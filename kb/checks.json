@@ -495,5 +495,5 @@
   "P40": "needs web access",
   "P41": "the KB tables hold no ontology header"
  },
- "oops_catalogue": "kb/oops_catalogue.json"
+ "oops_catalogue": "kb/ontology-engineering/oops_catalogue.json"
 }

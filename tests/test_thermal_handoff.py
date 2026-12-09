@@ -53,7 +53,7 @@ class ThermalHandoff(unittest.TestCase):
         self.assertEqual(list(self.work.iterdir()),[])
 
     def test_published_benchmark_and_project_observation(self):
-        db=ROOT/'kb/engineering.sqlite3'
+        db=ROOT/'kb/engineering/engineering.sqlite3'
         before=hashlib.sha256(db.read_bytes()).digest()
         def qty(v,u):return dict(annual_gas_savings=dict(value=v,unit=u))
         r=self.check('EX-AIRSEAL',[(qty(12.43,'million Btu/y'),'PASS',None),

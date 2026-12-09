@@ -5,7 +5,7 @@ State: pre-implementation contract and disposable fixtures. No setup has been ru
 ## Pinned inputs
 
 1. Engineering Skills 0.5.23 ZIP: `engineering-skills-0.5.23.zip`, 17,056,949 bytes, SHA-256 `d9484c64201fd86b85c9a9078849ba4d20610c71b16e84db4399d30dc8c52d7c`.
-2. Its database is `kb/engineering.sqlite3`, SHA-256 `cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a`.
+2. Its database is `kb/engineering/engineering.sqlite3`, SHA-256 `cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a`.
 3. Reference archive: `tmp_skills.zip`, SHA-256 `2435dd9a323a08f8053c27faa81a21bbb44ce81a2193d6f43c3bebe8cf93a885`.
 4. Official skills CLI: `skills` npm package 1.10.0, registry integrity `sha512-GCi3k1IoaJuRlra9ebby+ANYphAnkBiehRm6ql+FIGA33pM6cLGTWLyrzC+Pxt5HIT95q5o92niW8B0oKWM2fQ==`; telemetry must be disabled.
 5. Normative skill-file shape follows the Agent Skills specification. Codex startup discovery uses the documented project `AGENTS.md` chain.

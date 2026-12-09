@@ -6,7 +6,7 @@ import unittest
 
 class ReportReview(unittest.TestCase):
     def test_control_records(self):
-        db = ROOT / 'kb/engineering.sqlite3'
+        db = ROOT / 'kb/engineering/engineering.sqlite3'
         before = sha256(db.read_bytes()).digest()
         role = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(role['procedure']['id'], 'knowledge-search')

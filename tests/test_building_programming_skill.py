@@ -55,7 +55,7 @@ class BuildingProgramming(unittest.TestCase):
         self.assertEqual(list(self.work.iterdir()),[])
 
     def test_published_room_example(self):
-        p=ROOT/'kb/engineering.sqlite3'
+        p=ROOT/'kb/engineering/engineering.sqlite3'
         digest=hashlib.sha256(p.read_bytes()).digest()
         facts=dict(area_per_person=dict(unit='ft2/person',value=25),people=dict(unit='people',value=28))
         example=self.evaluate('EXHIBIT',facts)

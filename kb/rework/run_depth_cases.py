@@ -24,7 +24,7 @@ def main(db,workers):
     print(json.dumps(dict(replayed_twice=len(rows),outcomes=outcomes),sort_keys=True))
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--db',type=Path,default=HERE.parent/'engineering.sqlite3')
+    p.add_argument('--db',type=Path,default=HERE.parent/'engineering'/'engineering.sqlite3')
     p.add_argument('--workers',type=int,default=4)
     a=p.parse_args()
     if not 1<=a.workers<=32:p.error('workers must be between 1 and 32')

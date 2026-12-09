@@ -131,7 +131,7 @@ def plan_stage(args) -> None:
     manifest = json.loads((runtime / 'engineering-package.json').read_text())
     if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.get('version'))):
         raise ValueError('runtime version must be a major.minor.patch package version')
-    db = runtime / 'kb' / 'engineering.sqlite3'
+    db = runtime / 'kb' / 'engineering' / 'engineering.sqlite3'
     if not db.is_file():
         raise ValueError('common SQLite database is missing')
     known = available_skills(runtime)
@@ -276,7 +276,7 @@ def apply_stage(args) -> None:
     if cli_version(cli) != plan['skills_cli_version']:
         raise ValueError('skills CLI version changed since staging')
     source, runtime = stage / 'runtime', project / plan['runtime_relative']
-    if tree_hash(source) != plan['runtime_tree_sha256'] or sha_file(source / 'kb/engineering.sqlite3') != plan['database_sha256']:
+    if tree_hash(source) != plan['runtime_tree_sha256'] or sha_file(source / 'kb/engineering/engineering.sqlite3') != plan['database_sha256']:
         raise ValueError('staged runtime or database digest changed')
     instruction_rel = checked_relative(plan['instruction_file'])
     skills_rel = checked_relative(plan['skills_dir'])
