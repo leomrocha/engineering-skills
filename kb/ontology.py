@@ -10,10 +10,10 @@ Commands (JSON output):
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
   term-digest TEXT           SHA-256 of the normalized text, for an excluded form
-  closure                    closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
+  closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
                              triage rules without sample, form decisions without review, shared reason texts
-  coverage                   documents without recognition or term run, cited passages without summary
-  structure [--declaration P] [--upper CLASS]
+  coverage [--defects FILE]  documents without recognition or term run, cited passages without summary
+  structure [--declaration P] [--upper CLASS] [--defects FILE]
                              classes without superclass, entities without relation, properties without domain or
                              range, canonical forms shared in one domain, origin properties with a domain, property
                              axioms on non-properties, types from domain or range only, classes outside the upper
@@ -39,6 +39,11 @@ Another command reads a current view only with an as-of date.
 A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
+
+Defect lists of closure, coverage and structure: the command writes every record of each list to the JSON file of
+--defects FILE (default: tmp/defects/COMMAND.json in the current directory). The output prints the count of each
+list and the path of the file under the key defects_file. Key 'lists' of the file: list name to records; the lists
+of the key 'review' of structure get the names 'review.NAME'.
 """
 import argparse
 from datetime import date
@@ -1042,9 +1047,40 @@ def _report(db, checks, done, open_):
             out[name] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
             continue
         rows = db.execute(sql, (reasoning.VIOLATION,) if '?' in sql else ()).fetchall()
-        out[name] = dict(count=len(rows), items=[list(r) for r in rows[:50]])
+        out[name] = dict(count=len(rows), items=[list(r) for r in rows])
     out['status'] = done if all(v['count'] == 0 for v in out.values()) else open_
     return out
+
+
+def split_defects(result, prefix=''):
+    """Move the records of each defect list of a check result out of the result.
+
+    A defect list is a value with the key 'items'. Result: (counts, lists). counts: the check result without the
+    key 'items' of each list; the count and the other keys stay. lists: list name to every record of the list. A
+    list inside a nested result (key 'review' of structure) gets the name 'KEY.NAME'.
+    """
+    counts, lists = {}, {}
+    for name, value in result.items():
+        if isinstance(value, dict) and 'items' in value:
+            lists[prefix + name] = value['items']
+            counts[name] = {k: v for k, v in value.items() if k != 'items'}
+        elif isinstance(value, dict) and any(isinstance(v, dict) and 'items' in v for v in value.values()):
+            counts[name], inner = split_defects(value, f'{prefix}{name}.')
+            lists.update(inner)
+        else:
+            counts[name] = value
+    return counts, lists
+
+
+def write_defects(result, path, check, as_of):
+    """Write every record of each defect list of a check result to the JSON file path. Result: the counts of
+    split_defects with the key defects_file (the path)."""
+    counts, lists = split_defects(result)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(check=check, as_of=as_of, lists=lists), indent=1, sort_keys=True,
+                               ensure_ascii=False) + '\n')
+    counts['defects_file'] = str(path)
+    return counts
 
 
 def closure(db):
@@ -1134,8 +1170,8 @@ def review_lists(db):
         words = normalize(written).split(' ')
         if len(words) >= 2 and (words[0] in STOP_WORDS or words[-1] in STOP_WORDS):
             phrases.append([written, language])
-    return dict(plural_canonical_label=dict(count=len(plural), items=plural[:50]),
-                phrase_form=dict(count=len(phrases), items=phrases[:50]))
+    return dict(plural_canonical_label=dict(count=len(plural), items=plural),
+                phrase_form=dict(count=len(phrases), items=phrases))
 
 
 def classes_outside(db, roots):
@@ -1182,7 +1218,7 @@ def structure(db, declarations=(), upper=()):
     out = _report(db, checks, 'COMPLETE', 'INCOMPLETE')
     if upper:
         outside = classes_outside(db, upper)
-        out['class_outside_upper'] = dict(count=len(outside), items=outside[:50], upper=sorted(upper))
+        out['class_outside_upper'] = dict(count=len(outside), items=outside, upper=sorted(upper))
     if declarations:
         marks = ','.join('?' for _ in declarations)
         rows = db.execute(f"""SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_fact f
@@ -1190,16 +1226,16 @@ def structure(db, declarations=(), upper=()):
             AND f.predicate NOT IN ({marks})
             AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity'))) ORDER BY 1""",
                           list(declarations)).fetchall()
-        out['entity_without_relation'] = dict(count=len(rows), items=[list(r) for r in rows[:50]],
+        out['entity_without_relation'] = dict(count=len(rows), items=[list(r) for r in rows],
                                               declarations=sorted(declarations))
         bare = [[p] for p in sorted(set(declarations)) if db.execute(
             "SELECT 1 FROM current_fact WHERE subject=? AND predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' "
             "AND object_kind='entity'", (p,)).fetchone() is None]
         out['declaration_without_isdefinedby'] = dict(count=len(bare), items=bare, declarations=sorted(set(declarations)))
     warnings = rule_warnings(db)
-    out['rule_filter_warning'] = dict(count=len(warnings), items=warnings[:50])
+    out['rule_filter_warning'] = dict(count=len(warnings), items=warnings)
     stale = owl2rl_stale(db)
-    out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale[:50]])
+    out['owl2rl_stale'] = dict(count=len(stale), items=[[r] for r in stale])
     checks_only = {k: v for k, v in out.items() if k != 'status'}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
@@ -1540,9 +1576,11 @@ def main():
     sub.add_parser('explain').add_argument('fact_id')
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
-    sub.add_parser('closure')
-    sub.add_parser('coverage')
-    st = sub.add_parser('structure')
+    check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure')}
+    for name, command in check_parsers.items():
+        command.add_argument('--defects', type=Path, default=Path('tmp') / 'defects' / f'{name}.json',
+                             help='JSON file for every record of each defect list; default: %(default)s')
+    st = check_parsers['structure']
     st.add_argument('--declaration', action='append', default=[],
                     help='predicate that declares an entity and gives no domain relation; default: key declaration '
                          'of checks.json in the folder of --db')
@@ -1641,6 +1679,8 @@ def main():
             result = seal(db, a.release, json.loads(a.review.read_text()))
         else:
             result = verify(db)
+        if a.action in check_parsers:
+            result = write_defects(result, a.defects, a.action, as_of)
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 
 
