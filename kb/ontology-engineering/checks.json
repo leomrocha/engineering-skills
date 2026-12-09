@@ -1,7 +1,7 @@
 {
  "as_of": "2026-12-09",
  "cq": {
-  "questions": "tests/ontology_creation_competency_questions.md"
+  "questions": "tests/ontology-engineering/ontology_creation_competency_questions.md"
  },
  "declaration": [],
  "upper": []

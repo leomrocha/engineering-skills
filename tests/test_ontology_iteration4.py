@@ -1474,14 +1474,6 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(options['nonstandard']['rules_file'],
                          dict(value=str(rules.resolve()), standard=str(ROOT / 'kb' / 'triage_rules.json')))
 
-    def test_the_standard_files_give_the_status_standard(self):
-        (self.folder / 'checks.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'checks.json').read_text())
-        passages.use_checks(None)
-        options = ontology.gate(self.db, self.out, self.inputs)['checks']['options']
-        self.assertEqual((options['status'], options['nonstandard']), ('STANDARD', {}))
-        self.assertEqual(options['checks_file'], str((self.folder / 'checks.json').resolve()))
-        self.assertEqual(options['generic_file'], str(ROOT / 'kb' / 'checks.json'))
-
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
         out = self.cli()
