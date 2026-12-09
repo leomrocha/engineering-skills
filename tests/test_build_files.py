@@ -36,6 +36,7 @@ def build_files():
     return [p for p in sorted(BUILD.rglob('*')) if p.is_file() and '__pycache__' not in p.parts]
 
 
+@unittest.skipUnless(OC.is_dir(), 'kb/ontology-creation/ moved to _local/archive/ontology-creation/ and left git')
 class BuildFileTests(unittest.TestCase):
     def test_files_exist(self):
         self.assertTrue((OC / 'BUILD.md').is_file())
