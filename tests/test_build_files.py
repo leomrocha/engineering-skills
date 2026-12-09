@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OC = ROOT / 'kb' / 'ontology-creation'
 BUILD = OC / 'build'
 MAPS = OC / 'maps'
-SOURCE_DIR_VALUE = '/Users/lrocha/projects/engineering-skills/_local/sources/'
+SOURCE_DIR_VALUE = str(ROOT / '_local' / 'sources') + '/'
 LOCAL_PATH = re.compile(r'/Users/|/home/|/private/|/var/folders/|[A-Za-z]:\\\\|_local/sources')
 SCRIPTS_WITH_PATHS = ['bin/build.py', 'bin/classify.py', 'bin/find.py', 'bin/forms.py', 'bin/merge.py',
                       'bin/triage.py', 'bin/mkmaps.py', 'it3/mkmap.py', 'gen/common.py', 'it2/common.py']

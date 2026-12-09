@@ -22,7 +22,7 @@ For retrieval-only work, return the requested records and stop at handoff. Check
 
 ### Reopen a local text passage
 
-Run `python -B scripts/package.py intake RECORD.json` for a local text handoff. Keep the record and its source files together in the project. Record question, owner, conditions, applicability and evidence. Each evidence row names title, revision, variant, units, use, claim, relative path, SHA-256 of the complete file, one-based line and exact passage. Retain each conflicting row. A missing source can carry its last known locator. Read the checks alongside the returned record. MATCH confirms the passage only. The engineer evaluates applicability and the owner decides. Inspect visual records separately.
+Run `uv run python -B scripts/package.py intake RECORD.json` for a local text handoff. Keep the record and its source files together in the project. Record question, owner, conditions, applicability and evidence. Each evidence row names title, revision, variant, units, use, claim, relative path, SHA-256 of the complete file, one-based line and exact passage. Retain each conflicting row. A missing source can carry its last known locator. Read the checks alongside the returned record. MATCH confirms the passage only. The engineer evaluates applicability and the owner decides. Inspect visual records separately.
 
 ## Knowledge-base curator
 

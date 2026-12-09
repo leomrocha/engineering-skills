@@ -9,7 +9,7 @@ description: Write or revise engineering plans, proposals, research findings, re
 
 Use across engineering personas when the task calls for a plan, technical explanation, research report, status summary or revision of any of these. Apply it in chat and in documents. Read each applicable `AGENTS.md` in full. Use the requested scope, available project records and any accepted example as inputs.
 
-Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
+Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
 
 ## Draft and review in English
 
