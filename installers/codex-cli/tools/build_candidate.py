@@ -39,5 +39,5 @@ def build(destination):
             z.writestr(info,p.read_bytes(),compress_type=ZIP_DEFLATED,compresslevel=9)
     print(f'{out} {out.stat().st_size} bytes {hashlib.sha256(out.read_bytes()).hexdigest()}')
 if __name__=='__main__':
-    if len(sys.argv)!=2:raise SystemExit('usage: python tools/build_candidate.py OUTPUT.zip')
+    if len(sys.argv)!=2:raise SystemExit('usage: uv run python tools/build_candidate.py OUTPUT.zip')
     build(sys.argv[1])

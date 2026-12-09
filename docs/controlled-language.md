@@ -7,16 +7,16 @@
 3. For an ordinary engineering question with a selected persona, use the project's discussion route. A persona-only request loads the role and waits. From any project subdirectory, set `PROJECT_ROOT` to the absolute path of the project containing the installed helper. The local route and skill resolution commands are:
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py route mechanical-engineer --mode discussion
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-writing
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-discussion
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py route mechanical-engineer --mode discussion
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-writing
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-discussion
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language
    ```
 
 4. Invoke `engineering-format` directly for a template. For a Codex CLI project, render an execution status record from the directory containing `record.json`:
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" execution-status record.json
+   uv run python -B "$PROJECT_ROOT/.agents/skills/engineering-format/render.py" execution-status record.json
    ```
 
    ```json
@@ -46,7 +46,7 @@
 2. Use the local checker for a formatted draft or a consequential unresolved term. For example, the fixture drawing identifies the fastener at the test port. A scoped lookup resolves `sample clip` to the noun sense at `fixture/S1`. The verb sense refers to securing the sample. Supply those evidence pins with the original request and draft on standard input.
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < reply.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < reply.json
    ```
 
    ```json
@@ -70,7 +70,7 @@
 Run the following from the disposable project used above. Set `PROJECT_ROOT` to its absolute path. The Python block constructs a confirmation for this example after comparing the stated fact and the instructions. The candidate must preserve the fixture identifier and requested subject. In an actual review the owner supplies the judgment and reason for each candidate.
 
 ```sh
-python3 -B - <<'EXAMPLE'
+uv run python -B - <<'EXAMPLE'
 import hashlib, json
 from pathlib import Path
 
@@ -95,8 +95,8 @@ Path("verified-proposal.json").write_text(json.dumps(submission))
 submission["amendments"] = ["Also identify the drawing revision."]
 Path("stale-proposal.json").write_text(json.dumps(submission))
 EXAMPLE
-python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < verified-proposal.json
-python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < stale-proposal.json
+uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < verified-proposal.json
+uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/check.py < stale-proposal.json
 ```
 
 The first invocation returns `verified_revision` with `recheck_can_correct: false`. The second returns `unresolved` with `revision_receipt_required`. Both read stdin and leave `original-review.json` unchanged. The basis covers the full original request object except the transport fields `operation` and `proposal`, plus the digest of the proposed UTF-8 bytes.
@@ -108,18 +108,18 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 3. Save a build request as `build-a.json` with `project`, `recipient`, `purpose`, `edition`, `seed`, `inventory` and `inventory_digest`. The project and edition must match the grant. Use `build-b.json` for a second candidate. In the synthetic example, candidate B retains candidate A and adds one fixture page. The build returns the immutable `snapshot` digest. Use that digest in the selection requests.
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-a.json
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-a.json
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-b.json > build-b-result.json
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-b.json
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py rollback < rollback-a.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-a.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-a.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-b.json > build-b-result.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py promote < promote-b.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py rollback < rollback-a.json
    ```
 
    Keep `project`, `recipient`, `purpose` and `edition` in all three selection requests. Set `snapshot` and `previous` to A and null for initial promotion, B and A for the second promotion, and A and B for rollback. A and B are the respective SHA-256 digests. The helper validates the grant, checks retention on promotion and changes the selection pointer atomically. A stale `previous` returns `selection_changed`.
 4. Read the selected digest from the private `issue9-selection.json`. Send its edition and snapshot with the project, recipient and purpose. Supply `locale`, `request_id` and `items`. Each item carries `id`, `role`, `domain`, `context` and exactly one of `unit` or `term`.
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py lookup < lookup-selected.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py lookup < lookup-selected.json
    ```
 
    ```json
@@ -141,7 +141,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 5. The selected candidate A returns the fixture fastener sense and locator `fixture/S1`. After rollback, the curator can inspect B without changing the selection. The lookup grant must cover B's representation and inventory digests. In this disposable project, create `issue9-candidate.json` from the saved build response and use the same lookup shape with B's digest.
 
    ```sh
-   python3 -B - "$PROJECT_ROOT" <<'EXAMPLE'
+   uv run python -B - "$PROJECT_ROOT" <<'EXAMPLE'
    import json
    import os
    from pathlib import Path
@@ -159,7 +159,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    query["snapshot"] = candidate["snapshot"]
    Path("inspect-b.json").write_text(json.dumps(query))
    EXAMPLE
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py inspect-candidate < inspect-b.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py inspect-candidate < inspect-b.json
    ```
 
    The result includes `review_candidate: true`, B's digest and the fixture sense. The selection still points to A. For a separately named immutable file, the candidate pointer uses its database basename under `file`. To select that named file later, map its verified digest to its basename in `issue9-access.json` under `snapshot_files` and retain the digest-named copy for retention checks and rollback. Qualification marked `pending` permits candidate inspection and blocks promotion and ordinary lookup.
@@ -171,7 +171,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 2. Run the first read-only call to inventory the requested review. The fixture Markdown is the value of `text` in the input below. Protect the UTF-8 byte interval `start: 18`, `end: 23` with reason `component ID`. The drawing identifies a coil spring and the glossary approves only the season sense.
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py < audit-inventory.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py < audit-inventory.json
    ```
 
    ```json
@@ -230,7 +230,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 3. Have an authorized reviewer reconcile every coverage row. Add a `receipts` array to the unchanged request and save it as `audit-reconciled.json`. Each receipt uses the row `key`, initial `review_basis` as `basis`, `reviewer`, `state`, `reason` and evidence IDs under `evidence`. Approved lexical states need an `entry` with pinned term evidence. For the fixture, the word `spring` receives `violation` with the drawing and glossary as evidence. The ID receives `fixed_literal`. Review the caption rule and document-wide coverage with the same inputs.
 
    ```sh
-   python3 -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py < audit-reconciled.json
+   uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" skills/engineering-controlled-language/audit.py < audit-reconciled.json
    ```
 
 4. Compare the returned artifact digest with the input Markdown SHA-256 and compare the `review_basis` and coverage keys across both calls. The fixture moves from `incomplete` to `findings` with `coverage_complete: true`, a confirmed wrong-sense caption and identical Markdown bytes. Read `coverage`, `gaps`, `errors`, `local_checks` and `verdict_digest` together. Unsupported rendering and missing receipts leave gaps. A changed input invalidates prior receipts. The release owner records a separate disposition. The audit returns `publication_authorized: false`. The synthetic audit covers the fixture declared in the request.

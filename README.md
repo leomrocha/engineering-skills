@@ -17,10 +17,18 @@ For project startup instructions and SQLite access, follow the [project setup gu
 `npx skills add` copies only the skill directories. Knowledge Curation and Knowledge Search call the `kb/` commands through the project helper `.engineering-skills/run.py`. To create that helper and its runtime without the full setup, run from the project root:
 
 ```sh
-python3 -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --clone
+uv run python -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --clone
 ```
 
 Replace `.claude/skills` with the skill directory of the selected agent. Use `--runtime PACKAGE_ROOT` in place of `--clone` for a local checkout or extracted package. `--clone` requires `git`.
+
+## Setup
+
+1. **Python environment.** Run `uv sync` once in the repository root. It reads `pyproject.toml` and `uv.lock` and creates `.venv`. Run every script and test with `uv run`, for example `uv run python -B scripts/package.py route mechanical-engineer`. Never run `pip`. Never create another virtual environment.
+2. **Missing library.** Report a missing library. Do not install it.
+3. **External programs.** `kb/extract.py` calls the Poppler tools `pdftotext`, `pdfinfo`, `pdfimages` and `pdftoppm`, and the program `tesseract`. It finds each program on `PATH`. `--bin DIR` names another program folder. Poppler source: https://poppler.freedesktop.org/. Tesseract source: https://github.com/tesseract-ocr/tesseract. `git` is required for `--clone`.
+4. **Libraries and licences.** `docling` 2.157.0: MIT. `owlrl` 7.6.2: W3C Software and Document License (W3C-20150513). `rdflib` 7.6.0: BSD-3-Clause.
+5. **Libraries of other skills.** `tokenizers` (`skills/verified-improvement/logbook.py`), `openseespy` (`benchmarks/opensees_axial.py`) and `lammps` (`benchmarks/lammps_pair.py`) belong to other skills. `pyproject.toml` does not declare them.
 
 ## License
 
@@ -34,7 +42,7 @@ Choose a role from the [12-profile catalogue](profiles/README.md).
 2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
 3. **Retrieve local knowledge.** “Use the mechanical engineer profile and Knowledge Search to find the procedure for this verification question.”
 
-For direct profile routing from the repository root, use `python3 -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md) and [implementation plan](PLAN.md).
+For direct profile routing from the repository root, use `uv run python -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md) and [implementation plan](PLAN.md).
 
 ## Skills
 
@@ -71,7 +79,7 @@ The routing patch replay in Verified Improvement requires an original package fr
 
    ```sh
    echo '{"kind":"test","author":"tester","project":"project-A","case":"case-1","component":"intake","text":"Synthetic replay passed.","outcome":"pass"}' |
-     python3 -B skills/verified-improvement/logbook.py project-log append
+     uv run python -B skills/verified-improvement/logbook.py project-log append
    ```
 
 3. **Expected result.** A stable `segment:ordinal` reference to the saved test record. [Logbook setup and commands](skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)
@@ -86,7 +94,7 @@ Search the [CAD Models catalogue](https://leomrocha.github.io/cad-models/) for r
 
 Extract the ZIP into a local directory. Run the commands below from that directory with Python 3 and SQLite FTS5 support. The package includes the common knowledge database and its readable JSON Lines export.
 
-1. Select the architect procedure for offline retrieval with `python3 -B scripts/package.py route architect --mode local-retrieval`.
+1. Select the architect procedure for offline retrieval with `uv run python -B scripts/package.py route architect --mode local-retrieval`.
 
 2. Consult `kb/RESOURCES.md` for local resource lookup and evaluation commands. Preserve each selected revision, source edition and locator in the decision record.
 

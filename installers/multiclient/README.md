@@ -7,7 +7,7 @@ The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight ski
 From the repository root, build a packaged runtime in a separate directory. Keep the installation project, runtime build, and setup stage separate.
 
 ```sh
-python3 scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip
+uv run python scripts/package.py build /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip
 unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip -d /path/to/engineering-skills-runtime
 (cd installers/multiclient/tooling && DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 npm ci --ignore-scripts --no-audit --no-fund)
 cli="$PWD/installers/multiclient/tooling/skills-npx.mjs"
@@ -34,7 +34,7 @@ Choose `--skill '*'` to install all eight skills. Keep the selected runtime sour
 Run from the repository root. Replace the three paths with the project root, a new external stage directory, and the packaged runtime.
 
 ```sh
-python3 installers/multiclient/adapter/project_setup.py stage \
+uv run python installers/multiclient/adapter/project_setup.py stage \
   --client codex-cli --project /path/to/project --stage-dir /path/to/setup-stage \
   --runtime /path/to/engineering-skills-runtime --cli "$cli" --skill engineering-discussion
 ```
@@ -42,7 +42,7 @@ python3 installers/multiclient/adapter/project_setup.py stage \
 Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime and SQLite hashes. After approving the exact plan, use its ID:
 
 ```sh
-python3 installers/multiclient/adapter/project_setup.py apply \
+uv run python installers/multiclient/adapter/project_setup.py apply \
   --stage-dir /path/to/setup-stage --approval PLAN_ID --cli "$cli"
 ```
 
@@ -55,10 +55,10 @@ Open a fresh client session and start with the engineering task. The installed g
 The project upgrade adapter stages a replacement for all registered clients. It also recognizes the project installed by the preceding [Codex CLI adapter](../codex-cli/README.md). Select a packaged runtime with a `major.minor.patch` version. A different SQLite digest requires a version increase. A same-version update can adopt a new runtime tree with the same database or migrate the legacy Codex setup.
 
 ```sh
-python3 installers/multiclient/adapter/project_upgrade.py stage \
+uv run python installers/multiclient/adapter/project_upgrade.py stage \
   --project /path/to/project --runtime /path/to/new-runtime \
   --stage-dir /path/to/update-stage --cli "$cli"
-python3 installers/multiclient/adapter/project_upgrade.py apply \
+uv run python installers/multiclient/adapter/project_upgrade.py apply \
   --stage-dir /path/to/update-stage --approval PLAN_ID
 ```
 
@@ -69,9 +69,9 @@ Run `rollback` with the same stage and approval arguments to restore a completed
 ## Disable one project
 
 ```sh
-python3 installers/multiclient/adapter/project_setup.py stage-disable \
+uv run python installers/multiclient/adapter/project_setup.py stage-disable \
   --project /path/to/project --client codex-cli --stage-dir /path/to/disable-stage
-python3 installers/multiclient/adapter/project_setup.py apply-disable \
+uv run python installers/multiclient/adapter/project_setup.py apply-disable \
   --stage-dir /path/to/disable-stage --approval PLAN_ID --cli "$cli"
 ```
 
@@ -82,7 +82,7 @@ Inspect the disable plan before applying. The adapter removes unchanged managed 
 Set `SKILLS_CLI_PATH` to the pinned CLI file and `ENGINEERING_SKILLS_TEST_RUNTIME` to the extracted candidate root. Set `ENGINEERING_SKILLS_TEST_BASELINE` to an extracted 0.5.23 runtime to exercise an upgrade from 0.5.23. Run from the repository root:
 
 ```sh
-python3 -B -m unittest discover -s installers/multiclient/tests -v
+uv run python -B -m unittest discover -s installers/multiclient/tests -v
 ```
 
 The fixtures exercise disposable projects. They cover installation paths, lockfile restore, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.

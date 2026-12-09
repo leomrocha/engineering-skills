@@ -24,8 +24,8 @@ From the repository root, build and extract the common package into a new tempor
 
 ```sh
 runtime_build=$(mktemp -d)
-python3 -B scripts/package.py build "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip"
-python3 -m zipfile -e "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip" "$runtime_build/runtime"
+uv run python -B scripts/package.py build "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip"
+uv run python -m zipfile -e "$runtime_build/engineering-skills-0.5.24-controlled-language-candidate.3.zip" "$runtime_build/runtime"
 ```
 
 From `installers/codex-cli`, pass `--runtime "$runtime_build/runtime"` when staging. If running the adapter from the extracted candidate, use the extraction root as `--runtime`.
@@ -35,9 +35,9 @@ From `installers/codex-cli`, pass `--runtime "$runtime_build/runtime"` when stag
 Choose a disposable or owner-approved project. The stage directory must be outside that project and outside Codex instruction discovery. Staging copies the pinned runtime and prints a one-time plan ID; it does not edit the project. Review the plan and approve that exact ID before apply:
 
 ```sh
-python adapter/setup.py stage --project /path/to/project --stage-dir /tmp/engineering-skills-stage --runtime "$runtime_build/runtime" --skill knowledge-search
+uv run python adapter/setup.py stage --project /path/to/project --stage-dir /tmp/engineering-skills-stage --runtime "$runtime_build/runtime" --skill knowledge-search
 cat /tmp/engineering-skills-stage/plan.json
-python adapter/setup.py apply --stage-dir /tmp/engineering-skills-stage --approval PLAN_ID --cli /path/to/tooling/node_modules/skills/bin/cli.mjs
+uv run python adapter/setup.py apply --stage-dir /tmp/engineering-skills-stage --approval PLAN_ID --cli /path/to/tooling/node_modules/skills/bin/cli.mjs
 ```
 
 Omit `--skill` to select all eight skills. Apply uses the official CLI with `--agent codex --copy`; it writes the project lockfile. It preflights path, symlink and skill collisions before project writes, checks the database digest, preserves existing `AGENTS.md` text and existing unrelated skills/lock entries, and rolls back files created by this apply if the CLI fails. It does not set global scope. The user owns the installed files and any project-specific changes.
@@ -52,16 +52,16 @@ To restore the official lockfile, from the project root run:
 DISABLE_TELEMETRY=1 node /path/to/skills/bin/cli.mjs install --agent codex --copy --yes --frozen-lockfile
 ```
 
-Keep each runtime version at its versioned path. To upgrade, stage a new runtime and review its digest/plan before installing; retain the previous runtime until its rollback test passes. Do not reuse a version path with different bytes. If an installed skill directory has owner edits, compare and preserve it before asking the CLI to replace/remove it. Use `python adapter/remove.py --project /path/to/project --cli /path/to/skills/bin/cli.mjs [--skill NAME]` for a preview; add `--apply` only after reviewing the exact paths. This guard compares each installed skill tree with the pinned runtime, and calls the official CLI to remove only unchanged copies. Modified/missing/symlinked copies are preserved; unrelated skill and lockfile entries remain. When no Engineering Skills copy remains, it removes only the exact unchanged managed block from `AGENTS.md`; edited blocks and all owner text are preserved. The versioned runtime and binding are retained for rollback. Global (`-g`) and session-only scopes are not tested or enabled here.
+Keep each runtime version at its versioned path. To upgrade, stage a new runtime and review its digest/plan before installing; retain the previous runtime until its rollback test passes. Do not reuse a version path with different bytes. If an installed skill directory has owner edits, compare and preserve it before asking the CLI to replace/remove it. Use `uv run python adapter/remove.py --project /path/to/project --cli /path/to/skills/bin/cli.mjs [--skill NAME]` for a preview; add `--apply` only after reviewing the exact paths. This guard compares each installed skill tree with the pinned runtime, and calls the official CLI to remove only unchanged copies. Modified/missing/symlinked copies are preserved; unrelated skill and lockfile entries remain. When no Engineering Skills copy remains, it removes only the exact unchanged managed block from `AGENTS.md`; edited blocks and all owner text are preserved. The versioned runtime and binding are retained for rollback. Global (`-g`) and session-only scopes are not tested or enabled here.
 
 ## Runtime checks
 
 From any project directory, use the absolute helper path recorded from the loaded project root rather than assuming the installed skill directory is the runtime root:
 
 ```sh
-python -B /path/to/project/.engineering-skills/run.py scripts/package.py route mechanical-engineer --mode local-retrieval
-printf '%s\n' '{"term":"NASA","snapshot":"nasa-base-03"}' | python -B /path/to/project/.engineering-skills/run.py kb/resources.py discover
-python -B /path/to/project/.engineering-skills/run.py kb/catalog.py find --method exact R-SEH-NTRS-C4-ORDERED
+uv run python -B /path/to/project/.engineering-skills/run.py scripts/package.py route mechanical-engineer --mode local-retrieval
+printf '%s\n' '{"term":"NASA","snapshot":"nasa-base-03"}' | uv run python -B /path/to/project/.engineering-skills/run.py kb/resources.py discover
+uv run python -B /path/to/project/.engineering-skills/run.py kb/catalog.py find --method exact R-SEH-NTRS-C4-ORDERED
 ```
 
 An owner-authorized private database path must be explicit and outside the common runtime. Retrieval, skill installation, and discovery do not authorize engineering actions.

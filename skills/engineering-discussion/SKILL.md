@@ -13,7 +13,7 @@ A request to load a persona loads the role and waits. A discussion produces an e
 
 Before acting, identify the user's instruction, permitted inputs, changes, targets and stopping point. Apply the owning project's authorization rules to new and reused assumptions. Follow instructions about plan review, stopping, background dispatch, agent reuse and return of control.
 
-Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
+Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
 
 ## Draft and review in English
 
