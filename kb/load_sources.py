@@ -22,7 +22,7 @@ Steps (all run by default, in this order):
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
               The passage ID comes from the ordinal of the span. The step stops when a stored passage of the same ID
               holds another span SHA-256: the span map then gives that ID to another text (for example after a
-              merge of OCR items into a loaded DoclingDocument file).
+              new assembly of the DoclingDocument file of a PDF from the agent outputs, kb/extract.py assemble).
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
