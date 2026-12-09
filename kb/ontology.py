@@ -10,14 +10,17 @@ Commands (JSON output):
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
   term-digest TEXT           SHA-256 of the normalized text, for an excluded form
-  closure                    closure check: open occurrences, untriaged candidates, entities, pointer entries, terms
+  closure                    closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
+                             triage rules without sample, form decisions without review, shared reason texts
   coverage                   documents without recognition or term run, cited passages without summary
   structure [--declaration P] [--upper CLASS]
                              classes without superclass, entities without relation, properties without domain or
                              range, canonical forms shared in one domain, origin properties with a domain, property
                              axioms on non-properties, types from domain or range only, classes outside the upper
-                             level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations;
-                             review lists (plural canonical forms, phrase forms)
+                             level, open superseded rules, rule filter warnings, stale OWL 2 RL rules, violations,
+                             declaration predicates without the fact rdfs:subPropertyOf rdfs:isDefinedBy;
+                             review lists (plural canonical forms, phrase forms).
+                             Without --declaration: the key declaration of checks.json in the folder of --db
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
   screen GUARD [--records FILE]  stored strings that match a subject guard (regular expressions)
@@ -46,7 +49,7 @@ import re
 import sqlite3
 import sys
 
-from passages import checks_as_of, valid_as_of
+from passages import CHECKS_FILE, checks_as_of, valid_as_of
 from relational import identity, insert
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -100,6 +103,18 @@ def as_of_of(db):
         if 'as_of_date' in str(error):
             raise ValueError(NO_AS_OF) from error
         raise
+
+
+def checks_declarations(db_path):
+    """The key declaration of checks.json in the folder of the database file: a list of predicates. An empty list
+    when the file or the key is absent. ValueError when the key holds another value than a list of texts."""
+    path = Path(db_path).resolve().parent / CHECKS_FILE
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text()).get('declaration', [])
+    if not isinstance(value, list) or not all(isinstance(p, str) and p.strip() for p in value):
+        raise ValueError(f'{path}: key declaration is not a list of predicates')
+    return value
 
 
 def has_layer(db):
@@ -1039,6 +1054,9 @@ def closure(db):
     and summaries do not cover yet. The check reads the entities, meanings and facts that are current at the as-of
     date of the connection (use_as_of). On a database with views other than ontology.sql, the check reads the views
     of ontology.sql (schema_views) and the key 'schema_views' reports them; the key does not change the status.
+    decision_without_review: each form decision with no triage_assignment row and no decision_review row.
+    shared_reason: each reason text that 20 or more form decisions with no triage_assignment row share, with the
+    count of these decisions.
     """
     as_of_of(db)
     views = schema_views(db)
@@ -1052,6 +1070,9 @@ def closure(db):
         'meaning_without_label': 'SELECT meaning_id FROM meaning_without_label ORDER BY 1',
         'fact_unknown_term': 'SELECT fact_id,term FROM fact_unknown_term WHERE term<>? ORDER BY 1,2',
         'triage_rule_unchecked': 'SELECT triage_rule_id,sample_size,sample_terms,decided FROM triage_rule_unchecked ORDER BY 1',
+        'decision_without_review': 'SELECT document_id,normalized,language,written_form,decision,reason '
+                                   'FROM decision_without_review ORDER BY 1,2,3,4',
+        'shared_reason': 'SELECT reason,decisions FROM shared_reason ORDER BY 2 DESC,1',
     }, 'CLOSED', 'OPEN')
     if views:
         out['schema_views'] = views
@@ -1135,6 +1156,8 @@ def structure(db, declarations=(), upper=()):
 
     declarations: further predicates that declare an entity and give no domain relation (view
     declaration_predicate lists the built-in ones). An entity with facts of these predicates only is unconnected.
+    The set declaration_without_isdefinedby lists each of these predicates with no current fact
+    'P rdfs:subPropertyOf rdfs:isDefinedBy'. The set changes the status.
     upper: upper-level classes; each class must reach one of them through asserted rdfs:subClassOf facts.
     The output key 'review' holds lists for a reading (review_lists); they do not change the status.
     The check reads the entities and facts that are current at the as-of date of the connection (use_as_of). On a
@@ -1169,6 +1192,10 @@ def structure(db, declarations=(), upper=()):
                           list(declarations)).fetchall()
         out['entity_without_relation'] = dict(count=len(rows), items=[list(r) for r in rows[:50]],
                                               declarations=sorted(declarations))
+        bare = [[p] for p in sorted(set(declarations)) if db.execute(
+            "SELECT 1 FROM current_fact WHERE subject=? AND predicate='rdfs:subPropertyOf' AND object='rdfs:isDefinedBy' "
+            "AND object_kind='entity'", (p,)).fetchone() is None]
+        out['declaration_without_isdefinedby'] = dict(count=len(bare), items=bare, declarations=sorted(set(declarations)))
     warnings = rule_warnings(db)
     out['rule_filter_warning'] = dict(count=len(warnings), items=warnings[:50])
     stale = owl2rl_stale(db)
@@ -1517,7 +1544,8 @@ def main():
     sub.add_parser('coverage')
     st = sub.add_parser('structure')
     st.add_argument('--declaration', action='append', default=[],
-                    help='predicate that declares an entity and gives no domain relation')
+                    help='predicate that declares an entity and gives no domain relation; default: key declaration '
+                         'of checks.json in the folder of --db')
     st.add_argument('--upper', action='append', default=[], help='upper-level class that every class must reach')
     x = sub.add_parser('export-records')
     x.add_argument('records', type=Path)
@@ -1590,7 +1618,7 @@ def main():
         elif a.action == 'coverage':
             result = coverage(db)
         elif a.action == 'structure':
-            result = structure(db, a.declaration, a.upper)
+            result = structure(db, a.declaration or checks_declarations(a.db), a.upper)
         elif a.action == 'export-records':
             records, occurrences = export_records(db)
             for path, data in ((a.records, records), (a.occurrences, occurrences)):

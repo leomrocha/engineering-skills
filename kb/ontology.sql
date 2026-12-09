@@ -343,6 +343,21 @@ CREATE VIEW IF NOT EXISTS triage_rule_unchecked AS
   SELECT r.triage_rule_id,r.sample_size,r.sample_terms,count(a.normalized) AS decided FROM triage_rule r
   JOIN triage_assignment a USING(triage_rule_id) GROUP BY r.triage_rule_id
   HAVING r.sample_size IS NULL OR r.sample_terms IS NULL OR r.sample_terms>0 OR r.sample_size<min(count(a.normalized),100);
+-- A form decision that no triage rule gave and that no reader read: no triage_assignment row and no
+-- decision_review row.
+CREATE VIEW IF NOT EXISTS decision_without_review AS
+  SELECT d.document_id,d.normalized,d.language,d.written_form,d.decision,d.reason FROM form_decision d
+  WHERE NOT EXISTS(SELECT 1 FROM triage_assignment a WHERE a.document_id=d.document_id AND a.normalized=d.normalized
+      AND a.language=d.language AND a.written_form=d.written_form)
+    AND NOT EXISTS(SELECT 1 FROM decision_review r WHERE r.document_id=d.document_id AND r.normalized=d.normalized
+      AND r.language=d.language AND r.written_form=d.written_form);
+-- A reason text that 20 or more form decisions without triage_assignment row share: a bulk decision with no
+-- triage rule record.
+CREATE VIEW IF NOT EXISTS shared_reason AS
+  SELECT d.reason,count(*) AS decisions FROM form_decision d
+  WHERE NOT EXISTS(SELECT 1 FROM triage_assignment a WHERE a.document_id=d.document_id AND a.normalized=d.normalized
+      AND a.language=d.language AND a.written_form=d.written_form)
+  GROUP BY d.reason HAVING count(*)>=20;
 -- A document whose passages carry span digests and whose edition has no extraction record.
 CREATE VIEW IF NOT EXISTS document_without_extraction AS
   SELECT e.document_id,e.edition_id,count(*) AS passages FROM source_passage p JOIN document_section s USING(section_id)
