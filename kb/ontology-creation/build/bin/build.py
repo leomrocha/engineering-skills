@@ -1,13 +1,13 @@
 import json, re, sqlite3, sys, collections, hashlib
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-from paths import KB, WORK_DIR, MAP_DIR, index_path
+from paths import KB, WORK_DIR, MAP_DIR, index_path, connect
 sys.path.insert(0,str(KB)); sys.path.insert(0,_os.path.dirname(_os.path.abspath(__file__)))
 import passages
 from spec import NEW, SYN, OUT_OF_SCOPE, SWAP, EXTRA_FACTS
 S=str(WORK_DIR); M=str(MAP_DIR)
 DB=sys.argv[1]
-con=sqlite3.connect(DB)
+con=connect(DB)
 idx=json.load(open(M+'/_index.json'))
 C=json.load(open(S+'/work/cand.json'))
 inh=json.load(open(S+'/work/inhead.json'))

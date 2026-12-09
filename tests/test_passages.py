@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT / 'kb'))
 
 import passages  # noqa: E402
 
+AS_OF = '2026-12-07'
+
 HTML = """<html><head><style>p {color: red}</style><script>var x = 1;</script></head><body>
 <p>Front   text.</p>
 <section id="sec-a"><h2>1 Alpha</h2><p>A class is a set.</p><p>An ex:Thing is a term.</p></section>
@@ -215,7 +217,7 @@ class QuoteCheck(unittest.TestCase):
         self.tmp.cleanup()
 
     def check(self, definition):
-        return passages.quote_check(self.path, quote_db(('m', definition, 'psg:t')), {'t': 'psg:t'})
+        return passages.quote_check(self.path, quote_db(('m', definition, 'psg:t')), {'t': 'psg:t'}, as_of=AS_OF)
 
     def test_a_definition_equal_to_the_span_text_passes(self):
         self.assertEqual(self.check('First-order logic is used. A default graph exists.'), [])
@@ -235,7 +237,7 @@ class QuoteCheck(unittest.TestCase):
     def test_a_closed_meaning_and_an_unmapped_passage_are_skipped(self):
         db = quote_db(('other', 'Not in the text.', 'psg:none'))
         db.execute("INSERT INTO meaning VALUES('old','Not in the text.','psg:t','2000-01-01')")
-        self.assertEqual(passages.quote_check(self.path, db, {'t': 'psg:t'}), [])
+        self.assertEqual(passages.quote_check(self.path, db, {'t': 'psg:t'}, as_of=AS_OF), [])
 
 
 DUPLICATE = """<html><body><h2>Example</h2><p>A class here.</p><h2>Example</h2><p>A class there.</p>
@@ -311,7 +313,7 @@ INSERT INTO lexical_form VALUES('f1','default graph','en'),('f2','focus node','e
 INSERT INTO meaning VALUES('m1','psg:g',NULL),('m2','psg:t',NULL),('m3','psg:t','2000-01-01');
 INSERT INTO meaning_form VALUES('m1','f1'),('m2','f2'),('m3','f2');
 """)
-        out = passages.support(self.write('g.html', GLOSSARY), db, {'g': 'psg:g', 't': 'psg:t'}, min_words=5)
+        out = passages.support(self.write('g.html', GLOSSARY), db, {'g': 'psg:g', 't': 'psg:t'}, min_words=5, as_of=AS_OF)
         self.assertEqual([(r['meaning_id'], r['form_found']) for r in out], [('m2', False)])
 
     def test_inspect_reports_duplicates_order_and_line_quality(self):

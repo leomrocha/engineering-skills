@@ -23,8 +23,11 @@ Iteration 4 of `_local/implementation/impl-workflow-plan.md` moved these files i
 - `MAP_DIR`: folder of the passage maps that the scripts read and write. Default: `WORK_DIR/maps`.
 - `OUT_DIR`: output folder of `build/extract/extract.sh`. Default: `WORK_DIR`.
 - `DB`: database of `build/it3/mkmap.py`. Default: `kb/ontology-creation/ontology-creation.sqlite3`.
+- `AS_OF`: as-of date (YYYY-MM-DD) of the current views of `kb/ontology.sql` and of `reason` (point 18). When `AS_OF` is not set, the key `as_of` of `kb/ontology-creation/checks.json` gives the date. Else `build/paths.py` gives `2026-12-07`, the date of `reason --as-of` of the builds of iterations 1 to 3. A script stops with a message when the value is no date.
 
 `build/paths.py` finds the repository root above its own file. A script holds no local path.
+
+`paths.AS_OF` gives the as-of date to the scripts. `gen/build.py`, `it2/pipeline.py`, `bin/find.py` and `bin/run.sh` pass it to `--as-of` of `kb/passages.py find`, `kb/ontology.py reason`, `closure`, `coverage` and `structure`. `bin/forms.py`, `bin/build.py` and `it2/pipeline.py` read the current views through `paths.connect(DB)`. `paths.connect` registers the SQL function `as_of_date()` on the connection (`kb/ontology.py` function `use_as_of`). On a database that stores other views than `kb/ontology.sql`, the connection reads the views of `kb/ontology.sql` as temporary views (`kb/ontology.py` function `schema_views`). The database file stays unchanged.
 
 An entry of `maps/_index.json` names its file with two fields: `root` (`SOURCE_DIR` or `WORK_DIR`) and `file` (the path below that root). `paths.index_path(entry)` gives the full path.
 

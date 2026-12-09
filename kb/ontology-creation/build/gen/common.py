@@ -3,7 +3,7 @@ import hashlib, json, re, sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from paths import REPO, SOURCE_DIR as SOURCES, WORK_DIR  # noqa: E402
+from paths import REPO, SOURCE_DIR as SOURCES, WORK_DIR, AS_OF  # noqa: E402
 sys.path.insert(0, str(REPO / 'kb'))
 import passages as cutter  # noqa: E402
 from relational import identity  # noqa: E402

@@ -4,7 +4,7 @@ Commands (JSON output):
   init                       create the ontology tables and migrate the statement layer
   load FILE                  import ontology records from a JSON file
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
-  reason [--as-of DATE]      recompute the derived facts to a fixed point
+  reason [--as-of DATE]      recompute the derived facts to a fixed point at the as-of date
   explain FACT_ID            derivation trace of one fact
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
@@ -28,6 +28,14 @@ Commands (JSON output):
   seal RELEASE REVIEW        record the digest of the ontology tables under a review receipt
   verify                     compare the ontology tables with the last sealed release
   owl2rl-seed                print the statement-layer seed records that load-owl2rl needs
+
+As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of checks.json in the folder of --db.
+The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
+whose validity dates hold the as-of date. reason, closure, structure, cq and export-owl stop without an as-of date.
+Another command reads a current view only with an as-of date.
+A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
+database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
+schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
 """
 import argparse
 from datetime import date
@@ -38,6 +46,7 @@ import re
 import sqlite3
 import sys
 
+from passages import checks_as_of, valid_as_of
 from relational import identity, insert
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
@@ -70,6 +79,27 @@ def decision_key(record):
     """Key of the form decision of a load or withdraw record: document_id ('' when the record names no document),
     normalized string, language and written form."""
     return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
+
+
+NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of checks.json in the folder of the database')
+
+
+def use_as_of(db, as_of):
+    """Register the SQL function as_of_date() of the connection: it returns as_of (YYYY-MM-DD). The current views
+    of ontology.sql (current_entity, current_fact, current_meaning) and every view that reads them call it."""
+    valid_as_of(as_of)
+    db.create_function('as_of_date', 0, lambda: as_of, deterministic=True)
+    return as_of
+
+
+def as_of_of(db):
+    """The as-of date of the connection (use_as_of). ValueError when the connection has none."""
+    try:
+        return db.execute('SELECT as_of_date()').fetchone()[0]
+    except sqlite3.OperationalError as error:
+        if 'as_of_date' in str(error):
+            raise ValueError(NO_AS_OF) from error
+        raise
 
 
 def has_layer(db):
@@ -186,7 +216,7 @@ def upgrade(db):
     if not has_layer(db):
         return None
     for name in VIEW_NAME.findall(script):
-        db.execute(f'DROP VIEW IF EXISTS {name}')
+        db.execute(f'DROP VIEW IF EXISTS main.{name}')
     if 'definition_status' not in _columns(db, 'meaning'):
         db.execute("ALTER TABLE meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
                    "CHECK(definition_status IN ('defined','pointer'))")
@@ -630,8 +660,9 @@ def lint_pattern(pattern):
 
 
 def rule_warnings(db, as_of=None):
-    """Lint the latest active version of each KB pattern rule (see lint_pattern)."""
-    as_of = as_of or date.today().isoformat()
+    """Lint the latest active version of each KB pattern rule (see lint_pattern). Default as_of: the as-of date of
+    the connection (use_as_of)."""
+    as_of = as_of or as_of_of(db)
     rows = db.execute("""SELECT rule_id,version,body_pattern FROM inference_rule r WHERE kind='kb' AND status='active'
         AND body_pattern IS NOT NULL AND (valid_until IS NULL OR valid_until>?)
         AND version=(SELECT max(version) FROM inference_rule v WHERE v.rule_id=r.rule_id AND v.status='active')
@@ -896,6 +927,55 @@ def _temp_view(db, name):
     return False
 
 
+def _flat(sql):
+    return ' '.join(sql.replace('CREATE VIEW IF NOT EXISTS', 'CREATE VIEW', 1).split())
+
+
+def schema_views(db):
+    """Read the views of ontology.sql on a database that stores other views (a layer before the last `init`).
+
+    A stale view: a view of ontology.sql that the database stores with another text (for example a view with the
+    clock date('now') in place of as_of_date()). A missing view: a view of ontology.sql that the database lacks.
+    The function creates each stale view, each missing view and each view that reads one of them as a temporary view
+    with the text of ontology.sql, in the order of the file. A query of the connection then reads the views of
+    ontology.sql; a temporary view hides the stored view of the same name. The database file stays unchanged; `init`
+    stores the views. A repeated call creates nothing.
+    Result: None when the stored views equal ontology.sql. Else a report: stale, missing, temporary (the views that
+    the connection reads from ontology.sql), not_applied (views whose tables or columns the database lacks; the
+    connection reads the stored view, when one exists).
+    """
+    script = (ROOT / 'ontology.sql').read_text()
+    views = [(m.group(1), script[m.start():script.index(';', m.start())]) for m in VIEW_NAME.finditer(script)]
+    stored = dict(db.execute("SELECT name,sql FROM main.sqlite_schema WHERE type='view'"))
+    stale = [n for n, sql in views if n in stored and _flat(stored[n]) != _flat(sql)]
+    missing = [n for n, _ in views if n not in stored]
+    if not stale and not missing:
+        return None
+    replaced = set(stale) | set(missing)
+    while True:
+        readers = {n for n, sql in views if n not in replaced and any(
+            re.search(rf'\b{r}\b', sql + ' ' + stored.get(n, '')) for r in replaced)}
+        if not readers:
+            break
+        replaced |= readers
+    temporary, not_applied = [], []
+    for name, sql in views:
+        if name not in replaced:
+            continue
+        if db.execute('SELECT 1 FROM temp.sqlite_schema WHERE name=?', (name,)).fetchone() is None:
+            try:
+                db.execute(sql.replace('CREATE VIEW IF NOT EXISTS', 'CREATE TEMP VIEW', 1))
+                db.execute(f'SELECT 1 FROM temp.{name} LIMIT 0')
+            except sqlite3.OperationalError:
+                db.execute(f'DROP VIEW IF EXISTS temp.{name}')
+                not_applied.append(name)
+                continue
+        temporary.append(name)
+    return dict(stale=stale, missing=missing, temporary=temporary, not_applied=not_applied,
+                note='the database stores views other than ontology.sql; the connection reads the views of '
+                     'ontology.sql as temporary views; init stores them')
+
+
 def _report(db, checks, done, open_):
     out = {}
     for name, sql in checks.items():
@@ -913,9 +993,13 @@ def closure(db):
     """Closure check. Every list must be empty for a closed ontology.
 
     The check sees only recognized occurrences. `coverage` reports the sources and passages that recognition
-    and summaries do not cover yet.
+    and summaries do not cover yet. The check reads the entities, meanings and facts that are current at the as-of
+    date of the connection (use_as_of). On a database with views other than ontology.sql, the check reads the views
+    of ontology.sql (schema_views) and the key 'schema_views' reports them; the key does not change the status.
     """
-    return _report(db, {
+    as_of_of(db)
+    views = schema_views(db)
+    out = _report(db, {
         'unresolved_occurrence': 'SELECT occurrence_id,passage_id,form_id FROM unresolved_occurrence ORDER BY 1',
         'untriaged_candidate': 'SELECT document_id,normalized,method,occurrences,noise FROM untriaged_candidate '
                                'ORDER BY noise IS NOT NULL,occurrences DESC,1,2',
@@ -926,6 +1010,9 @@ def closure(db):
         'fact_unknown_term': 'SELECT fact_id,term FROM fact_unknown_term WHERE term<>? ORDER BY 1,2',
         'triage_rule_unchecked': 'SELECT triage_rule_id,sample_size,sample_terms,decided FROM triage_rule_unchecked ORDER BY 1',
     }, 'CLOSED', 'OPEN')
+    if views:
+        out['schema_views'] = views
+    return out
 
 
 def coverage(db):
@@ -991,10 +1078,10 @@ def classes_outside(db, roots):
     """Classes whose asserted superclass chain reaches none of the roots (an upper-level class)."""
     marks = ','.join('?' for _ in roots)
     return [list(r) for r in db.execute(f"""WITH RECURSIVE up(class,super) AS (
-          SELECT subject,object FROM fact WHERE origin='asserted' AND predicate='rdfs:subClassOf' AND object_kind='entity'
-          UNION SELECT up.class,f.object FROM up JOIN fact f ON f.subject=up.super AND f.origin='asserted'
+          SELECT subject,object FROM current_fact WHERE origin='asserted' AND predicate='rdfs:subClassOf' AND object_kind='entity'
+          UNION SELECT up.class,f.object FROM up JOIN current_fact f ON f.subject=up.super AND f.origin='asserted'
             AND f.predicate='rdfs:subClassOf' AND f.object_kind='entity')
-        SELECT e.entity_id FROM entity e WHERE e.kind='class' AND e.entity_id NOT IN ({marks})
+        SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND e.entity_id NOT IN ({marks})
           AND NOT EXISTS(SELECT 1 FROM up WHERE up.class=e.entity_id AND up.super IN ({marks})) ORDER BY 1""",
                                         list(roots) * 2)]
 
@@ -1007,7 +1094,12 @@ def structure(db, declarations=(), upper=()):
     declaration_predicate lists the built-in ones). An entity with facts of these predicates only is unconnected.
     upper: upper-level classes; each class must reach one of them through asserted rdfs:subClassOf facts.
     The output key 'review' holds lists for a reading (review_lists); they do not change the status.
+    The check reads the entities and facts that are current at the as-of date of the connection (use_as_of). On a
+    database with views other than ontology.sql, the check reads the views of ontology.sql (schema_views) and the key
+    'schema_views' reports them; the key does not change the status.
     """
+    as_of_of(db)
+    views = schema_views(db)
     checks = {
         'class_without_superclass': 'SELECT entity_id FROM class_without_superclass ORDER BY 1',
         'entity_without_relation': 'SELECT entity_id,kind FROM entity_without_relation ORDER BY 1',
@@ -1019,7 +1111,7 @@ def structure(db, declarations=(), upper=()):
         'property_axiom_on_non_property': 'SELECT subject,predicate,object,term,kind FROM property_axiom_on_non_property '
                                           'ORDER BY 1,2,3',
         'type_from_domain_only': 'SELECT entity_id,class,rule_id FROM type_from_domain_only ORDER BY 2,1',
-        'violation': 'SELECT subject,object FROM fact WHERE predicate=? ORDER BY 1,2',
+        'violation': 'SELECT subject,object FROM current_fact WHERE predicate=? ORDER BY 1,2',
     }
     out = _report(db, checks, 'COMPLETE', 'INCOMPLETE')
     if upper:
@@ -1027,7 +1119,7 @@ def structure(db, declarations=(), upper=()):
         out['class_outside_upper'] = dict(count=len(outside), items=outside[:50], upper=sorted(upper))
     if declarations:
         marks = ','.join('?' for _ in declarations)
-        rows = db.execute(f"""SELECT e.entity_id,e.kind FROM entity e WHERE NOT EXISTS(SELECT 1 FROM fact f
+        rows = db.execute(f"""SELECT e.entity_id,e.kind FROM current_entity e WHERE NOT EXISTS(SELECT 1 FROM current_fact f
             WHERE f.origin='asserted' AND f.predicate NOT IN (SELECT predicate FROM declaration_predicate)
             AND f.predicate NOT IN ({marks})
             AND (f.subject=e.entity_id OR (f.object=e.entity_id AND f.object_kind='entity'))) ORDER BY 1""",
@@ -1041,6 +1133,8 @@ def structure(db, declarations=(), upper=()):
     checks_only = {k: v for k, v in out.items() if k != 'status'}
     out['status'] = 'COMPLETE' if all(v['count'] == 0 for v in checks_only.values()) else 'INCOMPLETE'
     out['review'] = review_lists(db)
+    if views:
+        out['schema_views'] = views
     return out
 
 
@@ -1359,6 +1453,8 @@ def verify(db):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, default=ROOT / 'engineering.sqlite3')
+    parser.add_argument('--as-of', help='as-of date YYYY-MM-DD of the current views and of reason; default: key as_of '
+                                        'of checks.json in the folder of --db')
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('init')
     sub.add_parser('load').add_argument('file', type=Path)
@@ -1366,7 +1462,7 @@ def main():
     sub.add_parser('withdraw').add_argument('file', type=Path)
     sub.add_parser('term-digest').add_argument('text')
     r = sub.add_parser('reason')
-    r.add_argument('--as-of', default=date.today().isoformat())
+    r.add_argument('--as-of', default=argparse.SUPPRESS, help='as-of date YYYY-MM-DD; same as the option before the command')
     sub.add_parser('explain').add_argument('fact_id')
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
@@ -1411,12 +1507,21 @@ def main():
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
     writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw')
+    as_of = a.as_of or checks_as_of(a.db)
+    if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
+        raise ValueError(NO_AS_OF)
     uri = a.db.resolve().as_uri() + ('?mode=rw' if writes else '?mode=ro')
     with sqlite3.connect(uri, uri=True) as db:
         db.execute('PRAGMA foreign_keys=ON')
+        if as_of is not None:
+            use_as_of(db, as_of)
         public_only(db)
         if not writes and not has_layer(db):
             raise ValueError('no ontology layer; run init first')
+        if not writes and as_of is not None and a.action not in ('closure', 'structure'):
+            views = schema_views(db)
+            if views:
+                print(json.dumps(dict(schema_views=views), sort_keys=True), file=sys.stderr)
         if a.action == 'init':
             result = migrate(db)
         elif a.action == 'load':
@@ -1426,7 +1531,7 @@ def main():
         elif a.action == 'withdraw':
             result = withdraw(db, json.loads(a.file.read_text()))
         elif a.action == 'reason':
-            result = reasoning.reason(db, a.as_of)
+            result = reasoning.reason(db, as_of)
         elif a.action == 'explain':
             result = reasoning.explain(db, a.fact_id)
         elif a.action == 'query':

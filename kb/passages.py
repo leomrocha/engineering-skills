@@ -22,14 +22,14 @@ Commands (JSON output):
       Order: noise last, parser first, then by spans and count.
       With --document, the output is {"candidates": [...]} for `ontology.py load`, with document_id and, with
       --map, the passage_id of the span.
-  quote-check FILE --db DB --map MAP [--format F] [--heading REGEX]
+  quote-check FILE --db DB --map MAP [--format F] [--heading REGEX] [--as-of DATE]
       Source-text check. For each current meaning with a definition that cites a mapped passage, test that the
       definition occurs in the text of a span of the passage. Both texts are compared after the normalization of the
       span digest (white space runs collapse to one space) and case folding. A meaning with an empty definition is
       skipped. Each meaning whose definition is not found is listed.
       Fields: meaning_id, passage_id, key (first span of the passage), spans (number of spans compared).
-  support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S]
-      Citation check. For each meaning that cites a mapped passage, report the span when it holds fewer than N
+  support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S] [--as-of DATE]
+      Citation check. For each current meaning that cites a mapped passage, report the span when it holds fewer than N
       words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
       references), when it holds none of the forms of the meaning, or when it holds less than the share S
       (default 0.3) of the content words of the definition.
@@ -48,10 +48,10 @@ Commands (JSON output):
       lines of 1 or 2 characters, share of characters outside letters, digits, space and common punctuation,
       count of lines that end with a hyphen.
   find FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-length N] [--domain D] [--first]
-            [--candidates REGEX] [--terms TERMS] [--language L] [--stop-forms FILE] [--resolve FILE]
+            [--candidates REGEX] [--terms TERMS] [--language L] [--stop-forms FILE] [--resolve FILE] [--as-of DATE]
       Pattern named entity recognition. Find each lexical form of DB in each span of FILE.
       MAP is a JSON object from span key, anchor or locator to passage ID. Spans without a passage are skipped.
-      Only current meanings (validity dates around today) count.
+      Only current meanings count.
       --stop-forms reads a JSON list of written forms that are not matched as known forms in this source (common
       words). --resolve reads a JSON object from written form to meaning ID; it resolves that form in this source.
       The output is a JSON object {"occurrences": [...]} for `ontology.py load`. Offsets are relative to the span.
@@ -77,8 +77,13 @@ Normalized text: one line per block element (HTML line breaks outside <pre> coun
 space collapsed to one space, empty lines removed.
 The span digest is the SHA-256 of the UTF-8 bytes of the normalized span text. Two representations
 with the same normalized span text have the same digest, so `ontology.py compare-editions` can compare them.
+
+As-of date of quote-check, support and find: a meaning is current when the as-of date is inside the validity dates
+(valid_from, valid_until) of the meaning and of its entity, as in view current_meaning of ontology.sql. The date is the key as_of of checks.json in the folder of DB. --as-of DATE gives another
+date. The command stops when table meaning of DB has a validity column and no date is given.
 """
 import argparse
+from datetime import date
 from html.parser import HTMLParser
 import hashlib
 import json
@@ -530,16 +535,68 @@ def _words(text):
     return re.findall(r"[a-z0-9]+(?:['-][a-z0-9]+)*", text.casefold())
 
 
-def quote_check(path, db, mapping, fmt=None, heading=None):
+CHECKS_FILE = 'checks.json'
+
+
+def valid_as_of(value):
+    """The as-of date as YYYY-MM-DD. ValueError for another form."""
+    try:
+        if isinstance(value, str) and date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise ValueError(f'as-of date {value!r} is not a date YYYY-MM-DD')
+
+
+def checks_as_of(db_path):
+    """The key as_of of checks.json in the folder of the database file, or None when that file is absent."""
+    path = Path(db_path).resolve().parent / CHECKS_FILE
+    if not path.exists():
+        return None
+    checks = json.loads(path.read_text())
+    if 'as_of' not in checks:
+        raise ValueError(f'{path}: no key as_of')
+    return valid_as_of(checks['as_of'])
+
+
+def _dated(db, table, alias, as_of):
+    """Condition and parameters: the as-of date is inside the validity columns of table (alias. prefix)."""
+    columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+    sql = {'valid_from': f'({alias}.valid_from IS NULL OR {alias}.valid_from<=?)',
+           'valid_until': f'({alias}.valid_until IS NULL OR {alias}.valid_until>?)'}
+    dated = [c for c in sql if c in columns]
+    return [sql[c] for c in dated], [as_of] * len(dated)
+
+
+def current_filter(db, as_of):
+    """SQL condition and parameters for the meanings (alias m) that are current at the as-of date, as view
+    current_meaning of ontology.sql: the date is inside the validity dates of the meaning and of its entity. A table
+    without validity columns gives no condition. ValueError when table meaning has a validity column and as_of is
+    None."""
+    meaning_columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
+    if not {'valid_from', 'valid_until'} & set(meaning_columns):
+        return '', ()
+    if as_of is None:
+        raise ValueError('no as-of date: give --as-of DATE or the key as_of of checks.json in the folder of the database')
+    valid_as_of(as_of)
+    conditions, dates = _dated(db, 'meaning', 'm', as_of)
+    entity, entity_dates = _dated(db, 'entity', 'e', as_of)
+    if entity and 'entity_id' in meaning_columns:
+        conditions.append('EXISTS(SELECT 1 FROM entity e WHERE e.entity_id=m.entity_id AND ' + ' AND '.join(entity) + ')')
+        dates += entity_dates
+    return ' AND '.join(conditions), tuple(dates)
+
+
+def quote_check(path, db, mapping, fmt=None, heading=None, as_of=None):
     """Current meanings whose definition is not found in the text of a span of their cited passage.
 
     The definition and the span text are compared after normalize (white space runs collapse to one space, case
     folded). A meaning with an empty definition is skipped. A passage that several span keys map to is found when one
-    of its spans holds the definition.
+    of its spans holds the definition. as_of: the date of current_filter.
     """
+    condition, dates = current_filter(db, as_of)
+    current = f' AND {condition}' if condition else ''
     text, items = spans(path, fmt, heading)
-    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
-    current = " AND (valid_until IS NULL OR valid_until>date('now'))" if 'valid_until' in columns else ''
     by_passage = {}
     for item in items:
         passage = passage_of(mapping, item)
@@ -547,8 +604,8 @@ def quote_check(path, db, mapping, fmt=None, heading=None):
             by_passage.setdefault(passage, []).append((item['key'], normalize(text[item['start']:item['end']])))
     out = []
     for passage, texts in by_passage.items():
-        for meaning, definition in db.execute(f'SELECT meaning_id,definition FROM meaning WHERE passage_id=?{current} '
-                                              'ORDER BY 1', (passage,)).fetchall():
+        for meaning, definition in db.execute(f'SELECT m.meaning_id,m.definition FROM meaning m WHERE m.passage_id=?{current} '
+                                              'ORDER BY 1', (passage,) + dates).fetchall():
             wanted = normalize(definition or '')
             if wanted and not any(wanted in span for _, span in texts):
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=texts[0][0], spans=len(texts)))
@@ -570,21 +627,20 @@ def content_share(definition, span_words):
     return round(sum(w in span_words or w[:5] in stems for w in words) / len(words), 2)
 
 
-def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0.3):
+def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0.3, as_of=None):
     """Meanings whose cited span cannot support the definition: a short span (a title, a heading or a navigation
     block), a listing span (front matter, table of contents, index, references), a span without a form of the
     meaning, or a span that holds less than min_share of the content words of the definition.
 
     A listed meaning needs a passage that states its claim, or a check by hand that the span holds it. The share is
     a word test: a span can name every word and still not state the claim, so the check finds only a part of the
-    unsupported citations.
+    unsupported citations. Only current meanings count; as_of: the date of current_filter.
     """
-    text, items = spans(path, fmt, heading)
     columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
-    valid = 'valid_until' in columns
     definition_column = 'definition' if 'definition' in columns else "''"
-
-    current = " AND (m.valid_until IS NULL OR m.valid_until>date('now'))" if valid else ''
+    condition, dates = current_filter(db, as_of)
+    current = f' AND {condition}' if condition else ''
+    text, items = spans(path, fmt, heading)
     out = []
     for item in items:
         passage = passage_of(mapping, item)
@@ -596,8 +652,8 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
         span_words = set(_words(raw))
         haystack = ' ' + ' '.join(_words(raw)) + ' '
         listing = is_listing(raw, item['locator'])
-        for meaning, definition in db.execute(f'SELECT meaning_id,{definition_column} FROM meaning m WHERE passage_id=?{current} '
-                                              'ORDER BY 1', (passage,)).fetchall():
+        for meaning, definition in db.execute(f'SELECT m.meaning_id,{definition_column} FROM meaning m WHERE m.passage_id=?{current} '
+                                              'ORDER BY 1', (passage,) + dates).fetchall():
             forms = [w for w, in db.execute('SELECT f.written_form FROM meaning_form mf JOIN lexical_form f USING(form_id) '
                                             'WHERE mf.meaning_id=?', (meaning,))]
             found = any(' ' + ' '.join(_words(f)) + ' ' in haystack for f in forms if _words(f))
@@ -633,18 +689,15 @@ def inspect(path, fmt=None, heading=None):
                 hyphen_line_ends=sum(1 for line in lines if line.endswith('-')))
 
 
-def _forms(db, min_length):
-    """Map each casefolded written form to its forms: (written, language, [(meaning_id, domain_id), ...])."""
+def _forms(db, min_length, as_of=None):
+    """Map each casefolded written form to its forms: (written, language, [(meaning_id, domain_id), ...]).
+    Only meanings that are current at as_of count (current_filter)."""
     index = {}
-    columns = [r[1] for r in db.execute('PRAGMA table_info(meaning)')]
-    valid = 'valid_until' in columns
-    definition_column = 'definition' if 'definition' in columns else "''"
-
-    current = "WHERE (m.valid_from IS NULL OR m.valid_from<=date('now')) AND (m.valid_until IS NULL OR m.valid_until>date('now'))" \
-        if valid else ''
+    condition, dates = current_filter(db, as_of)
+    current = f'WHERE {condition}' if condition else ''
     for written, language, meaning, domain in db.execute(f"""SELECT f.written_form,f.language,mf.meaning_id,m.domain_id
             FROM lexical_form f JOIN meaning_form mf USING(form_id) JOIN meaning m USING(meaning_id) {current}
-            ORDER BY f.written_form,f.language,mf.meaning_id"""):
+            ORDER BY f.written_form,f.language,mf.meaning_id""", dates):
         if len(written) < min_length:
             continue
         forms = index.setdefault(written.casefold(), {})
@@ -702,7 +755,7 @@ def resolve(meanings, chain, parents=None):
 
 
 def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, first=False, candidates=None,
-         candidate_terms=(), language='en', stop_forms=(), resolutions=None):
+         candidate_terms=(), language='en', stop_forms=(), resolutions=None, as_of=None):
     """Occurrences of the lexical forms of db in the mapped spans of path.
 
     domain: domain ID of the passages; it resolves a form with several meanings (see resolve).
@@ -713,9 +766,10 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     with the method and language of the term.
     stop_forms: written forms that are not matched as known forms in this source (common words).
     resolutions: written form -> meaning ID; the meaning of that form in this source.
+    as_of: only the meanings that are current at this date count (current_filter).
     """
     text, items = spans(path, fmt, heading)
-    index = _forms(db, min_length)
+    index = _forms(db, min_length, as_of)
     for form in stop_forms:
         index.pop(form.casefold(), None)
     resolutions = {k.casefold(): v for k, v in (resolutions or {}).items()}
@@ -778,6 +832,8 @@ def main():
             command.add_argument('--language', default='en')
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
+        if name in ('quote-check', 'support', 'find'):
+            command.add_argument('--as-of', help='as-of date YYYY-MM-DD; default: key as_of of checks.json beside --db')
         if name == 'quote-check':
             command.add_argument('--db', type=Path, required=True)
             command.add_argument('--map', type=Path, required=True)
@@ -800,6 +856,7 @@ def main():
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()
+    as_of = (a.as_of or checks_as_of(a.db)) if a.action in ('quote-check', 'support', 'find') else None
     if a.action == 'cut':
         result = spans(a.file, a.format, a.heading)[1]
     elif a.action == 'map':
@@ -808,10 +865,11 @@ def main():
         result = inspect(a.file, a.format, a.heading)
     elif a.action == 'quote-check':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading)
+            result = quote_check(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, as_of)
     elif a.action == 'support':
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
-            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share)
+            result = support(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_words, a.min_share,
+                             as_of)
     elif a.action == 'terms':
         if a.db:
             with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
@@ -826,7 +884,7 @@ def main():
         resolutions = json.loads(a.resolve.read_text()) if a.resolve else None
         with sqlite3.connect(a.db.resolve().as_uri() + '?mode=ro', uri=True) as db:
             result = find(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_length, a.domain,
-                          a.first, a.candidates, candidate_terms, a.language, stop_forms, resolutions)
+                          a.first, a.candidates, candidate_terms, a.language, stop_forms, resolutions, as_of)
     print(json.dumps(result, indent=1, ensure_ascii=False))
 
 
