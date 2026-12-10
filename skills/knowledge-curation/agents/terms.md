@@ -6,8 +6,11 @@ Terms:
 
 - `OUT`: the folder of the input `out`.
 - DoclingDocument file: `OUT/docling/ID.json`, the text of one HTML, Markdown or PDF source. `ID` is the `id` of the entry of the source list.
-- Index file: `OUT/spans/_index.json`. It maps each DoclingDocument file name (for example `OC-S001.json`) to `source`, `file`, `format` and `span_count`.
-- `MAP`: the map file `OUT/spans/maps/NAME.map.json`, with `NAME` the DoclingDocument file name. It maps each span key to a passage ID.
+- Document list: the input `documents`. It holds one entry for each file of `OUT/manifest.json`, so each document of the build. An entry holds `id`, `document_id`, `edition_id`, `class`, `source`, `text`, `format`, `map` and `reason`.
+- `TEXT`: the value `text` of an entry of the document list. It is the file that `kb/passages.py terms` and `find` read: the DoclingDocument file of a source of class `docling`, or the RDF/XML copy `OUT/terms-input/ID.rdf` of a source of class `structured`. The build writes the copy from the RDF/XML or Turtle source file.
+- `FORMAT`: the value `format` of the entry, `docling` or `rdf`.
+- `MAP`: the value `map` of the entry. It maps each span key or span locator of `TEXT` to a passage ID. For a source of class `structured`, it maps the IRI of each span to the passage of step `rdfimport`.
+- Extraction record: the record of `src_extraction_record` for an edition. The build step `verify-extraction` writes and checks it before this step. This step writes no extraction record.
 - `DB`: the value of the input `db`. `DOMAIN`: the value of the input `domain`. `DATE`: the date of today, `YYYY-MM-DD`.
 - Document ID: `doc:ID`. Edition ID: `ed:ID`.
 - Work folder: `OUT/work/terms/`. Each work file of the step goes into this folder.
@@ -28,6 +31,7 @@ The coordinator gives you the values of `next.inputs` and the marker path:
 - `max_ocr_agents`: the count of PDF agents of the build. This step does not use it.
 - `domain`: the `kb_domain` ID of the knowledge base.
 - `prompt`: path of this file.
+- `documents`: the document list.
 - Marker path: the value of `next.marker`.
 
 ## Commands
@@ -37,48 +41,43 @@ Run each command from the repository root:
 - `uv run python -B kb/passages.py COMMAND ...`
 - `uv run python -B kb/ontology.py --db DB COMMAND ...`
 
-For each DoclingDocument file of the index file, in this order:
+Do steps 1 to 3 for each entry of the document list, in the order of the list. Each document gets a term run: steps 1 and 2 on its `TEXT`. An entry with `text` `null` gets one `open_work` entry instead (section "Content not found").
 
 
-1. **Extraction record**
+1. **Term list**
 
-Run `kb/passages.py inspect OUT/docling/ID.json --format docling`. Load one record `{"extractions": [{"edition_id": "ed:ID", "tool": "kb/passages.py", "tool_version": ..., "arguments": "cut --format docling", "heading": null, "text_sha256": ..., "extracted_on": DATE}]}` with `load`. `text_sha256` comes from the `inspect` output.
-
-
-2. **Term list**
-
-Run `kb/passages.py terms OUT/docling/ID.json --format docling --db DB > OUT/work/terms/ID.terms.json`.
+Run `kb/passages.py terms TEXT --format FORMAT --db DB > OUT/work/terms/ID.terms.json`.
 
 
-3. **Candidates**
+2. **Candidates**
 
-Run `kb/passages.py terms OUT/docling/ID.json --format docling --db DB --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
-
-
-4. **Occurrences**
-
-Run `kb/passages.py find OUT/docling/ID.json --format docling --db DB --map MAP --domain DOMAIN --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
+Run `kb/passages.py terms TEXT --format FORMAT --db DB --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
 
 
-5. **Triage**
+3. **Occurrences**
 
-Triage each candidate in the order of SKILL.md step 4.1: (a) noise, with the triage rules of step 6, (b) parser terms, (c) statistical terms by `spans`, `count` and source count, (d) fragments with `alone` below 3. A parser term and a statistical term with the result "term of the KB" get an entity, a meaning and a form from the source span (rules of the meanings agent, `skills/knowledge-curation/agents/meanings.md`). A candidate with the result "form decision" gets the decision `not_a_term` with a reason that states the test. Load the records with `load`. A reader agent of the step `decision-review` reads the source text of each such decision and tests its reason.
+Run `kb/passages.py find TEXT --format FORMAT --db DB --map MAP --domain DOMAIN --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
 
 
-6. **Bulk rules**
+4. **Triage**
+
+Triage each candidate in the order of SKILL.md step 4.1: (a) noise, with the triage rules of step 5, (b) parser terms, (c) statistical terms by `spans`, `count` and source count, (d) fragments with `alone` below 3. A parser term and a statistical term with the result "term of the KB" get an entity, a meaning and a form from the source span (rules of the meanings agent, `skills/knowledge-curation/agents/meanings.md`). A candidate with the result "form decision" gets the decision `not_a_term` with a reason that states the test. Load the records with `load`. A reader agent of the step `decision-review` reads the source text of each such decision and tests its reason.
+
+
+5. **Bulk rules**
 
 Decide each repeated noise pattern with a triage rule, before the reading one by one. A generic rule decides the noise classes `url` and `identifier_part`. Write a rule into `RULES` only for a pattern that no generic rule tests, for example a `prefix` or a `passage_prefix` test of the sources of the knowledge base. Then read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `RULES`. Give `--rules RULES` to each command of `kb/ontology.py` that reads the rules: `kb/ontology.py --db DB --rules RULES COMMAND`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`. A rule decision needs no review. Each other form decision needs one review row of the step `decision-review`.
 
 
-7. **Checks**
+6. **Checks**
 
 Run `closure --defects OUT/work/terms/closure.json` with `--rules RULES` and `coverage --defects OUT/work/terms/coverage.json`. Repeat the triage until `untriaged_candidate` and `triage_rule_unchecked` are empty.
 
-A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. For a `.owl` or `.rdf` file of the source list, run `terms` and `find` on the file with `--format rdf`. For another structured file, write one open work entry.
+A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. Its entry of the document list gives the RDF/XML copy as `TEXT`, the format `rdf` and the map. The key `mapped` of the entry gives the count of spans with a passage. `find` gives no occurrence for a span without a passage; it lists such a span under `unmapped_spans`.
 
 ## Output
 
-- Rows in `db`: extraction records, candidates, occurrences, form decisions, and the entities, meanings and forms that the triage creates.
+- Rows in `db`: candidates, occurrences, form decisions, and the entities, meanings and forms that the triage creates.
 - `RULES`: the triage rules of the knowledge base and their samples.
 - Work files in `OUT/work/terms/`.
 - The marker file. Write it last, once. One JSON object:
@@ -98,7 +97,8 @@ Stop when `closure` lists no `untriaged_candidate` and no `triage_rule_unchecked
 ## Content not found
 
 - A term that a source names and that no source defines gets a meaning with `definition_status` `pointer` and the definition `""`.
-- A source without a DoclingDocument file and without a supported structured file: one `open_work` entry with the check name `coverage` and the document ID.
+- An entry of the document list with `text` `null`: one `open_work` entry with the check name `coverage`, the document ID and the value `reason` of the entry.
+- A document whose term run gives no candidate: `coverage` lists it in `document_without_term_run`, because the database records a term run only as candidate rows. Write one `open_work` entry with the check name `document_without_term_run`, the document ID and a reason that names the commands of the run and the count of candidates. Do the same with the check name `document_without_recognition` for a document whose `find` gives no occurrence.
 
 ## Producer
 
