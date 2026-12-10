@@ -1,9 +1,12 @@
 """Extraction of the sources of a source list to DoclingDocument files, PDF metadata and the PDF extraction state.
 
 Commands (the first argument; the default is extract):
-  extract  --source-list FILE --out DIR
+  extract  --source-list FILE --out DIR [--extractions DIR]
       Reads each file at the local path of each entry of the JSON Lines source list (written by kb/acquire.py).
-      It never downloads a file and never writes the source list.
+      It never downloads a file. Without --extractions, it never writes the source list.
+      --extractions DIR: the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of
+        the repository. The command copies each DoclingDocument file that it writes to DIR/<id>.json and writes the
+        location of the copy into the key extraction of the entry (record_extractions).
       .html, .htm, .md: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
       .pdf: no conversion. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
@@ -27,19 +30,24 @@ Commands (the first argument; the default is extract):
       (outline entries of the lowest level number that carry a page): from the first page of the chapter to the
       page before the next chapter. Pages before the first chapter form one sequence. A longer PDF without an
       outline is one sequence. plan.json is code state, no task file for an agent.
+record_extractions copies DoclingDocument files to the folder of the Docling extractions and writes the key
+extraction of each entry: the path of the copy, relative to the folder of the source list. The function assemble
+calls it for the DoclingDocument file of a PDF when it gets the source list and the folder.
 Functions for kb/build.py: next_windows, open_windows, check_output, record_result, failed_page_text, stitch,
 recovery_input, open_recovery, check_recovery and assemble (kb/EXTRACT.md describes the windows, the window files,
 the agent output format, the page conversion, the retry, the recovery and the assembly). State files:
 OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json (code state, no input of an agent). Window files:
 OUT/pdf/<id>/windows/ (cut_window writes them; record_result and check_recovery delete them). Copies of the outputs
 for the recovery: OUT/pdf/<id>/windows/ (open_recovery writes them; check_recovery deletes them).
-Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
+Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--extractions DIR]
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
 import argparse
 import copy
 import json
+import os
 import re
+import shutil
 import sys
 from datetime import date
 from html.parser import HTMLParser
@@ -316,14 +324,39 @@ def entry_class(src):
     return "structured" if suffix in STRUCTURED else "unsupported"
 
 
-def main(source_list, out_dir):
-    """Extract each entry of source_list to out_dir and write manifest.json. Returns the manifest. ValueError when a
-    file of an entry is missing."""
+def record_extractions(source_list, documents, extractions):
+    """Copy each DoclingDocument file of documents ({source id: file}) to EXTRACTIONS/<id>.json and write the location
+    of the copy into the key extraction of the entry of the source list: the path relative to the folder of the
+    source list. The other entries and keys stay. Returns {source id: location}. ValueError for an id that the
+    source list does not hold."""
+    entries = acquire.read_source_list(source_list)
+    missing = sorted(set(documents) - {entry["id"] for entry in entries})
+    if missing:
+        raise ValueError(f"{source_list}: no entry with the id {', '.join(missing)}")
+    folder = Path(extractions).absolute()
+    folder.mkdir(parents=True, exist_ok=True)
+    list_dir = Path(source_list).absolute().parent
+    locations = {}
+    for source_id, document in documents.items():
+        target = folder / f"{source_id}.json"
+        shutil.copyfile(document, target)
+        locations[source_id] = os.path.relpath(target, list_dir)
+    for entry in entries:
+        if entry["id"] in locations:
+            entry["extraction"] = locations[entry["id"]]
+    acquire.write_source_list(source_list, entries)
+    return locations
+
+
+def main(source_list, out_dir, extractions=None):
+    """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
+    DoclingDocument file that the run writes to that folder and write its location into the source list
+    (record_extractions). Returns the manifest. ValueError when a file of an entry is missing."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
-    files = []
+    files, documents = [], {}
     for item in entries:
         src = acquire.entry_path(source_list, item)
         if not src.is_file():
@@ -348,9 +381,12 @@ def main(source_list, out_dir):
             entry["tools"] = {"docling": "Docling, no OCR"}
             entry["docling"] = str(target.relative_to(out_dir))
             entry["docling_sha256"] = sha256_file(target)
+            documents[item["id"]] = target
         files.append(entry)
     manifest = {"run_date": date.today().isoformat(), "files": files}
     write_json(out_dir / "manifest.json", manifest, 2)
+    if extractions is not None and documents:
+        record_extractions(source_list, documents, extractions)
     return manifest
 
 
@@ -1191,7 +1227,7 @@ def ordered_items(data, heights):
     return order
 
 
-def assemble(out_dir, source_id):
+def assemble(out_dir, source_id, source_list=None, extractions=None):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
     DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each page that
     it holds; the extraction items of that page are dropped. Code converts the page numbers of each output to the
@@ -1199,7 +1235,9 @@ def assemble(out_dir, source_id):
     pictures, the pages with the page sizes of the manifest and the origin with the SHA-256 of the PDF. Each item
     gets the meta key pdf__producer. Validates the document with DoclingDocument.model_validate, writes
     OUT/docling/<id>.json and writes into the manifest entry docling, docling_sha256 and pdf_gaps (failed pages
-    without a recovery item, not_found points, unresolved overlaps without a recovery item). Returns pdf_gaps."""
+    without a recovery item, not_found points, unresolved overlaps without a recovery item). With source_list and
+    extractions, copies the file to the folder extractions and writes its location into the source list
+    (record_extractions). Returns pdf_gaps."""
     from docling_core.types.doc import DoclingDocument, Size
     from docling_core.types.doc.document import DocumentOrigin
     out_dir = Path(out_dir)
@@ -1261,6 +1299,8 @@ def assemble(out_dir, source_id):
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
     entry.update(docling=str(target.relative_to(out_dir)), docling_sha256=sha256_file(target), pdf_gaps=gaps)
     write_json(out_dir / "manifest.json", manifest, 2)
+    if source_list is not None and extractions is not None:
+        record_extractions(source_list, {source_id: target}, extractions)
     return gaps
 
 
@@ -1269,6 +1309,9 @@ if __name__ == "__main__":
     parser.add_argument("action", nargs="?", choices=["extract", "plan"], default="extract")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract: JSON Lines source list")
+    parser.add_argument("--extractions", type=Path, metavar="DIR",
+                        help="extract: folder of the Docling extractions of the knowledge base; the command copies "
+                             "each DoclingDocument file there and writes its location into the source list")
     parser.add_argument("--short-pdf-pages", type=int, default=SHORT_PDF_PAGES, metavar="N",
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()
@@ -1276,7 +1319,7 @@ if __name__ == "__main__":
         if args.action == "extract":
             if not args.source_list:
                 parser.error("extract requires --source-list")
-            result = main(args.source_list, args.out)
+            result = main(args.source_list, args.out, args.extractions)
             print(len(result["files"]), "entries listed")
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))

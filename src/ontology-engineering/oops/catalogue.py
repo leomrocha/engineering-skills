@@ -1,16 +1,16 @@
 """Build catalogue.json from OC-S035.html (OOPS! catalogue page)
 and pitfalls.json (Java and JSP data, written by extract_oops.py).
 Standard library only.
-Run: uv run python tools/oops/catalogue.py --html FILE --pitfalls FILE --extraction-date YYYY-MM-DD --out FILE [--manifest FILE]"""
+Run: uv run python src/ontology-engineering/oops/catalogue.py --html FILE --pitfalls FILE --extraction-date YYYY-MM-DD --out FILE [--manifest FILE]"""
 import argparse, datetime, json, re, hashlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-SCRIPT = "tools/oops/catalogue.py"
+SCRIPT = "src/ontology-engineering/oops/catalogue.py"
 EXTRACT = Path(__file__).resolve().with_name("extract_oops.py")
 HTML_NAME = "OC-S035.html"
 VOID = {"br", "img", "meta", "link", "hr", "input"}
-EXTRACTION_SCRIPTS = ["tools/oops/extract_oops.py", SCRIPT]
+EXTRACTION_SCRIPTS = ["src/ontology-engineering/oops/extract_oops.py", SCRIPT]
 
 # Header block of the catalogue file. The script adds extraction_scripts, extraction_date and the
 # two pitfall lists of licence_evidence.
@@ -41,9 +41,9 @@ LICENCE_OPEN_POINT = ("The licence of the page text of the pitfalls of the secon
 
 # Role of each input file in the key inputs, by kind of input.
 ROLE_HTML = "source file: the saved page https://oops.linkeddata.es/catalogue.jsp"
-ROLE_PITFALLS = ("work file of the catalogue build: the pitfall records that tools/oops/extract_oops.py wrote; "
-                 "not in the repository")
-ROLE_EXTRACT = "script of the catalogue build: tools/oops/extract_oops.py"
+ROLE_PITFALLS = ("work file of the catalogue build: the pitfall records that "
+                 "src/ontology-engineering/oops/extract_oops.py wrote; not in the repository")
+ROLE_EXTRACT = "script of the catalogue build: src/ontology-engineering/oops/extract_oops.py"
 ROLE_MANIFEST = "manifest of kb/extract.py for the source folder; not in the repository"
 
 # Inputs of the catalogue build that ran catalogue.py from outside the repository. The catalogue file of that

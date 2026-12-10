@@ -7,8 +7,8 @@
   "provenance_document": "kb/OOPS-PROVENANCE.md",
   "wayback_machine": "https://web.archive.org/web/2026*/https://oops.linkeddata.es/catalogue.jsp (snapshot of 2026-12-04; the exact snapshot URL is not recorded)",
   "extraction_scripts": [
-   "tools/oops/extract_oops.py",
-   "tools/oops/catalogue.py"
+   "src/ontology-engineering/oops/extract_oops.py",
+   "src/ontology-engineering/oops/catalogue.py"
   ],
   "licence_statement": "SPDX-License-Identifier: Apache-2.0 (OC-S035-oops-README.md:5; OC-S035-oops-catalogue.jsp:6; OC-S035-oops-CheckersCatalogue.java:5; OC-S035-oops-PitfallCategory.java:4; OC-S035-oops-PitfallId.java:4; OC-S035-oops-PitfallInfo.java:4). No OOPS! file states another licence.",
   "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
@@ -2545,13 +2545,13 @@
   },
   {
    "name": "pitfalls.json",
-   "role": "work file of the catalogue build: the pitfall records that tools/oops/extract_oops.py wrote; not in the repository",
+   "role": "work file of the catalogue build: the pitfall records that src/ontology-engineering/oops/extract_oops.py wrote; not in the repository",
    "sha256": "f7cdee3ccb00568707b394276f9d99be78faa425a00c9b4dba77fbf7a827e9de"
   },
   {
    "name": "extract_oops.py",
-   "role": "script of the catalogue build: tools/oops/extract_oops.py",
-   "sha256": "268af7a85419034479866fa6d2e06ebf1e69b97e366ce656c7f5a8a915d5e13c"
+   "role": "script of the catalogue build: src/ontology-engineering/oops/extract_oops.py",
+   "sha256": "609eb8c70c99ccbcbd73ab8869738a4169e953f41a2a6d3a2f4db29f1581d572"
   },
   {
    "name": "extract_oops.py",
@@ -2621,5 +2621,5 @@
   "The HTML page lists no categories or dimensions per pitfall. Categories come only from the Java file, for 8 pitfalls.",
   "No pitfall id has a flavour suffix such as P40-A."
  ],
- "generated_by": "tools/oops/catalogue.py"
+ "generated_by": "src/ontology-engineering/oops/catalogue.py"
 }
