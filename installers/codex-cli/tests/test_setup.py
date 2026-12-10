@@ -12,7 +12,7 @@ def build_runtime():
     folder=Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
     atexit.register(shutil.rmtree,folder,True)
     archive=folder/'engineering-skills.zip'
-    subprocess.run([PY,'-B',str(PACKAGE/'scripts/package.py'),'build',str(archive)],cwd=PACKAGE,text=True,capture_output=True,check=True)
+    subprocess.run([PY,'-B',str(PACKAGE/'scripts/package.py'),'build',str(archive)],cwd=PACKAGE,text=True,check=True)
     runtime=folder/'engineering-skills'
     with zipfile.ZipFile(archive) as package:package.extractall(runtime)
     archive.unlink()
@@ -170,5 +170,20 @@ class SetupTests(unittest.TestCase):
         self.assertIn('writing',text.lower())
         # This text-only skill has no script/runtime imports or KB command references.
         self.assertEqual(list((RUNTIME/'skills/engineering-writing').glob('*.py')),[])
+
+    def test_runner_runs_command_and_logs_info_on_database_change(self):
+        # This test copies the runner script and the runtime without the Skills CLI.
+        project=self.tmp/'runner';helper=project/'.engineering-skills';runtime=helper/'runtime'/VERSION
+        shutil.copytree(RUNTIME,runtime)
+        shutil.copy(ROOT/'adapter/run.py',helper/'run.py')
+        db=runtime/'kb/engineering/engineering.sqlite3'
+        binding={'runtime_path':f'.engineering-skills/runtime/{VERSION}','package_version':VERSION,'database_sha256':hashlib.sha256(db.read_bytes()).hexdigest()}
+        (helper/'binding.json').write_text(json.dumps(binding))
+        same=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
+        self.assertEqual(same.returncode,0,same.stderr);self.assertNotIn('database changed since install',same.stderr)
+        with db.open('ab') as f:f.write(b'fixture-change')
+        changed=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
+        self.assertEqual(changed.returncode,0,changed.stderr);self.assertIn('INFO database changed since install',changed.stderr)
+        self.assertEqual(json.loads(changed.stdout)['role'],'architect')
 
 if __name__=='__main__':unittest.main(verbosity=2)

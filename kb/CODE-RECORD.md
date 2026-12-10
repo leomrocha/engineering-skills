@@ -175,7 +175,7 @@ The ontology layer addresses gaps 1 to 7 below. Remaining limits are listed in `
 | `installers/multiclient/adapter/run.py` | Project helper. Reads `binding.json`, checks the runtime path, package version and database SHA-256, then runs one relative file of the runtime with `ENGINEERING_SKILLS_RUNTIME` and `ENGINEERING_SKILLS_BINDING` set. |
 | `installers/multiclient/adapter/clients.json` | Ten clients with Skills CLI agent name, skill directory and instruction file. |
 | `installers/multiclient/tooling/` | npm lockfile pinning `skills` 1.10.0 and the launcher `skills-npx.mjs`. |
-| `installers/multiclient/tests/` | Installer fixtures. They need `SKILLS_CLI_PATH` and `ENGINEERING_SKILLS_TEST_RUNTIME`. |
+| `installers/multiclient/tests/` | Installer fixtures. They need `SKILLS_CLI_PATH`. They build the package runtime with `scripts/package.py build` in a temporary folder. The variable `ENGINEERING_SKILLS_TEST_RUNTIME` selects a different runtime folder. |
 | `installers/codex-cli/` | Earlier Codex CLI adapter: `setup.py` (`stage`, `apply`), `remove.py`, `run.py`. |
 
 ### Install defect and fix
