@@ -116,12 +116,6 @@
    ]
   },
   {
-   "id": "source.verify",
-   "section": "source",
-   "kind": "gate",
-   "function": "verify"
-  },
-  {
    "id": "source.cq",
    "section": "source",
    "kind": "gate",

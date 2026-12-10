@@ -1,6 +1,5 @@
 -- Ontology layer. It extends the statement layer (schema.sql).
 -- A passage cites a document_section. Each record of this layer cites a passage or a dated general reference.
--- The resource-layer seal (snapshot_export_seal) does not cover these tables. kb_ontology_release seals them.
 CREATE TABLE IF NOT EXISTS kb_namespace(prefix TEXT PRIMARY KEY,iri TEXT NOT NULL UNIQUE,_created_at TEXT,_last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS src_source_passage(
   passage_id TEXT PRIMARY KEY,
@@ -223,15 +222,6 @@ CREATE TABLE IF NOT EXISTS tmp_build_decision_review(
   _last_updated_at TEXT,
   PRIMARY KEY(document_id,normalized,language,written_form,reviewer),
   FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES tmp_build_form_decision);
-CREATE TABLE IF NOT EXISTS kb_ontology_release(
-  release_id TEXT PRIMARY KEY,
-  rows_sha256 TEXT NOT NULL,
-  author TEXT NOT NULL,
-  reviewer TEXT NOT NULL,
-  reviewed_at TEXT NOT NULL,
-  _created_at TEXT,
-  _last_updated_at TEXT,
-  CHECK(author<>reviewer));
 -- Current views. A record is current when the as-of date is inside its validity dates (valid_from, valid_until).
 -- A replaced record gets valid_until. as_of_date() is a function of the connection: ontology.py registers it with
 -- the key as_of of checks.json in the folder of the database, or with --as-of DATE. A connection without the
