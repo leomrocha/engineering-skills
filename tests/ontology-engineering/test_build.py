@@ -1,4 +1,5 @@
 """Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, and with one PDF."""
+from datetime import date
 import json
 import subprocess
 import sys
@@ -42,6 +43,8 @@ class BuildTest(unittest.TestCase):
         self.listing = make_sources(self.tmp)
         self.db = self.tmp / 'kb.sqlite3'
         (self.tmp / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
+        # The checks of the agent steps read the as-of date from the key as_of of the checks.json of the KB folder.
+        (self.tmp / 'checks.json').write_text(json.dumps({'as_of': date.today().isoformat()}))
         self.out = self.tmp / 'out'
 
     def build(self):
@@ -104,7 +107,7 @@ class BuildTest(unittest.TestCase):
             return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0]
                     for t in ('kb_entity', 'kb_meaning', 'kb_fact', 'src_source_passage')}
 
-    def test_marker_with_unresolved_items_is_not_accepted(self):
+    def test_build_rejects_a_marker_with_unresolved_items(self):
         self.build()
         before = self.counts()
         self.write_marker('terms', [])
@@ -123,6 +126,8 @@ class BuildTest(unittest.TestCase):
         self.assertFalse(result['accepted'])
         self.assertEqual(sorted(r[0] for r in result['remaining']['coverage.document_without_term_run']),
                          ['doc:a', 'doc:b', 'doc:c'])
+        self.assertEqual(sorted(result['remaining_items']['coverage.document_without_term_run']),
+                         [['doc:a'], ['doc:b'], ['doc:c']])
         self.assertEqual(self.counts(), before)
         state = self.build()
         self.assertEqual(state['next']['inputs']['remaining']['file'], remaining['file'])
@@ -163,7 +168,7 @@ class BuildTest(unittest.TestCase):
         self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
         self.assertTrue((self.out / 'agent-done' / 'terms.rejected-1.json').is_file())
 
-    def test_marker_that_is_no_json_is_not_accepted(self):
+    def test_build_rejects_a_marker_that_is_no_json(self):
         self.build()
         (self.out / 'agent-done').mkdir()
         (self.out / 'agent-done' / 'terms.json').write_text('not json')
@@ -178,6 +183,43 @@ class BuildTest(unittest.TestCase):
                                 {'check': 'untriaged_candidate', 'item': 'doc:a', 'reason': 'r'}]}
         self.assertEqual(build.remaining_items(checked, marker),
                          {'closure.untriaged_candidate': [['doc:a', 'valve', 'pattern', 2, None]]})
+
+    def test_entries_that_copy_the_list_name_and_item_keys_of_the_result_file_accept_the_step(self):
+        self.build()
+        self.write_marker('terms', [])
+        result = json.loads(Path(self.build()['next']['inputs']['remaining']['file']).read_text())
+        self.write_marker('terms', [{'check': qualified, 'item': key, 'reason': 'no source passage names a term'}
+                                    for qualified, keys in result['remaining_items'].items() for key in keys])
+        self.assertEqual(self.build()['next']['step'], 'meanings')
+
+    def test_entry_with_the_full_row_covers_the_row(self):
+        checked = {'lists': {'closure.untriaged_candidate': [['doc:a', 'pump', 'pattern', 4, None]]}}
+        marker = {'open_work': [{'check': 'closure.untriaged_candidate',
+                                 'item': ['doc:a', 'pump', 'pattern', 4, None], 'reason': 'r'}]}
+        self.assertEqual(build.remaining_items(checked, marker), {})
+
+    def test_entry_for_one_edition_leaves_the_other_edition(self):
+        checked = {'lists': {'coverage.document_without_extraction': [['doc:a', 'ed:a1', 3], ['doc:a', 'ed:a2', 2]],
+                             'structure.rule_filter_warning': [['rule:r', 1, 'w1'], ['rule:r', 1, 'w2']]}}
+        marker = {'open_work': [{'check': 'coverage', 'item': ['doc:a', 'ed:a1'], 'reason': 'r'},
+                                {'check': 'coverage', 'item': 'doc:a', 'reason': 'r'},
+                                {'check': 'rule_filter_warning', 'item': ['rule:r', '1', 'w1'], 'reason': 'r'},
+                                {'check': 'rule_filter_warning', 'item': 'rule:r', 'reason': 'r'}]}
+        self.assertEqual(build.remaining_items(checked, marker),
+                         {'coverage.document_without_extraction': [['doc:a', 'ed:a2', 2]],
+                          'structure.rule_filter_warning': [['rule:r', 1, 'w2']]})
+
+    def test_check_without_the_key_as_of_stops_and_keeps_the_marker(self):
+        self.build()
+        self.write_marker('terms', [])
+        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
+        with self.assertRaisesRegex(ValueError, 'no key as_of'):
+            self.build()
+        (self.tmp / 'checks.json').unlink()
+        with self.assertRaisesRegex(ValueError, 'no as-of date'):
+            self.build()
+        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
+        self.assertFalse((self.out / 'agent-checks').exists())
 
     def pdf_sources(self):
         """A source list with one PDF of two pages."""
