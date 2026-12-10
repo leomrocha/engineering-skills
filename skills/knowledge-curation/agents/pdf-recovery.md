@@ -28,7 +28,7 @@ Item format: the JSON schema `skills/knowledge-curation/agents/docling-items.jso
 
 1. **Files**
 
-Read only this file, the recovery window files and the copies of `outputs`. Read no `stitch.json`, no `progress.json` and no `plan.json`. Write only the file at `output`. Change no file. Open no other PDF. Run no command that writes a file.
+Read only this file, the item schema `skills/knowledge-curation/agents/docling-items.json`, the recovery window files and the copies of `outputs`. Read no `stitch.json`, no `progress.json` and no `plan.json`. Write only the file at `output`. Change no file. Open no other PDF. Run no command that writes a file.
 
 
 2. **Entry without a window file**
