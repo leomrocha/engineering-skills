@@ -1,9 +1,11 @@
 """Qualify package resolution and its local CAD catalogue binding in two layouts."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -11,8 +13,7 @@ import unittest
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROVIDER = Path(os.environ.get('CAD_MODELS_ROOT', ROOT.parent / 'cad-models')).resolve()
-PROVIDER_ENTRY = PROVIDER / json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())['entry']
+PROVIDER_FIXTURE = ROOT / 'tests/fixtures/catalogue-provider'
 
 
 def invoke(root, cwd, *args, error=None):
@@ -98,23 +99,34 @@ class PackageTests(unittest.TestCase):
             resolved = invoke(self.install, self.work, '--config', config, 'location', group, 'demo')
             self.assertEqual(Path(resolved['path']), location)
 
-    @unittest.skipUnless(PROVIDER_ENTRY.is_file(), 'catalogue-lookup provider entry file not found')
     def test_lookup_in_relocated_provider(self):
         sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
         op = json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())
+        provider = self.work / 'cad-models'
+        shutil.copytree(PROVIDER_FIXTURE, provider)
+        sqlite3.connect(provider / 'data/catalogue.sqlite').close()
         relocated = self.work / 'external' / 'catalogue'
         for filename in [op['entry'], op['guide'], *op['data']]:
             dest = relocated / filename
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(PROVIDER / filename, dest)
-        first = None
-        for root, provider in [(ROOT, PROVIDER),(self.install, relocated)]:
-            config = self.work / 'settings.json'
-            save(config, {'providers':{'cad-models':{'path':os.path.relpath(provider,config.parent),
+            shutil.copyfile(provider / filename, dest)
+        config = self.work / 'settings.json'
+        def bind(path):
+            save(config, {'providers':{'cad-models':{'path':os.path.relpath(path,config.parent),
                                                      'contracts':{'catalogue-lookup':1}}}})
-            result = invoke(root, self.work, '--config', config, 'resolve', 'catalogue-lookup')
+        bind(provider)
+        invoke(ROOT, self.work, '--config', config, 'resolve', 'catalogue-lookup',
+               error='verify changed provider entry')
+        installed = self.install / 'contracts/catalogue-lookup.json'
+        contract = json.loads(installed.read_text())
+        contract['verified_entry_sha256'] = hashlib.sha256((provider / op['entry']).read_bytes()).hexdigest()
+        save(installed, contract)
+        first = None
+        for location in [provider, relocated]:
+            bind(location)
+            result = invoke(self.install, self.work, '--config', config, 'resolve', 'catalogue-lookup')
             actual = Path(result.pop('provider_root'))
-            self.assertEqual(actual, provider)
+            self.assertEqual(actual, location)
             if first is None:
                 first = result
             self.assertEqual(first, result)

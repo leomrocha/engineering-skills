@@ -291,7 +291,7 @@ def stage_upgrade(args):
             instruction.write_bytes(prefix)
         plan_dir = stage / ('install-' + name)
         options = dict(client=name, project=str(shadow), stage_dir=str(plan_dir),
-                       runtime=str(runtime_source), skill=skills, cli=args.cli)
+                       runtime=str(runtime_source), skill=skills)
         with contextlib.redirect_stdout(sys.stderr):
             setup.plan_stage(SimpleNamespace(**options))
             info = json.loads((plan_dir / 'plan.json').read_text())
@@ -489,7 +489,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     stage = commands.add_parser('stage')
-    for option in ('project', 'stage-dir', 'runtime', 'cli'):
+    for option in ('project', 'stage-dir', 'runtime'):
         stage.add_argument('--' + option, required=True)
     stage.add_argument('--database', choices=DATABASE_CHOICES,
                        help='database of the new runtime folder when the database changed since install; '

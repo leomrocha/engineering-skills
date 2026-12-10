@@ -17,16 +17,17 @@ For project startup instructions and SQLite access, follow the [project setup gu
 `npx skills add` copies only the skill directories. Knowledge Curation and Knowledge Search call the `kb/` commands through the project helper `.engineering-skills/run.py`. To create that helper and its runtime without the full setup, run from the project root:
 
 ```sh
-uv run python -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --clone
+git clone https://github.com/leomrocha/engineering-skills.git PACKAGE_ROOT
+uv run python -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --runtime PACKAGE_ROOT
 ```
 
-Replace `.claude/skills` with the skill directory of the selected agent. Use `--runtime PACKAGE_ROOT` in place of `--clone` for a local checkout or extracted package. `--clone` requires `git`.
+Replace `.claude/skills` with the skill directory of the selected agent. `PACKAGE_ROOT` is the path of the cloned repository or of an extracted package. The script reads the package root at this path. The script runs no `git` command.
 
 ## Setup
 
 1. **Python environment.** Run `uv sync` once in the repository root. It reads `pyproject.toml` and `uv.lock` and creates `.venv`. Run every script and test with `uv run`, for example `uv run python -B scripts/package.py route mechanical-engineer`. Never run `pip`. Never create another virtual environment.
 2. **Missing library.** Report a missing library. Do not install it.
-3. **External programs.** `git` is required for `--clone`.
+3. **External programs.** The user runs `git` to clone the package repository before the binding.
 4. **Libraries and licences.** `docling` 2.157.0: MIT. `owlrl` 7.6.2: W3C Software and Document License (W3C-20150513). `rdflib` 7.6.0: BSD-3-Clause.
 5. **Libraries of other skills.** `tokenizers` (`skills/verified-improvement/logbook.py`), `openseespy` (`benchmarks/opensees_axial.py`) and `lammps` (`benchmarks/lammps_pair.py`) belong to other skills. `pyproject.toml` does not declare them.
 

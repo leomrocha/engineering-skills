@@ -6,7 +6,8 @@ package runtime (kb/, scripts/, tests/) and run through .engineering-skills/run.
 This script creates that runtime binding in the project:
 
 1. Read engineering-package.json from a package root (a repository checkout or an
-   extracted package archive). With --clone, obtain the package root with git.
+   extracted package archive). The option --runtime names the package root. To bind a
+   cloned repository, the user clones it with git and passes its path to --runtime.
 2. Copy exactly the files listed in the manifest to
    .engineering-skills/runtime/VERSION-TREEHASH12 in the project.
 3. Copy the runtime helper installers/multiclient/adapter/run.py to .engineering-skills/run.py.
@@ -22,7 +23,7 @@ another database checksum, the script writes the INFO line
 
 The script never replaces an existing runtime, helper or binding with different bytes.
 A rerun with the same package returns status UNCHANGED.
-Dependencies: Python 3.9 or later; git only for --clone.
+Dependencies: Python 3.9 or later.
 """
 import argparse
 import datetime
@@ -33,11 +34,9 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 
-DEFAULT_REPOSITORY = 'https://github.com/leomrocha/engineering-skills.git'
 HELPER = 'installers/multiclient/adapter/run.py'
 DATABASE = 'kb/engineering/engineering.sqlite3'
 
@@ -197,36 +196,14 @@ def bind(project, source):
                 helper='.engineering-skills/run.py')
 
 
-def clone(url, ref, destination):
-    command = ['git', 'clone', '--quiet', '--depth', '1']
-    if ref:
-        command += ['--branch', ref]
-    try:
-        subprocess.run(command + [url, str(destination)], check=True)
-    except FileNotFoundError:
-        raise BindError('git is required for --clone')
-    except subprocess.CalledProcessError as e:
-        raise BindError(f'git clone failed with code {e.returncode}')
-    return destination
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--project', type=Path, default=Path.cwd(), help='project root (default: current directory)')
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--runtime', type=Path, help='local package root that holds engineering-package.json')
-    group.add_argument('--clone', nargs='?', const=DEFAULT_REPOSITORY, metavar='URL',
-                       help=f'clone the package root with git (default: {DEFAULT_REPOSITORY})')
-    parser.add_argument('--ref', help='branch or tag for --clone')
+    parser.add_argument('--runtime', type=Path, required=True,
+                        help='local package root that holds engineering-package.json, '
+                             'for example the path of a cloned repository')
     args = parser.parse_args(argv)
-    if args.ref and not args.clone:
-        parser.error('--ref requires --clone')
-    if args.runtime:
-        result = bind(args.project, args.runtime)
-    else:
-        with tempfile.TemporaryDirectory(prefix='engineering-skills-clone-') as tmp:
-            result = bind(args.project, clone(args.clone, args.ref, Path(tmp) / 'package'))
-            result['source'] = args.clone + (f'@{args.ref}' if args.ref else '')
+    result = bind(args.project, args.runtime)
     print(json.dumps(result, indent=2))
     return 0
 

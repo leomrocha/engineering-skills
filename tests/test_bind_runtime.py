@@ -3,7 +3,6 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -135,13 +134,15 @@ class BindRuntime(unittest.TestCase):
         self.assertFalse((self.project / '.engineering-skills/run.py').exists())
         self.assertEqual(list((self.project / '.engineering-skills/runtime').iterdir()), [])
 
-    @unittest.skipUnless(shutil.which('git'), 'git not installed')
-    def test_clone_from_local_repository(self):
-        subprocess.run(['git', 'init', '--quiet', self.package], check=True)
-        subprocess.run(['git', '-C', self.package, 'add', '.'], check=True)
-        subprocess.run(['git', '-C', self.package, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-                        'commit', '--quiet', '-m', 'synthetic'], check=True)
+    def test_clone_option_is_refused_and_path_binds(self):
+        # The script has no clone option. The user binds a cloned repository by its path with --runtime.
         run = self.bind('--clone', self.package.as_uri())
+        self.assertEqual(run.returncode, 2)
+        self.assertIn('--runtime', run.stderr)
+        self.assertFalse((self.project / '.engineering-skills').exists())
+        for script in SCRIPTS:
+            self.assertNotIn(b'--clone', script.read_bytes())
+        run = self.bind('--runtime', self.package)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)['status'], 'BOUND')
 

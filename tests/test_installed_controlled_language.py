@@ -13,10 +13,6 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / 'installers/multiclient/adapter'
-CLI = Path(os.environ.get(
-    'SKILLS_CLI_PATH',
-    ROOT / 'installers/multiclient/tooling/node_modules/skills/bin/cli.mjs',
-)).resolve()
 SHARED = 'engineering-controlled-language'
 WRITING = 'engineering-writing'
 DISCUSSION = 'engineering-discussion'
@@ -28,7 +24,7 @@ WAIT = 'Mechanical engineer selected.'
 
 
 def run(cwd, *args, status=0):
-    env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1', npm_config_offline='true')
+    env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
     completed = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True)
     if completed.returncode != status:
         raise AssertionError((args, completed.returncode, completed.stdout, completed.stderr))
@@ -113,7 +109,6 @@ class ControlledLanguageTests(unittest.TestCase):
         diagnostic = run(self.work, *local_cmd, 'build', self.work / 'drifted.zip', status=2)
         self.assertIn('engineering-writing: drafting fallback differs', diagnostic)
 
-    @unittest.skipUnless(CLI.is_file() and shutil.which('node'), 'requires an existing local Skills CLI')
     def test_adopted_project_from_subdirectory_and_direct_format(self):
         project = self.work / 'project'
         nested = project / 'design' / 'replies'
@@ -133,24 +128,25 @@ class ControlledLanguageTests(unittest.TestCase):
                 ):
                     release.extract(path, runtime)
         database = runtime / 'kb/engineering/engineering.sqlite3'
-        database.parent.mkdir()
+        database.parent.mkdir(parents=True)
         with sqlite3.connect(database) as connection:
             connection.execute('CREATE TABLE fixture (label TEXT)')
         connection.close()
 
-        run(project, 'node', CLI, 'add', runtime, '--agent', 'codex', '--copy', '--yes', '--skill', WRITING)
+        # The owner copied the writing skill into the project before the setup.
         installed = project / '.agents/skills'
+        shutil.copytree(runtime / 'skills' / WRITING, installed / WRITING)
         writing = installed / WRITING / 'SKILL.md'
         identity = writing.stat().st_ino
         stage = self.work / 'stage'
         setup = (sys.executable, '-B', ADAPTER / 'project_setup.py')
         plan = json.loads(run(project, *setup, 'stage', '--client', 'codex-cli', '--project',
-                              project, '--stage-dir', stage, '--cli', CLI, '--runtime', runtime,
+                              project, '--stage-dir', stage, '--runtime', runtime,
                               '--skill', WRITING, '--skill', DISCUSSION, '--skill', FORMAT,
                               '--adopt-installed'))
         self.assertEqual(plan['adopted_paths'], [f'.agents/skills/{WRITING}'])
         result = json.loads(run(project, *setup, 'apply', '--stage-dir', stage,
-                                '--approval', plan['plan_id'], '--cli', CLI))
+                                '--approval', plan['plan_id']))
         self.assertEqual(result['status'], 'APPLIED')
         self.assertEqual(writing.stat().st_ino, identity)
         self.assertTrue(startup.read_text().startswith(owner_text))
@@ -158,7 +154,7 @@ class ControlledLanguageTests(unittest.TestCase):
         self.assertFalse((project / '.codex/hooks.json').exists())
         self.assertFalse((project / '.codex/config.toml').exists())
         self.assertFalse((project / '.git/hooks').exists())
-        self.assertEqual(nested.joinpath('../../AGENTS.md').resolve().parent, project)
+        self.assertEqual(nested.joinpath('../../AGENTS.md').resolve().parent, project.resolve())
 
         helper = startup.parent / '.engineering-skills/run.py'
         package = (sys.executable, '-B', helper, 'scripts/package.py')

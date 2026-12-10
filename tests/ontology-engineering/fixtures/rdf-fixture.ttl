@@ -1,0 +1,25 @@
+@prefix ex: <http://example.org/fixture-ttl/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/fixture-ttl> a owl:Ontology .
+
+ex:hasState a owl:ObjectProperty .
+
+ex:hasPart a owl:ObjectProperty .
+
+ex:State a owl:Class ;
+    owl:equivalentClass [ a owl:Class ; owl:oneOf ( ex:open ex:closed ) ] .
+
+ex:open a owl:NamedIndividual , ex:State .
+
+ex:closed a owl:NamedIndividual , ex:State .
+
+ex:Valve a owl:Class ;
+    rdfs:comment "Fixture class with two restrictions."@en ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty ex:hasState ; owl:someValuesFrom ex:State ] ,
+        [ a owl:Restriction ; owl:onProperty ex:hasPart ; owl:hasValue ex:closed ] .
+
+ex:Fitting a owl:Class ;
+    rdfs:subClassOf [ a owl:Class ; owl:unionOf ( ex:Valve ex:State ) ] .

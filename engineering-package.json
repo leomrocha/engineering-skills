@@ -19,6 +19,7 @@
     "benchmarks/wheel-SHA256SUMS",
     "contracts/catalogue-lookup.json",
     "contracts/config.example.json",
+    "contracts/config.json",
     "contracts/package.md",
     "docs/controlled-language.md",
     "engineering-package.json",
