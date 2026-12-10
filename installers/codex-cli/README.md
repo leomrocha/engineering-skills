@@ -6,7 +6,7 @@ The Engineering Skills 0.5.24 controlled-language candidate 3 uses the 0.5.23 co
 
 The eight skills are separate install units. `engineering-writing` is text only. `engineering-format` and `feature-tolerances` have self-contained Python standard-library scripts. `engineering-discussion` has Markdown procedures and uses the shared runtime only when its procedure routes or queries the knowledge base. `knowledge-search` and `knowledge-curation` need the bound Python runtime and common SQLite database for KB work. `verified-improvement` has local scripts and package validation requirements; tokenizer/SQLite options are conditional on the selected log operation. Provider/tool mentions in references (including OpenSees and LAMMPS) do not install or authorize those providers.
 
-The candidate fixes `knowledge-search` commands that assumed the source checkout was the working directory. The project helper `.engineering-skills/run.py` verifies the bound package version and database SHA-256, sets `ENGINEERING_SKILLS_RUNTIME`, then runs only a relative file inside that runtime. Project/private data stays outside the versioned common runtime. A missing runtime or digest mismatch stops KB calls; it does not fabricate records. Text-only procedures remain usable.
+The candidate fixes `knowledge-search` commands that assumed the source checkout was the working directory. The project helper `.engineering-skills/run.py` verifies the bound package version, sets `ENGINEERING_SKILLS_RUNTIME`, then runs only a relative file inside that runtime. When the database SHA-256 differs from the value `installed_kb_sha256` of the binding, the helper writes the INFO line `database changed since install` and runs the command. Project/private data stays outside the versioned common runtime. A missing runtime stops KB calls; it does not fabricate records. Text-only procedures remain usable.
 
 Node.js and npm are needed only for the skills CLI setup/restore. Python 3 is needed only for selected scripts/runtime operations. The official CLI is pinned to `skills` 1.10.0 in `tooling/package-lock.json`; install it with telemetry disabled:
 
@@ -40,9 +40,9 @@ cat /tmp/engineering-skills-stage/plan.json
 uv run python adapter/setup.py apply --stage-dir /tmp/engineering-skills-stage --approval PLAN_ID --cli /path/to/tooling/node_modules/skills/bin/cli.mjs
 ```
 
-Omit `--skill` to select all eight skills. Apply uses the official CLI with `--agent codex --copy`; it writes the project lockfile. It preflights path, symlink and skill collisions before project writes, checks the database digest, preserves existing `AGENTS.md` text and existing unrelated skills/lock entries, and rolls back files created by this apply if the CLI fails. It does not set global scope. The user owns the installed files and any project-specific changes.
+Omit `--skill` to select all eight skills. Apply uses the official CLI with `--agent codex --copy`; it writes the project lockfile. It preflights path, symlink and skill collisions before project writes, writes an INFO line when the staged database checksum changed since staging, preserves existing `AGENTS.md` text and existing unrelated skills/lock entries, and rolls back files created by this apply if the CLI fails. It does not set global scope. The user owns the installed files and any project-specific changes.
 
-A project binding at `.engineering-skills/binding.json` records the runtime path relative to the project, package version, database SHA-256, scope, client and selected skills. Fresh Codex sessions discover the project `AGENTS.md` chain. Verify in a fresh session by asking a plain engineering task and checking the observed startup and routing behavior. Do not treat direct router tests as agent tests.
+A project binding at `.engineering-skills/binding.json` records the runtime path relative to the project, package version, database SHA-256 at install (`installed_kb_sha256`), install time in UTC (`installed_at`), scope, client and selected skills. The runtime folder checksum leaves out the database file. Fresh Codex sessions discover the project `AGENTS.md` chain. Verify in a fresh session by asking a plain engineering task and checking the observed startup and routing behavior. Do not treat direct router tests as agent tests.
 
 ## Reinstall, update, rollback, disable
 
@@ -71,7 +71,7 @@ An owner-authorized private database path must be explicit and outside the commo
 - Extracted candidate root: manifest-listed runtime, skills, installers and common SQLite database.
 - `adapter/setup.py`: stage/apply orchestrator around the official CLI, not a skill-copying installer.
 - `adapter/remove.py`: preview/apply guard around official CLI removal; modified skill trees are kept.
-- `adapter/run.py`: project-local runtime binding and digest check.
+- `adapter/run.py`: project-local runtime binding; INFO line on a database change.
 - `adapter/AGENTS.fragment.md`: project startup text.
 - `adapter/COMPATIBILITY.md`: documented/tested/untested matrix.
 - `SKILL-DEPENDENCIES.md` and `preimplementation-skill-inventory.json`: pre-change dependency inventory for all eight skills.

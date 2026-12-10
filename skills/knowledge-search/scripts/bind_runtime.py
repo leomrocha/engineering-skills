@@ -10,16 +10,23 @@ This script creates that runtime binding in the project:
 2. Copy exactly the files listed in the manifest to
    .engineering-skills/runtime/VERSION-TREEHASH12 in the project.
 3. Copy the runtime helper installers/multiclient/adapter/run.py to .engineering-skills/run.py.
-4. Write .engineering-skills/binding.json with the package version, runtime path and
-   SQLite database digest.
+4. Write .engineering-skills/binding.json with the package version, runtime path,
+   installed SQLite database checksum (installed_kb_sha256) and install time in UTC
+   (installed_at).
+
+The runtime folder checksum TREEHASH leaves out the SQLite database file. When an
+existing binding records another database checksum, the script writes the INFO line
+"database changed since install" and continues.
 
 The script never replaces an existing runtime, helper or binding with different bytes.
 A rerun with the same package returns status UNCHANGED.
 Dependencies: Python 3.9 or later; git only for --clone.
 """
 import argparse
+import datetime
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -37,6 +44,15 @@ class BindError(ValueError):
     pass
 
 
+def log_info(message):
+    log = logging.getLogger('engineering-skills.bind')
+    if not log.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
+        log.addHandler(handler); log.setLevel(logging.INFO); log.propagate = False
+    log.info(message)
+
+
 def sha_file(path):
     h = hashlib.sha256()
     with path.open('rb') as f:
@@ -46,12 +62,12 @@ def sha_file(path):
 
 
 def tree_hash(root):
-    """Same tree digest as the multi-client project setup adapter."""
+    """Same tree digest as the multi-client project setup adapter. The digest leaves out DATABASE."""
     h = hashlib.sha256()
     for p in sorted(root.rglob('*')):
         if p.is_symlink():
             raise BindError(f'symlink in package tree: {p}')
-        if p.is_file():
+        if p.is_file() and p.relative_to(root).as_posix() != DATABASE:
             rel = p.relative_to(root).as_posix().encode()
             data = p.read_bytes()
             h.update(len(rel).to_bytes(4, 'big')); h.update(rel)
@@ -132,15 +148,20 @@ def bind(project, source):
         binding_path = home / 'binding.json'
         helper_path = home / 'run.py'
         binding = dict(package_version=version, runtime_path=runtime_rel.as_posix(),
-                       database_sha256=database_sha, scope='project',
+                       installed_kb_sha256=database_sha,
+                       installed_at=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                       scope='project',
                        runtime_helper_sha256=helper_sha, clients=[], selected_skills=[])
         if binding_path.exists():
             try:
                 existing = json.loads(binding_path.read_text())
             except ValueError as e:
                 raise BindError(f'existing binding is invalid: {e}')
-            if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path', 'database_sha256')):
+            if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path')):
                 raise BindError('existing binding names another runtime; no overwrite')
+            # A binding written before the key installed_kb_sha256 existed holds the checksum in database_sha256.
+            if existing.get('installed_kb_sha256', existing.get('database_sha256')) != database_sha:
+                log_info('database changed since install')
         if helper_path.exists() and sha_file(helper_path) != helper_sha:
             raise BindError('existing runtime helper differs; no overwrite')
         if runtime.exists():
@@ -161,7 +182,7 @@ def bind(project, source):
         created.append('.engineering-skills/binding.json')
     return dict(status='BOUND' if created else 'UNCHANGED', project=str(project),
                 package_version=version, runtime_path=runtime_rel.as_posix(),
-                runtime_tree_sha256=digest, database_sha256=database_sha, created=created,
+                runtime_tree_sha256=digest, installed_kb_sha256=database_sha, created=created,
                 helper='.engineering-skills/run.py')
 
 

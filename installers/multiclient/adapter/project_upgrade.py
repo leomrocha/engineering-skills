@@ -100,7 +100,8 @@ def installed_clients(project, binding, runtime):
     helper_sha = binding.get('runtime_helper_sha256', setup.sha_file(setup.HERE / 'run.py'))
     if setup.sha_file(project / HELPER) != helper_sha:
         raise ValueError('project runtime helper differs from its installed digest')
-    expected_runtime = setup.tree_hash(project / runtime)
+    # A registry entry written before the runtime folder checksum left out the database holds the checksum with the database.
+    expected_runtime = (setup.tree_hash(project / runtime), setup.tree_hash(project / runtime, with_database=True))
     result = {}
     seen = set()
     for name, entry in sorted(clients.items()):
@@ -111,9 +112,9 @@ def installed_clients(project, binding, runtime):
             raise ValueError('registered clients share a managed instruction or skill directory')
         seen.update((instruction, skill_dir))
         if (entry['instruction_file'] != str(instruction) or entry['skills_dir'] != str(skill_dir)
-                or entry['runtime_tree_sha256'] != expected_runtime
+                or entry['runtime_tree_sha256'] not in expected_runtime
                 or entry['package_version'] != binding['package_version']
-                or entry['database_sha256'] != binding['database_sha256']):
+                or setup.installed_kb_sha256(entry) != setup.installed_kb_sha256(binding)):
             raise ValueError(f'client registry differs from the project runtime: {name}')
         fingerprint(project, instruction)
         data = (project / instruction).read_bytes()
@@ -148,7 +149,7 @@ def stage_upgrade(args):
         old_db_path = project / old_runtime / 'kb' / 'engineering.sqlite3'
     old_db = setup.sha_file(old_db_path)
     new_db = setup.sha_file(source / 'kb/engineering/engineering.sqlite3')
-    if old_version != binding['package_version'] or old_db != binding['database_sha256']:
+    if old_version != binding['package_version'] or old_db != setup.installed_kb_sha256(binding):
         raise ValueError('existing runtime version or database digest differs from its binding')
     if new_version_key < old_version_key or (new_version_key == old_version_key and new_db != old_db):
         raise ValueError('update requires a newer package version for a different database')
