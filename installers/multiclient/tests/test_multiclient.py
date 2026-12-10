@@ -36,15 +36,24 @@ RUNTIME = (Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve()
 CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
 
 
-def fake_cli(root):
-    """Write a Node.js script that replaces the Skills CLI: it prints the pinned version and copies each selected skill."""
-    cli = root / 'fake-skills.cjs'
+def fake_cli(root, lock=False):
+    """Write a Node.js script that replaces the Skills CLI: it prints the pinned version and copies each selected skill.
+
+    lock True: the script also writes a lockfile entry with the project-relative runtime path for each skill.
+    """
+    cli = root / ('lock-skills.cjs' if lock else 'fake-skills.cjs')
+    lock_write = (
+        "const file=path.join(process.cwd(),'skills-lock.json');\n"
+        "const lock=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{version:2,skills:{}};\n"
+        "a.forEach((v,i)=>{if(v==='--skill'){lock.skills[a[i+1]]={source:path.relative(process.cwd(),a[1]),sourceType:'local'};}});\n"
+        "fs.writeFileSync(file,JSON.stringify(lock,null,2)+'\\n');\n")
     cli.write_text(
         "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);\n"
         "if(a[0]==='--version'){console.log('1.10.0');process.exit(0);}\n"
         "if(a[0]!=='add'){process.exit(1);}\n"
         "const dir={'claude-code':'.claude/skills'}[a[a.indexOf('--agent')+1]]||'.agents/skills';\n"
-        "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n")
+        "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n"
+        + (lock_write if lock else ''))
     return cli
 
 

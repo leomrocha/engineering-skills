@@ -22,15 +22,18 @@ REGISTRY = STATE / 'registry.json'
 HELPER = STATE / 'run.py'
 LOCK = Path('skills-lock.json')
 JOURNAL = STATE / 'update-journal.json'
+# PACKAGE_DATABASE: the copy of the package database in the stage directory for the choice update.
+PACKAGE_DATABASE = 'package-database.sqlite3'
 # DATABASE_CHOICES: the answers to the question about the database of the new runtime folder.
-# update: update-kbs adds the new package rows to the current database.
+# update: the new runtime folder gets the current database. The command update-kbs does not exist yet,
+#   so the upgrade adds no package row to the current database.
 # override: the new runtime folder gets the package database.
 # leave: the new runtime folder gets a copy of the current database.
 DATABASE_CHOICES = ('update', 'override', 'leave')
 DATABASE_DEFAULT = 'update'
 DATABASE_QUESTION = (
     'The database changed since install. Select the database of the new runtime folder:\n'
-    '  1. update: add the new package rows to the current database (update-kbs)\n'
+    '  1. update: keep the current database (the command update-kbs that adds the new package rows does not exist yet)\n'
     '  2. override: use the package database\n'
     '  3. leave: keep the current database\n'
     'Answer [1, 2, 3 or empty for update]: ')
@@ -82,6 +85,15 @@ def safe_runtime(value):
     if rel.parent != STATE / 'runtime':
         raise ValueError(f'invalid bound runtime path: {rel}')
     return rel
+
+
+def runtime_database(runtime):
+    """Return the database file of a runtime folder.
+
+    A runtime of a package before the folder kb/engineering/ holds the database file in kb/.
+    """
+    path = runtime / setup.DATABASE
+    return path if path.is_file() else runtime / 'kb' / 'engineering.sqlite3'
 
 
 def legacy_codex(project, binding, runtime):
@@ -183,21 +195,12 @@ def stage_upgrade(args):
     old_runtime = safe_runtime(binding['runtime_path'])
     old_fingerprint = fingerprint(project, old_runtime)
     old_version, old_version_key = package_version(project / old_runtime)
-    # A runtime of a package before the folder kb/engineering/ holds the database file in kb/.
-    old_db_path = project / old_runtime / 'kb/engineering/engineering.sqlite3'
-    if not old_db_path.is_file():
-        old_db_path = project / old_runtime / 'kb' / 'engineering.sqlite3'
+    old_db_path = runtime_database(project / old_runtime)
     old_db = setup.sha_file(old_db_path)
     new_db = setup.sha_file(source / setup.DATABASE)
     if old_version != binding['package_version']:
         raise ValueError('existing runtime version differs from its binding')
     database_changed = old_db != setup.installed_kb_sha256(binding)
-    # database_choice: None when the database did not change; the new runtime folder then gets the package database.
-    database_choice = None
-    if database_changed:
-        setup.log_info('database changed since install')
-        database_choice = ask_database_choice(args)
-        setup.log_info(f'database choice for the new runtime folder: {database_choice}')
     if new_version_key < old_version_key:
         raise ValueError('update requires the same or a newer package version')
     new_tree = setup.tree_hash(source)
@@ -228,6 +231,13 @@ def stage_upgrade(args):
             if entry.get('sourceType') != 'local' or (project / entry.get('source', '')).resolve() != project / old_runtime:
                 raise ValueError(f'lockfile entry differs from the installed runtime: {skill}')
             paths.add(rel)
+    # database_choice: None when the database did not change; the new runtime folder then gets the package database.
+    # The question comes after the validations, so a stop of a validation comes before the question.
+    database_choice = None
+    if database_changed:
+        setup.log_info('database changed since install')
+        database_choice = ask_database_choice(args)
+        setup.log_info(f'database choice for the new runtime folder: {database_choice}')
     before = {str(rel): fingerprint(project, rel) for rel in sorted(paths)}
     stage.mkdir(mode=0o700)
     shadow = stage / 'after'
@@ -241,7 +251,9 @@ def stage_upgrade(args):
         if database_choice == 'leave':
             shutil.copy2(old_db_path, target_db)
         else:
-            update_kbs(old_db_path, source / setup.DATABASE, target_db, binding.get('installed_at'))
+            # apply runs update_kbs again with this copy when the database changes after stage.
+            shutil.copy2(source / setup.DATABASE, stage / PACKAGE_DATABASE)
+            update_kbs(old_db_path, stage / PACKAGE_DATABASE, target_db, binding.get('installed_at'))
     runtime_db = setup.sha_file(runtime_source / setup.DATABASE)
     original_lock = json.loads(json.dumps(lock))
     for skills, _ in clients.values():
@@ -312,7 +324,11 @@ def stage_upgrade(args):
     print(dump(plan).decode(), end='')
 
 
-def replace_item(project, rel, source, expected, reviewed, scratch):
+def replace_item(project, rel, source, expected, reviewed, scratch, prepare=None):
+    """Replace the managed path rel of project with the reviewed bytes of source.
+
+    prepare: None, or a function that changes the prepared copy before the rename.
+    """
     target = project / rel
     current = fingerprint(project, rel)
     if current != reviewed:
@@ -324,6 +340,8 @@ def replace_item(project, rel, source, expected, reviewed, scratch):
             raise ValueError(f'update snapshot differs: {rel}')
         prepared = scratch / 'next' / rel
         copy_item(source / rel, prepared)
+        if prepare is not None:
+            prepare(prepared)
         if fingerprint(scratch / 'next', rel) != expected:
             raise ValueError(f'prepared replacement differs from the reviewed bytes: {rel}')
     if fingerprint(project, rel) != reviewed:
@@ -335,6 +353,42 @@ def replace_item(project, rel, source, expected, reviewed, scratch):
     if expected is not None:
         target.parent.mkdir(parents=True, exist_ok=True)
         prepared.rename(target)
+
+
+def database_refresh(project, stage, plan, rows):
+    """Check the staged database of the new runtime folder and return the prepare function of apply.
+
+    The staged database must match runtime_database_sha256 of the plan.
+    When the database of the previous runtime folder changed after stage, the choices leave and update
+    give the new runtime folder the current database. The other choices write an INFO line.
+    Return a dictionary from the path of the new runtime folder to its prepare function.
+    """
+    runtime_rows = [row for row in rows if row['after'] is not None
+                    and row['path'].startswith(str(STATE / 'runtime') + '/')]
+    for row in runtime_rows:
+        if setup.sha_file(stage / 'after' / row['path'] / setup.DATABASE) != plan['runtime_database_sha256']:
+            raise ValueError(f"update snapshot differs: {row['path']}/{setup.DATABASE}")
+    old_runtime = safe_runtime(plan['old_runtime'])
+    current_db = runtime_database(project / old_runtime)
+    if setup.sha_file(current_db) == plan['old_database_sha256']:
+        return {}
+    choice = plan.get('database_choice')
+    if choice not in ('leave', 'update'):
+        setup.log_info(f'database changed since stage; the previous runtime folder {old_runtime} keeps the current '
+                       'database; run rollback, then stage, to select the database of the new runtime folder')
+        return {}
+    setup.log_info('database changed since stage; the new runtime folder gets the current database')
+    installed_at = read_json(project, BINDING).get('installed_at')
+
+    def prepare(prepared):
+        target = prepared / setup.DATABASE
+        if choice == 'leave':
+            shutil.copy2(current_db, target)
+        else:
+            if setup.sha_file(stage / PACKAGE_DATABASE) != plan['new_database_sha256']:
+                raise ValueError(f'update snapshot differs: {PACKAGE_DATABASE}')
+            update_kbs(current_db, stage / PACKAGE_DATABASE, target, installed_at)
+    return {row['path']: prepare for row in runtime_rows}
 
 
 def execute(args):
@@ -378,6 +432,7 @@ def execute(args):
             if (row['before'] != row['after'] and row[destination] is not None
                     and fingerprint(stage / destination, rel) != row[destination]):
                 raise ValueError(f'update snapshot differs: {rel}')
+        prepare = database_refresh(project, stage, plan, rows) if operation == 'apply' else {}
         if not active:
             if scratch.exists() or scratch.is_symlink():
                 raise ValueError(f'update scratch path already exists: {scratch}')
@@ -393,7 +448,7 @@ def execute(args):
                 active['in_flight'].append(row['path'])
                 setup.atomic_write(journal_path, dump(active))
             replace_item(project, Path(row['path']), stage / destination, row[destination],
-                         reviewed_paths[row['path']], scratch)
+                         reviewed_paths[row['path']], scratch, prepare.get(row['path']))
         shutil.rmtree(scratch)
         journal_path.unlink()
     finally:

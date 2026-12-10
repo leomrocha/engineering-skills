@@ -56,11 +56,11 @@ The project upgrade adapter stages a replacement for all registered clients. It 
 
 The upgrade compares the database of the current runtime folder with the checksum `installed_kb_sha256` of the binding file. On a difference, the upgrade writes the INFO line `database changed since install` and selects the database of the new runtime folder:
 
-- `update`: the command `update-kbs` adds the new package rows to the current database. The upgrade uses `update` when no terminal and no option `--database` give an answer.
+- `update`: the new runtime folder gets a copy of the current database. The command `update-kbs`, which adds the new package rows to the current database, does not exist yet. The upgrade uses `update` when no terminal and no option `--database` give an answer.
 - `override`: the new runtime folder gets the package database.
 - `leave`: the new runtime folder gets a copy of the current database.
 
-The option `--database update|override|leave` of `stage` gives the answer. Without the option, a run in a terminal asks the user. When the installed runtime helper `.engineering-skills/run.py` differs from the current runtime helper, the setup and the upgrade install the current runtime helper and write an INFO line.
+The option `--database update|override|leave` of `stage` gives the answer. Without the option, a run in a terminal asks the user. When the database of the current runtime folder changes after `stage`, `apply` gives the new runtime folder the current database for the choices `update` and `leave`. For the other choices, `apply` writes an INFO line, and the previous runtime folder keeps the current database. When the installed runtime helper `.engineering-skills/run.py` differs from the current runtime helper, the setup and the upgrade install the current runtime helper and write an INFO line.
 
 ```sh
 uv run python installers/multiclient/adapter/project_upgrade.py stage \
