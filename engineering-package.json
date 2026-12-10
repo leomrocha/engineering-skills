@@ -51,6 +51,7 @@
     "installers/multiclient/adapter/run.py",
     "installers/multiclient/fixtures/scenarios.json",
     "installers/multiclient/preimplementation-skill-inventory.json",
+    "installers/multiclient/tests/fixtures/run-before-info-log.py",
     "installers/multiclient/tests/fixtures/unrelated/SKILL.md",
     "installers/multiclient/tests/test_multiclient.py",
     "installers/multiclient/tests/test_upgrade.py",
