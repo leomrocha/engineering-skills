@@ -21,6 +21,11 @@
 
    One unit of work inside a run. An agent, a script or a command does the work of a step.
 
+
+5. **Task**
+
+   The work that one step does. Each task has a difficulty and a size.
+
 ## Improvement in place
 
 An iteration starts from the current knowledge base, the current build folder and the current code. No iteration rebuilds a knowledge base from scratch. No iteration deletes a knowledge base to start again.
@@ -41,11 +46,11 @@ A `kb_domain` row is one option for a target. A `kb_domain` row records a field 
 
 ## Benchmark knowledge base
 
-A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds from known targets and measures. A measure is a check of `kb/benchmark.py` that gives a value for one property of a built knowledge base.
+A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds from the target files of a benchmark profile (key `targets` of `kb/benchmark.py`) and measures. A measure is a check of `kb/benchmark.py` that gives a value for one property of a built knowledge base.
 
 A run builds and measures the benchmark knowledge base only when the user gives the instruction.
 
-A generalization check runs the builder on a knowledge base outside the target of the iteration. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction.
+A generalization check builds a knowledge base with the changed code, skills, scripts, instructions and commands. This knowledge base lies outside the target of the iteration. This specification names no command for the generalization check yet. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction.
 
 ## Git
 
@@ -79,7 +84,7 @@ Agents run the scripts and the commands directly. No agent writes a list of comm
 
 ## Task difficulty and task size
 
-Each task carries a difficulty number and a size number. Both numbers come from one scale of the project. Each task also carries its actual size when the run knows the size at runtime.
+Each task carries a difficulty number and a size number. Both numbers come from one scale of the project. The level of a task is its difficulty number and its size number. Each task also carries its actual size when the run knows the size at runtime.
 
 Code sets the levels of single tasks. Prompts carry initial levels from earlier runs. The run configuration maps the levels to models. This specification sets no value of the scale yet.
 
