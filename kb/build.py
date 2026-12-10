@@ -37,9 +37,10 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   spans         Code. kb/load_sources.py spans.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
   verify-extraction
-                Code. For each edition with a DoclingDocument file (OUT/docling/ID.json): the extraction record of the
-                edition (tool kb/passages.py, arguments `cut --format docling`, text_sha256 of the file), then
-                kb/ontology.py verify_extraction, which sets span_count and verified_on (verify_extractions).
+                Code. For each edition with a DoclingDocument file (OUT/docling/ID.json) or of class structured
+                (RDF/XML text file, rdf_text): the extraction record of the edition (tool kb/passages.py, arguments
+                `cut --format docling` or `cut --format rdf`, text_sha256 of the text file), then kb/ontology.py verify_extraction, which sets
+                span_count and verified_on (verify_extractions).
   rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
                 manifest.json.
   terms, decision-review, meanings, facts, checks
@@ -52,26 +53,36 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 Step terms also gets next.inputs.documents: one entry for each file of manifest.json
                 (term_documents, section below).
 
-Step verify-extraction. The extraction record of an edition with a DoclingDocument file holds the tool
-kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
-`cut --format docling`, the heading null, text_sha256 (the SHA-256 of the file) and extracted_on (the date of the
-step). kb/ontology.py load in mode load keeps an existing record with the same key. Then verify_extraction counts the
-spans of the file and sets span_count and verified_on. The step checks each edition, also after the failure of
-another edition. The record of the step holds, for each edition, verified (the result of verify_extraction) or error.
-The key without_text lists each file of manifest.json without a DoclingDocument file, with the reason: kb/ontology.py
-verify_extraction counts the spans with kb/passages.py, which has no cut of such a file. When an edition has an
-error, the step fails after the check of every edition and stays unfinished; the records of the other editions stay.
+Step verify-extraction. The text file of an edition is the DoclingDocument file, or for a file of class structured
+the RDF/XML text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
+For an RDF/XML source file, the text file is the source file. For a Turtle source file, rdf_text writes the RDF/XML
+copy OUT/terms-input/ID.rdf with rdflib, because kb/passages.py format rdf reads RDF/XML only. rdf_text writes the
+copy only when the copy does not exist: the order of the triples in an rdflib serialization changes from one process
+to the next, and a new copy gets a new SHA-256. The extraction record of an edition
+holds the tool kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
+`cut --format docling` or `cut --format rdf`, the heading null, text_sha256 (the SHA-256 of the text file) and
+extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. Then
+verify_extraction counts the spans of the text file and sets span_count and verified_on. The step checks each edition,
+also after the failure of another edition. A structured file that read_graph cannot read is an error of its edition.
+The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
+without_text lists each file of manifest.json without a DoclingDocument file and of another class than structured,
+with the reason: kb/passages.py has no cut of a file of that class. When an edition has an error, the step fails after
+the check of every edition and stays unfinished; the records of the other editions stay.
 
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
 and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
 reason (null, or the cause of a null text). A file of class docling has text OUT/docling/ID.json, format docling and
-map OUT/spans/maps/ID.json.map.json. For a file of class structured, the command reads the source file with
-kb/rdfimport.py read_graph (RDF/XML or Turtle) and writes an RDF/XML copy OUT/terms-input/ID.rdf (text, format rdf).
-The map OUT/terms-input/ID.map.json maps the IRI of each span of the copy (the span locator) to the passage that
-step rdfimport wrote for the line of that IRI in the source file, when the database holds that passage. The entry
-holds spans (the span count of the copy) and mapped (the count of mapped spans). A file of another class, or a
-structured file that read_graph cannot read, has text null and a reason.
+map OUT/spans/maps/ID.json.map.json. A file of class structured has the text file of rdf_text (the RDF/XML source
+file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
+OUT/terms-input/ID.map.json maps the IRI of each span of the text file (the span locator) to a passage of section
+sec:ID. The passage of a span is the passage of the line of its IRI in the source file (locator FILE:LINE, as step
+rdfimport writes it), or the passage with the IRI as locator when the source file gives no line for the IRI. In an RDF/XML source file, the line of an IRI is the line of the
+top-level element with that rdf:about value. Two spans with the same IRI map to one passage. Step rdfimport writes a passage only for a line that a fact or a
+meaning cites. term_documents writes each passage of a span that the database does not hold, so the map holds each
+span. The entry holds spans (the span count of the text file), mapped (the count of spans with a map entry) and added (the count of
+passages that term_documents wrote). A file of another class, or a structured file that read_graph cannot read, has
+text null and a reason.
 
 Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
 triage rule gives (kb/triage.py); it needs no review. A reader agent reads the source text of a form decision and
@@ -150,8 +161,9 @@ CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', '
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
                'verify-extraction', 'rdfimport']
 TERMS_INPUT_DIR = 'terms-input'
-# Arguments of the extraction record of a DoclingDocument file (step verify-extraction).
+# Arguments of the extraction record of a DoclingDocument file and of an RDF/XML text file (step verify-extraction).
 DOCLING_CUT = 'cut --format docling'
+RDF_CUT = 'cut --format rdf'
 REVIEW_STEP = 'decision-review'
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
@@ -269,39 +281,67 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     elif step in ('spans', 'load'):
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step)
     elif step == 'verify-extraction':
-        return verify_extractions(db, out)
+        return verify_extractions(db, out, source_list)
     elif step == 'rdfimport':
         return import_structured(db, source_list, out, domain)
     return {}
 
 
-def verify_extractions(db, out, on=None):
+def rdf_text(out, source_id, source):
+    """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
+    read_graph reads it as RDF/XML, else the copy OUT/terms-input/ID.rdf. The function writes the copy only when it
+    does not exist. Result: (graph, format of the source file, text file). ValueError when read_graph cannot read the
+    source file."""
+    graph, fmt = rdfimport.read_graph(source)
+    if fmt == 'xml':
+        return graph, fmt, Path(source)
+    folder = Path(out) / TERMS_INPUT_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    text = folder / f'{source_id}.rdf'
+    if not text.exists():
+        text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+    return graph, fmt, text
+
+
+def verify_extractions(db, out, source_list, on=None):
     """Step verify-extraction (module text). on: the date of extracted_on and verified_on, else the date of today.
     Result: dict(editions, without_text). ValueError after the check of every edition when an edition has an error."""
     on = on or date.today().isoformat()
     version = 'sha256 ' + acquire.sha256_file(KB / 'passages.py')
+    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
     editions, without_text = {}, []
     with closing(ontology.open_db(db, 'load')) as connection:
         for entry in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']:
             edition = 'ed:' + entry['id']
-            if not entry.get('docling'):
+            if not entry.get('docling') and entry['class'] != 'structured':
                 without_text.append(dict(edition_id=edition, file=entry['file'], **{'class': entry['class']},
-                                         reason='no DoclingDocument file; kb/passages.py has no cut of the file of '
-                                                'this class for kb/ontology.py verify_extraction'))
+                                         reason=f"class {entry['class']}: kb/passages.py has no cut of a file of this "
+                                                'class for kb/ontology.py verify_extraction'))
                 continue
-            path = Path(out) / entry['docling']
             try:
-                digest = acquire.sha256_file(path)
-                if digest != entry.get('docling_sha256'):
-                    raise ValueError(f"{path}: SHA-256 {digest} differs from manifest.json "
-                                     f"{entry.get('docling_sha256')}")
+                if entry.get('docling'):
+                    path, fmt, arguments = Path(out) / entry['docling'], 'docling', DOCLING_CUT
+                    digest = acquire.sha256_file(path)
+                    if digest != entry.get('docling_sha256'):
+                        raise ValueError(f"{path}: SHA-256 {digest} differs from manifest.json "
+                                         f"{entry.get('docling_sha256')}")
+                else:
+                    if entry['id'] not in entries:
+                        raise ValueError(f"no entry {entry['id']} in the source list {source_list}")
+                    source = acquire.entry_path(source_list, entries[entry['id']])
+                    try:
+                        path = rdf_text(out, entry['id'], source)[2]
+                    except ValueError as error:
+                        raise ValueError(f'kb/rdfimport.py read_graph cannot read the source file: {error}') from None
+                    fmt, arguments = 'rdf', RDF_CUT
+                    digest = acquire.sha256_file(path)
                 if not connection.execute('SELECT 1 FROM document_edition WHERE edition_id=?', (edition,)).fetchone():
                     raise ValueError(f'no document_edition {edition}: run step load first')
                 with connection:
                     ontology.load(connection, {'extractions': [dict(
-                        edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=DOCLING_CUT,
+                        edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=arguments,
                         heading=None, text_sha256=digest, extracted_on=on)]})
-                    result = ontology.verify_extraction(connection, path, 'docling', edition, on)
+                    result = ontology.verify_extraction(connection, path, fmt, edition, on)
                 editions[edition] = dict(verified=result['verified'])
             except (OSError, ValueError, sqlite3.Error) as error:
                 editions[edition] = dict(error=str(error))
@@ -315,48 +355,63 @@ def term_documents(out, source_list, db):
     """The documents of step terms: one entry for each file of manifest.json (module text, Term documents)."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
-    with closing(ontology.open_db(db, 'read')) as connection:
-        stored = {pid for pid, in connection.execute('SELECT passage_id FROM src_source_passage')}
     documents = []
-    for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
-        source = acquire.entry_path(source_list, entries[item['id']]) if item['id'] in entries else None
-        document = dict(id=item['id'], document_id='doc:' + item['id'], edition_id='ed:' + item['id'],
-                        source=str(source) if source else None, text=None, format=None, map=None, reason=None,
-                        **{'class': item['class']})
-        if item.get('docling'):
-            name = Path(item['docling']).name
-            document.update(text=str(out / item['docling']), format='docling',
-                            map=str(out / 'spans' / 'maps' / f'{name}.map.json'))
-        elif item['class'] == 'structured' and source is not None:
-            try:
-                document.update(structured_input(out, item['id'], source, stored))
-            except (OSError, ValueError) as error:
-                document['reason'] = f'kb/rdfimport.py read_graph cannot read the source file: {error}'
-        else:
-            document['reason'] = f"class {item['class']}: kb/passages.py has no cut of this file"
-        documents.append(document)
+    with closing(ontology.open_db(db, 'load')) as connection:
+        for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
+            source = acquire.entry_path(source_list, entries[item['id']]) if item['id'] in entries else None
+            document = dict(id=item['id'], document_id='doc:' + item['id'], edition_id='ed:' + item['id'],
+                            source=str(source) if source else None, text=None, format=None, map=None, reason=None,
+                            **{'class': item['class']})
+            if item.get('docling'):
+                name = Path(item['docling']).name
+                document.update(text=str(out / item['docling']), format='docling',
+                                map=str(out / 'spans' / 'maps' / f'{name}.map.json'))
+            elif item['class'] == 'structured' and source is not None:
+                try:
+                    copy = rdf_text(out, item['id'], source)
+                except (OSError, ValueError) as error:
+                    document['reason'] = f'kb/rdfimport.py read_graph cannot read the source file: {error}'
+                else:
+                    document.update(structured_input(connection, out, item['id'], source, *copy))
+            else:
+                document['reason'] = f"class {item['class']}: kb/passages.py has no cut of this file"
+            documents.append(document)
     return documents
 
 
-def structured_input(out, source_id, source, stored):
-    """The RDF/XML copy and the map of one structured source (module text, Term documents). stored: the passage IDs
-    of the database. Result: dict(text, format, map, spans, mapped)."""
-    graph, fmt = rdfimport.read_graph(source)
-    lines = (rdfimport.xml_lines(source) if fmt == 'xml' else rdfimport.turtle_lines(source, graph))
-    folder = Path(out) / TERMS_INPUT_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    text, map_file = folder / f'{source_id}.rdf', folder / f'{source_id}.map.json'
-    text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+def structured_input(connection, out, source_id, source, graph, fmt, text):
+    """The passages and the map of one structured source (module text, Term documents). connection: the database in
+    mode load. graph, fmt, text: the result of rdf_text. Result: dict(text, format, map, spans, mapped, added)."""
+    if fmt == 'xml':
+        # kb/passages.py gives the rdf:about value of a top-level element as the locator, without the base IRI.
+        # The first element with a value gives the line, as in kb/rdfimport.py xml_lines.
+        lines = {}
+        for depth, _, about, _, line in rdfimport._xml_elements(source):
+            if depth == 1 and about is not None:
+                lines.setdefault(about, line)
+    else:
+        lines = rdfimport.turtle_lines(source, graph)
+    section = 'sec:' + source_id
+    stored = {pid for pid, in connection.execute('SELECT passage_id FROM src_source_passage WHERE section_id=?',
+                                                 (section,))}
     spans = passages.spans(text, 'rdf')[1]
-    mapping = {}
+    mapping, added = {}, {}
     for span in spans:
         line = lines.get(span['locator'])
-        passage = (identity('psg', 'sec:' + source_id, rdfimport.locator(Path(source).name, line))
-                   if line is not None else None)
-        if passage in stored:
-            mapping[span['locator']] = passage
+        locator = rdfimport.locator(Path(source).name, line) if line is not None else span['locator']
+        passage = identity('psg', section, locator)
+        if passage not in stored and passage not in added:
+            added[passage] = dict(passage_id=passage, section_id=section, ordinal=0, locator=locator)
+        mapping[span['locator']] = passage
+    if added:
+        if not connection.execute('SELECT 1 FROM document_section WHERE section_id=?', (section,)).fetchone():
+            raise ValueError(f'no document_section {section}: run step rdfimport first')
+        with connection:
+            ontology.load(connection, {'passages': list(added.values())})
+    map_file = Path(out) / TERMS_INPUT_DIR / f'{source_id}.map.json'
     map_file.write_text(json.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
-    return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans), mapped=len(mapping))
+    return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans),
+                mapped=sum(span['locator'] in mapping for span in spans), added=len(added))
 
 
 def pdf_stop(out, short_pdf_pages, max_agents):

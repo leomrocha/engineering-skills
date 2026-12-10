@@ -7,7 +7,7 @@ Terms:
 - `OUT`: the folder of the input `out`.
 - DoclingDocument file: `OUT/docling/ID.json`, the text of one HTML, Markdown or PDF source. `ID` is the `id` of the entry of the source list.
 - Document list: the input `documents`. It holds one entry for each file of `OUT/manifest.json`, so each document of the build. An entry holds `id`, `document_id`, `edition_id`, `class`, `source`, `text`, `format`, `map` and `reason`.
-- `TEXT`: the value `text` of an entry of the document list. It is the file that `kb/passages.py terms` and `find` read: the DoclingDocument file of a source of class `docling`, or the RDF/XML copy `OUT/terms-input/ID.rdf` of a source of class `structured`. The build writes the copy from the RDF/XML or Turtle source file.
+- `TEXT`: the value `text` of an entry of the document list. It is the file that `kb/passages.py terms` and `find` read: the DoclingDocument file of a source of class `docling`, or the RDF/XML file of a source of class `structured`. For an RDF/XML source file, `TEXT` is the source file. For a Turtle source file, `TEXT` is the RDF/XML copy `OUT/terms-input/ID.rdf` that the build writes.
 - `FORMAT`: the value `format` of the entry, `docling` or `rdf`.
 - `MAP`: the value `map` of the entry. It maps each span key or span locator of `TEXT` to a passage ID. For a source of class `structured`, it maps the IRI of each span to the passage of step `rdfimport`.
 - Extraction record: the record of `src_extraction_record` for an edition. The build step `verify-extraction` writes and checks it before this step. This step writes no extraction record.
@@ -73,7 +73,7 @@ Decide each repeated noise pattern with a triage rule, before the reading one by
 
 Run `closure --defects OUT/work/terms/closure.json` with `--rules RULES` and `coverage --defects OUT/work/terms/coverage.json`. Repeat the triage until `untriaged_candidate` and `triage_rule_unchecked` are empty.
 
-A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. Its entry of the document list gives the RDF/XML copy as `TEXT`, the format `rdf` and the map. The key `mapped` of the entry gives the count of spans with a passage. `find` gives no occurrence for a span without a passage; it lists such a span under `unmapped_spans`.
+A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. Its entry of the document list gives the RDF/XML file as `TEXT`, the format `rdf` and the map. The build writes a passage for each span of `TEXT` that has no passage of step `rdfimport`, so the map holds each span. The key `spans` of the entry gives the span count, `mapped` the count of spans in the map and `added` the count of passages that the build wrote. When `find` lists a span under `unmapped_spans`, write one `open_work` entry with the check name `coverage`, the document ID, the count and the IRIs of these spans.
 
 ## Output
 
