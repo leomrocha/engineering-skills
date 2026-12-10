@@ -9,6 +9,11 @@ Terms:
 - Fix round: one run of the three checks, then the corrections of their defects.
 - Work folder: `OUT/work/checks/`. Each work file of the step goes into this folder.
 - Marker file: the path that the coordinator gives from `next.marker` (`OUT/agent-done/checks.json`).
+- Structure item: a row of one of the `structure` lists `class_without_superclass`, `property_without_domain`, `property_without_range` and `entity_without_relation` (`skills/knowledge-curation/agents/facts.md`, section "Terms").
+- Passages read: the list of the passage IDs whose text the agent read to find the missing part of a structure item.
+- Item key of a row: the first cells of the row that `ITEM_WIDTH` of `kb/build.py` gives for its list (1 cell for a list without a key in `ITEM_WIDTH`), as a string for 1 cell and as a list for more cells.
+- Open item: a row of a defect list of the last fix round that no correction removed.
+- Build report of the open items: the key `open_work` of the marker file of this step. `kb/build.py` records the marker file and the remaining rows of the check of this step in `OUT/build-state.json` (key `step_checks`) and in `OUT/agent-checks/checks.N.json`.
 
 ## Inputs
 
@@ -33,6 +38,8 @@ Correct each defect in the record that the source states:
 - A form attachment, an occurrence, a form decision or a candidate to remove: `withdraw FILE` with a reason.
 - An incomplete record (a record that lacks a part, for example a pointer meaning or an occurrence without a meaning): search the sources for the missing part. When a source states it, add it. Else keep the record and write one `open_work` entry that names the missing part.
 - A replaced meaning, fact or rule: add a new record or version and set `valid_until` of the old one with `load`.
+- A structure item: search the missing superclass, domain, range or relation by item 8 "Search of a structure item" of `skills/knowledge-curation/agents/facts.md`. Record the part that a source states as a fact that cites the passage of the statement. Record each passage that you read in the passages read of the item.
+- A correction that adds an entity (for example an entity for a term of `fact_unknown_term`): the new entity can enter the `structure` lists. Search the superclass of a new class, and the domain and the range of a new object or datatype property, in the same fix round, by item 8 of `facts.md`. The `structure` run of the next fix round checks the new entities.
 
 Each correction follows the rule of its step in SKILL.md: steps 3.4 and 4 (terms agent), steps 5 to 7 (meanings agent), steps 8 and 9 (facts agent).
 
@@ -50,15 +57,18 @@ Read the `review` lists of `structure`. They do not change its status.
 
 - Corrected rows in `db`.
 - The defect files and the record files in `OUT/work/checks/`.
-- The marker file. Write it last, once, with the keys `step` (`"checks"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`), `statuses` (the `status` of `closure`, `coverage` and `structure` of the last fix round), `fix_rounds` (count) and `open_work` (list of `{"check", "item", "reason"}`).
+- The marker file. Write it last, once, with the keys `step` (`"checks"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`), `statuses` (the `status` of `closure`, `coverage` and `structure` of the last fix round), `fix_rounds` (count) and `open_work` (list of `{"check", "item", "reason"}`, with the key `passages` for a structure item). The key `open_work` is the build report of the open items: one entry per open item, with the check name, the item key, the reason and, for a structure item, the passages read.
 
 ## Stop rule
 
-Stop when `closure` holds the status `CLOSED`, `coverage` holds `COVERED` and `structure` holds `COMPLETE`. Stop also when each remaining defect has an `open_work` entry. Stop also after 5 fix rounds. Then run `export-records` and write the marker file.
+Stop when `closure` holds the status `CLOSED`, `coverage` holds `COVERED` and `structure` holds `COMPLETE`. Stop also when each open item has an `open_work` entry. Stop also after 5 fix rounds: then write one `open_work` entry for each open item of the last fix round, with the reason "no search in 5 fix rounds" when you did not search its missing part. Then run `export-records` and write the marker file.
 
 ## Content not found
 
-A defect that no source passage lets you correct: one `open_work` entry with the check name, the item ID and the reason, for example a class whose source states no superclass, or an entity that a source names and no source defines.
+A defect that no source passage lets you correct: one `open_work` entry with the check name, the item key and the reason, for example a class whose source states no superclass, or an entity that a source names and no source defines.
+
+- A structure item whose searched sources state no missing part: the item stays open in the database. One `open_work` entry: `{"check": "property_without_domain", "item": PROPERTY, "passages": [...], "reason": ...}`, with the check name of its list. The key `passages` lists the passages read. The reason names the documents and the specifications that you searched.
+- Each entry names one row by its item key. An entry that names a count or a group of rows covers no row.
 
 ## Producer
 
@@ -85,7 +95,7 @@ Fix round 1: `coverage` lists the passage `psg:OC-S026:0012` in `cited_passage_w
                "summary": "Definitions of class, subclass and instance."}]}
 ```
 
-Fix round 2: `closure` `CLOSED`, `coverage` `COVERED`, `structure` `INCOMPLETE` with one `class_without_superclass` entry `oc:Drink`, whose source states no superclass. The agent stops and writes the marker file:
+Fix round 2: `closure` `CLOSED`, `coverage` `COVERED`, `structure` `INCOMPLETE` with one `class_without_superclass` entry `oc:Drink`. The agent reads the passages `psg:OC-S026:0013` to `psg:OC-S026:0015`, which name Drink, and finds no superclass. The agent stops and writes the marker file:
 
 ```json
 {"step": "checks", "producer": "MODEL_ID", "finished_on": "2026-12-10",
@@ -94,5 +104,6 @@ Fix round 2: `closure` `CLOSED`, `coverage` `COVERED`, `structure` `INCOMPLETE` 
  "counts": {}, "statuses": {"closure": "CLOSED", "coverage": "COVERED", "structure": "INCOMPLETE"},
  "fix_rounds": 2,
  "open_work": [{"check": "class_without_superclass", "item": "oc:Drink",
-                "reason": "No source passage states a superclass of Drink."}]}
+                "passages": ["psg:OC-S026:0013", "psg:OC-S026:0014", "psg:OC-S026:0015"],
+                "reason": "No passage of the source list states a superclass of Drink."}]}
 ```
