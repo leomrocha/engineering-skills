@@ -532,22 +532,49 @@ def m5_gold(subject, ctx):
 
 
 # Questions
-def validate_question(record, params=None):
-    """True when the record has the question format and each locator names a line of an existing file. params: the
-    values of the parameters of a locator file ({source_dir}, {extract_out})."""
+def question_problem(record, params=None):
+    """The failed check of a question record, or None when the record has the question format and each locator names
+    a line of an existing file. params: the values of the parameters of a locator file ({source_dir}, {extract_out})."""
     try:
         if not (isinstance(record['id'], str) and isinstance(record['question'], str)
                 and record['level'] in LEVELS and record['answer_kind'] in ANSWER_KINDS and record['locators']):
-            return False
+            return 'question format'
         if record['answer_kind'] in ('iri_set', 'label_set') and not isinstance(record['answer'], list):
-            return False
+            return 'answer is no list'
         for locator in record['locators']:
             path = ROOT / fill_params(locator['file'], params or {})
-            if not path.is_file() or not 1 <= int(locator['line']) <= len(locator_lines(path)):
-                return False
-        return True
-    except (KeyError, TypeError, ValueError):
-        return False
+            if not path.is_file():
+                return f"locator file {locator['file']} absent"
+            if not 1 <= int(locator['line']) <= len(locator_lines(path)):
+                return f"locator line {locator['line']} outside {locator['file']}"
+        return None
+    except (KeyError, TypeError, ValueError) as error:
+        return f'{type(error).__name__}: {error}'
+
+
+def validate_question(record, params=None):
+    """True when question_problem finds no failed check."""
+    return question_problem(record, params) is None
+
+
+def keep_valid(records, params, dropped):
+    """The valid records. Each other record adds (id, failed check) to the list dropped."""
+    kept = []
+    for record in records:
+        problem = question_problem(record, params)
+        if problem is None:
+            kept.append(record)
+        else:
+            dropped.append((str(record.get('id')) if isinstance(record, dict) else repr(record), problem))
+    return kept
+
+
+def dropped_text(count, dropped):
+    """Mark of a question set with dropped questions: 'K of N valid; dropped: ID (check), ...', else ''."""
+    if not dropped:
+        return ''
+    return (f'{count - len(dropped)} of {count} valid; dropped: '
+            + ', '.join(f'{qid} ({problem})' for qid, problem in dropped))
 
 
 def locator_lines(path):
@@ -609,36 +636,50 @@ def target_text(path, extract_out=None):
 def build_question_set(profile, targets, log, agents):
     """Questions of the run: (list, description). A user file wins. Else known questions plus a draw of the bank.
     Else one agent writes questions from the target files. ValueError when the profile names a question file
-    (key file or key known) and the files give no valid question."""
+    (key file or key known) and the files give no valid question. A question that fails question_problem stays out of
+    the run: the description names its ID and its failed check, and the file dropped_questions.json beside the run log
+    lists them."""
     spec = profile.get('questions') or {}
     params = profile.get('params') or {}
+    marks = []
+
+    def mark(source, count, dropped):
+        if dropped:
+            marks.append(dict(source=source, read=count, dropped=[dict(id=i, check=c) for i, c in dropped]))
+            (log.path.parent / 'dropped_questions.json').write_text(json.dumps(marks, indent=1) + '\n')
+        return dropped_text(count, dropped)
 
     def valid(names):
-        read = load_question_files(names)
-        kept = [q for q in read if validate_question(q, params)]
+        read, dropped = load_question_files(names), []
+        kept = keep_valid(read, params, dropped)
         if names and not kept:
             raise ValueError(f"question files {', '.join(map(str, names))}: {len(read)} questions read, 0 valid; a "
                              'question needs the question format and locators that name lines of existing files '
                              '(parameters: --source-dir, --extract-out)')
-        return kept
+        return kept, mark(', '.join(map(str, names)), len(read), dropped)
     if spec.get('file'):
-        return valid([spec['file']]), f"user file {spec['file']}"
-    known = valid(spec.get('known', []))
+        questions, note = valid([spec['file']])
+        return questions, f"user file {spec['file']}" + (f'; {note}' if note else '')
+    known, known_note = valid(spec.get('known', []))
     bank_dir = ROOT / spec['bank'] if spec.get('bank') else None
-    bank = []
+    bank, bank_note = [], ''
     if bank_dir and bank_dir.is_dir():
-        bank = [q for q in load_question_files(sorted(str(p.relative_to(ROOT)) for p in bank_dir.glob('*.json')))
-                if validate_question(q)]
+        read, dropped = load_question_files(sorted(str(p.relative_to(ROOT)) for p in bank_dir.glob('*.json'))), []
+        bank = keep_valid(read, None, dropped)
+        bank_note = mark(spec['bank'], len(read), dropped)
     if known or bank:
         drawn = draw_questions(bank, spec.get('draw', DEFAULT_DRAW), profile['seed'])
-        return known + drawn, f'{len(known)} known and {len(drawn)} drawn from the held-out bank'
+        return (known + drawn, f'{len(known)} known and {len(drawn)} drawn from the held-out bank'
+                + (f'; known files: {known_note}' if known_note else '') + (f'; bank: {bank_note}' if bank_note else ''))
     if spec.get('generate') and agents and targets:
         packet = dict(task='Write closed-answer questions from the texts. Each answer comes from the text.',
                       format=dict(id='str', question='str', level='L1|L2', answer_kind='|'.join(ANSWER_KINDS),
                                   answer='list or value', locators=[dict(file='path', line='1-based line')]),
                       texts={str(t): target_text(t, profile.get('extract_out')) for t in targets})
-        questions = [q for q in log.call('question_writer', packet).get('questions', []) if validate_question(q)]
-        return questions, 'generated by one agent from the target files'
+        read, dropped = log.call('question_writer', packet).get('questions', []), []
+        questions = keep_valid(read, None, dropped)
+        note = mark('question_writer', len(read), dropped)
+        return questions, 'generated by one agent from the target files' + (f'; {note}' if note else '')
     return [], 'none'
 
 

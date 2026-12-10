@@ -197,6 +197,27 @@ class RolePromptTests(unittest.TestCase):
             self.assertTrue(benchmark.ROLE_PROMPTS[role].is_file(), benchmark.ROLE_PROMPTS[role])
 
 
+class DroppedQuestionTests(unittest.TestCase):
+    """A question that fails a check stays out of the run, and the run names its ID and its failed check."""
+
+    def test_dropped_questions_are_named(self):
+        with tempfile.TemporaryDirectory() as d:
+            qfile = Path(d) / 'q.json'
+            bad_line, bad_kind = question(2), question(3)
+            bad_line['locators'] = [dict(file='kb/benchmark.py', line=10 ** 6)]
+            bad_kind['answer_kind'] = 'other'
+            qfile.write_text(json.dumps([question(1), bad_line, bad_kind]))
+            log = benchmark.RunLog(Path(d) / 'run' / 'agent_log.jsonl')
+            profile = dict(questions=dict(file=str(qfile)), params={})
+            questions, description = benchmark.build_question_set(profile, [], log, False)
+            self.assertEqual([q['id'] for q in questions], ['Q-01'])
+            self.assertEqual(description, f'user file {qfile}; 1 of 3 valid; dropped: '
+                             f'Q-02 (locator line {10 ** 6} outside kb/benchmark.py), Q-03 (question format)')
+            marks = json.loads((Path(d) / 'run' / 'dropped_questions.json').read_text())
+            self.assertEqual([(m['read'], [x['id'] for x in m['dropped']]) for m in marks], [(3, ['Q-02', 'Q-03'])])
+            self.assertEqual(log.lines(), [])
+
+
 class DrawTests(unittest.TestCase):
     def bank(self):
         return [question(n) for n in range(1, 41)]
