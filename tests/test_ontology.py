@@ -38,7 +38,7 @@ def new_db():
     ontology.migrate(db)
     ontology.load_owl2rl(db)
     with db:
-        db.execute("INSERT OR IGNORE INTO kb_domain VALUES('general','General',NULL,NULL)")
+        db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
     ontology.use_as_of(db, AS_OF)
     return db
 
@@ -384,7 +384,7 @@ SELECT 'right';
         seed['evidence'] = [e for e in seed['evidence'] if e['id'] not in ('E2001-S3',)]
         relational.build(db, seed)
         ontology.create(db)
-        db.execute("INSERT OR IGNORE INTO kb_domain VALUES('general','General',NULL,NULL)")
+        db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
         sec = dict(db.execute("SELECT t.statement_id,t.section_id FROM source_statement t"))
         digest = lambda c: c * 64  # noqa: E731
         passages = [dict(passage_id=f'P{k}', section_id=v, statement_id=k, locator=k.split('-')[1],
@@ -616,7 +616,7 @@ SELECT object FROM kb_fact WHERE subject='ex:Slot' AND predicate='rdfs:subClassO
                     rules=[])
         relational.build(db, seed)
         ontology.create(db)
-        db.execute("INSERT OR IGNORE INTO kb_domain VALUES('general','General',NULL,NULL)")
+        db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
         sec = dict(db.execute('SELECT statement_id,section_id FROM source_statement'))
         passages = []
         for statement, section in sec.items():

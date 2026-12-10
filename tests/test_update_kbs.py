@@ -1,0 +1,229 @@
+"""Row time columns of kb/row_write.py and the command update-kbs of kb/update_kbs.py."""
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'kb'))
+import ontology  # noqa: E402
+import resource_store  # noqa: E402
+import row_write  # noqa: E402
+import update_kbs  # noqa: E402
+
+UPDATE_KBS = str(ROOT / 'kb' / 'update_kbs.py')
+ROW_WRITE = str(ROOT / 'kb' / 'row_write.py')
+INSTALLED_AT = '2026-06-01T00:00:00Z'
+BEFORE = '2026-01-01T00:00:00.000000Z'
+USER_TIME = '2026-06-15T00:00:00.000000Z'
+PACKAGE_TIME = '2026-07-01T00:00:00.000000Z'
+NOW = '2026-08-01T10:20:30.400000Z'
+
+
+def document(db, key, title, times):
+    row_write.write(db, 'source_document', (key, 'issuer', title), times=times)
+
+
+def titles(path):
+    with sqlite3.connect(path) as db:
+        return dict(db.execute('SELECT document_id,title FROM source_document'))
+
+
+def times(path, key):
+    with sqlite3.connect(path) as db:
+        return db.execute('SELECT _created_at,_last_updated_at FROM source_document WHERE document_id=?',
+                          (key,)).fetchone()
+
+
+class RowWriteTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.db = ontology.open_db(self.dir / 'kb.sqlite3', 'init')
+        self.addCleanup(self.db.close)
+
+    def test_every_table_of_a_new_database_has_the_row_time_columns(self):
+        tables = row_write.time_tables(self.db)
+        self.assertIn('source_document', tables)
+        self.assertIn('kb_meaning', tables)
+        for table in tables:
+            with self.subTest(table=table):
+                self.assertEqual(row_write.all_columns(self.db, table)[-2:], list(row_write.TIME_COLUMNS))
+
+    def test_insert_sets_both_columns_and_update_sets_the_last_update(self):
+        with self.db:
+            row_write.write(self.db, 'source_document', ('D', 'issuer', 'one'))
+        created, updated = self.db.execute("SELECT _created_at,_last_updated_at FROM source_document").fetchone()
+        self.assertEqual(created, updated)
+        self.assertRegex(created, r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$')
+        with self.db:
+            row_write.write(self.db, 'source_document', changes={'title': 'two'}, where='document_id=?', params=('D',),
+                            times=(None, NOW))
+        self.assertEqual(self.db.execute("SELECT title,_created_at,_last_updated_at FROM source_document").fetchone(),
+                         ('two', created, NOW))
+
+    def test_insert_of_a_query_result_and_delete(self):
+        with self.db:
+            row_write.write(self.db, 'source_document', select="SELECT 'D',?,'title'", params=('issuer',),
+                            times=(BEFORE, BEFORE))
+        self.assertEqual(self.db.execute('SELECT * FROM source_document').fetchall(),
+                         [('D', 'issuer', 'title', BEFORE, BEFORE)])
+        with self.db:
+            row_write.write(self.db, 'source_document', delete=True, where='document_id=?', params=('D',))
+        self.assertIsNone(self.db.execute('SELECT 1 FROM source_document').fetchone())
+
+    def test_ontology_load_writes_row_times(self):
+        ontology.load(self.db, dict(entities=[dict(entity_id='ex:A', kind='class')]))
+        self.assertIsNotNone(self.db.execute("SELECT _created_at FROM kb_entity WHERE entity_id='ex:A'").fetchone()[0])
+
+    def test_add_time_columns_upgrades_a_database_of_before_the_columns(self):
+        path = self.dir / 'old.sqlite3'
+        with sqlite3.connect(path) as old:
+            old.execute('CREATE TABLE source_document(document_id TEXT PRIMARY KEY,issuer TEXT NOT NULL,title TEXT NOT NULL)')
+            old.execute("INSERT INTO source_document VALUES('D','issuer','title')")
+        out = subprocess.run([sys.executable, '-B', ROW_WRITE, '--db', str(path), 'add-time-columns'],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout)['changed_tables'], ['source_document'])
+        with sqlite3.connect(path) as old:
+            self.assertEqual(old.execute('SELECT * FROM source_document').fetchall(), [('D', 'issuer', 'title', None, None)])
+
+    def test_row_write_needs_db(self):
+        out = subprocess.run([sys.executable, '-B', ROW_WRITE, 'add-time-columns'], capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('--db', out.stderr)
+
+    def test_digests_leave_out_the_row_times(self):
+        self.db.executescript((ROOT / 'kb' / 'resources.sql').read_text())
+        self.db.execute((ROOT / 'kb' / 'source_representation.sql').read_text())
+        with self.db:
+            document(self.db, 'D', 'title', (BEFORE, BEFORE))
+        first = (ontology.rows_digest(self.db), resource_store.distribution_digest(self.db))
+        with self.db:
+            self.db.execute('UPDATE source_document SET _last_updated_at=?', (NOW,))
+            self.db.execute("UPDATE kb_namespace SET _created_at=?", (NOW,))
+        self.assertEqual((ontology.rows_digest(self.db), resource_store.distribution_digest(self.db)), first)
+
+
+class UpdateKbsTests(unittest.TestCase):
+    """One user database and one package database with an install at INSTALLED_AT.
+
+    Package rows: D-same (before the install, the same in both), D-new (after the install), D-package (changed by the
+    package after the install), D-user (changed by the package and by the user), D-deleted (before the install,
+    deleted by the user). User rows: D-same, D-package (no user change), D-user (user change), D-own (user row).
+    """
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.user = self.dir / 'user.sqlite3'
+        self.package = self.dir / 'package.sqlite3'
+        self.output = self.dir / 'merged.sqlite3'
+        with ontology.open_db(self.package, 'init') as db:
+            document(db, 'D-same', 'same', (BEFORE, BEFORE))
+            document(db, 'D-new', 'new', (PACKAGE_TIME, PACKAGE_TIME))
+            document(db, 'D-package', 'package two', (BEFORE, PACKAGE_TIME))
+            document(db, 'D-user', 'package two', (BEFORE, PACKAGE_TIME))
+            document(db, 'D-deleted', 'deleted', (BEFORE, BEFORE))
+        db.close()
+        with ontology.open_db(self.user, 'init') as db:
+            document(db, 'D-same', 'same', (BEFORE, BEFORE))
+            document(db, 'D-package', 'package one', (BEFORE, BEFORE))
+            document(db, 'D-user', 'user change', (BEFORE, USER_TIME))
+            document(db, 'D-own', 'own', (USER_TIME, USER_TIME))
+        db.close()
+
+    def merge(self):
+        return update_kbs.update(self.user, self.package, INSTALLED_AT, self.output, now=NOW)
+
+    def test_adds_a_package_row_that_is_new_since_the_install(self):
+        result = self.merge()
+        self.assertEqual(titles(self.output)['D-new'], 'new')
+        self.assertEqual(times(self.output, 'D-new'), (PACKAGE_TIME, PACKAGE_TIME))
+        self.assertEqual(result['tables']['source_document']['added'], 1)
+
+    def test_updates_a_row_that_the_user_did_not_change(self):
+        result = self.merge()
+        self.assertEqual(titles(self.output)['D-package'], 'package two')
+        self.assertEqual(times(self.output, 'D-package'), (BEFORE, PACKAGE_TIME))
+        self.assertEqual(result['tables']['source_document']['updated'], 1)
+
+    def test_keeps_a_row_that_the_user_changed_and_lists_the_conflict(self):
+        result = self.merge()
+        self.assertEqual(titles(self.output)['D-user'], 'user change')
+        self.assertEqual(result['conflicts'], [dict(table='source_document', key={'document_id': 'D-user'},
+                                                    reason='the user changed the row since the install')])
+        # The row gets the next install time, so that the next update-kbs reads it as a changed row.
+        self.assertEqual(times(self.output, 'D-user'), (BEFORE, '2026-08-01T10:20:31.000000Z'))
+        self.assertEqual(result['next_installed_at'], '2026-08-01T10:20:31Z')
+
+    def test_does_not_add_back_a_row_that_the_user_deleted(self):
+        result = self.merge()
+        self.assertNotIn('D-deleted', titles(self.output))
+        self.assertEqual(result['tables']['source_document']['deleted_by_user'], 1)
+
+    def test_deletes_nothing_and_keeps_the_user_database(self):
+        before = self.user.read_bytes()
+        self.merge()
+        self.assertEqual(self.user.read_bytes(), before)
+        self.assertEqual(titles(self.output)['D-own'], 'own')
+        self.assertEqual(set(titles(self.output)), {'D-same', 'D-new', 'D-package', 'D-user', 'D-own'})
+
+    def test_a_second_update_with_the_next_install_time_keeps_the_result(self):
+        result = self.merge()
+        with sqlite3.connect(self.output) as db:
+            db.execute("DELETE FROM source_document WHERE document_id='D-new'")
+        second = self.dir / 'second.sqlite3'
+        again = update_kbs.update(self.output, self.package, result['next_installed_at'], second,
+                                  now='2026-09-01T00:00:00Z')
+        merged = titles(second)
+        self.assertNotIn('D-new', merged)
+        self.assertEqual(merged['D-user'], 'user change')
+        self.assertEqual(again['totals']['added'], 0)
+        self.assertEqual(len(again['conflicts']), 1)
+
+    def test_creates_a_package_table_and_adds_the_columns_of_an_earlier_user_database(self):
+        with sqlite3.connect(self.user) as db:
+            db.execute('DROP TABLE kb_namespace')
+        with sqlite3.connect(self.package) as db:
+            row_write.write(db, 'kb_namespace', ('ex', 'http://example.org/'), times=(PACKAGE_TIME, PACKAGE_TIME))
+        old = self.dir / 'old.sqlite3'
+        with sqlite3.connect(old) as db:
+            db.execute('CREATE TABLE source_document(document_id TEXT PRIMARY KEY,issuer TEXT NOT NULL,title TEXT NOT NULL)')
+            db.execute("INSERT INTO source_document VALUES('D-same','issuer','same')")
+        result = update_kbs.update(self.user, self.package, INSTALLED_AT, self.output, now=NOW)
+        self.assertIn('kb_namespace', result['created'])
+        with sqlite3.connect(self.output) as db:
+            self.assertIn(('ex', 'http://example.org/'), db.execute('SELECT prefix,iri FROM kb_namespace').fetchall())
+        merged = update_kbs.update(old, self.package, INSTALLED_AT, self.dir / 'old-merged.sqlite3', now=NOW)
+        self.assertEqual(merged['time_columns_added'], ['source_document'])
+        self.assertEqual(titles(self.dir / 'old-merged.sqlite3')['D-new'], 'new')
+
+    def test_command_needs_db_and_writes_the_merge(self):
+        out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--package-db', str(self.package), '--installed-at',
+                              INSTALLED_AT], capture_output=True, text=True)
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn('--db', out.stderr)
+        out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--db', str(self.user), '--package-db', str(self.package),
+                              '--installed-at', INSTALLED_AT], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual(result['output'], str(self.user))
+        self.assertEqual((result['totals']['added'], result['totals']['updated'], len(result['conflicts'])), (1, 1, 1))
+        self.assertEqual(titles(self.user)['D-new'], 'new')
+
+    def test_command_refuses_an_existing_output(self):
+        self.output.write_bytes(b'')
+        out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--db', str(self.user), '--package-db', str(self.package),
+                              '--installed-at', INSTALLED_AT, '--output', str(self.output)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn('the file exists', out.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

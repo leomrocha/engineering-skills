@@ -79,6 +79,7 @@ import owl2rl  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
 import relational  # noqa: E402
+import row_write  # noqa: E402
 import settings  # noqa: E402
 
 BENCH_DIR = settings.path('BENCH_DIR', 'kb/benchmark')
@@ -784,7 +785,7 @@ def _defect_db(day):
     ontology.use_as_of(db, day)
     with db:
         # The meanings of tests/fixtures/ontology_defects.json cite the domain `general`.
-        db.execute("INSERT OR IGNORE INTO kb_domain VALUES ('general','General',NULL,NULL)")
+        row_write.write(db, 'kb_domain', ('general', 'General', None, None), conflict='IGNORE')
     return db
 
 

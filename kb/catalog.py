@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from relational import ROOT, insert, rebuild_index
 from resource_store import BASE_TABLES as TABLES, TABLES as RESOURCE_TABLES, public_only, rebuild_resource_index, verify_common
+from row_write import add_time_columns, content_columns
 
 def tokens(s):
     return re.findall(r'\w+',s.casefold())
@@ -101,7 +102,8 @@ def exchange(db):
         columns=db.execute(f'PRAGMA table_info({table})').fetchall()
         if not columns and table=='source_representation':continue
         keys=[c['name'] for c in columns if c['pk']]
-        for row in db.execute(f"SELECT * FROM {table} ORDER BY {','.join(keys)}"):
+        # The exchange records hold the content columns: the row time columns stay out.
+        for row in db.execute(f"SELECT {','.join(content_columns(db,table))} FROM {table} ORDER BY {','.join(keys)}"):
             yield table,dict(row),keys
 
 
@@ -139,6 +141,7 @@ def main():
         print(json.dumps({'indexed':db.execute('SELECT count(*) FROM statement_fts').fetchone()[0]}))
     elif a.cmd=='restore':
         db.executescript((ROOT/'schema.sql').read_text())
+        add_time_columns(db)
         with db,a.file.open() as stream:
             db.execute("BEGIN")
             db.execute("PRAGMA defer_foreign_keys=ON")
@@ -151,7 +154,7 @@ def main():
                     has_resources=True
                 if t not in TABLES+RESOURCE_TABLES:raise ValueError('unknown table')
                 if t=='source_representation':db.execute((ROOT/'source_representation.sql').read_text())
-                cols=[c['name'] for c in db.execute(f'PRAGMA table_info({t})')]
+                cols=content_columns(db,t)
                 insert(db,t,tuple(row['fields'][c] for c in cols))
             rebuild_index(db)
             if has_resources:

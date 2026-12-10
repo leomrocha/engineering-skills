@@ -24,6 +24,7 @@ import json
 from pathlib import Path
 
 import settings
+from row_write import write
 
 RULES_FILE = settings.path('RULES_FILE', 'kb/triage_rules.json')
 DECISIONS = ('not_a_term',)
@@ -199,6 +200,6 @@ def apply(db, rules):
         for key, (decision, reason, rule_id) in sorted(decisions(db, checked).items()):
             if key[:3] not in open_keys:
                 continue
-            db.execute('INSERT INTO tmp_build_form_decision VALUES (?,?,?,?,?,?)', key + (decision, reason))
+            write(db, 'tmp_build_form_decision', key + (decision, reason))
             inserted[rule_id] = inserted.get(rule_id, 0) + 1
     return dict(inserted=inserted, skipped=skipped)

@@ -68,6 +68,7 @@ import acquire  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
+import row_write  # noqa: E402
 import settings  # noqa: E402
 
 STATE_FILE = 'build-state.json'
@@ -130,8 +131,8 @@ def import_structured(db, source_list, out, domain):
     try:
         with connection:
             for entry in entries:
-                connection.execute('INSERT OR IGNORE INTO document_section VALUES (?,?,?)',
-                                   ('sec:' + entry['id'], 'ed:' + entry['id'], 'whole document'))
+                row_write.write(connection, 'document_section', ('sec:' + entry['id'], 'ed:' + entry['id'], 'whole document'),
+                                conflict='IGNORE')
     finally:
         connection.close()
     for entry in entries:

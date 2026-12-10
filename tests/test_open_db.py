@@ -24,9 +24,9 @@ def records(definition='first'):
 
 def seed_passage(db):
     with db:
-        db.execute("INSERT INTO source_document VALUES('D','t','T')")
-        db.execute("INSERT INTO document_edition VALUES('E','D','1','t','u')")
-        db.execute("INSERT INTO document_section VALUES('S','E','s')")
+        db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D','t','T')")
+        db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E','D','1','t','u')")
+        db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('S','E','s')")
         db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES(?,?,?,?)",
                    (P, 'S', 0, 'l'))
 
@@ -44,7 +44,7 @@ class OpenDbTests(unittest.TestCase):
 
     def make(self):
         db = ontology.open_db(self.path, 'init')
-        db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
+        db.execute("INSERT INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
         seed_passage(db)
         db.close()
 
@@ -231,7 +231,7 @@ class OpenDbTests(unittest.TestCase):
         relational.build(db, seed)
         section = db.execute("SELECT section_id FROM source_statement WHERE statement_id='TEST-ALIAS-S1'").fetchone()[0]
         with db:
-            db.execute('INSERT INTO term_alias VALUES (?,?,?,?)', ('alias', 'en', 'TEST-ALIAS-S1', section))
+            db.execute('INSERT INTO term_alias(label,language,statement_id,source_section_id) VALUES (?,?,?,?)', ('alias', 'en', 'TEST-ALIAS-S1', section))
         ontology.migrate(db)
         self.assertEqual(db.execute("SELECT domain_id FROM kb_meaning WHERE meaning_id='mng:TEST-ALIAS-S1'").fetchone(),
                          ('general',))

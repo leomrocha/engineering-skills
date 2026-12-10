@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,16 +25,18 @@ LOCK = Path('skills-lock.json')
 JOURNAL = STATE / 'update-journal.json'
 # PACKAGE_DATABASE: the copy of the package database in the stage directory for the choice update.
 PACKAGE_DATABASE = 'package-database.sqlite3'
+# UPDATE_KBS: the command update-kbs of the package of this adapter. It adds the new package rows to a database of
+# the user (see the text of kb/update_kbs.py).
+UPDATE_KBS = setup.ROOT.parent.parent / 'kb' / 'update_kbs.py'
 # DATABASE_CHOICES: the answers to the question about the database of the new runtime folder.
-# update: the new runtime folder gets the current database. The command update-kbs does not exist yet,
-#   so the upgrade adds no package row to the current database.
+# update: the new runtime folder gets the current database with the new package rows (command update-kbs).
 # override: the new runtime folder gets the package database.
 # leave: the new runtime folder gets a copy of the current database.
 DATABASE_CHOICES = ('update', 'override', 'leave')
 DATABASE_DEFAULT = 'update'
 DATABASE_QUESTION = (
     'The database changed since install. Select the database of the new runtime folder:\n'
-    '  1. update: keep the current database (the command update-kbs that adds the new package rows does not exist yet)\n'
+    '  1. update: keep the current database and add the new package rows (update-kbs)\n'
     '  2. override: use the package database\n'
     '  3. leave: keep the current database\n'
     'Answer [1, 2, 3 or empty for update]: ')
@@ -173,13 +176,33 @@ def ask_database_choice(args):
 
 
 def update_kbs(current_db, package_db, target_db, installed_at):
-    """Write into target_db the current database with the new package rows added.
+    """Write into target_db the current database with the new package rows added (command update-kbs).
 
-    Plan item 8 implements the merge of update-kbs. Until then, this function
-    copies the current database to target_db, so the user keeps each change.
+    installed_at: the install time of the binding. Return the result record of update-kbs.
+    A binding without an install time gives no merge: target_db gets a copy of the current database, and the
+    function returns None. Each row that the user changed since the install stays; the INFO lines list the
+    conflicts.
     """
-    setup.log_info('update-kbs is not available; the new runtime folder keeps the current database')
-    shutil.copy2(current_db, target_db)
+    target_db = Path(target_db)
+    if not installed_at:
+        setup.log_info('the binding holds no install time; update-kbs does not run and the new runtime folder '
+                       'keeps the current database')
+        shutil.copy2(current_db, target_db)
+        return None
+    target_db.unlink(missing_ok=True)
+    run = subprocess.run([sys.executable, '-B', str(UPDATE_KBS), '--db', str(current_db), '--package-db',
+                          str(package_db), '--installed-at', installed_at, '--output', str(target_db)],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        raise ValueError(f'update-kbs failed: {run.stderr.strip()}')
+    result = json.loads(run.stdout)
+    totals = result['totals']
+    setup.log_info(f"update-kbs: {totals.get('added', 0)} rows added, {totals.get('updated', 0)} rows updated, "
+                   f"{totals.get('kept', 0)} rows that the user changed kept, {len(result['conflicts'])} conflicts")
+    for conflict in result['conflicts']:
+        setup.log_info(f"update-kbs conflict: {conflict['table']} {json.dumps(conflict['key'], sort_keys=True)}: "
+                       f"{conflict['reason']}")
+    return result
 
 
 def stage_upgrade(args):
@@ -243,6 +266,7 @@ def stage_upgrade(args):
     shadow = stage / 'after'
     shadow.mkdir()
     runtime_source = source
+    merged = None
     if database_choice in ('update', 'leave'):
         # The new runtime folder gets the package files and the database of the choice.
         runtime_source = stage / 'runtime-source'
@@ -253,7 +277,7 @@ def stage_upgrade(args):
         else:
             # apply runs update_kbs again with this copy when the database changes after stage.
             shutil.copy2(source / setup.DATABASE, stage / PACKAGE_DATABASE)
-            update_kbs(old_db_path, stage / PACKAGE_DATABASE, target_db, binding.get('installed_at'))
+            merged = update_kbs(old_db_path, stage / PACKAGE_DATABASE, target_db, binding.get('installed_at'))
     runtime_db = setup.sha_file(runtime_source / setup.DATABASE)
     original_lock = json.loads(json.dumps(lock))
     for skills, _ in clients.values():
@@ -275,11 +299,15 @@ def stage_upgrade(args):
         shutil.rmtree(plan_dir)
     if runtime_source != source:
         shutil.rmtree(runtime_source)
-        # The new runtime folder holds the current database or a merge of it, so the install record
-        # of the binding and of each registry entry stays the record of the previous install.
+        # leave: the new runtime folder holds the current database, so the install record of the binding and of
+        # each registry entry stays the record of the previous install.
+        # update: the install record holds the checksum of the merged database and the next install time of
+        # update-kbs (key next_installed_at), so the next update-kbs compares the rows with this merge.
         install_record = {'installed_kb_sha256': setup.installed_kb_sha256(binding)}
         if binding.get('installed_at'):
             install_record['installed_at'] = binding['installed_at']
+        if merged is not None:
+            install_record = {'installed_kb_sha256': runtime_db, 'installed_at': merged['next_installed_at']}
         shadow_binding = read_json(shadow, BINDING)
         shadow_binding.update(install_record)
         (shadow / BINDING).write_bytes(dump(shadow_binding))

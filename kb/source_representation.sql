@@ -5,5 +5,7 @@ CREATE TABLE IF NOT EXISTS source_representation (
  bytes INTEGER NOT NULL CHECK(bytes>0),
  content_type TEXT NOT NULL,
  retrieved TEXT NOT NULL,
+ _created_at TEXT,
+ _last_updated_at TEXT,
  PRIMARY KEY(edition_id,url,sha256)
 )

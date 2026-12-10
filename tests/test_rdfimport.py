@@ -95,11 +95,11 @@ class WriteToDatabase(unittest.TestCase):
             db_path = Path(d) / 'kb.sqlite3'
             db = sqlite3.connect(db_path)
             db.executescript((ROOT / 'kb' / 'schema.sql').read_text())
-            db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
-            db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample.ttl')")
-            db.execute("INSERT INTO document_section VALUES('S1','E1','file')")
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D1','test','Sample')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E1','D1','1','file','file:sample.ttl')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('S1','E1','file')")
             ontology.create(db)
-            db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
+            db.execute("INSERT INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
             db.commit()
             db.close()
             with self.assertRaises(ValueError):
@@ -167,15 +167,15 @@ def schema_db(directory, prefixes=()):
     db_path = Path(directory) / 'kb.sqlite3'
     db = sqlite3.connect(db_path)
     db.executescript((ROOT / 'kb' / 'schema.sql').read_text())
-    db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
-    db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample')")
-    db.execute("INSERT INTO document_section VALUES('S1','E1','file one')")
-    db.execute("INSERT INTO document_section VALUES('S2','E1','file two')")
+    db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D1','test','Sample')")
+    db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E1','D1','1','file','file:sample')")
+    db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('S1','E1','file one')")
+    db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('S2','E1','file two')")
     db.commit()
     ontology.create(db)
-    db.execute("INSERT INTO kb_domain VALUES('general','General',NULL,NULL)")
+    db.execute("INSERT INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES('general','General',NULL,NULL)")
     for prefix, iri in prefixes:
-        db.execute('INSERT INTO kb_namespace VALUES(?,?)', (prefix, iri))
+        db.execute('INSERT INTO kb_namespace(prefix,iri) VALUES(?,?)', (prefix, iri))
     db.commit()
     db.close()
     return db_path
