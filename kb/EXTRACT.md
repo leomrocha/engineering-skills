@@ -128,3 +128,10 @@ Agents read the window files of the PDF and write DoclingDocument items. The coo
 Another program, library, model call, or the Docling models can replace the agent step, on one condition: the same output. The output is DoclingDocument items with the page and the position of each item and the identity of the producer.
 
 Agents cost more time and money than other extraction programs.
+
+## Models of the PDF agents
+
+A prompt test on 2026-12-10 chose the prompt file and the model of each PDF agent. The test ran 3 prompt variants of each agent with Claude Haiku and Claude Sonnet. The code check (`check_output`, `check_recovery`) and the text share scored each output. Text share: the share of the words of the pypdfium2 text of the window pages that occur in the text of the items of the same page.
+
+1. **PDF window agent.** Prompt file `skills/knowledge-curation/agents/pdf.md`, model Claude Sonnet. On two windows of 4 pages, pages 1 to 4 of one PDF and pages 17 to 20 of another PDF with a paragraph and a table across a page break, the outputs of this prompt and model passed the code check. Their mean text share was 0.983. Each other pair of prompt and model gave a mean text share of 0.868 or less.
+2. **PDF recovery agent.** Prompt file `skills/knowledge-curation/agents/pdf-recovery.md`, model Claude Haiku. The outputs of this prompt with Haiku and with Sonnet passed the recovery check, with the same text share (0.960) and the same pages. On a tie, the test chooses Haiku.
