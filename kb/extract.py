@@ -437,12 +437,14 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
     """The open windows: one per sequence that has not ended, for each PDF of the manifest. A window holds
     source_id, sequence, attempt (1 or 2), start_page, end_page (the pages of the original PDF), start (cursor
     {page, text} or None; its page counts in the window file), window_file (path of the window file, window_name),
-    output (path of the agent output file) and prompt (path of the prompt file, relative to the repository root).
-    A window holds no path of the original PDF. An attempt-1 window holds at most short_pdf_pages pages. The
-    function cuts no window file (open_windows)."""
+    output (path of the agent output file), prompt (path of the prompt file, relative to the repository root),
+    sequence_end_page (the last page of the sequence, counted in the window file from 1, or None when the sequence
+    ends after the window) and page_sizes ([width, height] in PDF points of each page of the window file, first page
+    first, from page_sizes of the manifest entry). A window holds no path of the original PDF. An attempt-1 window
+    holds at most short_pdf_pages pages. The function cuts no window file (open_windows)."""
     windows = []
-    files = {entry["id"]: entry["file"] for entry in read_manifest(out_dir)["files"] if entry.get("pdf")}
-    for source_id, pdf_name in files.items():
+    entries = {entry["id"]: entry for entry in read_manifest(out_dir)["files"] if entry.get("pdf")}
+    for source_id, entry in entries.items():
         folder = pdf_folder(out_dir, source_id)
         plan_data = read_json(folder / "plan.json")
         progress = read_progress(folder, plan_data)
@@ -460,8 +462,10 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
             windows.append({"source_id": source_id, "sequence": part["sequence"],
                             "attempt": following["attempt"], "start_page": first, "end_page": last,
                             "start": shift_cursor(following["start"], 1 - first),
-                            "window_file": str(folder / WINDOW_DIR / window_name(first, last, pdf_name)),
-                            "output": str(output), "prompt": PDF_PROMPT})
+                            "window_file": str(folder / WINDOW_DIR / window_name(first, last, entry["file"])),
+                            "output": str(output), "prompt": PDF_PROMPT,
+                            "sequence_end_page": part["end_page"] - first + 1 if part["end_page"] <= last else None,
+                            "page_sizes": [list(size) for size in entry["pdf"]["page_sizes"][first - 1:last]]})
     return windows
 
 

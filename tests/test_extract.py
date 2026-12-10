@@ -85,11 +85,13 @@ def make_pdf(path, pages, outline=(), title="Test PDF"):
     Path(path).write_bytes(bytes(data))
 
 
-def write_pdf_state(out, pdf, pages, short_pdf_pages, outline=()):
-    """A manifest with one PDF entry `p` (without the metadata step) and its plan. Returns the plan."""
+def write_pdf_state(out, pdf, pages, short_pdf_pages, outline=(), page_sizes=None):
+    """A manifest with one PDF entry `p` (without the metadata step) and its plan. page_sizes defaults to
+    [612.0, 792.0] for each page. Returns the plan."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    record = {"path": str(pdf), "bytes": 0, "pages": pages, "page_sizes": [[612.0, 792.0]] * pages,
+    record = {"path": str(pdf), "bytes": 0, "pages": pages,
+              "page_sizes": page_sizes or [[612.0, 792.0]] * pages,
               "outline": list(outline), "info": {}}
     manifest = {"run_date": "2026-12-09", "files": [
         {"id": "p", "file": Path(pdf).name, "class": "docling", "source_sha256": "ab" * 32, "metadata": {},
@@ -231,7 +233,8 @@ class ExtractTest(unittest.TestCase):
                                     "start_page": 1, "end_page": 4, "start": None,
                                     "window_file": str(out / "pdf" / "p" / "windows" / "000001-000004_p.pdf"),
                                     "output": str(out / "pdf" / "p" / "1-1-1.json"),
-                                    "prompt": "skills/knowledge-curation/agents/pdf.md"}])
+                                    "prompt": "skills/knowledge-curation/agents/pdf.md",
+                                    "sequence_end_page": None, "page_sizes": [[612.0, 792.0]] * 4}])
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4, [{"title": "A", "level": 1, "page": 1},
                                                           {"title": "B", "level": 1, "page": 8}])
         self.assertEqual([(w["sequence"], w["start_page"], w["end_page"]) for w in extract.next_windows(out, 4)],
@@ -360,6 +363,39 @@ class ExtractTest(unittest.TestCase):
         state = extract.record_result(w3, extract.check_output(w3))
         self.assertTrue(state["ended"])
         self.assertEqual(extract.next_windows(out, 2), [])
+
+    def test_sequence_end_page_lets_the_agent_end_the_sequence_with_no_failed_page(self):
+        out = self.tmp / "out"
+        write_pdf_state(out, self.tmp / "p.pdf", 3, 2)
+        w1 = extract.next_windows(out, 2)[0]
+        self.assertEqual((w1["start_page"], w1["end_page"], w1["sequence_end_page"]), (1, 2, None))
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."})
+        extract.record_result(w1, extract.check_output(w1))
+        # the window file holds pages 2 and 3 of the PDF: page 3 of the PDF counts 2 in the window file
+        w2 = extract.next_windows(out, 2)[0]
+        self.assertEqual((w2["start_page"], w2["end_page"], w2["sequence_end_page"]), (2, 3, 2))
+        write_output(w2, [text_item("B2.", 2, top=200), text_item("C.", 3)], {"page": 3, "text": "C."},
+                     sequence_end=True)
+        self.assertEqual(extract.check_output(w2), [])
+        state = extract.record_result(w2, [])
+        self.assertTrue(state["ended"])
+        self.assertEqual(state["failed_pages"], [])
+        self.assertEqual(extract.next_windows(out, 2), [])
+
+    def test_page_sizes_of_a_window_equal_the_manifest_sizes(self):
+        out = self.tmp / "out"
+        sizes = [[612.0, 792.0], [595.0, 842.0], [842.0, 595.0], [500.0, 700.0], [300.5, 400.25]]
+        write_pdf_state(out, self.tmp / "p.pdf", 5, 2, page_sizes=sizes)
+        w1 = extract.next_windows(out, 2)[0]
+        self.assertEqual(w1["page_sizes"], sizes[0:2])
+        write_output(w1, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."})
+        extract.record_result(w1, extract.check_output(w1))
+        w2 = extract.next_windows(out, 2)[0]
+        self.assertEqual((w2["start_page"], w2["end_page"]), (2, 3))
+        self.assertEqual(w2["page_sizes"], sizes[1:3])
+        manifest = json.loads((out / "manifest.json").read_text())
+        record = manifest["files"][0]["pdf"]
+        self.assertEqual(w2["page_sizes"], record["page_sizes"][w2["start_page"] - 1:w2["end_page"]])
 
     def test_pre_page_retry_keeps_the_cursor(self):
         out = self.tmp / "out"
