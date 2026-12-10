@@ -370,10 +370,13 @@ def upgrade_decisions(db, script, today=None):
 
 
 # Tables and views of earlier layers that left the schema. The triage rules live in the rule file of kb/triage.py.
-REMOVED_TABLES = ('triage_assignment', 'triage_rule')
+# No command writes a digest record into the knowledge base: the digest table of an earlier layer leaves the schema too.
+REMOVED_TABLES = ('triage_assignment', 'triage_rule', 'kb_ontology_release')
 REMOVED_VIEWS = ('triage_rule_unchecked', 'shared_reason')
 REMOVED_REASON = ('Row of a table that left the ontology layer: the triage rules live in triage_rules.json in the '
                   'folder of the database (kb/triage.py).')
+DIGEST_TABLE_REASON = 'Row of a table that left the ontology layer: no command writes a digest record into the knowledge base.'
+REMOVED_REASONS = {REMOVED_TABLES[2]: DIGEST_TABLE_REASON}
 
 
 def drop_removed_tables(db, script, today=None):
@@ -393,7 +396,7 @@ def drop_removed_tables(db, script, today=None):
             db.execute('BEGIN IMMEDIATE')
             db.execute(_table_sql(script, 'hist_record_withdrawal'))
             for table in present:
-                kept[table] = _withdraw_row(db, table, '1=1', [], REMOVED_REASON, today)
+                kept[table] = _withdraw_row(db, table, '1=1', [], REMOVED_REASONS.get(table, REMOVED_REASON), today)
                 db.execute(f'DROP TABLE {table}')
     finally:
         db.execute('PRAGMA foreign_keys=ON')
@@ -408,8 +411,8 @@ def upgrade(db):
        each fact with a datatype or a language is recomputed in fact, kb_fact_trace and kb_fact_premise.
     3. Every view of ontology.sql is created again.
     4. src_extraction_record.verified_on and span_count (null on each existing row).
-    5. The tables triage_rule and triage_assignment and the views triage_rule_unchecked and shared_reason leave
-       the layer (drop_removed_tables).
+    5. The tables triage_rule, triage_assignment and the digest table and the views triage_rule_unchecked and
+       shared_reason leave the layer (drop_removed_tables). hist_record_withdrawal keeps each row of a dropped table.
     6. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()

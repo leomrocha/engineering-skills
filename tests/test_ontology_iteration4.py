@@ -280,7 +280,7 @@ class DecisionReviewTests(unittest.TestCase):
                          self.db.execute(f'SELECT {fields} FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall())
         self.assertEqual(ontology.rows_digest(copy), ontology.rows_digest(self.db))
 
-    def test_a_review_changes_the_release_digest_and_an_empty_table_does_not(self):
+    def test_a_review_changes_the_rows_digest_and_an_empty_table_does_not(self):
         before = ontology.rows_digest(self.db)
         with self.db:
             self.db.execute('DROP TABLE tmp_build_decision_review')

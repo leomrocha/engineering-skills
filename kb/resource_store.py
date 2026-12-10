@@ -56,8 +56,9 @@ ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb
                  'kb_fact_premise','src_edition_watch','tmp_build_form_decision','tmp_build_term_candidate',
                  'hist_record_withdrawal','src_extraction_record','tmp_build_decision_review')
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
-# Tables that older databases hold: the removed triage tables and the ontology tables before the kb_, src_, tmp_build_ and hist_ prefixes.
-REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment','namespace','source_passage','domain','entity','meaning','lexical_form',
+# Tables that older databases hold: the removed triage tables, the removed digest table and the ontology tables before the
+# kb_, src_, tmp_build_ and hist_ prefixes.
+REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment','kb_ontology_release','namespace','source_passage','domain','entity','meaning','lexical_form',
                          'meaning_form','entity_occurrence','reasoning_run','fact','inference_rule','rule_exception','fact_trace',
                          'fact_premise','edition_watch','ontology_release','term_candidate','form_decision','decision_review',
                          'record_withdrawal','extraction_record')
