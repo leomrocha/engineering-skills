@@ -49,14 +49,17 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
 Check of an agent step. When the marker file of an agent step exists, the command runs the check lists of the step
 (STEP_CHECKS: lists of closure, coverage and structure of kb/ontology.py) on --db. A remaining item is a row of one
 of these lists. An open_work entry of the marker file covers a remaining item when the entry holds: the key check
-with the list name or the command name (closure, coverage or structure); the key item with the key of the row (the
-first ITEM_WIDTH cells of the row: a string for a key of one cell, a list of strings for a key of more cells); and a
+with the list name, the command name (closure, coverage or structure) or the name COMMAND.LIST; the key item with
+the key of the row (the first ITEM_WIDTH cells of the row: a string for a key of one cell, a list of strings for a
+key of more cells; a list of more cells covers the row when its first ITEM_WIDTH cells equal the key); and a
 non-empty string reason or a non-empty list passages (the passages that the agent read). The command accepts the step
 when each remaining item has a covering entry. Else the command renames the marker file to
 OUT/agent-done/STEP.rejected-N.json (N: the attempt number), writes the remaining items to
 OUT/agent-checks/STEP.N.json and stops at the same step again: next.inputs.remaining holds the file and the count of
-remaining items of each list. The records of the database stay unchanged. The as-of date of the checks is the key
-as_of of the checks.json of the KB folder, else the date of today. The triage rules of closure come from
+remaining items of each list. The key remaining of the file holds the rows of each list, and the key remaining_items
+holds the item key of each row, in the same order: an open_work entry copies the list name and the item key. The
+records of the database stay unchanged. The as-of date of the checks is the key as_of of the checks.json of the KB
+folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
 kb/triage_rules.json (kb/triage.py RULES_FILE). The record of an accepted step holds the result file and the counts.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
@@ -72,7 +75,6 @@ Therefore seed runs before the pdf stop and load runs after pdf-assemble.
 """
 import argparse
 from contextlib import closing
-from datetime import date
 import json
 from pathlib import Path
 import sqlite3
@@ -128,7 +130,8 @@ STEP_CHECKS = {
 # Count of the first cells of a row that identify the item of a list. A list without a key here: 1.
 ITEM_WIDTH = {'untriaged_candidate': 2, 'decision_without_review': 4, 'fact_unknown_term': 2,
               'shared_canonical_label': 3, 'declaration_property_with_domain': 2, 'property_axiom_on_non_property': 3,
-              'superseded_rule_open': 2, 'type_from_domain_only': 2, 'violation': 2}
+              'superseded_rule_open': 2, 'type_from_domain_only': 2, 'violation': 2,
+              'document_without_extraction': 2, 'rule_filter_warning': 3}
 
 
 def read_state(out):
@@ -256,10 +259,13 @@ def check_lists(db, step):
     """Run the check lists of the agent step step (STEP_CHECKS) on the database file db, read-only.
 
     Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
-    the checks.json of the KB folder (passages.checks_as_of), else the date of today. structure reads the keys
-    declaration and upper of the same checks. closure reads the triage rules of kb/triage_rules.json."""
+    the checks.json of the KB folder (passages.checks_as_of). ValueError (ontology.NO_AS_OF) without this key, as
+    closure and structure of kb/ontology.py. structure reads the keys declaration and upper of the same checks.
+    closure reads the triage rules of kb/triage_rules.json."""
     kb_file = passages.kb_checks(db)
-    as_of = passages.checks_as_of(kb_file) or date.today().isoformat()
+    as_of = passages.checks_as_of(kb_file)
+    if as_of is None:
+        raise ValueError(ontology.NO_AS_OF)
     path, checks = passages.read_checks(kb_file)
     values = {name: passages.checks_option(path, checks, name) if checks is not None else passages.OPTION_DEFAULTS[name]
               for name in ('declaration', 'upper')}
@@ -289,11 +295,12 @@ def item_key(name, row):
     return [str(cell) for cell in row[:ITEM_WIDTH.get(name, 1)]]
 
 
-def entry_key(entry):
-    """The item of an open_work entry in the form of item_key: a string gives a list of one string."""
+def entry_key(entry, name):
+    """The item of an open_work entry in the form of item_key for the list name: a string gives a list of one string.
+    A list with more cells than ITEM_WIDTH (for example the full row) gives its first ITEM_WIDTH cells."""
     item = entry.get('item')
     if isinstance(item, (list, tuple)):
-        return [str(cell) for cell in item]
+        return [str(cell) for cell in item[:max(ITEM_WIDTH.get(name, 1), 1)]]
     return [str(item)] if item is not None else None
 
 
@@ -312,7 +319,7 @@ def remaining_items(checked, marker):
     out = {}
     for qualified, rows in checked['lists'].items():
         command, name = qualified.split('.', 1)
-        keys = [entry_key(e) for e in entries if e.get('check') in (command, name)]
+        keys = [entry_key(e, name) for e in entries if e.get('check') in (command, name, qualified)]
         left = [row for row in rows if item_key(name, row) not in keys]
         if left:
             out[qualified] = left
@@ -322,8 +329,8 @@ def remaining_items(checked, marker):
 def check_agent_step(out, step, db, attempt):
     """Check the agent step step after its marker file: run check_lists and compare with the open_work entries.
 
-    Writes OUT/agent-checks/STEP.ATTEMPT.json with the as-of date, the marker file, the rows of each list and the
-    remaining items. When items remain, renames the marker file to OUT/agent-done/STEP.rejected-ATTEMPT.json. Result:
+    Writes OUT/agent-checks/STEP.ATTEMPT.json with the as-of date, the marker file, the rows of each list, the
+    remaining rows (key remaining) and the item key of each remaining row (key remaining_items). When items remain, renames the marker file to OUT/agent-done/STEP.rejected-ATTEMPT.json. Result:
     dict(accepted, file, counts, remaining_counts, marker)."""
     marker_file = Path(out) / AGENT_DONE_DIR / f'{step}.json'
     try:
@@ -342,7 +349,11 @@ def check_agent_step(out, step, db, attempt):
     result_file = folder / f'{step}.{attempt}.json'
     result_file.write_text(json.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
                                            marker=str(marker_file), accepted=accepted, lists=checked['lists'],
-                                           remaining=remaining), indent=1, ensure_ascii=False) + '\n',
+                                           remaining=remaining,
+                                           remaining_items={qualified: [item_key(qualified.split('.', 1)[1], row)
+                                                                        for row in rows]
+                                                            for qualified, rows in remaining.items()}),
+                                      indent=1, ensure_ascii=False) + '\n',
                            encoding='utf-8')
     return dict(accepted=accepted, file=str(result_file), marker=str(marker_file), attempt=attempt,
                 counts={name: len(rows) for name, rows in checked['lists'].items()},
