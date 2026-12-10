@@ -21,6 +21,9 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 check_output) and records the result (record_result: accept, retry or failed page; deletes the
                 window file). Then it lists the open windows and cuts the window file of each (open_windows). It
                 stops while a window is open: next.inputs holds the windows, max_ocr_agents and the prompt file.
+                Each window holds sequence_end_page (the last page of the sequence, counted in the window file, or
+                null when the sequence ends after the window) and page_sizes ([width, height] in PDF points of each
+                page of the window file, from the manifest), besides the keys of kb/extract.py next_windows.
                 Each window goes to one extraction agent, which reads the window file and writes the output file of
                 the window.
   pdf-stitch    Code. For each PDF: the text of the failed pages and the code stitch (kb/extract.py stitch).
