@@ -43,7 +43,7 @@ Commands (JSON output):
   seal RELEASE REVIEW        record the digest of the ontology tables under a review receipt
   verify                     compare the ontology tables with the last sealed release
   owl2rl-seed                print the statement-layer seed records that load-owl2rl needs
-  gate --out DIR [--cq-file F] [--cq-expect F] [--maps-index F] [--map-root NAME=DIR ...] [--seed F]
+  gate --out DIR [--cq-file F] [--cq-expect F] [--maps-index F] [--map-root NAME=DIR ...]
                              run the fixed check list of kb/checks.json and the checks.json of the KB folder and
                              write DIR/gate.json with the sections
                              source, open_work and derived. Each option value comes from checks.json; the input
@@ -90,7 +90,6 @@ import sys
 
 import passages
 from passages import check_options, checks_as_of, spans as cut_spans, valid_as_of
-import relational
 from relational import identity, insert as insert_legacy
 import shutil
 import reasoning
@@ -1930,33 +1929,6 @@ def gate_passages(db, checks_file, inputs, check, as_of, min_words, min_share):
                 skipped_definitions=dict(count=len(skipped), items=skipped), map_index=str(index_path))
 
 
-def rebuild_check(db, source, checks_file, inputs):
-    """Rebuild check: export-records of db, a load into an empty database, and the comparison of rows_sha256.
-
-    The empty database gets the statement layer of the seed file of the parameter --seed, then init, load-owl2rl and
-    a load of both exported files. source: db with no derived fact; a rebuild writes no derived fact. Result: status
-    EQUAL or DIFFERENT, both digests, and the tables whose rows differ (table_digests)."""
-    if not inputs.get('seed'):
-        raise ValueError('no seed file: give --seed')
-    records, occurrences = export_records(db)
-    new = sqlite3.connect(':memory:')
-    try:
-        new.execute('PRAGMA foreign_keys=ON')
-        relational.build(new, json.loads(Path(inputs['seed']).read_text()))
-        migrate(new)
-        load_owl2rl(new)
-        with new:
-            load(new, records)
-            load(new, occurrences)
-        built, kept = rows_digest(new), rows_digest(source)
-        old_tables, new_tables = table_digests(source), table_digests(new)
-    finally:
-        new.close()
-    differ = sorted(t for t in set(old_tables) | set(new_tables) if old_tables.get(t) != new_tables.get(t))
-    return dict(status='EQUAL' if built == kept else 'DIFFERENT', rows_sha256=kept, rebuilt_rows_sha256=built,
-                tables_differ=dict(count=len(differ), items=[[t] for t in differ]))
-
-
 def reasoning_record(db, as_of):
     """The last row of kb_reasoning_run with the count of derived facts per rule (derived_by_rule). Null when the table
     holds no row. as_of_equal: the as-of date of the run equals the key as_of of checks.json."""
@@ -1991,11 +1963,11 @@ def gate(db_path, folder, inputs=None):
     option value from the checks and takes no option value of the command line. Keys: as_of, declaration, upper,
     support.min_words, support.min_share (passages.checks_option), cq.questions (a path in the repository). A relative path starts at the repository root
     (checks_path). inputs: the input paths of the run, a dict with the keys cq_file, cq_expect (optional), maps_index,
-    map_roots (a dict from root name to folder), seed and rules (the triage rule file; default kb/triage_rules.json). A check whose input is missing gets the status ERROR.
+    map_roots (a dict from root name to folder) and rules (the triage rule file; default kb/triage_rules.json). A check whose input is missing gets the status ERROR.
 
     Section source: the checks on a copy of the database in memory with no derived fact (reasoning.clear_derived):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
-    quote_check and support for each document of the map index, the rebuild check, and cq with the blocking level
+    quote_check and support for each document of the map index, and cq with the blocking level
     L1. verify reads the database file, because the sealed digest holds the derived facts.
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
@@ -2070,7 +2042,6 @@ def gate(db_path, folder, inputs=None):
             support=run('source', 'support', lambda: gate_passages(
                 source, checks_file, inputs, 'support', as_of, values['min_words'], values['min_share'])),
             verify=run('source', 'verify', lambda: verify(db)),
-            rebuild=run('source', 'rebuild', lambda: rebuild_check(db, source, checks_file, inputs)),
             cq=run('source', 'cq', lambda: gate_cq(
                 source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1', inputs)))
         out['open_work'] = run('open_work', 'structure', lambda: {
@@ -2162,7 +2133,6 @@ def main():
     ga.add_argument('--maps-index', type=Path, help='map index file')
     ga.add_argument('--map-root', action='append', default=[], metavar='NAME=FOLDER',
                     help='folder of one root of the map index')
-    ga.add_argument('--seed', type=Path, help='seed file of the statement layer, for the rebuild check')
     a = parser.parse_args()
     passages.use_checks(a.checks or passages.kb_checks(a.db))
     if a.action == 'gate':
@@ -2177,7 +2147,7 @@ def main():
                 raise ValueError(f'--map-root {item!r}: use NAME=FOLDER')
             roots[name] = folder
         inputs = dict(cq_file=a.cq_file, cq_expect=a.cq_expect, maps_index=a.maps_index, map_roots=roots or None,
-                      seed=a.seed, rules=a.rules)
+                      rules=a.rules)
         print(json.dumps(gate(a.db, a.out, inputs=inputs), indent=2, sort_keys=True, ensure_ascii=False))
         return
     if a.action == 'owl2rl-seed':

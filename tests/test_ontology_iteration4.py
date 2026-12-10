@@ -24,7 +24,7 @@ import passages  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import TIME_COLUMNS, content_columns  # noqa: E402
 import triage  # noqa: E402
-from test_ontology import AS_OF, P3, fixture_seed, new_db  # noqa: E402
+from test_ontology import AS_OF, P3, new_db  # noqa: E402
 from test_passages import GLOSSARY  # noqa: E402
 
 # Tables of the layer before schema version 5 (kb/ontology.sql at commit 28837a5, with the decision value
@@ -1429,7 +1429,6 @@ class GateFixture:
         (self.folder / 'maps' / 'G.json').write_text(json.dumps({'g': P3}))
         (self.folder / 'cq.sql').write_text(GATE_CQ)
         (self.folder / 'questions.md').write_text(GATE_QUESTIONS)
-        (self.folder / 'seed.json').write_text(json.dumps(fixture_seed()))
         layer = new_db()
         ontology.load(layer, dict(
             entities=[dict(entity_id='ex:Node', kind='class'), dict(entity_id='ex:Part', kind='class'),
@@ -1445,7 +1444,7 @@ class GateFixture:
         layer.backup(target)
         target.close()
         self.inputs = dict(cq_file=str(self.folder / 'cq.sql'), maps_index=str(self.folder / 'maps' / '_index.json'),
-                           map_roots=dict(SOURCE_DIR=str(self.folder)), seed=str(self.folder / 'seed.json'))
+                           map_roots=dict(SOURCE_DIR=str(self.folder)))
         self.write_checks()
         passages.use_checks(self.folder / 'checks.json')
 
@@ -1463,7 +1462,7 @@ class GateFixture:
         return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.db),
                                '--checks', str(self.folder / 'checks.json'), 'gate', '--out', str(self.out),
                                '--cq-file', self.inputs['cq_file'], '--maps-index', self.inputs['maps_index'],
-                               '--map-root', f'SOURCE_DIR={self.folder}', '--seed', self.inputs['seed'], *args],
+                               '--map-root', f'SOURCE_DIR={self.folder}', *args],
                               capture_output=True, text=True, cwd=self.folder)
 
 
@@ -1489,7 +1488,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), written)
         self.assertEqual(sorted(written), ['checks', 'derived', 'open_work', 'source'])
         self.assertEqual(sorted(written['source']),
-                         ['closure', 'coverage', 'cq', 'quote_check', 'rebuild', 'structure', 'support', 'verify'])
+                         ['closure', 'coverage', 'cq', 'quote_check', 'structure', 'support', 'verify'])
         self.assertEqual(sorted(written['derived']), ['check_owl', 'cq', 'reasoning_run', 'structure', 'violates'])
         self.assertEqual(written['derived']['violates'], 0)
         self.assertEqual(written['derived']['reasoning_run']['run_id'], self.run_id)
@@ -1502,6 +1501,15 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(), before)
         defects = json.loads((self.out / 'defects' / 'source.closure.json').read_text())
         self.assertEqual(defects['check'], 'source.closure')
+
+    def test_the_gate_has_no_rebuild_check(self):
+        out = ontology.gate(self.db, self.out, self.inputs)
+        self.assertNotIn('rebuild', out['source'])
+        self.assertFalse((self.out / 'defects' / 'source.rebuild.json').exists())
+        generic = json.loads((ROOT / 'kb' / 'checks.json').read_text())
+        self.assertNotIn('source.rebuild', [check['id'] for check in generic['checks']])
+        self.assertFalse(hasattr(ontology, 'rebuild_check'))
+        self.assertEqual(self.cli('--seed', str(self.folder / 'seed.json')).returncode, 2)
 
     def test_the_source_section_reads_no_derived_fact(self):
         out = ontology.gate(self.db, self.out, self.inputs)
@@ -1553,29 +1561,6 @@ class GateTests(GateFixture, unittest.TestCase):
         editions = db.execute('SELECT count(*) FROM document_edition').fetchone()[0]
         db.close()
         self.assertEqual(coverage['verified_extraction'], dict(verified=0, editions=editions))
-
-    def test_the_rebuild_of_the_exported_records_gives_the_same_rows(self):
-        out = ontology.gate(self.db, self.out, self.inputs)
-        self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
-        self.assertEqual(out['source']['rebuild']['tables_differ'], dict(count=0))
-        db = sqlite3.connect(self.db)
-        with db:
-            db.execute("UPDATE kb_meaning SET definition='A node.' WHERE meaning_id='mN'")
-        db.close()
-        out = ontology.gate(self.db, self.out, self.inputs)
-        self.assertEqual(out['source']['rebuild']['status'], 'EQUAL')
-        self.assertEqual(out['source']['quote_check']['findings'], dict(count=1))
-
-    def test_a_row_that_export_records_leaves_out_gives_a_different_rebuild(self):
-        db = sqlite3.connect(self.db)
-        with db:
-            db.execute("INSERT INTO hist_record_withdrawal(withdrawal_id,table_name,record,reason,withdrawn_on) VALUES ('w1','src_entity_occurrence','{}','test','2026-12-01')")
-        db.close()
-        out = ontology.gate(self.db, self.out, self.inputs)
-        self.assertEqual(out['source']['rebuild']['status'], 'DIFFERENT')
-        self.assertNotEqual(out['source']['rebuild']['rows_sha256'], out['source']['rebuild']['rebuilt_rows_sha256'])
-        self.assertEqual(json.loads((self.out / 'defects' / 'source.rebuild.json').read_text())['lists'],
-                         dict(tables_differ=[['hist_record_withdrawal']]))
 
     def add_document(self, passage_ids):
         """A second document doc-h with one section, the passages of passage_ids and one meaning per passage."""
@@ -1632,7 +1617,6 @@ class GateTests(GateFixture, unittest.TestCase):
         for name in ('quote_check', 'support'):
             self.assertEqual(out['source'][name]['status'], 'ERROR')
             self.assertIn('no map index', out['source'][name]['error'])
-        self.assertIn('no seed file', out['source']['rebuild']['error'])
         self.assertIn(out['source']['closure']['status'], ('CLOSED', 'OPEN'))
         self.assertIn('unresolved_occurrence', out['source']['closure'])
 
@@ -1649,6 +1633,34 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(out.returncode, 2)
         self.assertIn('gate needs checks.json', out.stderr)
         self.assertFalse((self.out / 'gate.json').exists())
+
+
+class ExportLoadTests(GateFixture, unittest.TestCase):
+    """export-records and load: the records of a small fixture database, loaded into a new database with the same
+    statement layer, give the same rows."""
+
+    def test_export_and_load_give_the_same_rows(self):
+        source = sqlite3.connect(':memory:')
+        stored = sqlite3.connect(self.db)
+        stored.backup(source)
+        stored.close()
+        with source:
+            reasoning.clear_derived(source)
+        records, occurrences = ontology.export_records(source)
+        self.assertGreater(len(records['meanings']), 0)
+        new = new_db()
+        with new:
+            ontology.load(new, records)
+            ontology.load(new, occurrences)
+        self.assertEqual(ontology.table_digests(new), ontology.table_digests(source))
+        self.assertEqual(ontology.rows_digest(new), ontology.rows_digest(source))
+        self.assertEqual(ontology.export_records(new), (records, occurrences))
+        with source:
+            source.execute("INSERT INTO hist_record_withdrawal(withdrawal_id,table_name,record,reason,withdrawn_on) "
+                           "VALUES ('w1','src_entity_occurrence','{}','test','2026-12-01')")
+        self.assertNotEqual(ontology.rows_digest(new), ontology.rows_digest(source))
+        new.close()
+        source.close()
 
 
 class TwoNamesTests(unittest.TestCase):
