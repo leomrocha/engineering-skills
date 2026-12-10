@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 SNAPSHOT = 'nasa-base-03'
 
 
@@ -25,7 +26,7 @@ class InstalledProcedures(unittest.TestCase):
         self.work = Path(work.name)
 
     def resource(self, op, **args):
-        return self.command('kb/resources.py', op, payload=args)
+        return self.command('kb/resources.py', '--db', DB, op, payload=args)
 
     def test_nasa_readiness_and_private_handoff(self):
         route = self.command('scripts/package.py', 'route', 'mechanical-engineer')
@@ -56,14 +57,14 @@ class InstalledProcedures(unittest.TestCase):
         common = ROOT / 'kb/engineering/engineering.sqlite3'
         before = hashlib.sha256(common.read_bytes()).digest()
         private = self.work / 'private.sqlite3'
-        self.command('kb/resources.py', 'private-init', private)
-        self.command('kb/resources.py', 'private-add', private, payload=dict(
+        self.command('kb/resources.py', '--db', DB, 'private-init', private)
+        self.command('kb/resources.py', '--db', DB, 'private-add', private, payload=dict(
             access_scope='PROJECT', kind='decision', id='case-9', rev=1,
             content='Request missing procedure approval from the project owner.', references=[pin]))
-        disposition = self.command('kb/resources.py', 'private-impact', private, payload=dict(
+        disposition = self.command('kb/resources.py', '--db', DB, 'private-impact', private, payload=dict(
             access_scope='PROJECT', snapshot=SNAPSHOT))
         self.assertEqual(disposition[0]['disposition'], 'carry')
-        self.assertEqual(self.command('kb/resources.py', 'private-list', private,
+        self.assertEqual(self.command('kb/resources.py', '--db', DB, 'private-list', private,
                                      payload=dict(access_scope='PRIVATE')), [])
         self.assertEqual(hashlib.sha256(common.read_bytes()).digest(), before)
 
@@ -84,7 +85,7 @@ class InstalledProcedures(unittest.TestCase):
                     dict(id=3, method='tools/call', params=dict(name='evaluate', arguments=dict(
                         **pin, scope='current contract with no adoption of the historical method', facts=actual)))]
                 stdin = ''.join(json.dumps(dict(jsonrpc='2.0', **c))+'\n' for c in calls)
-                result = subprocess.run([sys.executable,'-B', ROOT/'kb/resources.py','mcp'],
+                result = subprocess.run([sys.executable,'-B', ROOT/'kb/resources.py','--db',DB,'mcp'],
                                         input=stdin, capture_output=True, text=True, cwd=self.work, check=True)
                 messages = [json.loads(line) for line in result.stdout.splitlines()]
                 passed, outside = [row['result']['structuredContent']['result'] for row in messages[1:]]

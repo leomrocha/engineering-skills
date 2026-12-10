@@ -1,6 +1,6 @@
 """Installed desk reviews using synthetic observations and the released local interface."""
 import unittest
-from .test_installed_fhwa_civil_review import call
+from .test_installed_fhwa_civil_review import DB, call
 
 
 class DocumentationReview(unittest.TestCase):
@@ -8,13 +8,13 @@ class DocumentationReview(unittest.TestCase):
         route = call('scripts/package.py', 'route', role, '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')
         pin = dict(id=resource, rev=1, snapshot=snapshot)
-        source = call('kb/resources.py', 'source', data=pin)['citation']
+        source = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
         self.assertEqual(source['issuer'], issuer)
         self.assertIn(locator, source['locator'])
-        scope = call('kb/resources.py', 'get', data=pin)['scope']
+        scope = call('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
 
         def evaluate(facts, expected, context=scope):
-            result = call('kb/resources.py', 'evaluate', data=dict(pin, scope=context, facts=facts))
+            result = call('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=context, facts=facts))
             self.assertEqual(result['outcome'], expected)
             return result
 

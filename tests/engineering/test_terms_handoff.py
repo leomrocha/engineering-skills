@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='nasa-ab-terms'
 SHA='3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e'
 
@@ -20,7 +21,7 @@ class TermsHandoff(unittest.TestCase):
         self.assertEqual(route['procedure']['id'],'knowledge-search')
         def find(term,**extra):
             query=dict(term=term,method='exact',snapshot=PIN,publisher='NASA',kind='definition')
-            return self.cmd('kb/resources.py','discover',data=dict(query,**extra))
+            return self.cmd('kb/resources.py','--db',DB,'discover',data=dict(query,**extra))
         acronym=find('AADL')
         expanded=find('Architecture Analysis and Design Language')
         self.assertEqual([(r['id'],r['locator']) for r in acronym],[(r['id'],r['locator']) for r in expanded])
@@ -36,7 +37,7 @@ class TermsHandoff(unittest.TestCase):
             self.assertIn('printed p. '+page,row['locator'])
             self.assertIn(meaning,row['statement_text'])
         for row in results:
-            result=self.cmd('kb/resources.py','evaluate',data=dict(id=row['id'],rev=row['rev'],snapshot=PIN,scope=row['scope'],facts={}))
+            result=self.cmd('kb/resources.py','--db',DB,'evaluate',data=dict(id=row['id'],rev=row['rev'],snapshot=PIN,scope=row['scope'],facts={}))
             self.assertEqual(result['outcome'],'UNKNOWN')
 
     def test_every_pinned_locator_via_stdio(self):
@@ -45,7 +46,7 @@ class TermsHandoff(unittest.TestCase):
         requests=[dict(id=1,method='initialize',params=dict(protocolVersion='2025-06-18')),dict(method='notifications/initialized')]
         for n,c in enumerate(cases,2):
             requests.append(dict(id=n,method='tools/call',params=dict(name='source',arguments=dict(id=c['id'],rev=1,snapshot=PIN))))
-        r=subprocess.run([sys.executable,'-B',ROOT/'kb/resources.py','mcp'],text=True,capture_output=True,check=True,
+        r=subprocess.run([sys.executable,'-B',ROOT/'kb/resources.py','--db',DB,'mcp'],text=True,capture_output=True,check=True,
                          input=''.join(json.dumps(dict(jsonrpc='2.0',**q))+'\n' for q in requests))
         replies=r.stdout.splitlines()[1:]
         self.assertEqual(len(replies),len(cases))

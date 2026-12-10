@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='systems-final-06'
 
 
@@ -28,10 +29,10 @@ class FinalJointHandoff(unittest.TestCase):
             self.assertEqual(proc['procedure']['id'],expected)
 
     def get(self,key,rev=1,snapshot=PIN):
-        return self.call('kb/resources.py','get',payload=dict(id=key,rev=rev,snapshot=snapshot))
+        return self.call('kb/resources.py','--db',DB,'get',payload=dict(id=key,rev=rev,snapshot=snapshot))
 
     def check(self,r,facts,expected):
-        out=self.call('kb/resources.py','evaluate',payload=dict(
+        out=self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(
             id=r['id'],rev=r['rev'],snapshot=PIN,scope=r['scope'],facts=facts))
         self.assertEqual(out['outcome'],expected)
         self.assertEqual(out['source']['locator'],r['citation']['locator'])

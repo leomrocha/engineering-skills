@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import unittest
-from .test_installed_fhwa_civil_review import call
+from .test_installed_fhwa_civil_review import DB, call
 
 
 class FloorMemberReview(unittest.TestCase):
@@ -21,7 +21,7 @@ class FloorMemberReview(unittest.TestCase):
             self.assertTrue({'PASS','UNKNOWN','NOT_APPLICABLE'} <= {c['expected'] for c in selected})
             for case in selected:
                 with self.subTest(case=case['id']):
-                    response=call('kb/resources.py','evaluate',data=dict(id=identifier,rev=1,snapshot=snapshot,
+                    response=call('kb/resources.py','--db',DB,'evaluate',data=dict(id=identifier,rev=1,snapshot=snapshot,
                                   scope=case['scope'],facts=case['facts']))
                     self.assertEqual(response['outcome'],case['expected'])
                     if case['expected']=='PASS':

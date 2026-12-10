@@ -1,6 +1,6 @@
 """Review identified NASA examples and ECSS cells through the installed local interface."""
 import unittest
-from .test_installed_fhwa_civil_review import call
+from .test_installed_fhwa_civil_review import DB, call
 
 
 class AppendixAndMatrix(unittest.TestCase):
@@ -8,8 +8,8 @@ class AppendixAndMatrix(unittest.TestCase):
         route = call('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')
         pin = dict(id=rid, rev=1, snapshot=snapshot)
-        record = call('kb/resources.py', 'get', data=pin)
-        source = call('kb/resources.py', 'source', data=pin)['citation']
+        record = call('kb/resources.py', '--db', DB, 'get', data=pin)
+        source = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
         self.assertIn(locator, source['locator'])
         scope = record['scope']
         for context, facts, expected in [
@@ -18,7 +18,7 @@ class AppendixAndMatrix(unittest.TestCase):
             (scope, {k:v for k,v in observations.items() if k != missing}, 'UNKNOWN'),
             (outside, observations, 'NOT_APPLICABLE')
         ]:
-            result = call('kb/resources.py', 'evaluate', data=dict(pin, scope=context, facts=facts))
+            result = call('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=context, facts=facts))
             self.assertEqual(result['outcome'], expected)
             if expected == 'UNKNOWN':
                 self.assertIn(missing, result['missing_facts'])
@@ -86,13 +86,13 @@ class AppendixAndMatrix(unittest.TestCase):
         route = call('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')
         pin = dict(id='R-SEH-SUPPORT-INTEGRATION-ROW', rev=1, snapshot='nasa-support-row')
-        record = call('kb/resources.py', 'get', data=pin)
+        record = call('kb/resources.py', '--db', DB, 'get', data=pin)
         self.assertEqual(record['kind'], 'reference')
         self.assertEqual(record['details']['source_representation_sha256'],
                          '3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e')
         self.assertIn('printed pp. 280–281; PDF pp. 293–294', record['citation']['locator'])
         for link in record['links']:
-            target = call('kb/resources.py','get', data=dict(pin,id=link['target'],rev=link['rev']))
+            target = call('kb/resources.py','--db',DB,'get', data=dict(pin,id=link['target'],rev=link['rev']))
             self.assertIn('Support Integration', target['citation']['locator'])
-        self.assertEqual(call('kb/resources.py','evaluate',data=dict(pin,scope=record['scope'],
+        self.assertEqual(call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=record['scope'],
                             facts={'project_plan_excerpt':'synthetic proposal'}))['outcome'], 'UNKNOWN')

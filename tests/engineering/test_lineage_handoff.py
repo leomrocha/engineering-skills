@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='lineage-01'
 
 
@@ -24,7 +25,7 @@ class LineageHandoff(unittest.TestCase):
         return json.loads(r.stdout) if ok else r.stderr
 
     def resource(self,op,payload):
-        return self.cmd('kb/resources.py',op,payload=payload)
+        return self.cmd('kb/resources.py','--db',DB,op,payload=payload)
 
     def get(self,key,snapshot=PIN):
         return self.resource('get',dict(id=key,rev=1,snapshot=snapshot))
@@ -71,8 +72,8 @@ class LineageHandoff(unittest.TestCase):
         private=self.cwd/'private.sqlite3'
         common=ROOT/'kb/engineering/engineering.sqlite3'
         before=hashlib.sha256(common.read_bytes()).digest()
-        self.cmd('kb/resources.py','private-init',private)
-        self.cmd('kb/resources.py','private-add',private,payload=dict(id='event',rev=1,kind='decision',access_scope='PROJECT',
+        self.cmd('kb/resources.py','--db',DB,'private-init',private)
+        self.cmd('kb/resources.py','--db',DB,'private-add',private,payload=dict(id='event',rev=1,kind='decision',access_scope='PROJECT',
             content='synthetic bridge discrepancy',references=[dict(id='R-SPEC-34-CORRECT',rev=1,snapshot=PIN)]))
         error=self.cmd('kb/catalog.py','--db',private,'jsonl',ok=False)
         self.assertIn('common',error)

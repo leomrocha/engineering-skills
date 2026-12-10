@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='nasa-map-14'
 
 
@@ -15,10 +16,10 @@ class PhaseMapHandoff(unittest.TestCase):
         return json.loads(run.stdout)
 
     def get(self,key,rev=1,snapshot=PIN):
-        return self.cmd('kb/resources.py','get',data=dict(id=key,rev=rev,snapshot=snapshot))
+        return self.cmd('kb/resources.py','--db',DB,'get',data=dict(id=key,rev=rev,snapshot=snapshot))
 
     def evaluate(self,item,facts):
-        return self.cmd('kb/resources.py','evaluate',data=dict(id=item['id'],rev=item['rev'],snapshot=PIN,
+        return self.cmd('kb/resources.py','--db',DB,'evaluate',data=dict(id=item['id'],rev=item['rev'],snapshot=PIN,
                          scope=item['scope'],facts=facts))
 
     def test_historical_phase_gates(self):

@@ -1,6 +1,6 @@
 """Review published documentation examples and discovery records offline."""
 import unittest
-from .test_installed_fhwa_civil_review import ROOT, call
+from .test_installed_fhwa_civil_review import DB, ROOT, call
 
 
 class DocumentationAndEnrichment(unittest.TestCase):
@@ -8,11 +8,11 @@ class DocumentationAndEnrichment(unittest.TestCase):
         route = call('scripts/package.py', 'route', role, '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')
         pin = dict(id=rid, rev=1, snapshot=snapshot)
-        record = call('kb/resources.py', 'get', data=pin)
-        citation = call('kb/resources.py', 'source', data=pin)['citation']
+        record = call('kb/resources.py', '--db', DB, 'get', data=pin)
+        citation = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
 
         def check(facts, expected, scope=None):
-            result = call('kb/resources.py', 'evaluate',
+            result = call('kb/resources.py', '--db', DB, 'evaluate',
                           data=dict(pin, scope=record['scope'] if scope is None else scope, facts=facts))
             self.assertEqual(result['outcome'], expected)
             return result

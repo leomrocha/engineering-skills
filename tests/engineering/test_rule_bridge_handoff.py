@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='legacy-rule-bridge'
 
 
@@ -16,7 +17,7 @@ class RuleBridgeHandoff(unittest.TestCase):
         return json.loads(r.stdout)
 
     def resource(self,op,**args):
-        return self.call('kb/resources.py',op,data=args)
+        return self.call('kb/resources.py','--db',DB,op,data=args)
 
     def test_fhwa_trace_from_observations(self):
         route=self.call('scripts/package.py','route','civil-engineer','--mode','local-retrieval')

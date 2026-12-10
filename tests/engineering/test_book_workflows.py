@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='esa-10'
 ESA='https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/'
 SR=(ESA+'PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf','9df8bac50e0ce3cfcd3db081784367484f514a552a205f304782236f4afc2e22')
@@ -21,8 +22,8 @@ class BookWorkflows(unittest.TestCase):
 
     def read_resource(self,id_,official):
         pin=dict(id=id_,rev=1,snapshot=PIN)
-        rec=self.call('kb/resources.py','get',data=pin)
-        source=self.call('kb/resources.py','source',data=pin)
+        rec=self.call('kb/resources.py','--db',DB,'get',data=pin)
+        source=self.call('kb/resources.py','--db',DB,'source',data=pin)
         url,digest=official
         self.assertEqual(source['original_url'],url)
         self.assertIn((url,digest),[(r['url'],r['sha256']) for r in source['citation']['representations']])
@@ -38,13 +39,13 @@ class BookWorkflows(unittest.TestCase):
             ('DESIGN-4-2-1-1',dict(input_version='agreed baseline'))]
         for name,facts in examples:
             pin,r=self.read_resource('R-SEH-NTRS-DETAIL-'+name,NASA)
-            out=self.call('kb/resources.py','evaluate',data=dict(pin,scope=r['scope'],facts=facts))
+            out=self.call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=r['scope'],facts=facts))
             self.assertEqual(out['outcome'],'PASS')
             if name=='APP-C-OPEN-VALUE':
                 md=ROOT/'kb/rework/markdown'/(pin['id']+'-v1.md')
                 self.assertIn(r['checklist'][0]['criterion'],md.read_text())
                 del facts['target_date']
-                missing=self.call('kb/resources.py','evaluate',data=dict(pin,scope=r['scope'],facts=facts))
+                missing=self.call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=r['scope'],facts=facts))
                 self.assertEqual(missing['outcome'],'UNKNOWN')
                 self.assertIn('target_date',missing['missing_facts'])
                 self.assertTrue(missing['next_step'])
@@ -60,5 +61,5 @@ class BookWorkflows(unittest.TestCase):
         for key,facts,official in checks:
             pin,r=self.read_resource('R-ESA-'+key,official)
             for scope,values,expected in [(r['scope'],facts,'PASS'),(r['scope'],{},'UNKNOWN'),('unadopted current project',facts,'NOT_APPLICABLE')]:
-                out=self.call('kb/resources.py','evaluate',data=dict(pin,scope=scope,facts=values))
+                out=self.call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=scope,facts=values))
                 self.assertEqual(out['outcome'],expected)

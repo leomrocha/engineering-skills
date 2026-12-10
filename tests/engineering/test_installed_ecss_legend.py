@@ -7,6 +7,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 
 
 def run(script, *args, data=None):
@@ -38,12 +39,12 @@ class InstalledLegend(unittest.TestCase):
         for cell, facts in cases:
             family = re.sub(r'\d+$', '#', cell)
             pin = dict(id=resources[family], rev=1, snapshot='ecss-legend')
-            info = run('kb/resources.py', 'get', data=pin)
-            source = run('kb/resources.py', 'source', data=pin)['citation']
+            info = run('kb/resources.py', '--db', DB, 'get', data=pin)
+            source = run('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
             self.assertIn('Table 7-1', source['locator'])
             self.assertIn('2017', source['revision'])
             def evaluate(inputs):
-                return run('kb/resources.py', 'evaluate',
+                return run('kb/resources.py', '--db', DB, 'evaluate',
                            data=dict(pin, scope=info['scope'], facts=inputs))['outcome']
             self.assertEqual(evaluate(facts), 'PASS', cell)
             if cell == '//':

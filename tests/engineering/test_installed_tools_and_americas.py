@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import unittest
-from .test_installed_fhwa_civil_review import call
+from .test_installed_fhwa_civil_review import DB, call
 
 
 class ToolsAndAmericas(unittest.TestCase):
@@ -10,12 +10,12 @@ class ToolsAndAmericas(unittest.TestCase):
         route = call('scripts/package.py', 'route', role, '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')
         pin = dict(id=resource, rev=1, snapshot=snapshot)
-        record = call('kb/resources.py', 'get', data=pin)
-        citation = call('kb/resources.py', 'source', data=pin)['citation']
+        record = call('kb/resources.py', '--db', DB, 'get', data=pin)
+        citation = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
         self.assertTrue(citation['locator'] and citation['issuer'])
 
         def check(facts, expected, scope=None):
-            result = call('kb/resources.py','evaluate',data=dict(pin,facts=facts,scope=record['scope'] if scope is None else scope))
+            result = call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,facts=facts,scope=record['scope'] if scope is None else scope))
             self.assertEqual(result['outcome'],expected)
             return result
 

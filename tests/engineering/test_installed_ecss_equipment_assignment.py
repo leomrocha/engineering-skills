@@ -1,6 +1,6 @@
 """Select a pinned ECSS branch using synthetic equipment assignment observations."""
 import unittest
-from .test_installed_faa_assurance_levels import run
+from .test_installed_faa_assurance_levels import DB, run
 
 
 class EquipmentAssignment(unittest.TestCase):
@@ -21,10 +21,10 @@ class EquipmentAssignment(unittest.TestCase):
         for rid, snapshot, assignment, observations in cases:
             pin = pins[rid]
             self.assertEqual((pin['snapshot'], pin['rev']), (snapshot, 1))
-            scope = run('kb/resources.py', 'get', data=pin)['scope']
+            scope = run('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
             for facts, expected in [(observations, 'PASS'),
                                     ({k: v for k, v in observations.items() if k != assignment}, 'UNKNOWN')]:
-                result = run('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=facts))
+                result = run('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=facts))
                 self.assertEqual(result['outcome'], expected)
                 if expected == 'UNKNOWN':
                     self.assertIn(assignment, result['missing_facts'])

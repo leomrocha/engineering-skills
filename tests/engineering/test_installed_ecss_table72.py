@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 
 
 def run(script, *args, data=None):
@@ -35,15 +36,15 @@ class TableAddress(unittest.TestCase):
                  (sources[1], dict(lower_requirements='none', disposition='subitem 2 excluded by comment'))]
         for rid, facts in cases:
             pin = dict(id=rid, rev=1, snapshot='ecss-matrix-exceptions')
-            scope = run('kb/resources.py', 'get', data=pin)['scope']
+            scope = run('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
             for observed, outcome in [(facts, 'PASS'), ({'disposition': facts['disposition']}, 'UNKNOWN')]:
-                self.assertEqual(run('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=observed))['outcome'], outcome)
+                self.assertEqual(run('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=observed))['outcome'], outcome)
         later = lookup('5.2.3.1c', 'launch segment equipment')
         self.assertEqual(later['page'], 41)
         new = dict(id=later['resource_ids'][0], rev=1, snapshot='ecss-matrix-exceptions')
-        self.assertIn('5.2.3.1c', run('kb/resources.py', 'source', data=new)['citation']['locator'])
+        self.assertIn('5.2.3.1c', run('kb/resources.py', '--db', DB, 'source', data=new)['citation']['locator'])
         with self.assertRaises(subprocess.CalledProcessError):
-            run('kb/resources.py', 'get', data=dict(new, snapshot='ecss-matrix-equipment'))
+            run('kb/resources.py', '--db', DB, 'get', data=dict(new, snapshot='ecss-matrix-equipment'))
 
     def test_annex_product_columns(self):
         scenarios = [
@@ -55,13 +56,13 @@ class TableAddress(unittest.TestCase):
         for row, column, mark, reading in scenarios:
             address = run('kb/table72.py', row, column)
             pin = dict(id=address['resource_ids'][0], rev=1, snapshot='ecss-annex-product-manual')
-            scope = run('kb/resources.py', 'get', data=pin)['scope']
-            source = run('kb/resources.py', 'source', data=pin)['citation']
+            scope = run('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
+            source = run('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
             self.assertIn(str(address['page']), source['locator'])
             facts = dict(observed_cell=mark, recorded_disposition=reading)
-            value = run('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=facts))
+            value = run('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=facts))
             self.assertEqual(value['outcome'], 'PASS')
             if mark == 'visibly blank':
                 wrong = dict(observed_cell='-', recorded_disposition='not applicable in this matrix cell')
-                value = run('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=wrong))
+                value = run('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=wrong))
                 self.assertEqual(value['outcome'], 'FAIL')

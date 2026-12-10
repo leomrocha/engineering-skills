@@ -1,6 +1,6 @@
 """Review verification control documentation at the installed read-only entry point."""
 from hashlib import sha256
-from .test_installed_ecss_reverification import ROOT, run
+from .test_installed_ecss_reverification import DB, ROOT, run
 import unittest
 
 
@@ -22,10 +22,10 @@ class ReportReview(unittest.TestCase):
         ]
         for label, clause, facts in records:
             pin = dict(id='R-ECSS-VERIFICATION-CONTROL-' + label, rev=1, snapshot='ecss-report-control')
-            source = run('kb/resources.py', 'source', data=pin)['citation']
+            source = run('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
             self.assertEqual(source['locator'], '§' + clause + ', printed p. 26')
-            scope = run('kb/resources.py', 'get', data=pin)['scope']
+            scope = run('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
             for inputs, expected in [(facts, 'PASS'), ({'project_closed': True}, 'UNKNOWN')]:
-                result = run('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=inputs))
+                result = run('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=inputs))
                 self.assertEqual(result['outcome'], expected)
         self.assertEqual(sha256(db.read_bytes()).digest(), before)

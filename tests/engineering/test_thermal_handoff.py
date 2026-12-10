@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 PIN = 'building-thermal-01'
 
 
@@ -24,9 +25,9 @@ class ThermalHandoff(unittest.TestCase):
 
     def check(self,resource,scenarios):
         pin=dict(id='R-THERM-'+resource,rev=1,snapshot=PIN)
-        rec=self.call('kb/resources.py','get',payload=pin)
+        rec=self.call('kb/resources.py','--db',DB,'get',payload=pin)
         for facts,outcome,scope in scenarios:
-            answer=self.call('kb/resources.py','evaluate',payload=dict(pin,facts=facts,scope=scope or rec['scope']))
+            answer=self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(pin,facts=facts,scope=scope or rec['scope']))
             self.assertEqual(answer['outcome'],outcome,(resource,facts))
             self.assertEqual(answer['source']['locator'],rec['citation']['locator'])
             self.assertEqual(answer['source']['edition_id'],rec['citation']['edition_id'])
@@ -38,7 +39,7 @@ class ThermalHandoff(unittest.TestCase):
         self.assertIn('references/thermal-review.md',role['procedure']['content'])
         self.assertIn('thermal-review.md',role['profile'])
         self.assertEqual(self.call('scripts/package.py','route','architect','--mode','local-retrieval')['procedure']['id'],'knowledge-search')
-        hits=self.call('kb/resources.py','discover',payload=dict(term='weather',snapshot=PIN))
+        hits=self.call('kb/resources.py','--db',DB,'discover',payload=dict(term='weather',snapshot=PIN))
         self.assertIn('R-THERM-WEATHER-RUN',[r['id'] for r in hits])
         r=self.check('WEATHER-RUN',[
             (dict(weather_run_enabled=True,included_period='fixture July'),'PASS',None),

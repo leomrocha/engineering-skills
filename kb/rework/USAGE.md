@@ -11,11 +11,11 @@ The common database includes checked procedures from NASA, ESA and building desi
 3. Search for a source-backed procedure and inspect the scope and revision before using it.
 
    ```sh
-   echo '{"term":"programming","method":"keyword"}' | python -B kb/resources.py discover
-   echo '{"id":"R-SEH-VERIFY-READY","rev":1}' | python -B kb/resources.py get
+   echo '{"term":"programming","method":"keyword"}' | python -B kb/resources.py --db kb/engineering/engineering.sqlite3 discover
+   echo '{"id":"R-SEH-VERIFY-READY","rev":1}' | python -B kb/resources.py --db kb/engineering/engineering.sqlite3 get
    ```
 
-4. Supply case observations as JSON on standard input to `python -B kb/resources.py evaluate`. The result identifies missing facts, conflicting inputs, the next action, the resource revision and the cited section. The installed examples in `tests/test_installed_procedures.py` exercise verified NASA and historical ESA review paths. Use the colocated Markdown checklist when its ordered presentation helps a reviewer.
+4. Supply case observations as JSON on standard input to `python -B kb/resources.py --db kb/engineering/engineering.sqlite3 evaluate`. The result identifies missing facts, conflicting inputs, the next action, the resource revision and the cited section. The installed examples in `tests/test_installed_procedures.py` exercise verified NASA and historical ESA review paths. Use the colocated Markdown checklist when its ordered presentation helps a reviewer.
 
 5. Use `source` to obtain the indexed paraphrase and exact original-source locator. For ESA records, retain the original historical pin when replaying an older decision. For new work, compare the matching issued-copy resource and official locator ledger. For NASA, the full publisher edition and the NTRS edition use different pagination. Use the representation pinned by the resource. The 2007 predecessor, NPR directive, and 2016 handbook remain separate.
 
@@ -41,4 +41,4 @@ Select the architect role and discussion mode. The installed building-programmin
 
 The thermal handoff checks model inputs, the requested run period and edition-specific benchmark output. The reported BESTEST-EX values describe a published simulation case. Use a separate project record for observations and request the applicable unit and operating conditions. Run `python -B -m unittest discover -s tests -p test_thermal_handoff.py -v` for the installed examples.
 
-Run all recorded source-depth case inputs against the installed database with `python -B kb/rework/run_depth_cases.py`. Each decision must repeat with the same result and section citation. Each increment also has a historical `replay.json` receipt from its first verified snapshot.
+Run all recorded source-depth case inputs against the installed database with `python -B kb/rework/run_depth_cases.py --db kb/engineering/engineering.sqlite3`. Each decision must repeat with the same result and section citation. Each increment also has a historical `replay.json` receipt from its first verified snapshot.

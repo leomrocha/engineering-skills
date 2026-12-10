@@ -5,6 +5,7 @@ import unittest
 from .test_installed_fhwa_civil_review import call
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 
 
 class SoftwareReview(unittest.TestCase):
@@ -28,7 +29,7 @@ class SoftwareReview(unittest.TestCase):
             self.assertEqual({c['expected'] for c in subset},{'PASS','UNKNOWN','FAIL','NOT_APPLICABLE'})
             for case in subset:
                 with self.subTest(case=case['id']):
-                    result=call('kb/resources.py','evaluate',data=dict(id=resource,rev=1,snapshot=snapshot,
+                    result=call('kb/resources.py','--db',DB,'evaluate',data=dict(id=resource,rev=1,snapshot=snapshot,
                                 scope=case['scope'],facts=case['facts']))
                     self.assertEqual(result['outcome'],case['expected'])
                     self.assertTrue(result['source']['locator'])

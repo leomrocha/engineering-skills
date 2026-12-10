@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 
 
 def call(script, *args, data=None):
@@ -21,11 +22,11 @@ class CivilReview(unittest.TestCase):
 
     def scoped(self, resource, snapshot, locator):
         pin = dict(id=resource, rev=1, snapshot=snapshot)
-        source = call('kb/resources.py', 'source', data=pin)['citation']
+        source = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
         self.assertEqual(source['issuer'], 'FHWA')
         self.assertIn(locator, source['locator'])
-        scope = call('kb/resources.py', 'get', data=pin)['scope']
-        return lambda facts: call('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=facts))
+        scope = call('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
+        return lambda facts: call('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=facts))
 
     def test_authoring_method_and_wording(self):
         author = self.scoped('R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING', 'fhwa-verification-method',
@@ -81,16 +82,16 @@ class CivilReview(unittest.TestCase):
 
     def test_iaea_revision_approval_level(self):
         pin = dict(id='R-IAEA-MANAGEMENT-REVISION-APPROVAL', rev=1, snapshot='iaea-document-approval')
-        citation = call('kb/resources.py', 'source', data=pin)['citation']
+        citation = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']
         self.assertEqual(citation['issuer'], 'IAEA')
         self.assertEqual(citation['locator'], 'Requirement 8, para. 4.18, printed p. 12')
         self.assertIn('approval level only', citation['limits'])
-        scope = call('kb/resources.py', 'get', data=pin)['scope']
+        scope = call('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
         for observations, expected in [
             (dict(initial_approval_level='division', revision_approval_level='division'), 'PASS'),
             (dict(initial_approval_level='board', revision_approval_level='board'), 'PASS'),
             (dict(initial_approval_level='board', revision_approval_level='division'), 'FAIL'),
             (dict(initial_approval_level='board'), 'UNKNOWN'),
         ]:
-            result = call('kb/resources.py', 'evaluate', data=dict(pin, scope=scope, facts=observations))
+            result = call('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=observations))
             self.assertEqual(result['outcome'], expected)
