@@ -14,8 +14,10 @@ This script creates that runtime binding in the project:
    installed SQLite database checksum (installed_kb_sha256) and install time in UTC
    (installed_at).
 
-The runtime folder checksum TREEHASH leaves out the SQLite database file. When an
-existing binding records another database checksum, the script writes the INFO line
+The runtime folder checksum TREEHASH leaves out the SQLite database file. A binding
+written before this rule names the runtime folder with the checksum with the database
+file. The script keeps that runtime folder name. When an existing binding records
+another database checksum, the script writes the INFO line
 "database changed since install" and continues.
 
 The script never replaces an existing runtime, helper or binding with different bytes.
@@ -61,13 +63,17 @@ def sha_file(path):
     return h.hexdigest()
 
 
-def tree_hash(root):
-    """Same tree digest as the multi-client project setup adapter. The digest leaves out DATABASE."""
+def tree_hash(root, with_database=False):
+    """Same tree digest as the multi-client project setup adapter.
+
+    The digest leaves out DATABASE. with_database=True gives the digest that
+    bindings written before this rule use in the runtime folder name.
+    """
     h = hashlib.sha256()
     for p in sorted(root.rglob('*')):
         if p.is_symlink():
             raise BindError(f'symlink in package tree: {p}')
-        if p.is_file() and p.relative_to(root).as_posix() != DATABASE:
+        if p.is_file() and (with_database or p.relative_to(root).as_posix() != DATABASE):
             rel = p.relative_to(root).as_posix().encode()
             data = p.read_bytes()
             h.update(len(rel).to_bytes(4, 'big')); h.update(rel)
@@ -141,22 +147,27 @@ def bind(project, source):
         stage_runtime(source, files, stage)
         digest = tree_hash(stage)
         runtime_rel = Path('.engineering-skills') / 'runtime' / f'{version}-{digest[:12]}'
+        binding_path = home / 'binding.json'
+        existing = None
+        if binding_path.exists():
+            try:
+                existing = json.loads(binding_path.read_text())
+            except ValueError as e:
+                raise BindError(f'existing binding is invalid: {e}')
+            legacy_rel = runtime_rel.with_name(f'{version}-{tree_hash(stage, with_database=True)[:12]}')
+            if existing.get('runtime_path') == legacy_rel.as_posix():
+                runtime_rel = legacy_rel
         runtime = project / runtime_rel
         database_sha = sha_file(stage / DATABASE)
         helper_bytes = (stage / HELPER).read_bytes()
         helper_sha = hashlib.sha256(helper_bytes).hexdigest()
-        binding_path = home / 'binding.json'
         helper_path = home / 'run.py'
         binding = dict(package_version=version, runtime_path=runtime_rel.as_posix(),
                        installed_kb_sha256=database_sha,
                        installed_at=datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                        scope='project',
                        runtime_helper_sha256=helper_sha, clients=[], selected_skills=[])
-        if binding_path.exists():
-            try:
-                existing = json.loads(binding_path.read_text())
-            except ValueError as e:
-                raise BindError(f'existing binding is invalid: {e}')
+        if existing is not None:
             if any(existing.get(k) != binding[k] for k in ('package_version', 'runtime_path')):
                 raise BindError('existing binding names another runtime; no overwrite')
             # A binding written before the key installed_kb_sha256 existed holds the checksum in database_sha256.

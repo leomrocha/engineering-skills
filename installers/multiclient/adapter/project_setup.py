@@ -30,6 +30,9 @@ def installed_kb_sha256(record: dict):
 
     A binding or a registry entry that an installer wrote before the key
     installed_kb_sha256 existed holds the checksum in the key database_sha256.
+    apply_stage moves the checksum of such a binding to installed_kb_sha256.
+    The binding then has no install time, so apply_stage sets installed_at to
+    the time of this move.
     """
     return record.get('installed_kb_sha256', record.get('database_sha256'))
 
@@ -175,6 +178,19 @@ def plan_stage(args) -> None:
     runtime_sha = tree_hash(runtime)
     db_sha = sha_file(db)
     runtime_rel = Path('.engineering-skills') / 'runtime' / f"{manifest['version']}-{runtime_sha[:12]}"
+    binding = project / '.engineering-skills' / 'binding.json'
+    ensure_no_symlink_ancestors(project, Path('.engineering-skills/binding.json'))
+    existing = None
+    if binding.exists():
+        try:
+            existing = json.loads(binding.read_text())
+        except Exception as e:
+            raise ValueError(f'existing runtime binding is invalid: {e}')
+        # A binding written before the runtime folder checksum left out the database
+        # names the runtime folder with the checksum with the database.
+        legacy_rel = runtime_rel.with_name(f"{manifest['version']}-{tree_hash(runtime, with_database=True)[:12]}")
+        if existing.get('runtime_path') == legacy_rel.as_posix():
+            runtime_rel = legacy_rel
     instruction_rel = checked_relative(client['instruction_file'])
     skills_dir_rel = checked_relative(client['skills_dir'])
     lock_path = project / 'skills-lock.json'
@@ -231,12 +247,7 @@ def plan_stage(args) -> None:
     runtime_path = project / runtime_rel
     if runtime_path.exists() and tree_hash(runtime_path) != runtime_sha:
         raise ValueError(f'versioned runtime path exists with different bytes: {runtime_path}')
-    binding = project / '.engineering-skills' / 'binding.json'
-    if binding.exists():
-        try:
-            existing = json.loads(binding.read_text())
-        except Exception as e:
-            raise ValueError(f'existing runtime binding is invalid: {e}')
+    if existing is not None:
         if (existing.get('package_version') != manifest['version']
                 or existing.get('runtime_path') != runtime_rel.as_posix()):
             raise ValueError('existing runtime binding differs; stage a separate versioned runtime')
@@ -394,6 +405,7 @@ def apply_stage(args) -> None:
         if 'database_sha256' in binding:
             binding['installed_kb_sha256'] = installed_kb_sha256(binding)
             binding.pop('database_sha256')
+            binding.setdefault('installed_at', installed_at)
         if installed_kb_sha256(binding) != installed_sha:
             log_info('database changed since install')
         registry = json.loads(reg.read_text()) if reg.exists() else {'schema': 1, 'clients': {}}
@@ -402,7 +414,8 @@ def apply_stage(args) -> None:
             'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
             'selected_skills': plan['selected_skills'], 'package_version': plan['package_version'],
             'runtime_tree_sha256': plan['runtime_tree_sha256'],
-            'installed_kb_sha256': installed_sha, 'installed_at': installed_at,
+            # The registry entry records the install of the binding, so the upgrade finds one database checksum.
+            'installed_kb_sha256': installed_kb_sha256(binding), 'installed_at': binding.get('installed_at', installed_at),
             'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
             'prior_instruction_bytes': len(instruction_before),
             'prior_instruction_sha256': plan['existing_instruction_sha256'],
