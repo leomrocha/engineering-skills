@@ -59,6 +59,13 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         present = sorted(path.relative_to(ROOT).as_posix() for path in AGENTS.rglob('*') if path.is_file())
         self.assertEqual([path for path in present if path not in files], [])
 
+    def test_item_schema_file_equals_the_output_of_its_generator(self):
+        import sys
+        sys.path.insert(0, str(ROOT / 'kb'))
+        import docling_schemas
+        stored = json.loads((AGENTS / docling_schemas.ITEMS_FILE).read_text(encoding='utf-8'))
+        self.assertEqual(stored, docling_schemas.items_schema())
+
 
 if __name__ == '__main__':
     unittest.main()

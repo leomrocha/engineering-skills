@@ -186,6 +186,17 @@ class RunTests(Base):
         self.assertEqual(stored['measures'], benchmark.measure_digests())
 
 
+class RolePromptTests(unittest.TestCase):
+    def test_each_role_of_an_agent_call_has_a_prompt_file(self):
+        import re
+        source = (ROOT / 'kb' / 'benchmark.py').read_text(encoding='utf-8')
+        called = set(re.findall(r"\.call\('([a-z_]+)'", source))
+        self.assertTrue(called)
+        self.assertLessEqual(called, set(benchmark.ROLES))
+        for role in benchmark.ROLES:
+            self.assertTrue(benchmark.ROLE_PROMPTS[role].is_file(), benchmark.ROLE_PROMPTS[role])
+
+
 class DrawTests(unittest.TestCase):
     def bank(self):
         return [question(n) for n in range(1, 41)]

@@ -126,7 +126,7 @@ Each other label fails the check.
 
 1. **Files**
 
-Read this file and the window file only. Read each page of the window file in page order. Write the file at `output` once. Open no other PDF. Change no file. Run no command that writes a file.
+Read this file, the window file and the item schema `skills/knowledge-curation/agents/docling-items.json` only. Read each page of the window file in page order. Write the file at `output` once. Open no other PDF. Change no file. Run no command that writes a file.
 
 
 2. **Page numbers**
@@ -154,7 +154,7 @@ When the first text item after the start point continues past the last page of t
 
 6. **Window with no text after the start**
 
-Write `texts` `[]` and `end` `{"page": LAST_PAGE, "text": ""}`, with `LAST_PAGE` the page count of the window file. Copy no text of an earlier window. The code fails the window and sends the page to the recovery agent.
+Write `texts` `[]` and `end` `{"page": LAST_PAGE, "text": ""}`, with `LAST_PAGE` the page count of the window file. Copy no text of an earlier window. The code fails the window. At attempt 1, the code gives the window one retry. When the retry fails too, the code sends the start page of the attempt-1 window to the recovery agent.
 
 
 7. **Text content**
@@ -297,4 +297,4 @@ Output:
 
 Window: `start` `{"page": 2, "text": "The model holds 12 classes."}`, 2 pages, `sequence_end_page` `2`. After the start cursor, page 2 holds a picture without a caption and no text.
 
-The agent writes the picture, `texts` `[]`, `end` `{"page": 2, "text": ""}` and `sequence_end` `true`. The code fails the window and sends the page to the recovery agent. The agent copies no text of an earlier window into `end`.
+The agent writes the picture, `texts` `[]`, `end` `{"page": 2, "text": ""}` and `sequence_end` `true`. The code fails the window. At attempt 1, the code gives the window one retry. When the retry fails too, the code sends the start page of the attempt-1 window to the recovery agent. The agent copies no text of an earlier window into `end`.

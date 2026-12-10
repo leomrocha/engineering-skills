@@ -682,9 +682,11 @@ def check_output(window):
     its text equals the end of the text of the last item of texts after whitespace normalization; the end cursor
     differs from the start cursor; sequence_end is true only when the window holds the last page of the sequence.
     (c) coverage: each page from the start page to the end cursor page (to the last page of the window when
-    sequence_end is true) has an item or is listed in empty_pages. The page numbers of the output
-    count in the window file; code converts them to the pages of the original PDF (to_original) after the check of
-    start and before the checks of the pages."""
+    sequence_end is true) has an item or is listed in empty_pages. (d) stop point, when sequence_end is false: no
+    prov lies on a page after the end cursor page, and no table or picture comes after the last text item in the
+    reading order of ordered_items (heights from page_sizes of the window); the next window starts at the end
+    cursor and extracts these items. The page numbers of the output count in the window file; code converts them
+    to the pages of the original PDF (to_original) after the check of start and before the checks of the pages."""
     path = Path(window["output"])
     if not path.is_file():
         return [f"no output file {path.name}"]
@@ -738,6 +740,18 @@ def check_output(window):
     for page in range(first, (window["end_page"] if data["sequence_end"] else end["page"]) + 1):
         if page not in covered:
             defects.append(f"page {page} has no item and is not listed in empty_pages")
+    if not data["sequence_end"]:
+        for kind in ITEM_LISTS:
+            for index, item in enumerate(data[kind]):
+                for page in sorted(page for page in item_pages(item) if page > end["page"]):
+                    defects.append(f"{kind}[{index}]: prov on page {page} after the end cursor page {end['page']}")
+        if data["texts"]:
+            heights = {window["start_page"] + number: size[1]
+                       for number, size in enumerate(window.get("page_sizes") or [])}
+            order = ordered_items(data, heights)
+            last_text = max(number for number, (kind, _) in enumerate(order) if kind == "texts")
+            for kind, index in order[last_text + 1:]:
+                defects.append(f"{kind}[{index}]: the item comes after the last text item in reading order")
     return defects
 
 
@@ -921,9 +935,9 @@ def window_copy(data, start_page, end_page, window_file_name):
     (the file name of the recovery window file) and the items of texts, tables and pictures with at least one prov
     on these pages. Each kept item keeps only its prov entries on these pages. Each page number counts in the
     recovery window file, from 1: page_no of each prov, the page of start and of end (null when the cursor page lies
-    outside the window file) and each page of empty_pages (only the pages inside the window file). Each cref
-    #/texts/N, #/tables/N or #/pictures/N names the position of its item in the copy; a cref to an item outside
-    the copy goes out of its list, or becomes null outside a list. Returns (copy, {kind: {index in data: index in
+    outside the window file) and each page of empty_pages (only the pages inside the window file). Each reference
+    #/texts/N, #/tables/N or #/pictures/N under the key $ref or cref names the position of its item in the copy and
+    keeps its key; a reference to an item outside the copy goes out of its list, or becomes null outside a list. Returns (copy, {kind: {index in data: index in
     the copy}})."""
     pages, offset = range(start_page, end_page + 1), 1 - start_page
     kept, positions = {kind: [] for kind in ITEM_LISTS}, {kind: {} for kind in ITEM_LISTS}
@@ -936,10 +950,11 @@ def window_copy(data, start_page, end_page, window_file_name):
 
     def renumber(value):
         if isinstance(value, dict):
-            match = re.fullmatch(r"#/(texts|tables|pictures)/(\d+)", str(value.get("cref", "")))
-            if match:
-                position = positions[match.group(1)].get(int(match.group(2)))
-                return None if position is None else dict(value, cref=f"#/{match.group(1)}/{position}")
+            for ref_key in ("$ref", "cref"):
+                match = re.fullmatch(r"#/(texts|tables|pictures)/(\d+)", str(value.get(ref_key, "")))
+                if match:
+                    position = positions[match.group(1)].get(int(match.group(2)))
+                    return None if position is None else dict(value, **{ref_key: f"#/{match.group(1)}/{position}"})
             return {key: renumber(item) for key, item in value.items()}
         if isinstance(value, list):
             return [item for item in map(renumber, value) if item is not None]
@@ -975,11 +990,11 @@ def recovery_parts(out_dir, source_id):
     def window(side, pages):
         start, end = max(1, min(pages) - 1), min(plan_data["pages"], max(pages) + 1)
         name = window_name(start, end, entry["file"])
-        sources = {}
+        sources, number = {}, len(sides) + 1
         for role in ("before", "after"):
             if side[role] is None:
                 continue
-            path = str(folder / WINDOW_DIR / f"{Path(name).stem}.{role}.json")
+            path = str(folder / WINDOW_DIR / f"{Path(name).stem}.{number}.{role}.json")
             copies[path], positions = window_copy(read_output(windows[side[role]]), start, end, name)
             sources[side[role]] = path
             drop = {kind: [positions[kind][index] for index in indexes if index in positions[kind]]
@@ -1025,7 +1040,8 @@ def recovery_input(out_dir, source_id):
     window file), page_sizes ([width, height] in PDF points of each page of the window file, from page_sizes of the
     manifest entry), and before and after: the path of the copy of the output before and after the gap, with the
     page numbers of the window file (window_copy), or None. A copy lies next to the window file, with the name of
-    the window file without .pdf, then .before.json or .after.json. dropped ({path of a copy: {kind: [index in the
+    the window file without .pdf, then the number of the entry in outputs (from 1), then .before.json or
+    .after.json: two entries with the same window file get two copies. dropped ({path of a copy: {kind: [index in the
     copy]}}) holds the items of each copy that the code stitch dropped. overlaps holds each overlap of the stitch on
     the pages of a window file whose before or after output has a copy for that window file: window_file, before
     and after (path of the copy, or None), pages (counted in the window file), dropped (count) and resolved. After a
