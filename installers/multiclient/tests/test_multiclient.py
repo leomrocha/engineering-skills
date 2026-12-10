@@ -1,6 +1,7 @@
 """Disposable project tests for the generic project-scoped setup lifecycle."""
 import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import shutil
 import sqlite3
 import atexit
@@ -285,23 +287,39 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual((project / 'AGENTS.md').read_bytes(), original)
 
     def test_disable_removal_failure_rolls_back_all_managed_bytes(self):
+        project_setup, _ = project_modules()
         project = self.project('disable-rollback')
-        self.install('codex-cli', project, 'disable-rollback-install', ['engineering-writing'])
+        self.install('codex-cli', project, 'disable-rollback-install', ['knowledge-search'])
         stage = self.root / 'disable-rollback-stage'
         staged = run([sys.executable, str(SETUP), 'stage-disable', '--project', str(project),
                       '--client', 'codex-cli', '--stage-dir', str(stage)])
         plan = json.loads(staged.stdout)
         paths = [project / 'AGENTS.md', project / '.engineering-skills/registry.json',
-                 project / '.engineering-skills/binding.json', project / 'skills-lock.json',
-                 project / '.agents/skills/engineering-writing/SKILL.md']
+                 project / '.engineering-skills/binding.json', project / 'skills-lock.json']
         before = {p.relative_to(project).as_posix(): p.read_bytes() for p in paths}
-        # A skill folder without write permission makes the removal fail.
-        skill = project / '.agents/skills/engineering-writing'
-        skill.chmod(0o555)
-        self.addCleanup(skill.chmod, 0o755)
-        failed = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
-                      '--approval', plan['plan_id']], ok=False)
-        self.assertNotEqual(failed.returncode, 0)
+        skill = project / '.agents/skills/knowledge-search'
+        self.assertTrue((skill / 'scripts').is_dir())
+        skill_hash = project_setup.tree_hash(skill)
+        removed = []
+
+        def partial_rmtree(path, *args, **kwargs):
+            # The removal deletes a top file and a file of the subfolder, then fails.
+            for name in ('SKILL.md', 'scripts/bind_runtime.py'):
+                (Path(path) / name).unlink()
+                removed.append(name)
+            raise PermissionError(f'removal stopped in {path}')
+
+        argv = ['project_setup.py', 'apply-disable', '--stage-dir', str(stage),
+                '--approval', plan['plan_id']]
+        error = io.StringIO()
+        with unittest.mock.patch.object(sys, 'argv', argv), \
+                unittest.mock.patch.object(project_setup.shutil, 'rmtree', partial_rmtree), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(error):
+            status = project_setup.main()
+        self.assertEqual(status, 2)
+        self.assertIn('removal stopped', error.getvalue())
+        self.assertEqual(removed, ['SKILL.md', 'scripts/bind_runtime.py'])
+        self.assertEqual(project_setup.tree_hash(skill), skill_hash)
         for p in paths:
             self.assertEqual(p.read_bytes(), before[p.relative_to(project).as_posix()])
 

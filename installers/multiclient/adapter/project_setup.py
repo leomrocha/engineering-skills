@@ -598,17 +598,27 @@ def apply_disable(args) -> None:
     except Exception:
         if old_lock is None: lock_path.unlink(missing_ok=True)
         else: atomic_write(lock_path,old_lock)
+        # A removal that stopped partway leaves a part of the skill folder. The copy
+        # writes each missing file into the remaining folder. The checksum then
+        # confirms that the folder equals the runtime folder again.
+        restore_errors=[]
         for row in plan['removable_skills']:
             dest=skills_dir/row['name']
             source=runtime/'skills'/row['name']
             if dest.is_symlink(): continue
-            if dest.exists() and tree_hash(dest) != tree_hash(source):
-                shutil.rmtree(dest,ignore_errors=True)
-            if not dest.exists(): shutil.copytree(source,dest)
+            try:
+                if not dest.exists() or tree_hash(dest) != tree_hash(source):
+                    shutil.copytree(source,dest,dirs_exist_ok=True)
+                if tree_hash(dest) != tree_hash(source):
+                    restore_errors.append(f'{dest}: checksum differs after restore')
+            except Exception as error:
+                restore_errors.append(f'{dest}: {error}')
         atomic_write(reg_path,old_registry)
         atomic_write(binding_path,old_binding)
         if old_instruction is None: instruction.unlink(missing_ok=True)
         else: atomic_write(instruction,old_instruction)
+        if restore_errors:
+            raise RuntimeError('rollback did not restore skill folders: ' + '; '.join(restore_errors))
         raise
 
 def main() -> int:
