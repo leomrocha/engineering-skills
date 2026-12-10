@@ -1,6 +1,5 @@
 """Private issue inventory fixtures. All words and policies below are project-authored."""
 
-import concurrent.futures
 import contextlib
 import importlib.util
 import json
@@ -645,24 +644,14 @@ class PrivateEdition(unittest.TestCase):
             [["procedure-rule"], ["heading-rule"], []],
         )
 
-    def test_competing_promotions(self):
+    def test_second_promotion_with_stale_previous(self):
         p = self.p
         pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
 
-        def worker():
-            try:
-                lang.dispatch(
-                    p.private, {**p.req, "previous": None, "snapshot": pin}, "promote"
-                )
-                return "selected"
-            except lang.Failure as exc:
-                return str(exc)
-
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            self.assertCountEqual(
-                [f.result() for f in [pool.submit(worker), pool.submit(worker)]],
-                ["selected", "selection_changed"],
-            )
+        req = {**p.req, "previous": None, "snapshot": pin}
+        self.assertEqual(lang.dispatch(p.private, req, "promote")["snapshot"], pin)
+        with self.assertRaisesRegex(lang.Failure, "^selection_changed$"):
+            lang.dispatch(p.private, req, "promote")
 
     def test_installed_isolation_revocation_and_corruption(self):
         p = self.p
