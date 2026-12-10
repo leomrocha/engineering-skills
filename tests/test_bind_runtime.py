@@ -1,5 +1,6 @@
 """Runtime binding for a project whose skills came from a Skills CLI install."""
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -85,6 +86,34 @@ class BindRuntime(unittest.TestCase):
         self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
         self.assertIn('INFO database changed since install', run.stderr)
         self.assertEqual((self.project / '.engineering-skills/binding.json').read_bytes(), before)
+
+    def test_rerun_keeps_runtime_name_of_binding_with_database_checksum(self):
+        # A binding written before the runtime folder checksum left out the database
+        # names the runtime folder with the checksum with the database and holds database_sha256.
+        bound = json.loads(self.bind('--runtime', self.package).stdout)
+        spec = importlib.util.spec_from_file_location('bind_runtime', SCRIPTS[0])
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        runtime = self.project / bound['runtime_path']
+        legacy = runtime.with_name('9.8.7-' + module.tree_hash(runtime, with_database=True)[:12])
+        self.assertNotEqual(legacy, runtime)
+        runtime.rename(legacy)
+        binding_path = self.project / '.engineering-skills/binding.json'
+        binding = json.loads(binding_path.read_text())
+        binding['runtime_path'] = legacy.relative_to(self.project).as_posix()
+        binding['database_sha256'] = binding.pop('installed_kb_sha256')
+        binding.pop('installed_at')
+        binding_path.write_text(json.dumps(binding, indent=2) + '\n')
+        before = binding_path.read_bytes()
+        for script in SCRIPTS:
+            run = self.bind('--runtime', self.package, script=script)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            result = json.loads(run.stdout)
+            self.assertEqual(result['status'], 'UNCHANGED')
+            self.assertEqual(result['runtime_path'], binding['runtime_path'])
+            self.assertNotIn('INFO database changed since install', run.stderr)
+        self.assertEqual(binding_path.read_bytes(), before)
+        self.assertEqual(list((self.project / '.engineering-skills/runtime').iterdir()), [legacy])
 
     def test_other_runtime_is_refused(self):
         self.assertEqual(self.bind('--runtime', self.package).returncode, 0)

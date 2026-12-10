@@ -36,6 +36,26 @@ RUNTIME = (Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve()
 CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
 
 
+def fake_cli(root):
+    """Write a Node.js script that replaces the Skills CLI: it prints the pinned version and copies each selected skill."""
+    cli = root / 'fake-skills.cjs'
+    cli.write_text(
+        "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);\n"
+        "if(a[0]==='--version'){console.log('1.10.0');process.exit(0);}\n"
+        "if(a[0]!=='add'){process.exit(1);}\n"
+        "const dir={'claude-code':'.claude/skills'}[a[a.indexOf('--agent')+1]]||'.agents/skills';\n"
+        "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n")
+    return cli
+
+
+def project_modules():
+    """Import project_setup and project_upgrade from the adapter folder."""
+    if str(ROOT / 'adapter') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'adapter'))
+    import project_setup, project_upgrade
+    return project_setup, project_upgrade
+
+
 def run(args, cwd=None, ok=True):
     env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
     p = subprocess.run(args, cwd=cwd, env=env, text=True, capture_output=True)
@@ -325,9 +345,7 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual(json.loads(changed.stdout)['role'], 'architect')
 
     def test_tree_hash_leaves_out_database(self):
-        sys.path.insert(0, str(ROOT / 'adapter'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'adapter'))
-        import project_setup
+        project_setup, _ = project_modules()
         runtime = self.root / 'runtime'
         shutil.copytree(RUNTIME, runtime)
         before = project_setup.tree_hash(runtime)
@@ -339,15 +357,18 @@ class MultiClientSetup(unittest.TestCase):
         (runtime / 'README.md').write_text('changed')
         self.assertNotEqual(project_setup.tree_hash(runtime), before)
 
+    def stage_and_apply(self, cli, project, client, name):
+        folder = self.root / name
+        staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
+                      '--stage-dir', str(folder), '--cli', str(cli), '--runtime', str(RUNTIME),
+                      '--skill', 'knowledge-search'])
+        plan = json.loads(staged.stdout)
+        applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
+                       '--approval', plan['plan_id'], '--cli', str(cli)], cwd=project)
+        return plan, staged.stderr + applied.stderr
+
     def test_setup_logs_info_on_database_change_and_records_install(self):
-        # A Node.js script replaces the Skills CLI: it prints the pinned version and copies each selected skill.
-        cli = self.root / 'fake-skills.cjs'
-        cli.write_text(
-            "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);\n"
-            "if(a[0]==='--version'){console.log('1.10.0');process.exit(0);}\n"
-            "if(a[0]!=='add'){process.exit(1);}\n"
-            "const dir={'claude-code':'.claude/skills'}[a[a.indexOf('--agent')+1]]||'.agents/skills';\n"
-            "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n")
+        cli = fake_cli(self.root)
         project = self.project('database-change')
         info = 'INFO database changed since install'
 
@@ -392,6 +413,54 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual((second['installed_kb_sha256'], second['installed_at']),
                          (binding['installed_kb_sha256'], binding['installed_at']))
         self.assertEqual(second['clients'], ['claude-code', 'codex-cli'])
+        # Each registry entry records the install of the binding.
+        clients = json.loads((project / '.engineering-skills' / 'registry.json').read_text())['clients']
+        for name in ('claude-code', 'codex-cli'):
+            self.assertEqual((clients[name]['installed_kb_sha256'], clients[name]['installed_at']),
+                             (second['installed_kb_sha256'], second['installed_at']))
+        _, project_upgrade = project_modules()
+        self.assertEqual(sorted(project_upgrade.installed_clients(project, second, Path(second['runtime_path']))),
+                         ['claude-code', 'codex-cli'])
+
+    def test_setup_keeps_runtime_name_of_binding_with_database_checksum(self):
+        # A binding written before the runtime folder checksum left out the database names the runtime
+        # folder with the checksum with the database and holds the key database_sha256.
+        project_setup, project_upgrade = project_modules()
+        cli = fake_cli(self.root)
+        project = self.project('legacy-binding')
+        self.stage_and_apply(cli, project, 'claude-code', 'first-stage')
+        state = project / '.engineering-skills'
+        binding = json.loads((state / 'binding.json').read_text())
+        runtime = project / binding['runtime_path']
+        legacy_tree = project_setup.tree_hash(runtime, with_database=True)
+        legacy = runtime.with_name(binding['package_version'] + '-' + legacy_tree[:12])
+        self.assertNotEqual(legacy, runtime)
+        runtime.rename(legacy)
+        legacy_rel = legacy.relative_to(project).as_posix()
+        database = binding.pop('installed_kb_sha256')
+        binding.pop('installed_at')
+        binding.update(runtime_path=legacy_rel, database_sha256=database)
+        (state / 'binding.json').write_text(json.dumps(binding, indent=2) + '\n')
+        registry = json.loads((state / 'registry.json').read_text())
+        entry = registry['clients']['claude-code']
+        entry.pop('installed_kb_sha256'); entry.pop('installed_at')
+        entry.update(runtime_tree_sha256=legacy_tree, database_sha256=database)
+        (state / 'registry.json').write_text(json.dumps(registry, indent=2) + '\n')
+        before = project_setup.utc_now()
+        plan, log = self.stage_and_apply(cli, project, 'codex-cli', 'second-stage')
+        self.assertEqual(plan['runtime_relative'], legacy_rel)
+        self.assertNotIn('database changed since install', log)
+        self.assertEqual(sorted(p.name for p in (state / 'runtime').iterdir()), [legacy.name])
+        migrated = json.loads((state / 'binding.json').read_text())
+        self.assertNotIn('database_sha256', migrated)
+        self.assertEqual(migrated['installed_kb_sha256'], database)
+        # The migrated binding has no install time, so installed_at gives the time of the migration.
+        self.assertGreaterEqual(migrated['installed_at'], before)
+        codex = json.loads((state / 'registry.json').read_text())['clients']['codex-cli']
+        self.assertEqual((codex['installed_kb_sha256'], codex['installed_at']),
+                         (migrated['installed_kb_sha256'], migrated['installed_at']))
+        self.assertEqual(sorted(project_upgrade.installed_clients(project, migrated, Path(legacy_rel))),
+                         ['claude-code', 'codex-cli'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
