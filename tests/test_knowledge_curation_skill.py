@@ -50,6 +50,23 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         numbers = [int(m.group(1)) for line in rest for m in [re.match(r'(\d+)\. \*\*', line)] if m]
         self.assertEqual(numbers[:16], list(range(1, 17)))
 
+    def test_checks_step_has_one_fix_round(self):
+        # SKILL.md and the prompt of step checks state one run per step and one fix round, with no repeat until the
+        # checks pass. Each open_work entry of a structure item names the passages read.
+        skill = SKILL.read_text(encoding='utf-8')
+        checks = (AGENTS / 'checks.md').read_text(encoding='utf-8')
+        for text in (skill, checks):
+            self.assertNotIn('5 fix rounds', text)
+            self.assertNotIn('repeats until its checks pass', text)
+        self.assertIn('Build step 1 runs each agent step one time', skill)
+        self.assertIn('Step `checks` has one fix round', skill)
+        self.assertIn('Run steps 3 to 9 one time', skill)
+        self.assertIn('The step has one fix round', checks)
+        self.assertIn('Run no second fix round', checks)
+        self.assertIn('`fix_rounds` (`1`)', checks)
+        self.assertIn('"fix_rounds": 1,', checks)
+        self.assertIn('The key `passages` of a structure item holds a list with at least one passage ID', checks)
+
     def test_skill_text_avoids_the_banned_word(self):
         self.assertNotIn('whether', SKILL.read_text(encoding='utf-8').lower())
 
