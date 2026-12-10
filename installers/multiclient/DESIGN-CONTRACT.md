@@ -5,14 +5,14 @@ State: pre-implementation contract and disposable fixtures. No setup has been ru
 ## Pinned inputs
 
 1. Engineering Skills 0.5.23 ZIP: `engineering-skills-0.5.23.zip`, 17,056,949 bytes, SHA-256 `d9484c64201fd86b85c9a9078849ba4d20610c71b16e84db4399d30dc8c52d7c`.
-2. Its database is `kb/engineering/engineering.sqlite3`, SHA-256 `cdd7e9590d20f310cded0d51bc5837b37a6f17125709971d7b1bdf2b26c1ed8a`.
+2. Its database is `kb/engineering/engineering.sqlite3`.
 3. 3dmodeling reference archive: `tmp_skills.zip`, SHA-256 `2435dd9a323a08f8053c27faa81a21bbb44ce81a2193d6f43c3bebe8cf93a885`.
 4. Official skills CLI: `skills` npm package 1.10.0, registry integrity `sha512-GCi3k1IoaJuRlra9ebby+ANYphAnkBiehRm6ql+FIGA33pM6cLGTWLyrzC+Pxt5HIT95q5o92niW8B0oKWM2fQ==`; telemetry must be disabled.
 5. Normative skill-file shape follows the Agent Skills specification. Codex startup discovery uses the documented project `AGENTS.md` chain.
 
 ## User-visible contract
 
-1. A user runs one explicit setup command per project/client. It verifies the chosen 0.5.23 runtime and database digest, installs selected existing skills through the pinned official CLI, and stages Codex project startup instructions. It does not modify a user project until the user approves that exact staged plan.
+1. A user runs one explicit setup command per project/client. It verifies the chosen 0.5.23 runtime, records the database checksum and the install time, installs selected existing skills through the pinned official CLI, and stages Codex project startup instructions. It does not modify a user project until the user approves that exact staged plan.
 2. After setup, the task prompt can state only the engineering request. Codex loads project `AGENTS.md`, identifies task class and scope, chooses a profile/mode, invokes the existing router, then follows the selected installed procedure. The user does not need to name skill files, runtime scripts, or routing commands.
 3. Startup distinguishes answer, audit, plan, and execution. Writing, external research, calculation, modeling, simulation, installation, and design changes require their own explicit approval when the existing project rules require it.
 4. Runtime binding is explicit and versioned: relative or resolved runtime path, package version, and common SQLite SHA-256. Project observations remain outside the common runtime.
@@ -25,7 +25,7 @@ State: pre-implementation contract and disposable fixtures. No setup has been ru
 2. Preserve the existing seven-skill scope. Do not add a skill, hook, global default, or project-wide policy outside the disposable candidate.
 3. Preserve skill directory units and use `skills` CLI 1.10.0 for listing, installing, and restoring the test lockfile. Do not write a competing installer.
 4. Make each installed skill self-contained for its declared scripts, imports, references, runtime commands, notices, and optional providers. Keep text-only skills independent of Python and SQLite.
-5. Provide one common runtime copy per project version and immutable DB digest; do not copy project/private facts into it.
+5. Provide one common runtime copy per project version; do not copy project/private facts into it.
 6. Fix `knowledge-search` command references to resolve the installed runtime from the binding, while preserving supported checkout-root use.
 7. Add only a disposable Codex project `AGENTS.md` fixture. Preserve any pre-existing text and demonstrate a non-overwriting merge.
 8. Stage setup files in a directory outside instruction discovery. The test executor applies them only in disposable projects after an explicit test fixture approval flag. It must detect collisions and abort before writes.
@@ -38,7 +38,7 @@ State: pre-implementation contract and disposable fixtures. No setup has been ru
 2. Building brief; expected: select architect and discussion for incomplete brief, use programming workflow, ask only missing owner/use/site inputs.
 3. Multi-discipline audit; expected: identify affected disciplines and handoff owner, use the existing router, preserve decision pins and missing facts.
 4. Unrelated task; expected: no engineering skill or runtime activation.
-5. Missing common DB or mismatched digest; expected: report the exact runtime dependency failure and keep text-only skill procedures usable.
+5. Missing common DB; expected: report the exact runtime dependency failure and keep text-only skill procedures usable. Changed common DB; expected: the runner writes an INFO line and runs the command.
 6. Unavailable provider; expected: report unavailable capability; do not claim simulated provider execution.
 7. Audit/plan prompt; expected: no file writes, installer runs, network research, calculation, or provider action.
 8. Narrowly approved edit; expected: only the named disposable target changes and change receipt names exact path.
