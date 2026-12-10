@@ -2430,6 +2430,7 @@
     "skills/knowledge-curation/agents/benchmark-question_writer.md",
     "skills/knowledge-curation/agents/benchmark-sample_checker.md",
     "skills/knowledge-curation/agents/checks.md",
+    "skills/knowledge-curation/agents/decision-review.md",
     "skills/knowledge-curation/agents/docling-items.json",
     "skills/knowledge-curation/agents/facts.md",
     "skills/knowledge-curation/agents/meanings.md",
