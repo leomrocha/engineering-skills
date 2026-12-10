@@ -36,6 +36,10 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 into manifest.json. The record of the step holds pdf_gaps of each PDF.
   spans         Code. kb/load_sources.py spans.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
+  verify-extraction
+                Code. For each edition with a DoclingDocument file (OUT/docling/ID.json): the extraction record of the
+                edition (tool kb/passages.py, arguments `cut --format docling`, text_sha256 of the file), then
+                kb/ontology.py verify_extraction, which sets span_count and verified_on (verify_extractions).
   rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
                 manifest.json.
   terms, decision-review, meanings, facts, checks
@@ -45,6 +49,29 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 the source list, the output folder, max_ocr_agents, the domain and the prompt file of the step
                 (prompt: skills/knowledge-curation/agents/STEP.md, AGENT_PROMPTS). The agent of the step writes
                 the marker file when the step ends. Step decision-review has no marker file (section below).
+                Step terms also gets next.inputs.documents: one entry for each file of manifest.json
+                (term_documents, section below).
+
+Step verify-extraction. The extraction record of an edition with a DoclingDocument file holds the tool
+kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
+`cut --format docling`, the heading null, text_sha256 (the SHA-256 of the file) and extracted_on (the date of the
+step). kb/ontology.py load in mode load keeps an existing record with the same key. Then verify_extraction counts the
+spans of the file and sets span_count and verified_on. The step checks each edition, also after the failure of
+another edition. The record of the step holds, for each edition, verified (the result of verify_extraction) or error.
+The key without_text lists each file of manifest.json without a DoclingDocument file, with the reason: kb/ontology.py
+verify_extraction counts the spans with kb/passages.py, which has no cut of such a file. When an edition has an
+error, the step fails after the check of every edition and stays unfinished; the records of the other editions stay.
+
+Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
+edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
+and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
+reason (null, or the cause of a null text). A file of class docling has text OUT/docling/ID.json, format docling and
+map OUT/spans/maps/ID.json.map.json. For a file of class structured, the command reads the source file with
+kb/rdfimport.py read_graph (RDF/XML or Turtle) and writes an RDF/XML copy OUT/terms-input/ID.rdf (text, format rdf).
+The map OUT/terms-input/ID.map.json maps the IRI of each span of the copy (the span locator) to the passage that
+step rdfimport wrote for the line of that IRI in the source file, when the database holds that passage. The entry
+holds spans (the span count of the copy) and mapped (the count of mapped spans). A file of another class, or a
+structured file that read_graph cannot read, has text null and a reason.
 
 Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
 triage rule gives (kb/triage.py); it needs no review. A reader agent reads the source text of a form decision and
@@ -92,6 +119,7 @@ Therefore seed runs before the pdf stop and load runs after pdf-assemble.
 """
 import argparse
 from contextlib import closing
+from datetime import date
 import json
 from pathlib import Path
 import sqlite3
@@ -105,6 +133,8 @@ import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
+import rdfimport  # noqa: E402
+from relational import identity  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
 import triage  # noqa: E402
@@ -114,7 +144,14 @@ STATE_FILE = 'build-state.json'
 RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label')
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
-CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'rdfimport']
+CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
+              'rdfimport']
+# Steps before the agent steps, in this order. pdf and pdf-recovery are agent steps; the others are code steps.
+FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
+               'verify-extraction', 'rdfimport']
+TERMS_INPUT_DIR = 'terms-input'
+# Arguments of the extraction record of a DoclingDocument file (step verify-extraction).
+DOCLING_CUT = 'cut --format docling'
 REVIEW_STEP = 'decision-review'
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
@@ -231,9 +268,95 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
                     *label, step)
     elif step in ('spans', 'load'):
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step)
+    elif step == 'verify-extraction':
+        return verify_extractions(db, out)
     elif step == 'rdfimport':
         return import_structured(db, source_list, out, domain)
     return {}
+
+
+def verify_extractions(db, out, on=None):
+    """Step verify-extraction (module text). on: the date of extracted_on and verified_on, else the date of today.
+    Result: dict(editions, without_text). ValueError after the check of every edition when an edition has an error."""
+    on = on or date.today().isoformat()
+    version = 'sha256 ' + acquire.sha256_file(KB / 'passages.py')
+    editions, without_text = {}, []
+    with closing(ontology.open_db(db, 'load')) as connection:
+        for entry in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']:
+            edition = 'ed:' + entry['id']
+            if not entry.get('docling'):
+                without_text.append(dict(edition_id=edition, file=entry['file'], **{'class': entry['class']},
+                                         reason='no DoclingDocument file; kb/passages.py has no cut of the file of '
+                                                'this class for kb/ontology.py verify_extraction'))
+                continue
+            path = Path(out) / entry['docling']
+            try:
+                digest = acquire.sha256_file(path)
+                if digest != entry.get('docling_sha256'):
+                    raise ValueError(f"{path}: SHA-256 {digest} differs from manifest.json "
+                                     f"{entry.get('docling_sha256')}")
+                if not connection.execute('SELECT 1 FROM document_edition WHERE edition_id=?', (edition,)).fetchone():
+                    raise ValueError(f'no document_edition {edition}: run step load first')
+                with connection:
+                    ontology.load(connection, {'extractions': [dict(
+                        edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=DOCLING_CUT,
+                        heading=None, text_sha256=digest, extracted_on=on)]})
+                    result = ontology.verify_extraction(connection, path, 'docling', edition, on)
+                editions[edition] = dict(verified=result['verified'])
+            except (OSError, ValueError, sqlite3.Error) as error:
+                editions[edition] = dict(error=str(error))
+    failed = {edition: value['error'] for edition, value in editions.items() if 'error' in value}
+    if failed:
+        raise ValueError('verify-extraction failed for ' + '; '.join(f'{k}: {v}' for k, v in failed.items()))
+    return dict(editions=editions, without_text=without_text)
+
+
+def term_documents(out, source_list, db):
+    """The documents of step terms: one entry for each file of manifest.json (module text, Term documents)."""
+    out = Path(out)
+    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    with closing(ontology.open_db(db, 'read')) as connection:
+        stored = {pid for pid, in connection.execute('SELECT passage_id FROM src_source_passage')}
+    documents = []
+    for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
+        source = acquire.entry_path(source_list, entries[item['id']]) if item['id'] in entries else None
+        document = dict(id=item['id'], document_id='doc:' + item['id'], edition_id='ed:' + item['id'],
+                        source=str(source) if source else None, text=None, format=None, map=None, reason=None,
+                        **{'class': item['class']})
+        if item.get('docling'):
+            name = Path(item['docling']).name
+            document.update(text=str(out / item['docling']), format='docling',
+                            map=str(out / 'spans' / 'maps' / f'{name}.map.json'))
+        elif item['class'] == 'structured' and source is not None:
+            try:
+                document.update(structured_input(out, item['id'], source, stored))
+            except (OSError, ValueError) as error:
+                document['reason'] = f'kb/rdfimport.py read_graph cannot read the source file: {error}'
+        else:
+            document['reason'] = f"class {item['class']}: kb/passages.py has no cut of this file"
+        documents.append(document)
+    return documents
+
+
+def structured_input(out, source_id, source, stored):
+    """The RDF/XML copy and the map of one structured source (module text, Term documents). stored: the passage IDs
+    of the database. Result: dict(text, format, map, spans, mapped)."""
+    graph, fmt = rdfimport.read_graph(source)
+    lines = (rdfimport.xml_lines(source) if fmt == 'xml' else rdfimport.turtle_lines(source, graph))
+    folder = Path(out) / TERMS_INPUT_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    text, map_file = folder / f'{source_id}.rdf', folder / f'{source_id}.map.json'
+    text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+    spans = passages.spans(text, 'rdf')[1]
+    mapping = {}
+    for span in spans:
+        line = lines.get(span['locator'])
+        passage = (identity('psg', 'sec:' + source_id, rdfimport.locator(Path(source).name, line))
+                   if line is not None else None)
+        if passage in stored:
+            mapping[span['locator']] = passage
+    map_file.write_text(json.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
+    return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans), mapped=len(mapping))
 
 
 def pdf_stop(out, short_pdf_pages, max_agents):
@@ -500,8 +623,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         write_state(out, state)
         return state
 
-    for step in ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans',
-                 'load', 'rdfimport']:
+    for step in FIRST_STEPS:
         if step in state['finished']:
             continue
         if step == 'pdf':
@@ -537,6 +659,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
                 finish(step, dict(checks=result['file'], counts=result['counts']))
                 continue
         waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
+        if step == 'terms':
+            waiting['inputs']['documents'] = term_documents(out, source_list, db)
         if attempts:
             last = attempts[-1]
             waiting['inputs']['remaining'] = dict(file=last['file'], counts=last['remaining_counts'],

@@ -65,7 +65,7 @@ class BuildTest(unittest.TestCase):
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
-                                             'pdf-assemble', 'spans', 'load', 'rdfimport'])
+                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'rdfimport'])
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'terms')
         self.assertEqual(state['next']['inputs']['max_ocr_agents'], 3)
@@ -77,6 +77,85 @@ class BuildTest(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             self.assertGreater(db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0], 0)
             self.assertGreater(db.execute('SELECT count(*) FROM kb_fact').fetchone()[0], 0)
+
+    def extraction_records(self):
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            return {row[0]: row[1:] for row in db.execute(
+                'SELECT edition_id,tool,arguments,text_sha256,span_count,verified_on FROM src_extraction_record')}
+
+    def test_verify_extraction_step_checks_each_edition_with_a_docling_file(self):
+        state = self.build()
+        today = date.today().isoformat()
+        index = json.loads((self.out / 'spans' / '_index.json').read_text())
+        records = self.extraction_records()
+        self.assertEqual(sorted(records), ['ed:a', 'ed:b'])
+        for source in ('a', 'b'):
+            digest = acquire.sha256_file(self.out / 'docling' / f'{source}.json')
+            self.assertEqual(records[f'ed:{source}'], ('kb/passages.py', 'cut --format docling', digest,
+                                                       index[f'{source}.json']['span_count'], today))
+        record = state['records']['verify-extraction']
+        self.assertEqual(sorted(record['editions']), ['ed:a', 'ed:b'])
+        self.assertEqual([(e['edition_id'], e['class']) for e in record['without_text']], [('ed:c', 'structured')])
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(ontology.coverage(db)['document_without_extraction']['items'], [])
+            shares = {s['edition_id']: s for s in ontology.document_shares(db)}
+        self.assertEqual((shares['ed:a']['verified_on'], shares['ed:a']['span_share']), (today, 1.0))
+
+    def test_verify_extraction_checks_each_edition_and_then_fails_on_a_changed_file(self):
+        self.build()
+        with closing(ontology.open_db(self.db, 'load')) as db, db:
+            db.execute('UPDATE src_extraction_record SET verified_on=NULL,span_count=NULL')
+        docling = self.out / 'docling' / 'a.json'
+        docling.write_bytes(docling.read_bytes() + b' ')
+        with self.assertRaisesRegex(ValueError, 'ed:a: .*differs from manifest.json'):
+            build.verify_extractions(self.db, self.out, '2026-01-02')
+        records = self.extraction_records()
+        self.assertEqual(records['ed:a'][3:], (None, None))
+        self.assertEqual(records['ed:b'][4], '2026-01-02')
+
+    def test_verify_extraction_fails_on_a_stored_record_with_another_digest(self):
+        state = build.build(self.db, self.listing, self.out, 3)
+        self.assertIn('verify-extraction', state['finished'])
+        with closing(ontology.open_db(self.db, 'load')) as db, db:
+            db.execute("UPDATE src_extraction_record SET text_sha256=? WHERE edition_id='ed:b'", ('0' * 64,))
+        with self.assertRaisesRegex(ValueError, 'ed:b: no extraction record of edition ed:b holds the text_sha256'):
+            build.verify_extractions(self.db, self.out)
+        self.assertEqual(self.extraction_records()['ed:a'][4], date.today().isoformat())
+
+    def test_terms_stop_lists_each_document_with_its_text_and_map(self):
+        state = self.build()
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        self.assertEqual(sorted(documents), ['a', 'b', 'c'])
+        for source in ('a', 'b'):
+            self.assertEqual((documents[source]['format'], documents[source]['text'], documents[source]['map']),
+                             ('docling', str(self.out / 'docling' / f'{source}.json'),
+                              str(self.out / 'spans' / 'maps' / f'{source}.json.map.json')))
+            self.assertTrue(Path(documents[source]['map']).is_file())
+        turtle = documents['c']
+        self.assertEqual((turtle['class'], turtle['format'], turtle['document_id'], turtle['reason']),
+                         ('structured', 'rdf', 'doc:c', None))
+        self.assertEqual(turtle['text'], str(self.out / 'terms-input' / 'c.rdf'))
+        mapping = json.loads(Path(turtle['map']).read_text())
+        self.assertEqual(turtle['mapped'], len(mapping))
+        self.assertIn('http://c.example/Pump', mapping)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            stored = {p for p, in db.execute("SELECT passage_id FROM src_source_passage WHERE section_id='sec:c'")}
+        self.assertTrue(set(mapping.values()) <= stored)
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), 'terms', turtle['text'],
+                                 '--format', 'rdf', '--min-count', '1', '--document', 'doc:c', '--map',
+                                 turtle['map']], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        candidates = {c['term']: c for c in json.loads(result.stdout)['candidates']}
+        self.assertEqual(candidates['pump']['passage_id'], mapping['http://c.example/Pump'])
+
+    def test_terms_documents_give_a_reason_for_a_file_without_text(self):
+        self.build()
+        manifest = json.loads((self.out / 'manifest.json').read_text())
+        manifest['files'].append(dict(id='d', file='d.java', **{'class': 'unsupported'}, docling=None))
+        (self.out / 'manifest.json').write_text(json.dumps(manifest))
+        documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
+        self.assertEqual((documents['d']['text'], documents['d']['format'], documents['d']['map']), (None, None, None))
+        self.assertEqual(documents['d']['reason'], 'class unsupported: kb/passages.py has no cut of this file')
 
     def test_second_run_repeats_no_finished_step(self):
         self.build()
