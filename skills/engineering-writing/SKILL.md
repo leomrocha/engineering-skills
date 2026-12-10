@@ -30,22 +30,29 @@ Select `engineering-controlled-language` by installed skill ID. If the client di
 4. Use tables only when requested. Use cells for comparable fields and put detailed reasoning with its own numbered item.
 5. Preserve every in-scope detail when revising format. Keep the existing order and identifiers where they carry meaning.
 6. Use **Why** for the reason an action is needed. State the decision, requirement or problem that makes it necessary.
+7. Put a label line before each list. The label names the content of the list.
+8. Explain an item with new sentences: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
+9. Keep the format of the last accepted reply. On a request to resend, resend the complete text.
 
 ## Write a plan or proposal
 
-Give each proposal subject a numbered heading. Under it, use the five unnumbered field headings shown below, in order. Leave a blank line before and after each field heading.
+Give each proposal subject a numbered heading. Under it, use the six unnumbered field headings shown below, in order. Leave a blank line before and after each field heading. Leave a field empty when no content exists for it.
 
 **What**
 
-Identify the work product or action, its scope and the question it answers.
+State the problem or the work product in the first sentence. List every subject that the item covers. A split of the item is a decision of the project owner.
 
 **Why**
 
 Explain why the work is needed and what decision or dependency it supports.
 
+**Goal**
+
+State the observable result that ends the work. Keep the Goal separate from the Why.
+
 **Inputs**
 
-Identify each required record, artifact revision or condition. Say what evidence to extract from each. Give multiple inputs their own numbered lines.
+Identify each required record, artifact revision or condition. Say what evidence to extract from each. Give multiple inputs their own numbered lines. List each source type with its format, and add a line for other sources.
 
 **How**
 
@@ -53,13 +60,38 @@ Give the steps in dependency order, one numbered action per line. State what mus
 
 **Expected output**
 
-Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines.
+Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output.
 
 Keep proposals separate from author decisions and executed work. Follow the applicable execution authorization before taking any planned action.
 
-7. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points.
-8. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
-9. Check completed work before assigning another iteration. If an item stalls, follow the project's failure procedure and advance an independent item only when its work and dependencies permit it.
+1. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points.
+2. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
+3. Check completed work before assigning another iteration. If an item stalls, follow the project's failure procedure and advance an independent item only when its work and dependencies permit it.
+4. Title each plan item with its actor, its action and its object, for example "Extracting tables from the supplier PDF files with one agent".
+5. Present an order of steps as an assumption until a dependency analysis exists. Name the analysis that supports the order.
+6. Describe a repeated procedure as a loop: steps, inputs, outputs, cases and parallel work.
+7. After a correction of one item, recheck every item of the plan for the same cause.
+8. Describe the current state first, in its own section, with file and line for each observation. Give each proposition against that state in a second section, under the label "Proposition".
+9. Use the form that the project owner stated. Add an intermediate file, a step, a tool or a format only for a named need, and name the need.
+
+## Write a brief for delegated work
+
+A brief is the text that assigns work to an agent or a workflow. Check each brief against this list before launch:
+
+1. State the authorization word and the scope it covers.
+2. State the purpose of the run: a plan, a review or an execution.
+3. Give the search command or the criteria that find every target. A file list from an earlier search is an example and never the scope.
+4. Name every input path and output path explicitly. Pass each data file as an explicit argument.
+5. Give each agent the same complete inputs and scope. Split the work only on request of the project owner.
+6. State each decision of the project owner that the work depends on, and the order of dependent work.
+7. State which rules apply to the product and which rules apply only to the local run.
+8. Store each agent prompt as a tracked project file and name its path.
+9. Use the environment and the tools that the project declares. Code calls only libraries of that environment. Agents install nothing.
+10. Run tests in the foreground to the end, and report the result.
+11. Assign a writer, a reviewer and a fixer for code. Use the model that the project owner names.
+12. Give a failed task a retry only with a changed input, for example a smaller window or added context. Name the change.
+13. Before launch, check that every input of the run exists. Stop and report a missing input.
+14. Require a report in three sections: done, checked with no change needed, not done.
 
 ## Write research findings or an engineering report
 
@@ -71,6 +103,7 @@ Keep proposals separate from author decisions and executed work. Follow the appl
 6. In a status summary, report current work in scope. Place observed status with the relevant item and state the result of its check where available.
 7. Show the complete requested findings together. Preserve the requested table columns, order, filters and units. Pair codes with readable component names.
 8. Derive a progress count from identifiable items in the stated scope. Count each item once under the stated criterion. Report a failed check beside the affected item and determine the item's status from its completion criteria.
+9. Report executed work in three sections: done, checked with no change needed, not done. Name the file or the check for each item.
 
 ## Check before delivery
 
@@ -79,3 +112,5 @@ Keep proposals separate from author decisions and executed work. Follow the appl
 3. Check that the reader can identify what each point covers and why it belongs. For proposed work, check that the reader can identify what to do, how to do it and what establishes completion.
 4. When a record cannot support a conclusion, state the evidence gap beside the affected claim. When an ambiguity blocks the requested action, ask about that point before proceeding.
 5. Check the response and any actions taken against every applicable instruction in `AGENTS.md` before sending.
+6. Edit prose one section at a time, without a batch script. Read each section back and check it against every rule of the project instructions before the next section.
+7. After a correction, search the whole document for the same defect and fix each occurrence.
