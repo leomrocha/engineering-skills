@@ -5,16 +5,17 @@ from pathlib import Path
 import sqlite3
 
 from resource_store import require, safe_id, get, dbopen
+from row_write import write
 
 SCHEMA = '''
 CREATE TABLE private_record(
  record_id TEXT,revision INTEGER,access_scope TEXT CHECK(access_scope IN ('PRIVATE','PROJECT')),
  kind TEXT CHECK(kind IN ('note','observation','decision','rule','improvement')),
- content TEXT NOT NULL,PRIMARY KEY(record_id,revision)
+ content TEXT NOT NULL,_created_at TEXT,_last_updated_at TEXT,PRIMARY KEY(record_id,revision)
 );
 CREATE TABLE private_reference(
  record_id TEXT,revision INTEGER,resource_id TEXT,resource_revision INTEGER,snapshot TEXT,
- PRIMARY KEY(record_id,revision,resource_id,resource_revision),
+ _created_at TEXT,_last_updated_at TEXT,PRIMARY KEY(record_id,revision,resource_id,resource_revision),
  FOREIGN KEY(record_id,revision) REFERENCES private_record
 );
 '''
@@ -39,13 +40,13 @@ def run(db,path,op,args):
             last=project.execute('SELECT revision,access_scope FROM private_record WHERE record_id=? ORDER BY revision DESC LIMIT 1',(key,)).fetchone()
             rev=args['rev']
             require(type(rev) is int and rev==(last[0]+1 if last else 1) and (not last or last[1]==scope),'invalid private revision or scope change')
-            project.execute('INSERT INTO private_record VALUES(?,?,?,?,?)',(key,rev,scope,args['kind'],args['content']))
+            write(project,'private_record',(key,rev,scope,args['kind'],args['content']))
             for pin in args.get('references',[]):
                 require(set(pin)=={'id','rev','snapshot'} and bool(pin['snapshot']),'explicit pin required')
                 get(db,pin['id'],pin['rev'],pin['snapshot'])
-                project.execute('INSERT INTO private_reference VALUES(?,?,?,?,?)',(key,rev,pin['id'],pin['rev'],pin['snapshot']))
+                write(project,'private_reference',(key,rev,pin['id'],pin['rev'],pin['snapshot']))
             return dict(id=key,rev=rev,access_scope=scope)
-        rows=project.execute("""SELECT p.* FROM private_record p JOIN (
+        rows=project.execute("""SELECT p.record_id,p.revision,p.access_scope,p.kind,p.content FROM private_record p JOIN (
             SELECT record_id,MAX(revision) rev FROM private_record GROUP BY record_id) last
             ON p.record_id=last.record_id AND p.revision=last.rev WHERE access_scope=? ORDER BY p.record_id""",(scope,))
         if op=='private-list':return list(map(dict,rows))

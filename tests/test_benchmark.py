@@ -39,7 +39,7 @@ def make_db(path):
     ontology.load_owl2rl(db)
     ontology.use_as_of(db, AS_OF)
     with db:
-        db.execute("INSERT OR IGNORE INTO kb_domain VALUES ('general','General',NULL,NULL)")
+        db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label,parent_domain_id,subject_id) VALUES ('general','General',NULL,NULL)")
         ontology.load(db, dict(
             entities=[dict(entity_id='ex:Node', iri=NS + 'Node', kind='class'),
                       dict(entity_id='ex:Part', iri=NS + 'Part', kind='class')],

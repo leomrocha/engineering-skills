@@ -1,5 +1,6 @@
 """Select a tested local snapshot; retain immutable files for rollback."""
 from catalog import TABLES
+from row_write import content_columns
 import argparse
 import hashlib
 import json
@@ -28,7 +29,9 @@ if args.selection.exists():
     with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
         db.execute('ATTACH DATABASE ? AS prior',(old.as_uri()+'?mode=ro',))
         for table in TABLES:
-            if db.execute(f'SELECT * FROM prior.{table} EXCEPT SELECT * FROM main.{table}').fetchone():
+            # The check compares the content columns: the row time columns stay out.
+            columns = ','.join(content_columns(db, f'prior.{table}'))
+            if db.execute(f'SELECT {columns} FROM prior.{table} EXCEPT SELECT {columns} FROM main.{table}').fetchone():
                 sys.exit('candidate loses or replaces existing records')
 subprocess.run([sys.executable,'-B','-m','unittest','discover','-s',str(root/'tests'),'-p','test_knowledge.py'],
                env=dict(os.environ,KB_TEST_DB=str(candidate)),check=True)

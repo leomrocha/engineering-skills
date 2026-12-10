@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
+from row_write import TIME_COLUMNS, content_columns  # noqa: E402
 import triage  # noqa: E402
 from test_ontology import AS_OF, P3, fixture_seed, new_db  # noqa: E402
 from test_passages import GLOSSARY  # noqa: E402
@@ -110,7 +111,8 @@ class DecisionKeyTests(unittest.TestCase):
         ontology.load(self.db, dict(decisions=[dict(written_form='The  Method', language='en', decision='not_a_term',
                                                     reason='A phrase.')]))
         self.assertEqual(self.db.execute('SELECT count(*) FROM kb_lexical_form').fetchone()[0], forms)
-        self.assertEqual(self.db.execute('SELECT * FROM tmp_build_form_decision').fetchall(),
+        self.assertEqual(self.db.execute(f'SELECT {",".join(content_columns(self.db, "tmp_build_form_decision"))} '
+                                         'FROM tmp_build_form_decision').fetchall(),
                          [('', 'the method', 'en', 'The  Method', 'not_a_term', 'A phrase.')])
         with self.assertRaises(sqlite3.IntegrityError):
             ontology.load(self.db, dict(decisions=[dict(written_form='The  Method', language='en', decision='not_a_term',
@@ -152,8 +154,9 @@ class DecisionKeyTests(unittest.TestCase):
                  reason='A phrase.')])
         copy = new_db()
         ontology.load(copy, exported)
-        self.assertEqual(copy.execute('SELECT * FROM tmp_build_form_decision ORDER BY 1,2,3,4').fetchall(),
-                         self.db.execute('SELECT * FROM tmp_build_form_decision ORDER BY 1,2,3,4').fetchall())
+        fields = ','.join(content_columns(self.db, 'tmp_build_form_decision'))
+        self.assertEqual(copy.execute(f'SELECT {fields} FROM tmp_build_form_decision ORDER BY 1,2,3,4').fetchall(),
+                         self.db.execute(f'SELECT {fields} FROM tmp_build_form_decision ORDER BY 1,2,3,4').fetchall())
         result = ontology.withdraw(self.db, dict(reason='A term of the KB subject.', date=AS_OF, decisions=[
             dict(written_form='Zebra node', language='en')]))
         self.assertEqual(result['removed'], {'tmp_build_form_decision': 1})
@@ -173,7 +176,7 @@ class DecisionKeyTests(unittest.TestCase):
 
     def test_terms_applies_a_decision_with_a_document_to_that_document_only(self):
         other = 'doc:other'
-        self.db.execute("INSERT INTO source_document VALUES (?,'issuer','title')", (other,))
+        self.db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES (?,'issuer','title')", (other,))
         ontology.load(self.db, dict(decisions=[
             dict(document_id=other, written_form='Focus node', language='en', decision='not_a_term', reason='r'),
             dict(written_form='Default graph', language='zxx', decision='not_a_term', reason='r')]))
@@ -216,9 +219,9 @@ class DecisionReviewTests(unittest.TestCase):
 
     def test_decision_review_holds_the_decision_key_reviewer_and_reviewed_on(self):
         info = self.db.execute('PRAGMA table_info(tmp_build_decision_review)').fetchall()
-        self.assertEqual([r[1] for r in info], list(ontology.DECISION_KEY) + ['reviewer', 'reviewed_on'])
+        self.assertEqual([r[1] for r in info], list(ontology.DECISION_KEY) + ['reviewer', 'reviewed_on'] + list(TIME_COLUMNS))
         self.assertEqual([r[1] for r in sorted(info, key=lambda r: r[5]) if r[5]], list(ontology.DECISION_KEY) + ['reviewer'])
-        self.assertTrue(all(r[3] for r in info))
+        self.assertTrue(all(r[3] for r in info if r[1] not in TIME_COLUMNS))
         self.assertNotIn('form_id', [r[1] for r in info])
         foreign = self.db.execute('PRAGMA foreign_key_list(tmp_build_decision_review)').fetchall()
         self.assertEqual({r[2] for r in foreign}, {'tmp_build_form_decision'})
@@ -231,7 +234,8 @@ class DecisionReviewTests(unittest.TestCase):
                                          self.review(written_form='zebra node', document_id=self.document)])
         result = ontology.load(self.db, records)
         self.assertEqual(result['inserted'], {'tmp_build_decision_review': 3})
-        self.assertEqual(self.db.execute('SELECT * FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall(), [
+        fields = ','.join(content_columns(self.db, 'tmp_build_decision_review'))
+        self.assertEqual(self.db.execute(f'SELECT {fields} FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall(), [
             ('', 'zebra node', 'en', 'Zebra node', 'run:reader-1', AS_OF),
             ('', 'zebra node', 'en', 'Zebra node', 'run:reader-2', '2026-12-08'),
             (self.document, 'zebra node', 'en', 'zebra node', 'run:reader-1', AS_OF)])
@@ -257,7 +261,7 @@ class DecisionReviewTests(unittest.TestCase):
                     key + ('run:reader-1', '07.12.2026'), key + ('run:reader-1', None)):
             with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
                 with self.db:
-                    self.db.execute('INSERT INTO tmp_build_decision_review VALUES (?,?,?,?,?,?)', row)
+                    self.db.execute('INSERT INTO tmp_build_decision_review(document_id,normalized,language,written_form,reviewer,reviewed_on) VALUES (?,?,?,?,?,?)', row)
 
     def test_export_and_load_keep_the_reviews(self):
         ontology.load(self.db, dict(decision_reviews=[
@@ -271,8 +275,9 @@ class DecisionReviewTests(unittest.TestCase):
                  reviewed_on=AS_OF)])
         copy = new_db()
         ontology.load(copy, exported)
-        self.assertEqual(copy.execute('SELECT * FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall(),
-                         self.db.execute('SELECT * FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall())
+        fields = ','.join(content_columns(self.db, 'tmp_build_decision_review'))
+        self.assertEqual(copy.execute(f'SELECT {fields} FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall(),
+                         self.db.execute(f'SELECT {fields} FROM tmp_build_decision_review ORDER BY 1,2,3,4,5').fetchall())
         self.assertEqual(ontology.rows_digest(copy), ontology.rows_digest(self.db))
 
     def test_a_review_changes_the_release_digest_and_an_empty_table_does_not(self):
@@ -362,7 +367,7 @@ class DecisionUpgradeTests(unittest.TestCase):
         db, _ = old_layer()
         fid = ontology.form_id('ISO 15836-1:2017', 'en')
         with db:
-            db.execute("INSERT INTO src_entity_occurrence VALUES ('occ-x',?,?,'mP',3,9,'manual')", (P3, fid))
+            db.execute("INSERT INTO src_entity_occurrence(occurrence_id,passage_id,form_id,meaning_id,start_offset,end_offset,method) VALUES ('occ-x',?,?,'mP',3,9,'manual')", (P3, fid))
         result = ontology.create(db)
         self.assertEqual((result['form_decision_after'], result['lexical_form_removed']), (5, 3))
         self.assertEqual(db.execute('SELECT count(*) FROM kb_lexical_form WHERE form_id=?', (fid,)).fetchone()[0], 1)
@@ -758,7 +763,7 @@ class ExtractionCheckColumnTests(unittest.TestCase):
 
     def test_extraction_record_holds_verified_on_and_span_count(self):
         info = self.db.execute('PRAGMA table_info(src_extraction_record)').fetchall()
-        self.assertEqual([r[1] for r in info], EXTRACTION_COLUMNS)
+        self.assertEqual([r[1] for r in info], EXTRACTION_COLUMNS + list(TIME_COLUMNS))
         self.assertEqual({r[1]: (r[2], r[3]) for r in info if r[1] in ontology.EXTRACTION_CHECK_COLUMNS},
                          dict(verified_on=('TEXT', 0), span_count=('INTEGER', 0)))
 
@@ -789,13 +794,15 @@ class ExtractionCheckColumnTests(unittest.TestCase):
         self.db.commit()
         self.assertNotIn('verified_on', [r[1] for r in self.db.execute('PRAGMA table_info(src_extraction_record)')])
         ontology.create(self.db)
-        self.assertEqual([r[1] for r in self.db.execute('PRAGMA table_info(src_extraction_record)')], EXTRACTION_COLUMNS)
-        self.assertEqual(self.db.execute('SELECT * FROM src_extraction_record').fetchall(),
+        self.assertEqual([r[1] for r in self.db.execute('PRAGMA table_info(src_extraction_record)')],
+                         EXTRACTION_COLUMNS + list(TIME_COLUMNS))
+        self.assertEqual(self.db.execute(f'SELECT {",".join(EXTRACTION_COLUMNS)} FROM src_extraction_record').fetchall(),
                          [(self.edition, 'pdftotext', '26.06.0', '-layout', None, 'b' * 64, AS_OF, None, None)])
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute('UPDATE src_extraction_record SET span_count=-1')
         ontology.create(self.db)
-        self.assertEqual(len(self.db.execute('PRAGMA table_info(src_extraction_record)').fetchall()), len(EXTRACTION_COLUMNS))
+        self.assertEqual(len(self.db.execute('PRAGMA table_info(src_extraction_record)').fetchall()),
+                         len(EXTRACTION_COLUMNS) + len(TIME_COLUMNS))
         self.assertEqual(ontology.coverage(self.db)['document_without_extraction']['count'], 0)
 
 
@@ -1562,7 +1569,7 @@ class GateTests(GateFixture, unittest.TestCase):
     def test_a_row_that_export_records_leaves_out_gives_a_different_rebuild(self):
         db = sqlite3.connect(self.db)
         with db:
-            db.execute("INSERT INTO hist_record_withdrawal VALUES ('w1','src_entity_occurrence','{}','test','2026-12-01')")
+            db.execute("INSERT INTO hist_record_withdrawal(withdrawal_id,table_name,record,reason,withdrawn_on) VALUES ('w1','src_entity_occurrence','{}','test','2026-12-01')")
         db.close()
         out = ontology.gate(self.db, self.out, self.inputs)
         self.assertEqual(out['source']['rebuild']['status'], 'DIFFERENT')
@@ -1575,9 +1582,9 @@ class GateTests(GateFixture, unittest.TestCase):
         db = sqlite3.connect(self.db)
         db.execute('PRAGMA foreign_keys=ON')
         with db:
-            db.execute("INSERT INTO source_document VALUES ('doc-h','Test','Document H')")
-            db.execute("INSERT INTO document_edition VALUES ('ed-h','doc-h','1','test','https://example.org/h')")
-            db.execute("INSERT INTO document_section VALUES ('sec-h','ed-h','Section 1')")
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES ('doc-h','Test','Document H')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES ('ed-h','doc-h','1','test','https://example.org/h')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES ('sec-h','ed-h','Section 1')")
             for ordinal, passage in enumerate(passage_ids):
                 db.execute('INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES (?,?,?,?)',
                            (passage, 'sec-h', ordinal, f'L{ordinal}'))

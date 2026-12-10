@@ -15,6 +15,7 @@ import re
 import sqlite3
 
 from relational import identity
+from row_write import write
 
 MAX_ROUNDS = 10000
 READ_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, 'SQLITE_RECURSIVE', 33)}
@@ -254,10 +255,10 @@ def rule_digest(db, rules):
 
 
 def clear_derived(db):
-    db.execute('DELETE FROM kb_fact_premise')
-    db.execute('DELETE FROM kb_fact_trace')
-    db.execute("DELETE FROM kb_fact WHERE origin='derived'")
-    db.execute('DELETE FROM kb_reasoning_run')
+    write(db, 'kb_fact_premise', delete=True)
+    write(db, 'kb_fact_trace', delete=True)
+    write(db, 'kb_fact', delete=True, where="origin='derived'")
+    write(db, 'kb_reasoning_run', delete=True)
 
 
 ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f WHERE origin='derived'
@@ -294,7 +295,7 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         clear_derived(db)
-        db.execute('INSERT INTO kb_reasoning_run(run_id,as_of,rule_digest) VALUES (?,?,?)', (run_id, as_of, digest))
+        write(db, 'kb_reasoning_run', (run_id, as_of, digest), columns=('run_id', 'as_of', 'rule_digest'))
         db.execute('DROP VIEW IF EXISTS temp.active_fact')
         db.execute(ACTIVE_FACT % (_literal(as_of), _literal(as_of)))
         total_rounds = 0
@@ -313,13 +314,12 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
                         batch[fid] = (s, p, o, kind, datatype, language, json.loads(premises))
                     for fid, (s, p, o, kind, datatype, language, _) in batch.items():
                         if not db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
-                            db.execute("""INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,datatype,language,
-                                origin,run_id) VALUES (?,?,?,?,?,?,?,'derived',?)""",
-                                       (fid, s, p, o, kind, datatype, language, run_id))
+                            write(db, 'kb_fact', (fid, s, p, o, kind, datatype, language, 'derived', run_id),
+                                  columns=('fact_id', 'subject', 'predicate', 'object', 'object_kind', 'datatype',
+                                           'language', 'origin', 'run_id'))
                     for fid, (*_, premises) in batch.items():
-                        db.execute('INSERT INTO kb_fact_trace VALUES (?,?,?,?,?)', (fid, rule_id, version, run_id, total_rounds))
-                        db.executemany('INSERT INTO kb_fact_premise VALUES (?,?,?)',
-                                       [(fid, i, premise) for i, premise in enumerate(premises)])
+                        write(db, 'kb_fact_trace', (fid, rule_id, version, run_id, total_rounds))
+                        write(db, 'kb_fact_premise', rows=[(fid, i, premise) for i, premise in enumerate(premises)])
                     added += len(batch)
                 if not added:
                     break
@@ -330,8 +330,8 @@ def reason(db, as_of, kinds=('owl2rl', 'kb')):
             raise ValueError('a rule cites a premise that is not a fact')
         derived = db.execute('SELECT count(*) FROM kb_fact_trace WHERE run_id=?', (run_id,)).fetchone()[0]
         violations = db.execute('SELECT count(*) FROM active_fact WHERE predicate=?', (VIOLATION,)).fetchone()[0]
-        db.execute('UPDATE kb_reasoning_run SET rounds=?,derived=?,inconsistencies=? WHERE run_id=?',
-                   (total_rounds, derived, violations, run_id))
+        write(db, 'kb_reasoning_run', changes={'rounds': total_rounds, 'derived': derived, 'inconsistencies': violations},
+              where='run_id=?', params=(run_id,))
         by_rule = dict(db.execute('SELECT rule_id,count(*) FROM kb_fact_trace WHERE run_id=? GROUP BY rule_id ORDER BY 2 DESC,1',
                                   (run_id,)).fetchall())
         db.execute('DROP VIEW temp.active_fact')

@@ -95,7 +95,7 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(rows['document_edition'], 3)
         self.assertEqual(rows['document_section'], 2)
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute('SELECT * FROM kb_domain').fetchall(),
+        self.assertEqual(db.execute('SELECT domain_id,label,parent_domain_id,subject_id FROM kb_domain').fetchall(),
                          [('ontology-engineering', 'Ontology engineering', None, None)])
         self.assertEqual(db.execute("SELECT issuer,title FROM source_document WHERE document_id='doc:a'").fetchone(),
                          ('Org A', 'First'))
@@ -114,7 +114,7 @@ class LoadSources(unittest.TestCase):
     def test_other_domain(self):
         self.run_all(domain='building-physics', domain_label='Building physics')
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute('SELECT * FROM kb_domain').fetchall(),
+        self.assertEqual(db.execute('SELECT domain_id,label,parent_domain_id,subject_id FROM kb_domain').fetchall(),
                          [('building-physics', 'Building physics', None, None)])
 
     def test_rerun_adds_nothing(self):

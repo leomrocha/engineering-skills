@@ -95,6 +95,7 @@ from relational import identity, insert as insert_legacy
 import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
+from row_write import add_time_columns, all_columns, content_columns, write
 import triage
 
 ROOT = Path(__file__).resolve().parent
@@ -214,14 +215,13 @@ def insert(db, table, values, defaults=()):
     where = ' AND '.join(f'{k}=?' for k in key)
     key_values = [values[columns.index(k)] for k in key]
     if db.execute(f'SELECT 1 FROM {table} WHERE {where}', key_values).fetchone() is None:
-        db.execute(f'INSERT INTO {table} VALUES ({",".join("?" for _ in values)})', values)
+        write(db, table, values, columns=columns)
     elif mode == 'load':
         _skip(db, table)
     else:
         rest = [c for c in columns if c not in key and c not in defaults and values[columns.index(c)] is not None]
         if rest:
-            db.execute(f'UPDATE {table} SET {",".join(c + "=?" for c in rest)} WHERE {where}',
-                       [values[columns.index(c)] for c in rest] + key_values)
+            write(db, table, changes={c: values[columns.index(c)] for c in rest}, where=where, params=key_values)
 
 
 def normalize(text):
@@ -274,7 +274,8 @@ MIGRATION_REASON = ('Occurrence of a string with a form decision and without mea
 
 
 def _columns(db, table):
-    return [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+    """The columns of a table without the row time columns (row_write.TIME_COLUMNS), in table order."""
+    return content_columns(db, table)
 
 
 def _table_sql(script, table, name=None):
@@ -334,14 +335,16 @@ def upgrade_decisions(db, script, today=None):
                 'SELECT d.form_id FROM tmp_build_form_decision d WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf '
                 'WHERE mf.form_id=d.form_id)')}
             db.execute(_table_sql(script, 'tmp_build_form_decision', 'form_decision_upgrade'))
-            db.execute("INSERT INTO form_decision_upgrade SELECT '',f.normalized,f.language,f.written_form,d.decision,d.reason "
-                       'FROM tmp_build_form_decision d JOIN kb_lexical_form f USING(form_id)')
+            # The rows of an earlier layer hold no row times, so the moved rows keep null in both columns.
+            write(db, 'form_decision_upgrade', select="SELECT '',f.normalized,f.language,f.written_form,d.decision,d.reason "
+                  'FROM tmp_build_form_decision d JOIN kb_lexical_form f USING(form_id)', times=(None, None))
             db.execute('DROP TABLE tmp_build_form_decision')
             db.execute('ALTER TABLE form_decision_upgrade RENAME TO tmp_build_form_decision')
             db.execute(_table_sql(script, 'hist_record_withdrawal'))
             columns = _columns(db, 'src_entity_occurrence')
             used, occurrences = set(), 0
-            for row in db.execute('SELECT o.*,f.written_form,f.language FROM src_entity_occurrence o JOIN kb_lexical_form f '
+            for row in db.execute('SELECT ' + ','.join('o.' + c for c in columns) + ',f.written_form,f.language '
+                                  'FROM src_entity_occurrence o JOIN kb_lexical_form f '
                                   'USING(form_id) WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf WHERE mf.form_id=o.form_id) '
                                   'ORDER BY o.occurrence_id').fetchall():
                 record = dict(zip(columns + ['written_form', 'language'], row))
@@ -351,10 +354,11 @@ def upgrade_decisions(db, script, today=None):
                 text = json.dumps(record, sort_keys=True, ensure_ascii=False)
                 insert(db, 'hist_record_withdrawal', (identity('wd', 'src_entity_occurrence', text, today), 'src_entity_occurrence', text,
                                                  MIGRATION_REASON, today))
-                db.execute('DELETE FROM src_entity_occurrence WHERE occurrence_id=?', (record['occurrence_id'],))
+                write(db, 'src_entity_occurrence', delete=True, where='occurrence_id=?', params=(record['occurrence_id'],))
                 occurrences += 1
             removed = [(fid,) for fid in sorted(decided - used)]
-            db.executemany('DELETE FROM kb_lexical_form WHERE form_id=?', removed)
+            for key in removed:
+                write(db, 'kb_lexical_form', delete=True, where='form_id=?', params=key)
             forms = len(removed)
             after = db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0]
             if after != before:
@@ -429,7 +433,10 @@ def upgrade(db):
             with db:
                 db.execute('BEGIN IMMEDIATE')
                 db.execute(table)
-                db.execute('INSERT INTO fact_upgrade SELECT * FROM kb_fact')
+                # The rows keep their row times; rows of an earlier layer keep null.
+                moved = all_columns(db, 'kb_fact')
+                write(db, 'fact_upgrade', select=f'SELECT {",".join(moved)} FROM kb_fact', columns=moved,
+                      times=(None, None))
                 db.execute('DROP TABLE kb_fact')
                 db.execute('ALTER TABLE fact_upgrade RENAME TO kb_fact')
                 reasoning.register(db)
@@ -439,7 +446,8 @@ def upgrade(db):
                     new = reasoning.fact_id(s, p, o, kind, datatype, language)
                     for table_name, column in (('kb_fact', 'fact_id'), ('kb_fact_trace', 'fact_id'), ('kb_fact_premise', 'fact_id'),
                                                ('kb_fact_premise', 'premise_fact_id')):
-                        db.execute(f'UPDATE {table_name} SET {column}=? WHERE {column}=?', (new, old))
+                        write(db, table_name, changes={column: new}, where=f'{column}=?', params=(old,),
+                              times=(None, None))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('fact upgrade breaks a foreign key')
         finally:
@@ -453,6 +461,8 @@ def create(db):
     """Create or upgrade the layer. Returns the row counts of the form decision upgrade when that step ran."""
     upgraded = upgrade(db)
     db.executescript((ROOT / 'ontology.sql').read_text())
+    # A table of a database of before the row time columns gets them (row_write.add_time_columns).
+    add_time_columns(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
@@ -488,7 +498,7 @@ def migrate(db):
             FROM term_alias a JOIN source_statement t USING(statement_id) ORDER BY t.statement_id""").fetchall()
         if any(subject_id is None for _, _, subject_id in defined):
             # A term alias of a statement without a subject gets a meaning in the domain `general`.
-            db.execute('INSERT OR IGNORE INTO kb_domain VALUES (?,?,?,?)', (GENERAL, 'General', None, None))
+            write(db, 'kb_domain', (GENERAL, 'General', None, None), conflict='IGNORE')
         for statement_id, text, subject_id in defined:
             entity = 'kb:' + statement_id
             insert(db, 'kb_entity', (entity, None, 'concept', 'active', None, None, None))
@@ -539,7 +549,7 @@ def insert_or_fill(db, table, values, defaults=()):
     columns = _columns(db, table)
     key_values = [values[columns.index(k)] for k in keys]
     where = ' AND '.join(f'{k}=?' for k in keys)
-    stored = db.execute(f'SELECT * FROM {table} WHERE {where}', key_values).fetchone()
+    stored = db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where}', key_values).fetchone()
     mode = getattr(db, 'write_mode', None)
     if stored is None or mode == 'update':
         insert(db, table, values, defaults)
@@ -550,7 +560,7 @@ def insert_or_fill(db, table, values, defaults=()):
             continue
         if (column in fillable and old is None) or (table == 'kb_entity' and column == 'status'
                                                     and (old, new) == ('active', 'deprecated')):
-            db.execute(f'UPDATE {table} SET {column}=? WHERE {where}', [new] + key_values)
+            write(db, table, changes={column: new}, where=where, params=key_values)
             filled = True
         elif mode == 'load':
             continue
@@ -585,8 +595,8 @@ def load_rules(db, rules):
                                               r.get('status', 'active'), r.get('valid_from'), r.get('valid_until')),
                        _absent(r, stratum='stratum', priority='priority', status='status'))
         if r.get('valid_from'):
-            db.execute('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version<? AND valid_until IS NULL',
-                       (r['valid_from'], r['rule_id'], r['version']))
+            write(db, 'kb_inference_rule', changes={'valid_until': r['valid_from']},
+                  where='rule_id=? AND version<? AND valid_until IS NULL', params=(r['rule_id'], r['version']))
         for i, e in enumerate(r.get('exceptions', [])):
             insert(db, 'kb_rule_exception', (r['rule_id'], r['version'], i, e['negated_predicate'], e['description'],
                                           e.get('passage_id')))
@@ -682,9 +692,9 @@ def load(db, data):
                                          w.get('last_seen_edition_id')))
         for c in data.get('candidates', []):
             text = normalize(c.get('term') or c['normalized'])
-            db.execute('INSERT OR REPLACE INTO tmp_build_term_candidate VALUES (?,?,?,?,?,?,?)',
-                       (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
-                        c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')))
+            write(db, 'tmp_build_term_candidate',
+                  (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
+                   c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
     if isinstance(db, OntologyConnection) and db.write_mode is not None:
@@ -694,12 +704,12 @@ def load(db, data):
 
 def _withdraw_row(db, table, where, params, reason, today):
     columns = _columns(db, table)
-    rows = db.execute(f'SELECT * FROM {table} WHERE {where}', params).fetchall()
+    rows = db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where}', params).fetchall()
     for row in rows:
         record = dict(zip(columns, row))
         text = json.dumps(record, sort_keys=True, ensure_ascii=False)
         insert(db, 'hist_record_withdrawal', (identity('wd', table, text, today), table, text, reason, today))
-    db.execute(f'DELETE FROM {table} WHERE {where}', params)
+    write(db, table, delete=True, where=where, params=params)
     return len(rows)
 
 
@@ -1376,8 +1386,8 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     out = []
     for edition_id, tool, arguments, heading, _ in matched:
         count = len(cut_spans(path, fmt, heading)[1])
-        db.execute('UPDATE src_extraction_record SET span_count=?,verified_on=? WHERE edition_id=? AND tool=? AND arguments=?',
-                   (count, on, edition_id, tool, arguments))
+        write(db, 'src_extraction_record', changes={'span_count': count, 'verified_on': on},
+              where='edition_id=? AND tool=? AND arguments=?', params=(edition_id, tool, arguments))
         out.append(dict(edition_id=edition_id, tool=tool, arguments=arguments, heading=heading, span_count=count,
                         verified_on=on))
     return dict(file=str(path), text_sha256=digest, verified=out)
@@ -1594,7 +1604,8 @@ def export_records(db):
         if exceptions:
             record['exceptions'] = exceptions
         out['rules'].append(record)
-    out['extractions'] = table('SELECT * FROM src_extraction_record ORDER BY edition_id,tool,arguments')
+    out['extractions'] = table(f'SELECT {",".join(_columns(db, "src_extraction_record"))} FROM src_extraction_record '
+                               'ORDER BY edition_id,tool,arguments')
     if decision_key_is_old(db):
         raise ValueError('tmp_build_form_decision has the key form_id; run init first')
     out['decisions'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,decision,reason "
@@ -1602,7 +1613,8 @@ def export_records(db):
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tmp_build_decision_review'").fetchone():
         out['decision_reviews'] = table("SELECT written_form,language,NULLIF(document_id,'') AS document_id,reviewer,"
                                         'reviewed_on FROM tmp_build_decision_review ORDER BY 1,2,document_id,reviewer')
-    out['edition_watch'] = table('SELECT * FROM src_edition_watch ORDER BY document_id')
+    out['edition_watch'] = table(f'SELECT {",".join(_columns(db, "src_edition_watch"))} FROM src_edition_watch '
+                                 'ORDER BY document_id')
     names, data = rows('SELECT document_id,normalized,language,method,occurrences,passage_id,noise FROM tmp_build_term_candidate '
                        'ORDER BY document_id,normalized,language')
     out['candidates'] = [dict(_record(['document_id', 'term', 'language', 'method', 'count', 'passage_id', 'noise'], r))
@@ -1727,9 +1739,10 @@ def rows_digest(db):
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
-        cols = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
+        # The digest covers the content columns: the row time columns stay out.
+        cols = _columns(db, table)
         state.update(canonical(table) + b'\n')
-        for row in db.execute(f'SELECT * FROM {table} ORDER BY ' + ','.join(cols)):
+        for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
     return state.hexdigest()
 
@@ -1742,8 +1755,8 @@ def seal(db, release_id, review):
         raise ValueError('independent reviewer required')
     date.fromisoformat(review['reviewed_at'][:10])
     with db:
-        db.execute('INSERT INTO kb_ontology_release VALUES (?,?,?,?,?)',
-                   (release_id, rows_digest(db), review['author'], review['reviewer'], review['reviewed_at']))
+        write(db, 'kb_ontology_release',
+              (release_id, rows_digest(db), review['author'], review['reviewer'], review['reviewed_at']))
     return dict(release=release_id, rows_sha256=rows_digest(db))
 
 
@@ -1766,8 +1779,8 @@ def table_digests(db):
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
         state = hashlib.sha256()
-        cols = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
-        for row in db.execute(f'SELECT * FROM {table} ORDER BY ' + ','.join(cols)):
+        cols = _columns(db, table)
+        for row in db.execute(f'SELECT {",".join(cols)} FROM {table} ORDER BY ' + ','.join(cols)):
             state.update(canonical(list(row)) + b'\n')
         out[table] = state.hexdigest()
     return out

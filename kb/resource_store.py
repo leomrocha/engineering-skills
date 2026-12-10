@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from resource_model import KINDS, OUTCOMES, valid
+from row_write import add_time_columns, content_columns, write
 
 ROOT=Path(__file__).resolve().parent
 TABLES=('resource_revision','resource_dates','publication_dates','protocol_step','resource_checklist',
@@ -81,8 +82,9 @@ def distribution_digest(db):
         if table=='source_representation' and not has_representations(db):continue
         cols=sorted((r for r in db.execute('PRAGMA table_info('+table+')') if r[5]),key=lambda r:r[5])
         order=','.join(r[1] for r in cols)
+        # The digest covers the content columns: the row time columns stay out.
         state.update(canonical(table)+b'\n')
-        for row in db.execute('SELECT * FROM '+table+' ORDER BY '+order):
+        for row in db.execute('SELECT '+','.join(content_columns(db,table))+' FROM '+table+' ORDER BY '+order):
             state.update(canonical(list(row))+b'\n')
     return state.hexdigest()
 
@@ -118,7 +120,7 @@ def safe_id(value):
 
 
 def put(db,table,*row):
-    db.execute(f'INSERT INTO {table} VALUES ({",".join("?" for _ in row)})',row)
+    write(db,table,row)
 
 
 def add_resource(db,r,review):
@@ -244,10 +246,12 @@ def import_reviewed(db,data,review,base_hash):
     ids=[r['id'] for r in resources]
     require(resources and len(set(ids))==len(ids),'duplicate or empty resource set')
     db.executescript((ROOT/'resources.sql').read_text())
+    add_time_columns(db)
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
-        db.execute('INSERT OR IGNORE INTO publication_dates(edition_id,publication_date) SELECT e.edition_id,t.publication_date FROM document_edition e LEFT JOIN edition_timing t USING(edition_id)')
+        write(db,'publication_dates',columns=('edition_id','publication_date'),conflict='IGNORE',
+              select='SELECT e.edition_id,t.publication_date FROM document_edition e LEFT JOIN edition_timing t USING(edition_id)')
         name=safe_id(review['snapshot'])
         parent=review.get('parent')
         if db.execute('SELECT 1 FROM resource_snapshot').fetchone():
@@ -343,8 +347,8 @@ def get(db,id_,rev=None,snapshot=None):
 def rebuild_resource_index(db):
     db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS resource_fts USING fts5(
       resource_id UNINDEXED,revision UNINDEXED,title,goal,scope,source_text,detail)""")
-    db.execute("DELETE FROM resource_fts")
-    db.execute("""INSERT INTO resource_fts SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,s.statement_text,
+    write(db,'resource_fts',delete=True)
+    write(db,'resource_fts',select="""SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,s.statement_text,
        (SELECT group_concat(property_value,' ') FROM (SELECT property_value FROM resource_detail d
         WHERE d.resource_id=r.resource_id AND d.revision=r.revision ORDER BY property_name))
        FROM resource_revision r JOIN source_statement s USING(statement_id) ORDER BY r.resource_id,r.revision""")

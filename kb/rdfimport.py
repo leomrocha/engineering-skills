@@ -571,7 +571,8 @@ def _merge_pointers(db, data, domain_id, as_of):
                     closed.append(mid)
         kept.append(m)
     for mid in closed:
-        cursor = db.execute('SELECT * FROM kb_meaning WHERE meaning_id=?', (mid,))
+        cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, "kb_meaning"))} FROM kb_meaning '
+                            'WHERE meaning_id=?', (mid,))
         row = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
         kept.append(dict(row, valid_until=as_of))
     data['meanings'] = kept

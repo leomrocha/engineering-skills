@@ -5,6 +5,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
+from row_write import add_time_columns, content_columns, write
+
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
 KINDS.update(dict.fromkeys(('NASA-VR','ESA-CDF','FHWA-METHOD','FHWA-TRACE'),'recommendation'))
@@ -17,21 +19,22 @@ def identity(prefix,*parts):
 
 
 def insert(db, table, values):
-    """Reject revisions to an existing row, even if the primary key still matches."""
-    placeholders=','.join('?' for _ in values)
+    """Reject revisions to an existing row, even if the primary key still matches.
+
+    values: one value for each column of the table without the row time columns (row_write.TIME_COLUMNS)."""
+    columns=content_columns(db,table)
     if db.execute(f'SELECT 1 FROM {table} WHERE '+ ' AND '.join(
-            col[1]+' IS ?' for col in db.execute(f'PRAGMA table_info({table})')),values).fetchone():
+            col+' IS ?' for col in columns),values).fetchone():
         return
-    db.execute(f'INSERT INTO {table} VALUES ({placeholders})',values)
+    write(db,table,values,columns=columns)
 
 
 def rebuild_index(db):
     """Refresh the derived index inside the caller's write transaction."""
     db.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS statement_fts USING fts5(
         statement_id UNINDEXED, statement_text, title, scope, locator, issuer)""")
-    db.execute("DELETE FROM statement_fts")
-    db.execute("""INSERT INTO statement_fts
-        SELECT DISTINCT statement_id, statement_text, title, scope, locator, issuer
+    write(db,'statement_fts',delete=True)
+    write(db,'statement_fts',select="""SELECT DISTINCT statement_id, statement_text, title, scope, locator, issuer
         FROM citation_path ORDER BY statement_id""")
 
 
@@ -39,6 +42,7 @@ def build(db,seed):
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='evidence'").fetchone():
         raise ValueError('migrate version 0.3 into a new destination')
     db.executescript((ROOT/'schema.sql').read_text())
+    add_time_columns(db)
     count=lambda: db.execute('SELECT (SELECT count(*) FROM source_statement)+(SELECT count(*) FROM rule_version)').fetchone()[0]
     before=count()
     with db:
@@ -75,7 +79,8 @@ def build(db,seed):
 def records(db,table):
     if table=='rule':
         rows=[]
-        for key,v,scope,out,cite in db.execute('SELECT * FROM rule_version ORDER BY rule_id,version'):
+        for key,v,scope,out,cite in db.execute('SELECT rule_id,version,scope,conclusion_predicate,cited_statement_id '
+                                               'FROM rule_version ORDER BY rule_id,version'):
             inputs=[p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',(key,v))]
             rows.append(dict(id=key,version=v,scope=scope,output=out,citation=cite,inputs=inputs))
         return rows
@@ -110,18 +115,18 @@ def save_run(project,source,result):
             db.executescript((ROOT/'project.sql').read_text())
             case=result['inputs']
             run=uuid4().hex
-            db.execute('INSERT INTO inference_run VALUES (?,?,?,?)',(run,case.get('case'),case.get('subject'),result['snapshot_sha256']))
+            write(db,'inference_run',(run,case.get('case'),case.get('subject'),result['snapshot_sha256']))
             for k,scope in case['scopes'].items():
-                db.execute('INSERT INTO project_applicability VALUES (?,?,?)',(run,k,scope))
+                write(db,'project_applicability',(run,k,scope))
             for predicate,values in case['facts'].items():
                 for i,value in enumerate(values):
-                    db.execute('INSERT INTO project_observation VALUES (?,?,?,?)',(run,predicate,i,value))
+                    write(db,'project_observation',(run,predicate,i,value))
             for row in result['proof']:
                 rule=row['rule']
                 key=(run,rule['id'],rule['version'])
-                db.execute('INSERT INTO inference_conclusion VALUES (?,?,?,?,?)',(*key,row['applicability'],row['result']))
+                write(db,'inference_conclusion',(*key,row['applicability'],row['result']))
                 for pred,state in row['premises'].items():
-                    db.execute('INSERT INTO evaluated_premise VALUES (?,?,?,?,?)',(*key,pred,state))
+                    write(db,'evaluated_premise',(*key,pred,state))
         return run
     except BaseException:
         project.unlink(missing_ok=True)

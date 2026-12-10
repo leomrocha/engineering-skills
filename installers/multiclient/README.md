@@ -56,7 +56,7 @@ The project upgrade adapter stages a replacement for all registered clients. It 
 
 The upgrade compares the database of the current runtime folder with the checksum `installed_kb_sha256` of the binding file. On a difference, the upgrade writes the INFO line `database changed since install` and selects the database of the new runtime folder:
 
-- `update`: the new runtime folder gets a copy of the current database. The command `update-kbs`, which adds the new package rows to the current database, does not exist yet. The upgrade uses `update` when no terminal and no option `--database` give an answer.
+- `update`: the command `update-kbs` (`kb/update_kbs.py`) writes the current database with the new package rows into the new runtime folder. It adds each package row that is new since `installed_at`, updates each row that the user did not change since `installed_at`, keeps each row that the user changed and lists it as a conflict in an INFO line, and adds back no row that the user deleted. It deletes no row. The binding then records the checksum of the merged database and the next install time that `update-kbs` gives. The upgrade uses `update` when no terminal and no option `--database` give an answer.
 - `override`: the new runtime folder gets the package database.
 - `leave`: the new runtime folder gets a copy of the current database.
 

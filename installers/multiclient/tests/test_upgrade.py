@@ -1,10 +1,12 @@
 """Upgrade regressions using the shipped Codex installer and pinned Skills CLI."""
+from contextlib import closing
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 from test_multiclient import CLI, ROOT, RUNTIME, fake_cli
+
+sys.path.insert(0, str(ROOT.parent.parent / 'kb'))
+import row_write  # noqa: E402
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 LEGACY = ROOT.parent / 'codex-cli/adapter/setup.py'
@@ -260,11 +265,45 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
         plan, log = self.upgrade(project, 'update-update', '--database', 'update')
         self.assertIn(INFO_DATABASE, log)
         self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'update'))
-        self.assertIn('update-kbs', log)
+        self.assertIn('INFO update-kbs: ', log)
         self.assertEqual(plan['runtime_database_sha256'], sha(self.runtime_db(project)))
+        # The binding records the merged database and the next install time of update-kbs.
         binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertEqual((binding['installed_kb_sha256'], binding['installed_at']),
-                         (before['installed_kb_sha256'], before['installed_at']))
+        self.assertEqual(binding['installed_kb_sha256'], sha(self.runtime_db(project)))
+        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        self.assertGreater(binding['installed_at'], before['installed_at'])
+
+    def test_default_without_answer_runs_update_kbs(self):
+        """No option --database and no terminal: the upgrade runs update-kbs on the changed database."""
+        project = self.installed_project('default')
+        before = json.loads((project / '.engineering-skills/binding.json').read_text())
+        with closing(sqlite3.connect(self.runtime_db(project))) as db, db:
+            key = db.execute('SELECT document_id FROM source_document ORDER BY document_id LIMIT 1').fetchone()[0]
+            row_write.write(db, 'source_document', changes={'title': 'User title'}, where='document_id=?', params=(key,))
+        runtime = self.root / 'default-runtime'
+        shutil.copytree(RUNTIME, runtime)
+        manifest = runtime / 'engineering-package.json'
+        package = json.loads(manifest.read_text())
+        major, minor, patch = (int(part) for part in VERSION.split('.'))
+        package['version'] = f'{major}.{minor}.{patch + 1}'
+        manifest.write_text(json.dumps(package))
+        with closing(sqlite3.connect(runtime / 'kb/engineering/engineering.sqlite3')) as db, db:
+            row_write.write(db, 'source_document', ('DOC-NEW-PACKAGE', 'Issuer', 'New package document'))
+            row_write.write(db, 'source_document', changes={'title': 'Package title'}, where='document_id=?',
+                            params=(key,))
+        stage, plan, log = self.stage_only(project, 'default-update', runtime=runtime)
+        self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
+        self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'update'))
+        self.assertIn('INFO update-kbs: 1 rows added, 0 rows updated, 1 rows that the user changed kept, 1 conflicts', log)
+        self.assertIn(f'INFO update-kbs conflict: source_document {{"document_id": "{key}"}}', log)
+        with closing(sqlite3.connect(self.runtime_db(project))) as db:
+            titles = dict(db.execute('SELECT document_id,title FROM source_document WHERE document_id IN (?,?)',
+                                     (key, 'DOC-NEW-PACKAGE')))
+        self.assertEqual(titles, {key: 'User title', 'DOC-NEW-PACKAGE': 'New package document'})
+        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
+        self.assertNotEqual(binding['runtime_path'], before['runtime_path'])
+        self.assertEqual(binding['installed_kb_sha256'], sha(self.runtime_db(project)))
+        self.assertGreater(binding['installed_at'], before['installed_at'])
 
     def test_unchanged_database_asks_nothing_and_takes_package_database(self):
         project = self.installed_project('unchanged')
@@ -388,7 +427,11 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
                 applied = self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
                 self.assertIn('INFO database changed since stage; the new runtime folder gets the current database',
                               applied.stderr)
-                self.assertEqual(self.runtime_db(project).read_bytes(), current)
+                if choice == 'leave':
+                    self.assertEqual(self.runtime_db(project).read_bytes(), current)
+                else:
+                    # update: apply runs update-kbs again on the current database.
+                    self.assertIn('INFO update-kbs: ', applied.stderr)
                 self.call(UPGRADE, 'rollback', '--stage-dir', stage, '--approval', plan['plan_id'])
                 self.assertEqual(self.runtime_db(project).read_bytes(), current)
 

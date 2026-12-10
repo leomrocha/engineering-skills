@@ -12,6 +12,9 @@ import sqlite3
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from row_write import write  # noqa: E402
+
 
 class Failure(ValueError):
     """Stable diagnostic safe to return without exposing corpus contents."""
@@ -332,13 +335,11 @@ def build(root, req):
         with contextlib.closing(sqlite3.connect(path)) as db:
             db.executescript(Path(__file__).with_suffix(".sql").read_text())
             with db:
-                db.executemany(
-                    "INSERT INTO metadata VALUES (?,?)",
-                    sorted((k, canonical(v)) for k, v in meta.items()),
-                )
+                write(db, "metadata", rows=sorted((k, canonical(v)) for k, v in meta.items()))
                 for uid, u in sorted(units.items()):
-                    db.execute(
-                        "INSERT INTO unit VALUES (?,?,?,?,?,?)",
+                    write(
+                        db,
+                        "unit",
                         (
                             uid,
                             u["kind"],
@@ -356,13 +357,11 @@ def build(root, req):
                         "technical_term",
                         "index",
                     ) and u["data"].get("label"):
-                        db.execute(
-                            "INSERT INTO term VALUES (?,?)",
-                            (u["data"]["label"].casefold(), uid),
-                        )
-                    db.executemany(
-                        "INSERT INTO reference VALUES (?,?,?)",
-                        [(uid, r, t) for r, t in sorted(u.get("references", []))],
+                        write(db, "term", (u["data"]["label"].casefold(), uid))
+                    write(
+                        db,
+                        "reference",
+                        rows=[(uid, r, t) for r, t in sorted(u.get("references", []))],
                     )
             require(
                 db.execute("PRAGMA integrity_check").fetchone() == ("ok",),

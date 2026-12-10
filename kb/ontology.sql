@@ -1,7 +1,7 @@
 -- Ontology layer. It extends the statement layer (schema.sql).
 -- A passage cites a document_section. Each record of this layer cites a passage or a dated general reference.
 -- The resource-layer seal (snapshot_export_seal) does not cover these tables. kb_ontology_release seals them.
-CREATE TABLE IF NOT EXISTS kb_namespace(prefix TEXT PRIMARY KEY,iri TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS kb_namespace(prefix TEXT PRIMARY KEY,iri TEXT NOT NULL UNIQUE,_created_at TEXT,_last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS src_source_passage(
   passage_id TEXT PRIMARY KEY,
   section_id TEXT NOT NULL REFERENCES document_section,
@@ -10,12 +10,16 @@ CREATE TABLE IF NOT EXISTS src_source_passage(
   locator TEXT NOT NULL,
   summary TEXT,
   span_sha256 TEXT CHECK(span_sha256 IS NULL OR length(span_sha256)=64),
+  _created_at TEXT,
+  _last_updated_at TEXT,
   UNIQUE(section_id,ordinal,locator));
 CREATE TABLE IF NOT EXISTS kb_domain(
   domain_id TEXT PRIMARY KEY,
   label TEXT NOT NULL,
   parent_domain_id TEXT REFERENCES kb_domain,
-  subject_id TEXT REFERENCES subject);
+  subject_id TEXT REFERENCES subject,
+  _created_at TEXT,
+  _last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS kb_entity(
   entity_id TEXT PRIMARY KEY,
   iri TEXT UNIQUE,
@@ -23,7 +27,9 @@ CREATE TABLE IF NOT EXISTS kb_entity(
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deprecated')),
   replaced_by TEXT REFERENCES kb_entity,
   valid_from TEXT,
-  valid_until TEXT);
+  valid_until TEXT,
+  _created_at TEXT,
+  _last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS kb_meaning(
   meaning_id TEXT PRIMARY KEY,
   entity_id TEXT NOT NULL REFERENCES kb_entity,
@@ -39,18 +45,24 @@ CREATE TABLE IF NOT EXISTS kb_meaning(
   valid_from TEXT,
   valid_until TEXT,
   definition_status TEXT NOT NULL DEFAULT 'defined' CHECK(definition_status IN ('defined','pointer')),
+  _created_at TEXT,
+  _last_updated_at TEXT,
   CHECK(passage_id IS NOT NULL OR (reference_title IS NOT NULL AND reference_uri IS NOT NULL AND reference_edition IS NOT NULL AND reference_locator IS NOT NULL)));
 CREATE TABLE IF NOT EXISTS kb_lexical_form(
   form_id TEXT PRIMARY KEY,
   written_form TEXT NOT NULL,
   language TEXT NOT NULL,
   normalized TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   UNIQUE(written_form,language));
 CREATE TABLE IF NOT EXISTS kb_meaning_form(
   meaning_id TEXT NOT NULL REFERENCES kb_meaning,
   form_id TEXT NOT NULL REFERENCES kb_lexical_form,
   form_type TEXT NOT NULL CHECK(form_type IN ('canonical','synonym','abbreviation','acronym','inflection','variant','misspelling')),
   passage_id TEXT REFERENCES src_source_passage,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(meaning_id,form_id,form_type));
 CREATE TABLE IF NOT EXISTS src_entity_occurrence(
   occurrence_id TEXT PRIMARY KEY,
@@ -60,6 +72,8 @@ CREATE TABLE IF NOT EXISTS src_entity_occurrence(
   start_offset INTEGER,
   end_offset INTEGER,
   method TEXT NOT NULL CHECK(method IN ('parser','pattern','statistical','language_model','manual')),
+  _created_at TEXT,
+  _last_updated_at TEXT,
   UNIQUE(passage_id,form_id,start_offset));
 CREATE TABLE IF NOT EXISTS kb_reasoning_run(
   run_id TEXT PRIMARY KEY,
@@ -67,7 +81,9 @@ CREATE TABLE IF NOT EXISTS kb_reasoning_run(
   rule_digest TEXT NOT NULL,
   rounds INTEGER NOT NULL DEFAULT 0,
   derived INTEGER NOT NULL DEFAULT 0,
-  inconsistencies INTEGER NOT NULL DEFAULT 0);
+  inconsistencies INTEGER NOT NULL DEFAULT 0,
+  _created_at TEXT,
+  _last_updated_at TEXT);
 CREATE TABLE IF NOT EXISTS kb_fact(
   fact_id TEXT PRIMARY KEY,
   subject TEXT NOT NULL,
@@ -81,6 +97,8 @@ CREATE TABLE IF NOT EXISTS kb_fact(
   run_id TEXT REFERENCES kb_reasoning_run,
   valid_from TEXT,
   valid_until TEXT,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   UNIQUE(subject,predicate,object,object_kind,datatype,language),
   CHECK((origin='asserted' AND passage_id IS NOT NULL AND run_id IS NULL) OR (origin='derived' AND run_id IS NOT NULL)));
 CREATE INDEX IF NOT EXISTS kb_fact_predicate_object ON kb_fact(predicate,object);
@@ -100,6 +118,8 @@ CREATE TABLE IF NOT EXISTS kb_inference_rule(
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','withdrawn')),
   valid_from TEXT,
   valid_until TEXT,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(rule_id,version),
   CHECK((kind='case' AND body_sql IS NULL) OR (kind<>'case' AND body_sql IS NOT NULL)));
 CREATE TABLE IF NOT EXISTS kb_rule_exception(
@@ -109,6 +129,8 @@ CREATE TABLE IF NOT EXISTS kb_rule_exception(
   negated_predicate TEXT NOT NULL,
   description TEXT NOT NULL,
   passage_id TEXT REFERENCES src_source_passage,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(rule_id,version,position),
   FOREIGN KEY(rule_id,version) REFERENCES kb_inference_rule);
 CREATE TABLE IF NOT EXISTS kb_fact_trace(
@@ -117,18 +139,24 @@ CREATE TABLE IF NOT EXISTS kb_fact_trace(
   version INTEGER NOT NULL,
   run_id TEXT NOT NULL REFERENCES kb_reasoning_run,
   round INTEGER NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   FOREIGN KEY(rule_id,version) REFERENCES kb_inference_rule);
 CREATE TABLE IF NOT EXISTS kb_fact_premise(
   fact_id TEXT NOT NULL REFERENCES kb_fact_trace,
   position INTEGER NOT NULL,
   premise_fact_id TEXT NOT NULL REFERENCES kb_fact,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(fact_id,position));
 CREATE TABLE IF NOT EXISTS src_edition_watch(
   document_id TEXT PRIMARY KEY REFERENCES source_document,
   announcement_uri TEXT NOT NULL,
   method TEXT NOT NULL,
   last_checked TEXT,
-  last_seen_edition_id TEXT REFERENCES document_edition);
+  last_seen_edition_id TEXT REFERENCES document_edition,
+  _created_at TEXT,
+  _last_updated_at TEXT);
 -- A recognition candidate that is no term of the KB. Its occurrences leave the closure check.
 -- The key uses the tmp_build_term_candidate columns document_id, normalized and language, and the written form.
 -- document_id '' gives the decision to the string in each document. kb_lexical_form holds no row for a decision.
@@ -139,6 +167,8 @@ CREATE TABLE IF NOT EXISTS tmp_build_form_decision(
   written_form TEXT NOT NULL,
   decision TEXT NOT NULL CHECK(decision IN ('not_a_term')),
   reason TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(document_id,normalized,language,written_form));
 CREATE INDEX IF NOT EXISTS tmp_build_form_decision_normalized ON tmp_build_form_decision(normalized,language);
 -- Candidate terms of one recognition run (kb/passages.py terms) per document. The closure check lists each
@@ -151,6 +181,8 @@ CREATE TABLE IF NOT EXISTS tmp_build_term_candidate(
   occurrences INTEGER NOT NULL DEFAULT 1,
   passage_id TEXT REFERENCES src_source_passage,
   noise TEXT,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(document_id,normalized,language));
 -- One removed row of a curated table, with the reason. The removed row is kept as JSON.
 CREATE TABLE IF NOT EXISTS hist_record_withdrawal(
@@ -158,7 +190,9 @@ CREATE TABLE IF NOT EXISTS hist_record_withdrawal(
   table_name TEXT NOT NULL,
   record TEXT NOT NULL,
   reason TEXT NOT NULL,
-  withdrawn_on TEXT NOT NULL);
+  withdrawn_on TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT);
 -- The text extraction of one edition: tool, version, arguments, heading expression and digest of the text.
 -- A later extraction with the same tool and arguments must give the same text_sha256.
 -- verified_on: the date of the check that computed text_sha256 and span_count from the extracted file.
@@ -173,6 +207,8 @@ CREATE TABLE IF NOT EXISTS src_extraction_record(
   extracted_on TEXT NOT NULL,
   verified_on TEXT CHECK(verified_on IS date(verified_on)),
   span_count INTEGER CHECK(span_count IS NULL OR (typeof(span_count)='integer' AND span_count>=0)),
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(edition_id,tool,arguments));
 -- One reader read one form decision. The first four columns are the key of tmp_build_form_decision. reviewer holds the
 -- agent run identifier that the workflow script records. reviewed_on holds the date YYYY-MM-DD of the reading.
@@ -183,6 +219,8 @@ CREATE TABLE IF NOT EXISTS tmp_build_decision_review(
   written_form TEXT NOT NULL,
   reviewer TEXT NOT NULL CHECK(trim(reviewer)<>''),
   reviewed_on TEXT NOT NULL CHECK(reviewed_on IS date(reviewed_on)),
+  _created_at TEXT,
+  _last_updated_at TEXT,
   PRIMARY KEY(document_id,normalized,language,written_form,reviewer),
   FOREIGN KEY(document_id,normalized,language,written_form) REFERENCES tmp_build_form_decision);
 CREATE TABLE IF NOT EXISTS kb_ontology_release(
@@ -191,6 +229,8 @@ CREATE TABLE IF NOT EXISTS kb_ontology_release(
   author TEXT NOT NULL,
   reviewer TEXT NOT NULL,
   reviewed_at TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
   CHECK(author<>reviewer));
 -- Current views. A record is current when the as-of date is inside its validity dates (valid_from, valid_until).
 -- A replaced record gets valid_until. as_of_date() is a function of the connection: ontology.py registers it with
