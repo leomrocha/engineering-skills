@@ -6,8 +6,9 @@ Terms:
   package database: the database file with the same path in a new package.
   installed_at: the UTC time of the install of the user database (key installed_at of the binding file
     .engineering-skills/binding.json).
-  row times: the columns _created_at and _last_updated_at of each table (kb/row_write.py). A null row time counts
-    as a time before every install.
+  row times: the columns _created_at and _last_updated_at of each table (kb/row_write.py). A null _created_at of a
+    package row counts as a time before every install. A null _last_updated_at of a user row means that the user
+    database holds no row time for the row: the tools before the row time columns wrote no row time.
 
 For each table of the package database, update-kbs compares each package row with the user row with the same
 primary key:
@@ -19,8 +20,11 @@ primary key:
   4. A user row with _last_updated_at at or after installed_at (the user changed the row since the install):
      update-kbs keeps the user row. A user row with another content than the package row is a conflict, and the
      result lists it.
-update-kbs deletes no row. A package table, view or index that the user database does not hold: update-kbs
-creates it. A package column that a user table does not hold: update-kbs adds it.
+  5. A user row with a null _last_updated_at and another content than the package row: update-kbs cannot tell a
+     user change from a package change. update-kbs keeps the user row, and the result lists it as a conflict.
+update-kbs deletes no row. A package table that the user database does not hold: update-kbs creates it. A package
+column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
+hold: update-kbs creates it after the tables and the columns.
 
 Next install time (next_installed_at): the result gives the next whole UTC second after the merge. update-kbs sets
 _last_updated_at of each user row that the user changed since the install to this time. The caller writes it as
@@ -74,11 +78,13 @@ def _sync_schema(db):
     order = {'table': 0, 'index': 1, 'view': 2}
     objects = db.execute(f"SELECT type,name,sql FROM {PACKAGE}.sqlite_schema WHERE type IN ('table','index','view') "
                          "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
-    for kind, name, sql in sorted(objects, key=lambda r: (order[r[0]], r[1])):
-        if name in present or name in shadow:
-            continue
-        db.execute(sql)
-        created.append(name)
+    objects = [r for r in sorted(objects, key=lambda r: (order[r[0]], r[1])) if r[1] not in present | shadow]
+    # An index or a view can name a package column of a user table. update-kbs creates the tables, then adds the
+    # columns, then creates the indexes and the views.
+    for kind, name, sql in objects:
+        if kind == 'table':
+            db.execute(sql)
+            created.append(name)
     for table in time_tables(db, PACKAGE):
         mine = set(all_columns(db, table))
         for cid, name, kind, notnull, default, pk in db.execute(f'PRAGMA {PACKAGE}.table_info({table})').fetchall():
@@ -89,6 +95,10 @@ def _sync_schema(db):
                 definition += f' DEFAULT {default}'
             db.execute(f'ALTER TABLE main.{table} ADD COLUMN {definition}')
             columns.append(f'{table}.{name}')
+    for kind, name, sql in objects:
+        if kind != 'table':
+            db.execute(sql)
+            created.append(name)
     return created, columns
 
 
@@ -128,11 +138,13 @@ def _merge_table(db, table, installed, next_time, result):
         if user_content == content:
             counts['unchanged'] += 1
             continue
-        if user_updated is not None and parse_time(user_updated) >= installed:
+        if user_updated is None or parse_time(user_updated) >= installed:
             counts['kept'] += 1
             counts['conflicts'] += 1
-            result['conflicts'].append(dict(table=table, key=dict(zip(key, key_values)),
-                                            reason='the user changed the row since the install'))
+            reason = ('the user changed the row since the install' if user_updated is not None else
+                      'the user row has no row time (_last_updated_at is null), and its content differs from the '
+                      'package row')
+            result['conflicts'].append(dict(table=table, key=dict(zip(key, key_values)), reason=reason))
             continue
         changes = dict(zip(columns, content))
         changes.update(_created_at=created if created is not None else mine[1], _last_updated_at=updated)
