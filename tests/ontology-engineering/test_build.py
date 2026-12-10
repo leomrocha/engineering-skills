@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 import acquire  # noqa: E402
 import build  # noqa: E402
 import ontology  # noqa: E402
+import passages  # noqa: E402
 
 sys.path.insert(0, str(ROOT / 'tests'))
 from test_extract import make_pdf  # noqa: E402
@@ -23,6 +24,11 @@ FIXTURES = ROOT / 'tests' / 'fixtures'
 TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n'
           '@prefix ex: <http://c.example/> .\n<http://c.example/onto> a owl:Ontology .\n'
           'ex:Pump a owl:Class ; rdfs:label "pump" ; rdfs:comment "A machine that moves a fluid." .\nex:Valve a owl:Class ; rdfs:subClassOf ex:Pump .\n')
+RDF_XML = ('<?xml version="1.0"?>\n<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" '
+           'xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#">\n'
+           '<owl:Class rdf:about="http://e.example/Tank"><rdfs:label>tank</rdfs:label>'
+           '<rdfs:comment>A vessel that holds a fluid.</rdfs:comment></owl:Class>\n'
+           '<owl:Class rdf:about="http://e.example/Pipe"><rdfs:label>pipe</rdfs:label></owl:Class>\n</rdf:RDF>\n')
 
 
 def make_sources(base):
@@ -83,19 +89,24 @@ class BuildTest(unittest.TestCase):
             return {row[0]: row[1:] for row in db.execute(
                 'SELECT edition_id,tool,arguments,text_sha256,span_count,verified_on FROM src_extraction_record')}
 
-    def test_verify_extraction_step_checks_each_edition_with_a_docling_file(self):
+    def test_verify_extraction_step_checks_each_edition(self):
         state = self.build()
         today = date.today().isoformat()
         index = json.loads((self.out / 'spans' / '_index.json').read_text())
         records = self.extraction_records()
-        self.assertEqual(sorted(records), ['ed:a', 'ed:b'])
+        self.assertEqual(sorted(records), ['ed:a', 'ed:b', 'ed:c'])
         for source in ('a', 'b'):
             digest = acquire.sha256_file(self.out / 'docling' / f'{source}.json')
             self.assertEqual(records[f'ed:{source}'], ('kb/passages.py', 'cut --format docling', digest,
                                                        index[f'{source}.json']['span_count'], today))
+        copy = self.out / 'terms-input' / 'c.rdf'
+        spans = len(passages.spans(copy, 'rdf')[1])
+        self.assertGreater(spans, 0)
+        self.assertEqual(records['ed:c'], ('kb/passages.py', 'cut --format rdf', acquire.sha256_file(copy), spans,
+                                           today))
         record = state['records']['verify-extraction']
-        self.assertEqual(sorted(record['editions']), ['ed:a', 'ed:b'])
-        self.assertEqual([(e['edition_id'], e['class']) for e in record['without_text']], [('ed:c', 'structured')])
+        self.assertEqual(sorted(record['editions']), ['ed:a', 'ed:b', 'ed:c'])
+        self.assertEqual(record['without_text'], [])
         with closing(ontology.open_db(self.db, 'read')) as db:
             self.assertEqual(ontology.coverage(db)['document_without_extraction']['items'], [])
             shares = {s['edition_id']: s for s in ontology.document_shares(db)}
@@ -108,7 +119,7 @@ class BuildTest(unittest.TestCase):
         docling = self.out / 'docling' / 'a.json'
         docling.write_bytes(docling.read_bytes() + b' ')
         with self.assertRaisesRegex(ValueError, 'ed:a: .*differs from manifest.json'):
-            build.verify_extractions(self.db, self.out, '2026-01-02')
+            build.verify_extractions(self.db, self.out, self.listing, '2026-01-02')
         records = self.extraction_records()
         self.assertEqual(records['ed:a'][3:], (None, None))
         self.assertEqual(records['ed:b'][4], '2026-01-02')
@@ -119,7 +130,7 @@ class BuildTest(unittest.TestCase):
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute("UPDATE src_extraction_record SET text_sha256=? WHERE edition_id='ed:b'", ('0' * 64,))
         with self.assertRaisesRegex(ValueError, 'ed:b: no extraction record of edition ed:b holds the text_sha256'):
-            build.verify_extractions(self.db, self.out)
+            build.verify_extractions(self.db, self.out, self.listing)
         self.assertEqual(self.extraction_records()['ed:a'][4], date.today().isoformat())
 
     def test_terms_stop_lists_each_document_with_its_text_and_map(self):
@@ -137,6 +148,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(turtle['text'], str(self.out / 'terms-input' / 'c.rdf'))
         mapping = json.loads(Path(turtle['map']).read_text())
         self.assertEqual(turtle['mapped'], len(mapping))
+        self.assertEqual(turtle['mapped'], turtle['spans'])
         self.assertIn('http://c.example/Pump', mapping)
         with closing(ontology.open_db(self.db, 'read')) as db:
             stored = {p for p, in db.execute("SELECT passage_id FROM src_source_passage WHERE section_id='sec:c'")}
@@ -156,6 +168,88 @@ class BuildTest(unittest.TestCase):
         documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
         self.assertEqual((documents['d']['text'], documents['d']['format'], documents['d']['map']), (None, None, None))
         self.assertEqual(documents['d']['reason'], 'class unsupported: kb/passages.py has no cut of this file')
+
+    def add_source(self, name, text, kind='structured'):
+        """Write src/NAME, add it to the source list and to manifest.json. Return its id."""
+        source_id = Path(name).stem
+        (self.tmp / 'src' / name).write_text(text, encoding='utf-8')
+        entries = acquire.read_source_list(self.listing) + [dict(id=source_id, path=f'src/{name}')]
+        acquire.write_source_list(self.listing, entries)
+        manifest = json.loads((self.out / 'manifest.json').read_text())
+        manifest['files'].append(dict(id=source_id, file=name, **{'class': kind}, docling=None))
+        (self.out / 'manifest.json').write_text(json.dumps(manifest))
+        return source_id
+
+    def test_verify_extraction_checks_an_rdf_xml_structured_edition(self):
+        (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
+        entries = acquire.read_source_list(self.listing) + [dict(id='e', path='src/e.rdf')]
+        acquire.write_source_list(self.listing, entries)
+        state = self.build()
+        source = self.tmp / 'src' / 'e.rdf'
+        self.assertFalse((self.out / 'terms-input' / 'e.rdf').exists())
+        self.assertEqual(len(passages.spans(source, 'rdf')[1]), 2)
+        self.assertEqual(self.extraction_records()['ed:e'], ('kb/passages.py', 'cut --format rdf',
+                                                             acquire.sha256_file(source), 2, date.today().isoformat()))
+        self.assertIn('ed:e', state['records']['verify-extraction']['editions'])
+        document = {d['id']: d for d in state['next']['inputs']['documents']}['e']
+        self.assertEqual((document['class'], Path(document['text']).resolve(), document['mapped']),
+                         ('structured', source.resolve(), 2))
+
+    def test_verify_extraction_keeps_the_rdf_xml_copy_of_a_turtle_edition(self):
+        self.build()
+        copy = self.out / 'terms-input' / 'c.rdf'
+        digest = acquire.sha256_file(copy)
+        build.verify_extractions(self.db, self.out, self.listing, '2026-01-04')
+        documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
+        self.assertEqual((documents['c']['text'], acquire.sha256_file(copy)), (str(copy), digest))
+        self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
+
+    def test_verify_extraction_fails_on_an_unreadable_structured_file(self):
+        self.build()
+        self.add_source('f.ttl', 'this is not RDF <<<')
+        with self.assertRaisesRegex(ValueError, 'ed:f: kb/rdfimport.py read_graph cannot read the source file'):
+            build.verify_extractions(self.db, self.out, self.listing)
+
+    def test_terms_documents_give_a_reason_for_an_unreadable_structured_file(self):
+        self.build()
+        self.add_source('f.ttl', 'this is not RDF <<<')
+        documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
+        self.assertEqual((documents['f']['text'], documents['f']['format'], documents['f']['map']), (None, None, None))
+        self.assertTrue(documents['f']['reason'].startswith('kb/rdfimport.py read_graph cannot read'),
+                        documents['f']['reason'])
+
+    def test_terms_documents_write_a_passage_for_a_span_that_no_fact_cites(self):
+        (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + 'ex:Note <http://c.example/note> "A note text." .\n',
+                                                encoding='utf-8')
+        state = self.build()
+        turtle = {d['id']: d for d in state['next']['inputs']['documents']}['c']
+        mapping = json.loads(Path(turtle['map']).read_text())
+        self.assertEqual((turtle['mapped'], len(mapping)), (turtle['spans'], turtle['spans']))
+        self.assertGreater(turtle['added'], 0)
+        self.assertIn('http://c.example/Note', mapping)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            stored = {p for p, in db.execute("SELECT passage_id FROM src_source_passage WHERE section_id='sec:c'")}
+        self.assertTrue(set(mapping.values()) <= stored)
+        again = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}['c']
+        self.assertEqual((again['added'], json.loads(Path(again['map']).read_text())), (0, mapping))
+
+    def test_main_stops_with_exit_code_2_when_verify_extraction_fails(self):
+        run_step = build.run_step
+
+        def change_after_load(step, *args):
+            result = run_step(step, *args)
+            if step == 'load':
+                docling = self.out / 'docling' / 'a.json'
+                docling.write_bytes(docling.read_bytes() + b' ')
+            return result
+        with mock.patch.object(build, 'run_step', side_effect=change_after_load), \
+                self.assertRaises(SystemExit) as stop, mock.patch('sys.stderr'):
+            build.main(['--db', str(self.db), '--source-list', str(self.listing), '--out', str(self.out),
+                        '--max-ocr-agents', '3'])
+        self.assertEqual(stop.exception.code, 2)
+        state = json.loads((self.out / 'build-state.json').read_text())
+        self.assertIn('load', state['finished'])
+        self.assertNotIn('verify-extraction', state['finished'])
 
     def test_second_run_repeats_no_finished_step(self):
         self.build()
