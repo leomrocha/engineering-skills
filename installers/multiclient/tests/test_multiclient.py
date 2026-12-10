@@ -1,4 +1,5 @@
 """Disposable project tests for the generic project-scoped setup lifecycle."""
+import contextlib
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import shutil
+import sqlite3
 import atexit
 import zipfile
 
@@ -375,6 +377,29 @@ class MultiClientSetup(unittest.TestCase):
         applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
                        '--approval', plan['plan_id'], '--cli', str(cli)], cwd=project)
         return plan, staged.stderr + applied.stderr
+
+    def test_skill_command_runs_and_logs_info_after_database_record_write(self):
+        # A Node.js script replaces the Skills CLI: it copies each selected skill.
+        project = self.project('record-write')
+        self.stage_and_apply(fake_cli(self.root), project, 'claude-code', 'record-write-stage')
+        binding = json.loads((project / '.engineering-skills' / 'binding.json').read_text())
+        db = project / binding['runtime_path'] / 'kb' / 'engineering' / 'engineering.sqlite3'
+        query = json.dumps({'term': 'R-SEH-NTRS-C4-ORDERED', 'method': 'exact', 'kind': 'checklist',
+                            'snapshot': 'nasa-tolerance-22'})
+        command = [sys.executable, str(project / '.engineering-skills' / 'run.py'),
+                   'kb/resources.py', '--db', str(db), 'discover']
+        env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
+        before = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, input=query)
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.assertNotIn('database changed since install', before.stderr)
+        # The table namespace is outside the reviewed snapshot digest, so the command accepts the database with the new record.
+        with contextlib.closing(sqlite3.connect(db)) as con, con:
+            con.execute('INSERT INTO namespace(prefix, iri) VALUES(?, ?)', ('fixture', 'https://example.org/fixture#'))
+        self.assertNotEqual(hashlib.sha256(db.read_bytes()).hexdigest(), binding['installed_kb_sha256'])
+        after = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, input=query)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertIn('INFO database changed since install', after.stderr)
+        self.assertEqual([hit['id'] for hit in json.loads(after.stdout)], ['R-SEH-NTRS-C4-ORDERED'])
 
     def test_setup_logs_info_on_database_change_and_records_install(self):
         cli = fake_cli(self.root)
