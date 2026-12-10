@@ -721,7 +721,10 @@ class PrivateEdition(unittest.TestCase):
         self.assertEqual(common.returncode, 0, common.stderr)
         self.assertTrue(json.loads(common.stdout))
         (p.private.parent / "runtime/kb/engineering/engineering.sqlite3").write_bytes(b"bad common")
-        self.assertEqual(p.cli(p.query()).returncode, 3)
+        changed = p.cli(p.query())
+        self.assertIn("INFO database changed since install", changed.stderr)
+        self.assertEqual(changed.returncode, 2, changed.stderr)
+        self.assertEqual(json.loads(changed.stdout)["status"], "unavailable")
 
 
 if __name__ == "__main__":
