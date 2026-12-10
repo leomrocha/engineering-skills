@@ -629,6 +629,15 @@ SELECT object FROM kb_fact WHERE subject='ex:Slot' AND predicate='rdfs:subClassO
         diff = ontology.compare_editions(db, old, new)
         self.assertEqual((diff['changed'], diff['no_digest'], diff['unchanged']), (['S1 #2'], ['S1 #3'], 1))
 
+    def test_load_writes_a_fact_with_unknown_terms_and_closure_lists_each_term(self):
+        db = new_db()
+        result = ontology.load(db, dict(facts=facts(('dcat:inCatalog', 'rdf:type', 'ex:UnknownClass'))))
+        self.assertEqual(result['inserted'].get('kb_fact'), 1)
+        fact_id = db.execute("""SELECT fact_id FROM kb_fact WHERE subject='dcat:inCatalog' AND predicate='rdf:type'
+            AND object='ex:UnknownClass' AND origin='asserted'""").fetchone()[0]
+        rows = db.execute('SELECT fact_id,term FROM fact_unknown_term WHERE fact_id=? ORDER BY 2', (fact_id,)).fetchall()
+        self.assertEqual(rows, [(fact_id, 'dcat:inCatalog'), (fact_id, 'ex:UnknownClass')])
+
 
 class ExportMappingTests(unittest.TestCase):
     def test_export_uses_the_iri_and_one_preferred_label_per_language(self):

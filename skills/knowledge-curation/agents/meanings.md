@@ -14,13 +14,14 @@ Terms:
 - Missing definition: a row of the `closure` list `pointer_meaning` (`meaning_id`, `entity_id`) or of the list `entity_without_definition` (`entity_id`).
 - Reference work: a published work that defines terms, outside the documents of the source list. Examples: Wikipedia, DBpedia, Wikidata, a dictionary, a published standard, the specification of a vocabulary.
 - Citation of a reference work: the columns `reference_title` (title of the page or of the work), `reference_uri` (URL of the page), `reference_edition` (revision ID of the page, for example the Wikipedia `oldid`, or the date of the page version, `YYYY-MM-DD`) and `reference_locator` (section, anchor or paragraph of the defining text).
+- License record: one record of the work file `OUT/work/meanings/references.json` for each page of a reference work that a meaning cites: `reference_uri`, `reference_edition`, `license` (the license name that the page states, for example `CC BY-SA 4.0`) and `license_uri` (the URL of the license text). For a page that states no license, `license` and `license_uri` hold `null`.
 - Item key of a row: the first cell of the row; for `shared_canonical_label` the first 3 cells, as a list. `kb/build.py` compares the key `item` of each `open_work` entry with the item key of each row (`ITEM_WIDTH`).
 
 ## Inputs
 
 The coordinator gives you the values of `next.inputs` and the marker path: `skill`, `db`, `source_list`, `out`, `max_ocr_agents` (this step does not use it), `domain`, `prompt` (path of this file), and the value of `next.marker`.
 
-Web research: the run authorization of the build covers web search for definitions in reference works during this step. Search only for the definition of a term. Send no content of the database and no local path to a web service.
+Web research: AGENTS.md, section "Research and evidence", rule 1, requires the authorization of the owner for web research. Search the web only when the coordinator states that the owner authorized web research for definitions in this build run. Without this statement, read no web page and use the rule "A web search that fails or that the run cannot do" of the section "Content not found". With this statement, search only for the definition of a term. Send no content of the database and no local path to a web service.
 
 ## Commands
 
@@ -52,8 +53,8 @@ Attach the forms to the meaning: one canonical form per language (the singular o
 For each missing definition, search for the defining text in this order, and stop at the first source that defines the term:
 
 - The passages of each document of the source list, not only the documents that cite the entity. Cite the passage (`authority` `domain_passage`).
-- A domain reference: a work of the domain that a source names, for example the specification of a vocabulary that a source uses (`authority` `domain_reference`).
-- A reference work, by web search (`authority` `general_reference`). Read the page. Copy the defining text of the page into `definition` without a change. Write the citation of the reference work and no `passage_id`.
+- A domain reference: a work of the domain that a source names, for example the specification of a vocabulary that a source uses (`authority` `domain_reference`). Write the citation of the domain reference (`reference_title`, `reference_uri`, `reference_edition`, `reference_locator`) and no `passage_id`. A domain reference that the run reads from the web follows the paragraph "Web research" of the section "Inputs".
+- A reference work, by web search (`authority` `general_reference`). Read the page. Copy the defining text of the page into `definition` without a change. Write the citation of the reference work and no `passage_id`. Write the license record of the page.
 
 The found definition must describe the thing that the sources name: the same genus and the same instances. A definition of another thing gives no meaning of this entity. Add the found definition by item 2 "Pointer to defined" for a pointer meaning, or as the first meaning of an entity without definition. A term that no searched source defines keeps its pointer meaning: write one `open_work` entry for it (section "Content not found").
 
@@ -70,7 +71,7 @@ For each DoclingDocument file, run `kb/passages.py support OUT/docling/ID.json -
 ## Output
 
 - Rows in `db`: entities, meanings, forms, form attachments, resolved occurrences, passage summaries.
-- Work files in `OUT/work/meanings/`.
+- Work files in `OUT/work/meanings/`, with the license records in `OUT/work/meanings/references.json`.
 - The marker file. Write it last, once, with the keys `step` (`"meanings"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`) and `open_work` (list of `{"check", "item", "reason"}`, with the optional key `passages`).
 
 ## Stop rule
@@ -125,14 +126,31 @@ Records:
            {"meaning_id": "m-oc-class-1", "written_form": "classes", "language": "en", "form_type": "inflection"}]}
 ```
 
-A pointer meaning `m-oc-reasoner-1` of the entity `oc:Reasoner`: no passage of the source list defines the term. The Wikipedia page "Semantic reasoner" defines it. The agent reads the page, loads a new meaning, and then closes the pointer meaning with `valid_until`:
+A pointer meaning `m-oc-reasoner-1` of the entity `oc:Reasoner` cites the passage `psg:OC-S031:0007`, which names the term. No passage of the source list defines the term. The coordinator states the web research authorization of the owner. The Wikipedia page "Semantic reasoner" defines the term. The agent reads the page and loads the new meaning with its forms:
 
 ```json
 {"meanings": [{"meaning_id": "m-oc-reasoner-2", "entity_id": "oc:Reasoner", "domain_id": "ontology-engineering",
                "definition": "DEFINING TEXT OF THE PAGE", "definition_kind": "textual",
                "definition_status": "defined", "authority": "general_reference",
                "reference_title": "Semantic reasoner", "reference_uri": "https://en.wikipedia.org/wiki/Semantic_reasoner",
-               "reference_edition": "REVISION_ID", "reference_locator": "lead section, paragraph 1"}]}
+               "reference_edition": "REVISION_ID", "reference_locator": "lead section, paragraph 1"}],
+ "forms": [{"meaning_id": "m-oc-reasoner-2", "written_form": "reasoner", "language": "en", "form_type": "canonical"},
+           {"meaning_id": "m-oc-reasoner-2", "written_form": "reasoners", "language": "en", "form_type": "inflection"}]}
+```
+
+Then the agent loads the stored record of the pointer meaning with the date in `valid_until`. `load` fills the null `valid_until` and keeps the other columns:
+
+```json
+{"meanings": [{"meaning_id": "m-oc-reasoner-1", "entity_id": "oc:Reasoner", "domain_id": "ontology-engineering",
+               "definition": "", "definition_kind": "textual", "definition_status": "pointer",
+               "authority": "domain_passage", "passage_id": "psg:OC-S031:0007", "valid_until": "2026-12-10"}]}
+```
+
+The agent writes this record into `OUT/work/meanings/references.json`:
+
+```json
+{"reference_uri": "https://en.wikipedia.org/wiki/Semantic_reasoner", "reference_edition": "REVISION_ID",
+ "license": "CC BY-SA 4.0", "license_uri": "https://creativecommons.org/licenses/by-sa/4.0/"}
 ```
 
 An ambiguous occurrence `occ-0006be98f6d2cdd328443b0a` in the passage `psg:OC-S022:0003`: the passage and its neighbor passages select no meaning of the form. The agent keeps the occurrence without `meaning_id` and writes this `open_work` entry:
