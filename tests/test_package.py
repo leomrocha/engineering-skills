@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,25 @@ def invoke(root, cwd, *args, error=None):
 
 def save(path, obj):
     path.write_text(json.dumps(obj))
+
+
+class InstallerRecordTests(unittest.TestCase):
+    """Check that the installer records state no database checksum."""
+
+    def test_records_state_no_database_checksum(self):
+        for folder in sorted((ROOT / 'installers').iterdir()):
+            candidate = folder / 'CANDIDATE.json'
+            contract = folder / 'DESIGN-CONTRACT.md'
+            if not candidate.is_file():
+                continue
+            with self.subTest(installer=folder.name):
+                meta = json.loads(candidate.read_text())
+                self.assertEqual([k for k in meta if 'database' in k], [])
+                self.assertEqual([k for k in meta.get('hash_roles', {}) if 'database' in k], [])
+                lines = [line for line in contract.read_text().splitlines() if 'engineering.sqlite3' in line]
+                self.assertTrue(lines)
+                for line in lines:
+                    self.assertIsNone(re.search('[0-9a-f]{64}', line), line)
 
 
 class PackageTests(unittest.TestCase):
