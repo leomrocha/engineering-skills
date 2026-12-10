@@ -1488,7 +1488,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(json.loads(out.stdout), written)
         self.assertEqual(sorted(written), ['checks', 'derived', 'open_work', 'source'])
         self.assertEqual(sorted(written['source']),
-                         ['closure', 'coverage', 'cq', 'quote_check', 'structure', 'support', 'verify'])
+                         ['closure', 'coverage', 'cq', 'quote_check', 'structure', 'support'])
         self.assertEqual(sorted(written['derived']), ['check_owl', 'cq', 'reasoning_run', 'structure', 'violates'])
         self.assertEqual(written['derived']['violates'], 0)
         self.assertEqual(written['derived']['reasoning_run']['run_id'], self.run_id)

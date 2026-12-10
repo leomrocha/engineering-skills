@@ -50,10 +50,10 @@ BASE_TABLES=('source_document','document_edition','document_section','source_sta
              'statement_subject','edition_timing','edition_successor','statement_discipline')
 
 
-# Ontology layer (ontology.sql). The resource seal does not cover it; kb_ontology_release seals it.
+# Ontology layer (ontology.sql). The resource seal does not cover it.
 ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb_meaning','kb_lexical_form','kb_meaning_form',
                  'src_entity_occurrence','kb_reasoning_run','kb_fact','kb_inference_rule','kb_rule_exception','kb_fact_trace',
-                 'kb_fact_premise','src_edition_watch','kb_ontology_release','tmp_build_form_decision','tmp_build_term_candidate',
+                 'kb_fact_premise','src_edition_watch','tmp_build_form_decision','tmp_build_term_candidate',
                  'hist_record_withdrawal','src_extraction_record','tmp_build_decision_review')
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
 # Tables that older databases hold: the removed triage tables and the ontology tables before the kb_, src_, tmp_build_ and hist_ prefixes.

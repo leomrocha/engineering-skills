@@ -40,8 +40,6 @@ Commands (JSON output):
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
   check-owl FILE             OWL 2 RL consistency check of a Turtle file (needs owlrl)
-  seal RELEASE REVIEW        record the digest of the ontology tables under a review receipt
-  verify                     compare the ontology tables with the last sealed release
   owl2rl-seed                print the statement-layer seed records that load-owl2rl needs
   gate --out DIR [--cq-file F] [--cq-expect F] [--maps-index F] [--map-root NAME=DIR ...]
                              run the fixed check list of kb/checks.json and the checks.json of the KB folder and
@@ -713,7 +711,7 @@ def _withdraw_row(db, table, where, params, reason, today):
 
 
 def withdraw(db, data):
-    """Remove rows of curated tables before a release, and keep each removed row in hist_record_withdrawal.
+    """Remove rows of curated tables, and keep each removed row in hist_record_withdrawal.
 
     data: reason (required), optional date (default today), and the lists
       forms: meaning_id, written_form, language, optional form_type; removes the attachment and the occurrences
@@ -1557,7 +1555,7 @@ def _record(names, row, skip_null=True):
 def export_records(db):
     """The curated records of the layer as two load files: records (every list of `load` except occurrences)
     and occurrences. A `load` of both files into a new layer gives the same curated rows. Derived facts, traces,
-    reasoning runs, OWL 2 RL rules (`load-owl2rl`), releases and withdrawal rows are not exported. Rows are
+    reasoning runs, OWL 2 RL rules (`load-owl2rl`) and withdrawal rows are not exported. Rows are
     sorted by key, so two exports of one state are equal byte for byte.
     """
     def rows(sql, params=()):
@@ -1725,16 +1723,14 @@ def check_owl(path):
     return dict(asserted=asserted, closure=len(graph), consistent=not errors, errors=errors)
 
 
-# Tables added after the first release. They enter the digest only when they hold rows,
-# so the digest of an earlier release stays valid.
+# Tables that later layer versions added. They enter the digest only when they hold rows,
+# so a layer of an earlier version without these rows keeps its digest.
 LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review')
 
 
 def rows_digest(db):
     state = hashlib.sha256()
     for table in ONTOLOGY_TABLES:
-        if table == 'kb_ontology_release':
-            continue
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
@@ -1746,34 +1742,11 @@ def rows_digest(db):
     return state.hexdigest()
 
 
-def seal(db, release_id, review):
-    for key in ('author', 'reviewer', 'reviewed_at'):
-        if not isinstance(review.get(key), str) or not review[key].strip():
-            raise ValueError('review needs ' + key)
-    if review['author'] == review['reviewer']:
-        raise ValueError('independent reviewer required')
-    date.fromisoformat(review['reviewed_at'][:10])
-    with db:
-        write(db, 'kb_ontology_release',
-              (release_id, rows_digest(db), review['author'], review['reviewer'], review['reviewed_at']))
-    return dict(release=release_id, rows_sha256=rows_digest(db))
-
-
-def verify(db):
-    row = db.execute('SELECT release_id,rows_sha256 FROM kb_ontology_release ORDER BY reviewed_at DESC,release_id DESC LIMIT 1').fetchone()
-    if row is None:
-        return dict(status='UNSEALED', rows_sha256=rows_digest(db))
-    current = rows_digest(db)
-    return dict(status='MATCH' if current == row[1] else 'CHANGED', release=row[0], rows_sha256=current)
-
-
 def table_digests(db):
     """SHA-256 of the rows of each table of rows_digest: table name to digest. A table of LATER_TABLES without
     rows gives no entry, as in rows_digest."""
     out = {}
     for table in ONTOLOGY_TABLES:
-        if table == 'kb_ontology_release':
-            continue
         if table in LATER_TABLES and not (db.execute("SELECT 1 FROM sqlite_schema WHERE name=?", (table,)).fetchone()
                                           and db.execute(f'SELECT 1 FROM {table}').fetchone()):
             continue
@@ -1968,7 +1941,7 @@ def gate(db_path, folder, inputs=None):
     Section source: the checks on a copy of the database in memory with no derived fact (reasoning.clear_derived):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
     quote_check and support for each document of the map index, and cq with the blocking level
-    L1. verify reads the database file, because the sealed digest holds the derived facts.
+    L1.
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
@@ -2041,7 +2014,6 @@ def gate(db_path, folder, inputs=None):
                 source, checks_file, inputs, 'quote_check', as_of, None, None)),
             support=run('source', 'support', lambda: gate_passages(
                 source, checks_file, inputs, 'support', as_of, values['min_words'], values['min_share'])),
-            verify=run('source', 'verify', lambda: verify(db)),
             cq=run('source', 'cq', lambda: gate_cq(
                 source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1', inputs)))
         out['open_work'] = run('open_work', 'structure', lambda: {
@@ -2122,10 +2094,6 @@ def main():
     e.add_argument('file', type=Path)
     e.add_argument('--derived', action='store_true')
     sub.add_parser('check-owl').add_argument('file', type=Path)
-    s = sub.add_parser('seal')
-    s.add_argument('release')
-    s.add_argument('review', type=Path)
-    sub.add_parser('verify')
     ga = sub.add_parser('gate')
     ga.add_argument('--out', type=Path, help='folder of gate.json, the defect lists and the Turtle file (required)')
     ga.add_argument('--cq-file', type=Path, help='competency question SQL file')
@@ -2157,7 +2125,7 @@ def main():
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
-    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'seal', 'withdraw', 'verify-extraction', 'triage')
+    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage')
     options = values = None
     if a.action in check_parsers:
         given = dict(as_of=a.as_of)
@@ -2189,8 +2157,6 @@ def main():
         data = json.loads(a.file.read_text())
         if not isinstance(data, dict):
             raise ValueError(f'{a.file}: not a JSON object')
-    elif a.action == 'seal':
-        data = json.loads(a.review.read_text())
     db = open_db(a.db, open_mode, a.archive)
     try:
         result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
@@ -2214,7 +2180,7 @@ def main():
 
 def _run(a, db, data, as_of, writes, values):
     """Run the command a.action of main on the connection db and return the result. data: the parsed input file of
-    load, withdraw and seal."""
+    load and withdraw."""
     with db:
         if as_of is not None:
             use_as_of(db, as_of)
@@ -2270,10 +2236,8 @@ def _run(a, db, data, as_of, writes, values):
             with a.file.open('x') as out:
                 out.write(export_turtle(db, a.derived))
             result = dict(written=str(a.file))
-        elif a.action == 'seal':
-            result = seal(db, a.release, data)
         else:
-            result = verify(db)
+            raise ValueError(f'unknown command {a.action}')
     return result
 
 

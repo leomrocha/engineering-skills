@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -399,7 +400,7 @@ SELECT 'right';
         self.assertEqual(diff['affected']['kb_meaning'], ['mA'])
 
 
-class ExportAndReleaseTests(unittest.TestCase):
+class ExportTests(unittest.TestCase):
     def test_turtle_export_and_optional_owl_check(self):
         db = new_db()
         ontology.load(db, dict(entities=[dict(entity_id='ex:A', kind='class'), dict(entity_id='ex:B', kind='class')],
@@ -426,15 +427,30 @@ class ExportAndReleaseTests(unittest.TestCase):
             reasoning.reason(db, AS_OF)
             self.assertEqual(derived(db, 'ex:x', V, 'owl2rl:cax-dw', 'literal'), 'owl2rl:cax-dw')
 
-    def test_release_seal_needs_an_independent_reviewer(self):
+    def test_layer_writes_no_digest_record_into_the_knowledge_base(self):
         db = new_db()
-        with self.assertRaisesRegex(ValueError, 'independent reviewer'):
-            ontology.seal(db, 'r1', dict(author='agent A', reviewer='agent A', reviewed_at=AS_OF))
-        self.assertEqual(ontology.verify(db)['status'], 'UNSEALED')
-        ontology.seal(db, 'r1', dict(author='agent A', reviewer='agent B', reviewed_at=AS_OF))
-        self.assertEqual(ontology.verify(db)['status'], 'MATCH')
-        ontology.load(db, dict(entities=[dict(entity_id='ex:New', kind='class')]))
-        self.assertEqual(ontology.verify(db)['status'], 'CHANGED')
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        self.assertNotIn('kb_ontology_release', tables)
+        self.assertNotIn('kb_ontology_release', ontology.ONTOLOGY_TABLES)
+        self.assertFalse(hasattr(ontology, 'seal'))
+        self.assertFalse(hasattr(ontology, 'verify'))
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / 'kb.sqlite3'
+            for command in ('seal', 'verify'):
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(file),
+                                      command], capture_output=True, text=True)
+                self.assertEqual(out.returncode, 2, out.stderr)
+                self.assertIn('invalid choice', out.stderr)
+
+    def test_kb_code_and_documentation_name_no_digest_table_and_no_seal_command(self):
+        files = sorted(p for p in (ROOT / 'kb').iterdir()
+                       if p.is_file() and p.suffix in ('.py', '.sql', '.md', '.json'))
+        self.assertTrue(files)
+        for path in files:
+            text = path.read_text(encoding='utf-8')
+            with self.subTest(file=path.name):
+                self.assertNotIn('kb_ontology_release', text)
+                self.assertNotRegex(text, r"ontology\.py[^\n]* seal\b|`seal`|'seal'|\bseal RELEASE")
 
 
 class EngineCorrectnessTests(unittest.TestCase):
