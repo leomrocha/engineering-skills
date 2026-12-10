@@ -308,19 +308,90 @@ class MultiClientSetup(unittest.TestCase):
         shutil.copytree(RUNTIME, runtime)
         shutil.copy(ROOT / 'adapter' / 'run.py', helper / 'run.py')
         db = runtime / 'kb' / 'engineering' / 'engineering.sqlite3'
-        binding = {'runtime_path': f'.engineering-skills/runtime/{version}', 'package_version': version,
-                   'database_sha256': hashlib.sha256(db.read_bytes()).hexdigest()}
-        (helper / 'binding.json').write_text(json.dumps(binding))
         command = [sys.executable, str(helper / 'run.py'), 'scripts/package.py', 'route', 'architect']
-        same = run(command, cwd=project, ok=False)
-        self.assertEqual(same.returncode, 0, same.stderr)
-        self.assertNotIn('database changed since install', same.stderr)
+        # The key database_sha256 is the key of a binding that an installer wrote before installed_kb_sha256 existed.
+        for key in ('database_sha256', 'installed_kb_sha256'):
+            binding = {'runtime_path': f'.engineering-skills/runtime/{version}', 'package_version': version,
+                       key: hashlib.sha256(db.read_bytes()).hexdigest()}
+            (helper / 'binding.json').write_text(json.dumps(binding))
+            same = run(command, cwd=project, ok=False)
+            self.assertEqual(same.returncode, 0, same.stderr)
+            self.assertNotIn('database changed since install', same.stderr)
         with db.open('ab') as f:
             f.write(b'fixture-change')
         changed = run(command, cwd=project, ok=False)
         self.assertEqual(changed.returncode, 0, changed.stderr)
         self.assertIn('INFO database changed since install', changed.stderr)
         self.assertEqual(json.loads(changed.stdout)['role'], 'architect')
+
+    def test_tree_hash_leaves_out_database(self):
+        sys.path.insert(0, str(ROOT / 'adapter'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'adapter'))
+        import project_setup
+        runtime = self.root / 'runtime'
+        shutil.copytree(RUNTIME, runtime)
+        before = project_setup.tree_hash(runtime)
+        before_with_database = project_setup.tree_hash(runtime, with_database=True)
+        with (runtime / project_setup.DATABASE).open('ab') as f:
+            f.write(b'fixture-change')
+        self.assertEqual(project_setup.tree_hash(runtime), before)
+        self.assertNotEqual(project_setup.tree_hash(runtime, with_database=True), before_with_database)
+        (runtime / 'README.md').write_text('changed')
+        self.assertNotEqual(project_setup.tree_hash(runtime), before)
+
+    def test_setup_logs_info_on_database_change_and_records_install(self):
+        # A Node.js script replaces the Skills CLI: it prints the pinned version and copies each selected skill.
+        cli = self.root / 'fake-skills.cjs'
+        cli.write_text(
+            "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);\n"
+            "if(a[0]==='--version'){console.log('1.10.0');process.exit(0);}\n"
+            "if(a[0]!=='add'){process.exit(1);}\n"
+            "const dir={'claude-code':'.claude/skills'}[a[a.indexOf('--agent')+1]]||'.agents/skills';\n"
+            "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n")
+        project = self.project('database-change')
+        info = 'INFO database changed since install'
+
+        def stage(client, name):
+            folder = self.root / name
+            staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
+                          '--stage-dir', str(folder), '--cli', str(cli), '--runtime', str(RUNTIME),
+                          '--skill', 'knowledge-search'])
+            return folder, json.loads(staged.stdout), staged.stderr
+
+        def apply(folder, plan):
+            return run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
+                        '--approval', plan['plan_id'], '--cli', str(cli)], cwd=project, ok=False)
+
+        folder, plan, _ = stage('claude-code', 'first-stage')
+        self.assertNotIn('database_sha256', plan)
+        with (folder / 'runtime' / 'kb' / 'engineering' / 'engineering.sqlite3').open('ab') as f:
+            f.write(b'staged-change')
+        applied = apply(folder, plan)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn(info, applied.stderr)
+        binding_path = project / '.engineering-skills' / 'binding.json'
+        binding = json.loads(binding_path.read_text())
+        db = project / binding['runtime_path'] / 'kb' / 'engineering' / 'engineering.sqlite3'
+        self.assertNotIn('database_sha256', binding)
+        self.assertEqual(binding['installed_kb_sha256'], hashlib.sha256(db.read_bytes()).hexdigest())
+        self.assertNotEqual(binding['installed_kb_sha256'], plan['installed_kb_sha256'])
+        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+        entry = json.loads((project / '.engineering-skills' / 'registry.json').read_text())['clients']['claude-code']
+        self.assertEqual((entry['installed_kb_sha256'], entry['installed_at']),
+                         (binding['installed_kb_sha256'], binding['installed_at']))
+        self.assertNotIn('database_sha256', entry)
+        with db.open('ab') as f:
+            f.write(b'project-change')
+        folder, plan, staged_err = stage('codex-cli', 'second-stage')
+        self.assertIn(info, staged_err)
+        self.assertEqual(plan['runtime_relative'], binding['runtime_path'])
+        applied = apply(folder, plan)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn(info, applied.stderr)
+        second = json.loads(binding_path.read_text())
+        self.assertEqual((second['installed_kb_sha256'], second['installed_at']),
+                         (binding['installed_kb_sha256'], binding['installed_at']))
+        self.assertEqual(second['clients'], ['claude-code', 'codex-cli'])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

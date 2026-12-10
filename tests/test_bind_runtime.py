@@ -1,4 +1,5 @@
 """Runtime binding for a project whose skills came from a Skills CLI install."""
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -67,10 +68,29 @@ class BindRuntime(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
 
-    def test_other_runtime_is_refused(self):
+    def test_binding_records_installed_database(self):
+        run = self.bind('--runtime', self.package)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        binding = json.loads((self.project / '.engineering-skills/binding.json').read_text())
+        self.assertNotIn('database_sha256', binding)
+        self.assertEqual(binding['installed_kb_sha256'], hashlib.sha256(b'synthetic database').hexdigest())
+        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
+
+    def test_database_change_logs_info_and_keeps_binding(self):
         self.assertEqual(self.bind('--runtime', self.package).returncode, 0)
         before = (self.project / '.engineering-skills/binding.json').read_bytes()
         other = self.make_package(self.work / 'other', b'another database')
+        run = self.bind('--runtime', other)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
+        self.assertIn('INFO database changed since install', run.stderr)
+        self.assertEqual((self.project / '.engineering-skills/binding.json').read_bytes(), before)
+
+    def test_other_runtime_is_refused(self):
+        self.assertEqual(self.bind('--runtime', self.package).returncode, 0)
+        before = (self.project / '.engineering-skills/binding.json').read_bytes()
+        other = self.make_package(self.work / 'other', b'synthetic database')
+        (other / 'kb/hello.py').write_bytes(b'print("another runtime")\n')
         run = self.bind('--runtime', other)
         self.assertEqual(run.returncode, 2)
         self.assertIn('existing binding names another runtime', json.loads(run.stderr)['error'])

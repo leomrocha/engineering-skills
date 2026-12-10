@@ -1,5 +1,5 @@
 """Disposable project tests for the Codex reference setup and runtime binding."""
-import atexit,hashlib,json,os,shutil,subprocess,sys,tempfile,unittest,zipfile
+import atexit,hashlib,importlib.util,json,os,re,shutil,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
@@ -54,7 +54,8 @@ class SetupTests(unittest.TestCase):
         project=self.tmp/'separate-source'
         binding=json.loads((project/'.engineering-skills/binding.json').read_text())
         db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
-        self.assertEqual(binding['database_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
+        self.assertEqual(binding['installed_kb_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
+        self.assertRegex(binding['installed_at'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         sub=project/'nested/subdir';sub.mkdir(parents=True)
         helper=project/'.engineering-skills/run.py'
         source.rename(hidden)
@@ -177,7 +178,7 @@ class SetupTests(unittest.TestCase):
         shutil.copytree(RUNTIME,runtime)
         shutil.copy(ROOT/'adapter/run.py',helper/'run.py')
         db=runtime/'kb/engineering/engineering.sqlite3'
-        binding={'runtime_path':f'.engineering-skills/runtime/{VERSION}','package_version':VERSION,'database_sha256':hashlib.sha256(db.read_bytes()).hexdigest()}
+        binding={'runtime_path':f'.engineering-skills/runtime/{VERSION}','package_version':VERSION,'installed_kb_sha256':hashlib.sha256(db.read_bytes()).hexdigest()}
         (helper/'binding.json').write_text(json.dumps(binding))
         same=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
         self.assertEqual(same.returncode,0,same.stderr);self.assertNotIn('database changed since install',same.stderr)
@@ -185,5 +186,31 @@ class SetupTests(unittest.TestCase):
         changed=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
         self.assertEqual(changed.returncode,0,changed.stderr);self.assertIn('INFO database changed since install',changed.stderr)
         self.assertEqual(json.loads(changed.stdout)['role'],'architect')
+
+    def test_tree_digest_leaves_out_database(self):
+        spec=importlib.util.spec_from_file_location('codex_setup',SETUP);setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
+        runtime=self.tmp/'runtime';shutil.copytree(RUNTIME,runtime)
+        before=setup.tree_digest(runtime)
+        with (runtime/'kb/engineering/engineering.sqlite3').open('ab') as f:f.write(b'fixture-change')
+        self.assertEqual(setup.tree_digest(runtime),before)
+        (runtime/'README.md').write_text('changed')
+        self.assertNotEqual(setup.tree_digest(runtime),before)
+
+    def test_apply_logs_info_on_staged_database_change_and_records_install(self):
+        # A Node.js script that exits with code 0 replaces the Skills CLI: apply checks no skill copy.
+        project=self.tmp/'staged-db';project.mkdir();stage=self.tmp/'staged-db-stage'
+        cli=self.tmp/'ok.cjs';cli.write_text('process.exit(0)\n')
+        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
+        plan=json.loads((stage/'plan.json').read_text())
+        self.assertNotIn('database_sha256',plan)
+        with (stage/'runtime/kb/engineering/engineering.sqlite3').open('ab') as f:f.write(b'fixture-change')
+        result=run([PY,str(SETUP),'apply','--stage-dir',str(stage),'--approval',plan['plan_id'],'--cli',str(cli)],cwd=ROOT,check=False)
+        self.assertEqual(result.returncode,0,result.stderr);self.assertIn('INFO database changed since install',result.stderr)
+        binding=json.loads((project/'.engineering-skills/binding.json').read_text())
+        db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
+        self.assertNotIn('database_sha256',binding)
+        self.assertEqual(binding['installed_kb_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
+        self.assertNotEqual(binding['installed_kb_sha256'],plan['installed_kb_sha256'])
+        self.assertRegex(binding['installed_at'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
 
 if __name__=='__main__':unittest.main(verbosity=2)

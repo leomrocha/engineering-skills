@@ -37,7 +37,8 @@ def main(argv):
     h=hashlib.sha256()
     with db.open('rb') as f:
         for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
-    if h.hexdigest()!=b['database_sha256']:
+    # A binding written before the key installed_kb_sha256 existed holds the checksum in database_sha256.
+    if h.hexdigest()!=b.get('installed_kb_sha256',b.get('database_sha256')):
         log_info('database changed since install')
     relcmd=Path(argv[0])
     if relcmd.is_absolute() or '..' in relcmd.parts:

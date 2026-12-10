@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
 """Stage and apply a project-scoped Engineering Skills reference setup."""
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile
+import argparse, datetime, hashlib, json, logging, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
 DEFAULT_RUNTIME=HERE.parent/'release'/'engineering-skills'
 FRAGMENT=(HERE/'AGENTS.fragment.md').read_text()
+# DATABASE: the path of the common SQLite database file inside a runtime folder.
+DATABASE='kb/engineering/engineering.sqlite3'
+
+def log_info(message):
+    log=logging.getLogger('engineering-skills.setup')
+    if not log.handlers:
+        handler=logging.StreamHandler(sys.stderr);handler.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
+        log.addHandler(handler);log.setLevel(logging.INFO);log.propagate=False
+    log.info(message)
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 def digest(path):
     h=hashlib.sha256()
@@ -14,10 +26,11 @@ def digest(path):
     return h.hexdigest()
 
 def tree_digest(root):
+    """Return the checksum of a runtime folder tree. The checksum leaves out the file DATABASE."""
     h=hashlib.sha256()
     for p in sorted(root.rglob('*')):
         if p.is_symlink(): raise ValueError(f'symlink in staged runtime: {p}')
-        if p.is_file():
+        if p.is_file() and p.relative_to(root).as_posix()!=DATABASE:
             rel=p.relative_to(root).as_posix().encode(); h.update(len(rel).to_bytes(4,'big')); h.update(rel)
             with p.open('rb') as stream:
                 for block in iter(lambda:stream.read(1024*1024),b''): h.update(block)
@@ -34,7 +47,7 @@ def stage(args):
     if project==stage_dir or project in stage_dir.parents or stage_dir in project.parents:
         raise ValueError('staging directory must be outside the project tree')
     runtime=Path(args.runtime).resolve(); manifest=json.loads((runtime/'engineering-package.json').read_text())
-    db=runtime/'kb/engineering/engineering.sqlite3'
+    db=runtime/DATABASE
     if not db.is_file(): raise ValueError('runtime common database missing')
     selected=args.skill or [p.name for p in sorted((runtime/'skills').iterdir()) if (p/'SKILL.md').is_file()]
     known={p.name for p in (runtime/'skills').iterdir() if (p/'SKILL.md').is_file()}
@@ -43,7 +56,7 @@ def stage(args):
     stage_dir.mkdir(parents=True)
     safe_tree(runtime,stage_dir/'runtime')
     token=hashlib.sha256(os.urandom(32)).hexdigest()[:20]
-    plan={'plan_id':token,'project':str(project),'runtime_relative':'.engineering-skills/runtime/'+manifest['version'],'package_version':manifest['version'],'database_sha256':digest(db),'runtime_tree_sha256':tree_digest(stage_dir/'runtime'),'selected_skills':selected,'skill_cli_version':'1.10.0','client':'codex','planned_writes':['.engineering-skills/runtime/'+manifest['version'],'.engineering-skills/binding.json','.engineering-skills/run.py','AGENTS.md','skills-lock.json']+['.agents/skills/'+name+'/' for name in selected],'stage_dir':str(stage_dir),'status':'STAGED'}
+    plan={'plan_id':token,'project':str(project),'runtime_relative':'.engineering-skills/runtime/'+manifest['version'],'package_version':manifest['version'],'installed_kb_sha256':digest(db),'runtime_tree_sha256':tree_digest(stage_dir/'runtime'),'selected_skills':selected,'skill_cli_version':'1.10.0','client':'codex','planned_writes':['.engineering-skills/runtime/'+manifest['version'],'.engineering-skills/binding.json','.engineering-skills/run.py','AGENTS.md','skills-lock.json']+['.agents/skills/'+name+'/' for name in selected],'stage_dir':str(stage_dir),'status':'STAGED'}
     (stage_dir/'plan.json').write_text(json.dumps(plan,indent=2)+'\n')
     (stage_dir/'AGENTS.fragment.md').write_text(FRAGMENT)
     shutil.copy2(HERE/'run.py',stage_dir/'run.py')
@@ -77,8 +90,7 @@ def apply(args):
     source=s/'runtime'
     if tree_digest(source)!=plan['runtime_tree_sha256']:
         raise ValueError('staged runtime tree digest changed; no writes made')
-    got=digest(source/'kb/engineering/engineering.sqlite3')
-    if got!=plan['database_sha256']: raise ValueError('staged database digest changed; no writes made')
+    if digest(source/DATABASE)!=plan['installed_kb_sha256']: log_info('database changed since install')
     project.mkdir(parents=True,exist_ok=True)
     runtime.parent.mkdir(parents=True,exist_ok=True)
     old_agents=agents.read_text() if agents.exists() else None
@@ -95,7 +107,7 @@ def apply(args):
         run=subprocess.run(cmd,cwd=project,env=env,text=True,capture_output=True)
         (s/'skills-cli.stdout').write_text(run.stdout); (s/'skills-cli.stderr').write_text(run.stderr)
         if run.returncode: raise RuntimeError(f'skills CLI failed with status {run.returncode}')
-        binding={'package_version':plan['package_version'],'runtime_path':plan['runtime_relative'],'database_sha256':plan['database_sha256'],'scope':'project','client':'codex','selected_skills':plan['selected_skills']}
+        binding={'package_version':plan['package_version'],'runtime_path':plan['runtime_relative'],'installed_kb_sha256':digest(runtime/DATABASE),'installed_at':utc_now(),'scope':'project','client':'codex','selected_skills':plan['selected_skills']}
         bd=project/'.engineering-skills'; bd.mkdir(exist_ok=True)
         (bd/'binding.json').write_text(json.dumps(binding,indent=2)+'\n')
         shutil.copy2(s/'run.py',bd/'run.py')
