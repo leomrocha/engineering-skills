@@ -6,13 +6,13 @@
 
 `uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT] [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT]`
 
-The command downloads the file only when no file exists at `--path`. It then adds or updates one entry of the JSON Lines source list. Entry keys: `id`, `path`, `title`, `publisher`, `edition`, `url`, `download_url`, `licence`, `sha256`. A relative `path` starts in the folder of the source list. No side file per source exists.
+The command downloads the file only when no file exists at `--path`. It then adds or updates one entry of the JSON Lines source list. Entry keys: `id`, `path`, `title`, `publisher`, `edition`, `url`, `download_url`, `licence`, `sha256`, `extraction`. A relative `path` starts in the folder of the source list. The key `extraction` holds the location of the Docling extraction of the source, relative to the folder of the source list, or null. No side file per source exists.
 
 2. **Converting the sources**
 
-`uv run python -B kb/extract.py [extract] --source-list FILE --out DIR`
+`uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--extractions DIR]`
 
-The command reads each file at the `path` of each entry. It never downloads and never writes the source list.
+The command reads each file at the `path` of each entry. It never downloads. Without `--extractions`, it never writes the source list. `--extractions DIR` names the folder of the Docling extractions of the knowledge base, for example `sources/<kb>/` of the repository. With `--extractions`, the command copies each DoclingDocument file that it writes to `DIR/<id>.json` and writes the location of the copy into the key `extraction` of the entry (function `record_extractions`). The function `assemble` does the same for the DoclingDocument file of a PDF when it gets the source list and the folder.
 
 - `.html`, `.htm`, `.md`: Docling converts the file to `OUT/docling/<id>.json`.
 - `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read window files with the pages of the PDF, never the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.

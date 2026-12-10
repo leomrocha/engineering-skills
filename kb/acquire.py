@@ -3,9 +3,11 @@
 The command downloads DOWNLOAD_URL to --path only when no file exists at --path. An existing file is never replaced
 and no network call happens for it. Then the command adds or updates one entry of the source list --source-list
 (one JSON object per line, one line per source file). The entry holds: id, path, title, publisher, edition, url,
-download_url, licence, sha256. path is relative to the folder of the source list, or absolute. The entry has the
-key id as identity: an entry with the same id is updated, an entry with another id stays. No side file per source.
-Other commands read the list: kb/extract.py, kb/load_sources.py.
+download_url, licence, sha256, extraction. path is relative to the folder of the source list, or absolute.
+extraction is the location of the Docling extraction of the source (a DoclingDocument JSON file), relative to the
+folder of the source list, or null; kb/extract.py writes it (record_extractions), and this command keeps the value of
+an existing entry. The entry has the key id as identity: an entry with the same id is updated, an entry with another
+id stays. No side file per source. Other commands read the list: kb/extract.py, kb/load_sources.py.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
        [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT]
 """
@@ -81,7 +83,8 @@ def acquire(url, save=None):
             Path(stream.name).unlink(missing_ok=True)
 
 
-ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'sha256')
+ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'sha256',
+                'extraction')
 
 
 def sha256_file(path):
@@ -163,6 +166,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     old = next((e for e in read_source_list(list_file) if e['id'] == entry_id), {})
     given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence)
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=sha256_file(destination))
+    entry['extraction'] = old.get('extraction')
     for key, value in given.items():
         entry[key] = value if value is not None else old.get(key)
     if entry['url'] is None:

@@ -99,7 +99,7 @@ class Acquire(unittest.TestCase):
         entries = acquire.read_source_list(listing)
         self.assertEqual(entries, [dict(id='S1', path='spec.html', title='Spec', publisher='Org', edition=None,
                                         url=self.URL, download_url=self.URL, licence='MIT',
-                                        sha256=hashlib.sha256(b'owner bytes').hexdigest())])
+                                        sha256=hashlib.sha256(b'owner bytes').hexdigest(), extraction=None)])
         self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['sources.jsonl', 'spec.html'])
 
     def test_missing_file_is_downloaded_and_a_second_call_updates_the_entry(self):

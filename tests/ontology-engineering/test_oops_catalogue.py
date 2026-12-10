@@ -1,10 +1,11 @@
-"""Tests of tools/oops/catalogue.py: a run of the script reproduces kb/ontology-engineering/oops_catalogue.json.
+"""Tests of src/ontology-engineering/oops/: the scripts extract_oops.py and catalogue.py, and the tracked catalogue
+kb/ontology-engineering/oops_catalogue.json.
 
-The run reads the OOPS! (OntOlogy Pitfall Scanner) source files from the folder that the environment variable
-ENGINEERING_SKILLS_SOURCES names. Without the variable, the test reads the source folder of the repository."""
+The tests read tracked files only. The scripts run on the test fixtures of fixtures/oops/: small files in the form of
+the OOPS! (OntOlogy Pitfall Scanner) page, Java and JSP files. The fixtures are no copies of source documents."""
+import hashlib
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -13,11 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOGUE = ROOT / 'kb' / 'ontology-engineering' / 'oops_catalogue.json'
-EXTRACT = ROOT / 'tools' / 'oops' / 'extract_oops.py'
-SCRIPT = ROOT / 'tools' / 'oops' / 'catalogue.py'
-SOURCES = Path(os.environ.get('ENGINEERING_SKILLS_SOURCES', ROOT / '_local' / 'sources'))
-SOURCE_FILES = ('OC-S035.html', 'OC-S035-oops-CheckersCatalogue.java', 'OC-S035-oops-PitfallCategory.java',
-                'OC-S035-oops-catalogue.jsp')
+SCRIPTS = ROOT / 'src' / 'ontology-engineering' / 'oops'
+EXTRACT = SCRIPTS / 'extract_oops.py'
+SCRIPT = SCRIPTS / 'catalogue.py'
+FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'oops'
 
 
 def load_script():
@@ -27,32 +27,58 @@ def load_script():
     return module
 
 
-class CatalogueReproductionTest(unittest.TestCase):
-    def test_script_output_equals_tracked_file(self):
-        missing = [name for name in SOURCE_FILES if not (SOURCES / name).is_file()]
-        self.assertEqual(missing, [], 'source files missing in %s; set ENGINEERING_SKILLS_SOURCES' % SOURCES)
-        tracked = json.loads(CATALOGUE.read_text(encoding='utf-8'))
+def run_scripts(work, extraction_date='2026-12-11'):
+    """Run extract_oops.py and catalogue.py on the fixtures. Returns (pitfalls.json, catalogue.json) as objects."""
+    pitfalls = Path(work) / 'pitfalls.json'
+    out = Path(work) / 'catalogue.json'
+    subprocess.run([sys.executable, '-B', str(EXTRACT), '--sources', str(FIXTURES), '--out', str(pitfalls)],
+                   check=True, capture_output=True, text=True)
+    subprocess.run([sys.executable, '-B', str(SCRIPT), '--html', str(FIXTURES / 'OC-S035.html'),
+                    '--pitfalls', str(pitfalls), '--extraction-date', extraction_date, '--out', str(out)],
+                   check=True, capture_output=True, text=True)
+    return (json.loads(pitfalls.read_text(encoding='utf-8')), json.loads(out.read_text(encoding='utf-8')))
+
+
+class CatalogueBuildTest(unittest.TestCase):
+    def test_scripts_build_the_catalogue_of_the_fixture_files(self):
         with tempfile.TemporaryDirectory() as work:
-            pitfalls = Path(work) / 'pitfalls.json'
-            out = Path(work) / 'catalogue.json'
-            subprocess.run([sys.executable, '-B', str(EXTRACT), '--sources', str(SOURCES), '--out', str(pitfalls)],
-                           check=True, capture_output=True, text=True)
-            subprocess.run([sys.executable, '-B', str(SCRIPT), '--html', str(SOURCES / 'OC-S035.html'),
-                            '--pitfalls', str(pitfalls),
-                            '--extraction-date', tracked['header']['extraction_date'], '--out', str(out)],
-                           check=True, capture_output=True, text=True)
-            self.assertEqual(out.read_text(encoding='utf-8'), CATALOGUE.read_text(encoding='utf-8'))
+            pitfalls, catalogue = run_scripts(work)
+        self.assertEqual([p['id'] for p in pitfalls['pitfalls']], ['P02', 'P03'])
+        self.assertEqual([(c['id'], c['parent']) for c in pitfalls['categories']],
+                         [('N1', None), ('N2', 'N1'), ('S1', None)])
+        records = {p['id']: p for p in catalogue['pitfalls']}
+        self.assertEqual(sorted(records), ['P01', 'P02', 'P03'])
+        self.assertEqual(records['P01']['source_files'], ['OC-S035.html'])
+        self.assertEqual((records['P01']['title'], records['P01']['importance']), ('Fixture title one', 'CRITICAL'))
+        self.assertEqual([r['ref'] for r in records['P01']['references']], [1])
+        self.assertEqual(records['P02']['categories'], ['N1', 'N2'])
+        self.assertEqual(records['P02']['importance_conflict'],
+                         {'OC-S035.html': 'MINOR', 'OC-S035-oops-CheckersCatalogue.java': 'IMPORTANT'})
+        self.assertEqual(records['P03']['source_files'],
+                         ['OC-S035-oops-CheckersCatalogue.java', 'OC-S035-oops-catalogue.jsp'])
+        self.assertEqual([(r['ref'], r['authors_year']) for r in catalogue['html_references']],
+                         [(1, 'Author A (2010)')])
+        self.assertEqual(catalogue['checks']['ids_in_html_only'], ['P01'])
+        self.assertEqual(catalogue['checks']['ids_in_java_only'], ['P03'])
+        self.assertEqual(catalogue['header']['extraction_date'], '2026-12-11')
+        self.assertEqual(catalogue['generated_by'], 'src/ontology-engineering/oops/catalogue.py')
+        extract_input = next(i for i in catalogue['inputs'] if i['role'] == load_script().ROLE_EXTRACT)
+        self.assertEqual(extract_input['sha256'], hashlib.sha256(EXTRACT.read_bytes()).hexdigest())
 
     def test_tracked_file_names_its_script_and_input_roles(self):
         tracked = json.loads(CATALOGUE.read_text(encoding='utf-8'))
-        self.assertEqual(tracked['generated_by'], 'tools/oops/catalogue.py')
+        self.assertEqual(tracked['generated_by'], 'src/ontology-engineering/oops/catalogue.py')
         self.assertEqual(tracked['header']['extraction_scripts'],
-                         ['tools/oops/extract_oops.py', 'tools/oops/catalogue.py'])
+                         ['src/ontology-engineering/oops/extract_oops.py',
+                          'src/ontology-engineering/oops/catalogue.py'])
         for item in tracked['inputs']:
             self.assertEqual(sorted(item), ['name', 'role', 'sha256'])
             self.assertTrue(item['role'])
-        recorded = load_script().RECORDED_INPUTS
+        script = load_script()
+        recorded = script.RECORDED_INPUTS
         self.assertEqual(tracked['inputs'][-len(recorded):], recorded)
+        extract_input = next(i for i in tracked['inputs'] if i['role'] == script.ROLE_EXTRACT)
+        self.assertEqual(extract_input['sha256'], hashlib.sha256(EXTRACT.read_bytes()).hexdigest())
 
 
 class HeaderTest(unittest.TestCase):

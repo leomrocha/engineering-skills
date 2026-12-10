@@ -1,7 +1,7 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
-         [--short-pdf-pages N] [--domain ID] [--domain-label TEXT]
+         [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -10,6 +10,11 @@ The file kb.json in the folder of --db (the KB folder) holds the keys domain and
 command takes the key domain. Without --domain-label, the command takes the key domain_label when the domain equals
 the key domain, else the domain (kb/load_sources.py kb_domain). An explicit option wins over the key. The command
 writes the resulting domain and label into OUT/build-state.json, and step seed writes them into the kb_domain row.
+--extractions is the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of the
+repository. With --extractions, steps extract and pdf-assemble copy each DoclingDocument file that they write to
+DIR/<id>.json and write the location of the copy into the key extraction of the entry of the source list
+(kb/extract.py record_extractions). Without --extractions, the steps write no copy and leave the source list
+unchanged.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -120,10 +125,10 @@ exists (check_rules). The record of an accepted step holds the result file and t
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts) and the options of the run (db, source_list, max_ocr_agents,
-short_pdf_pages, domain, domain_label). A later run reads the file, skips each finished step and continues with the
-first step that is not finished. A later run with another value of one of these options stops with exit code 2: the
-finished steps belong to the stored values. A code step that fails stops the run with exit code 2 and stays
-unfinished.
+short_pdf_pages, domain, domain_label, extractions). A later run reads the file, skips each finished step and
+continues with the first step that is not finished. A later run with another value of one of these options stops
+with exit code 2: the finished steps belong to the stored values. A code step that fails stops the run with exit
+code 2 and stays unfinished.
 
 Dependency order: load needs the span maps, and the span maps need the assembled DoclingDocument file of each PDF.
 Therefore seed runs before the pdf stop and load runs after pdf-assemble.
@@ -152,7 +157,7 @@ import triage  # noqa: E402
 
 STATE_FILE = 'build-state.json'
 # Options that the state file stores. A later run with the same --out gives the same values.
-RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label')
+RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label', 'extractions')
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
@@ -257,15 +262,18 @@ def import_structured(db, source_list, out, domain):
     return {'files': [entry['id'] for entry in entries]}
 
 
-def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pages=extract.SHORT_PDF_PAGES):
-    """Run one code step. Returns a small record of what it did."""
+def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pages=extract.SHORT_PDF_PAGES,
+             extractions=None):
+    """Run one code step. Returns a small record of what it did. extractions: the folder of the Docling
+    extractions (--extractions), or None."""
     if step == 'init':
         if not Path(db).exists():
             ontology.open_db(db, 'init').close()
             return {'created': True}
         return {'created': False}
     if step == 'extract':
-        run_program('extract.py', 'extract', '--source-list', source_list, '--out', out)
+        folder = ['--extractions', extractions] if extractions is not None else []
+        run_program('extract.py', 'extract', '--source-list', source_list, '--out', out, *folder)
     elif step == 'plan':
         return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
     elif step == 'pdf-stitch':
@@ -273,7 +281,8 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
                             if key in ('outputs', 'overlaps', 'failed_pages')}
                 for source_id in extract.pdf_ids(out)}
     elif step == 'pdf-assemble':
-        return {source_id: extract.assemble(out, source_id) for source_id in extract.pdf_ids(out)}
+        return {source_id: extract.assemble(out, source_id, source_list, extractions)
+                for source_id in extract.pdf_ids(out)}
     elif step == 'seed':
         label = ['--domain-label', domain_label] if domain_label else []
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
@@ -647,7 +656,7 @@ def review_step(out, db, attempts):
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
-          short_pdf_pages=extract.SHORT_PDF_PAGES):
+          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call."""
     if max_ocr_agents < 1:
@@ -656,10 +665,12 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
+    extractions = Path(extractions).absolute() if extractions is not None else None
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
     options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
-                   short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label)
+                   short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label,
+                   extractions=str(extractions) if extractions is not None else None)
     differ = [key for key in RUN_OPTIONS if key in state and state[key] != options[key]]
     if differ:
         raise ValueError(f"{out / STATE_FILE} holds another value of {', '.join(differ)}: "
@@ -686,7 +697,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         elif step == 'pdf-recovery':
             waiting = recovery_stop(out)
         else:
-            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages))
+            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions))
             continue
         if waiting:
             return stop(waiting)
@@ -741,10 +752,14 @@ def main(argv=None):
     parser.add_argument('--domain-label', metavar='TEXT',
                         help='label of the row of --domain; default: the key domain_label of kb.json in the folder '
                              'of --db when the domain equals the key domain, else the domain')
+    parser.add_argument('--extractions', type=Path, metavar='DIR',
+                        help='folder of the Docling extractions of the knowledge base; steps extract and '
+                             'pdf-assemble copy each DoclingDocument file there and write its location into the '
+                             'source list')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
-                      args.short_pdf_pages)
+                      args.short_pdf_pages, args.extractions)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

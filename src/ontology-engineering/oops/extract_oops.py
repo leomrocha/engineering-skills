@@ -1,5 +1,5 @@
 """Write pitfalls.json from the OOPS! Java and JSP files of the sources folder.
-Standard library only. Run: uv run python tools/oops/extract_oops.py --sources DIR --out FILE"""
+Standard library only. Run: uv run python src/ontology-engineering/oops/extract_oops.py --sources DIR --out FILE"""
 import argparse, json, re, os
 ap = argparse.ArgumentParser(description=__doc__)
 ap.add_argument("--sources", required=True, help="folder with the OC-S035-oops-*.java and OC-S035-oops-catalogue.jsp files")

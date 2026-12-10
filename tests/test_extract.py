@@ -179,6 +179,35 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no file"):
             extract.main(listing, out)
 
+    def test_extraction_run_adds_the_location_of_each_extraction_to_its_entry(self):
+        listing, out = make_sources(self.tmp, with_pdf=False)
+        before = acquire.read_source_list(listing)
+        folder = self.tmp / "sources" / "kb-a"
+        extract.main(listing, out, folder)
+        entries = {e["id"]: e for e in acquire.read_source_list(listing)}
+        self.assertEqual({k: v["extraction"] for k, v in entries.items()},
+                         {"a": "sources/kb-a/a.json", "b": "sources/kb-a/b.json", "c": None, "D": None})
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["a.json", "b.json"])
+        for source_id in ("a", "b"):
+            location = listing.parent / entries[source_id]["extraction"]
+            self.assertEqual(location.read_bytes(), (out / "docling" / f"{source_id}.json").read_bytes())
+        for entry in before:
+            self.assertEqual({k: v for k, v in entries[entry["id"]].items() if k != "extraction"},
+                             {k: v for k, v in entry.items() if k != "extraction"})
+
+    def test_record_extractions_writes_the_location_of_a_pdf_extraction_and_rejects_an_unknown_id(self):
+        listing, out = make_sources(self.tmp, with_pdf=False)
+        document = self.tmp / "p.json"
+        document.write_text('{"name": "p"}\n', encoding="utf-8")
+        folder = self.tmp / "sources" / "kb-a"
+        self.assertEqual(extract.record_extractions(listing, {"c": document}, folder), {"c": "sources/kb-a/c.json"})
+        entries = {e["id"]: e for e in acquire.read_source_list(listing)}
+        self.assertEqual(entries["c"]["extraction"], "sources/kb-a/c.json")
+        self.assertIsNone(entries["a"]["extraction"])
+        self.assertEqual((folder / "c.json").read_bytes(), document.read_bytes())
+        with self.assertRaisesRegex(ValueError, "no entry with the id x"):
+            extract.record_extractions(listing, {"x": document}, folder)
+
     def test_metadata_step_of_a_pdf(self):
         listing, out = make_sources(self.tmp)
         pdf = self.tmp / "src" / "p.pdf"
