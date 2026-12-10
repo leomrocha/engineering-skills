@@ -232,7 +232,7 @@ class SetupTests(unittest.TestCase):
             con.execute('INSERT INTO namespace(prefix,iri) VALUES(?,?)',('fixture','https://example.org/fixture#'))
         self.assertNotEqual(hashlib.sha256(db.read_bytes()).hexdigest(),binding['installed_kb_sha256'])
         after=run(command,cwd=project,check=False,input=query)
-        self.assertEqual(after.returncode,0,after.stderr);self.assertIn('INFO database changed since install',after.stderr)
+        self.assertEqual(after.returncode,0,after.stderr);self.assertEqual(after.stderr.count('INFO database changed since install'),1,after.stderr)
         self.assertEqual([hit['id'] for hit in json.loads(after.stdout)],['R-SEH-NTRS-C4-ORDERED'])
 
 if __name__=='__main__':unittest.main(verbosity=2)
