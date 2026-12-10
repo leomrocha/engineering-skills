@@ -1007,6 +1007,8 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     stop_forms: written forms that are not matched as known forms in this source (common words).
     resolutions: written form -> meaning ID; the meaning of that form in this source.
     as_of: only the meanings that are current at this date count (current_filter).
+    A span without a passage in mapping gets no occurrence: the key unmapped_spans lists each such span that holds a
+    match (key, locator, the written forms found), so the caller can give the span a passage or record open work.
     """
     text, items = spans(path, fmt, heading)
     index = _forms(db, min_length, as_of)
@@ -1024,14 +1026,17 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     if candidates:
         parts.append('(?:' + candidates + ')')
     if not parts:
-        return dict(occurrences=[])
+        return dict(occurrences=[], unmapped_spans=[])
     pattern = re.compile(r'(?<![\w:/#-])(' + '|'.join(parts) + r')(?![\w-])', re.IGNORECASE)
-    out = []
+    out, unmapped = [], []
     for item in items:
         passage = passage_of(mapping, item)
-        if not passage:
-            continue
         span = text[item['start']:item['end']]
+        if not passage:
+            found = sorted({match.group(1) for match in pattern.finditer(span)})
+            if found:
+                unmapped.append(dict(key=item['key'], locator=item['locator'], forms=found))
+            continue
         seen = set()
         for match in pattern.finditer(span):
             found = match.group(1)
@@ -1052,7 +1057,7 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
                 if meaning:
                     record['meaning_id'] = meaning
                 out.append(record)
-    return dict(occurrences=out)
+    return dict(occurrences=out, unmapped_spans=unmapped)
 
 
 # Options of each check command of this module that checks.json holds.

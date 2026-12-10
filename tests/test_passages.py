@@ -135,9 +135,13 @@ class Find(unittest.TestCase):
         self.assertEqual(other[0]['language'], 'zxx')
         self.assertNotIn('meaning_id', other[0])
 
-    def test_unmapped_spans_are_skipped(self):
+    def test_unmapped_spans_are_listed(self):
         out = passages.find(self.path, self.db, {}, domain='sub')
         self.assertEqual(out['occurrences'], [])
+        self.assertEqual([(s['locator'], s['forms']) for s in out['unmapped_spans']],
+                         [('1 Alpha', ['class', 'ex:Thing']), ('2 Beta', ['class', 'property'])])
+        mapped = passages.find(self.path, self.db, {'sec-a': 'psg:a'}, domain='sub')
+        self.assertEqual([s['key'] for s in mapped['unmapped_spans']], ['sec-b'])
 
 
 GLOSSARY = """<html><body><h2 id="g">1 Glossary</h2>

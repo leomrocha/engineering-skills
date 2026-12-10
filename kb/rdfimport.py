@@ -15,11 +15,18 @@ rdflib reads the file into triples. Own code rebuilds from the blank-node triple
           rdfs:subPropertyOf, owl:equivalentProperty, owl:propertyDisjointWith, owl:disjointUnionOf, owl:hasKey,
           owl:propertyChainAxiom; the blank nodes of type owl:AllDisjointClasses, owl:AllDisjointProperties and
           owl:AllDifferent
-  types: one rdf:type fact per type of an entity
+  entities: a subject with a type of KINDS, a class of a class axiom, a property of owl:onProperty; a subject with the
+            type owl:Thing, a class of the file or an IRI outside the RDF, RDFS, OWL and XSD vocabularies is an individual.
+            A named subject without a kind gets no kb_entity row; its type facts and annotation facts stay, the view
+            fact_unknown_term lists it, and counts() lists it in subjects_without_kind.
+  types: one rdf:type fact per type of an entity or of a subject without a kind
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
   meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment); an entity
             with an rdfs:label and no definition gets a pointer meaning (definition_status 'pointer', definition '')
-            with its labels as forms
+            with its labels as forms. write() compares the meanings with the current meanings of the knowledge base in
+            the domain: a pointer meaning of an entity with a current defined meaning gives its forms to the defined
+            meaning and gets no row; a defined meaning closes each current pointer meaning of its entity (valid_until)
+            and takes its forms
 
 Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
 namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
@@ -34,6 +41,7 @@ An ordered list (owl:propertyChainAxiom) becomes one node with the facts rdf:_1,
 """
 import argparse
 from collections import defaultdict
+from datetime import date
 import json
 from pathlib import Path
 import re
@@ -47,6 +55,7 @@ from rdflib.namespace import OWL, RDF, RDFS, SKOS, XSD
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ontology
+import passages
 from relational import identity
 
 try:
@@ -81,6 +90,7 @@ KINDS = ((OWL.Class, 'class'), (RDFS.Class, 'class'), (OWL.ObjectProperty, 'obje
          (OWL.InverseFunctionalProperty, 'object_property'), (OWL.AsymmetricProperty, 'object_property'),
          (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'))
 CLASS_ENDPOINTS = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith)
+VOCABULARIES = (str(RDF), str(RDFS), str(OWL), str(XSD))
 
 
 def compact(iri, prefixes=None):
@@ -206,6 +216,7 @@ class Parsed:
         self.facts = {}         # fact key -> dict
         self.definitions = {}   # iri -> (text, language)
         self.labels = defaultdict(list)  # iri -> [(text, language)]
+        self.without_kind = set()  # IRIs of the named subjects without a kind (see _entities)
         self.memo = {}
         self.parents = {}
         self._parents()
@@ -297,17 +308,13 @@ class Parsed:
     # -- entities
     def _entities(self):
         graph = self.graph
-        for subject in sorted(set(graph.subjects()), key=str):
-            if not isinstance(subject, URIRef) or (subject, RDF.type, OWL.Ontology) in graph:
-                continue
+        subjects = [s for s in sorted(set(graph.subjects()), key=str)
+                    if isinstance(s, URIRef) and (s, RDF.type, OWL.Ontology) not in graph]
+        for subject in subjects:
             types = set(graph.objects(subject, RDF.type))
             kind = next((kind for rdf_class, kind in KINDS if rdf_class in types), None)
-            if kind is None:
-                continue
-            self.entities[str(subject)] = kind
-            for rdf_class in sorted(types, key=str):
-                if isinstance(rdf_class, URIRef):
-                    self.add_fact(self.term_name(subject), 'rdf:type', self.term_name(rdf_class), subject)
+            if kind is not None:
+                self.entities[str(subject)] = kind
         for predicate in CLASS_ENDPOINTS:
             for s, o in graph.subject_objects(predicate):
                 for node in (s, o):
@@ -316,6 +323,23 @@ class Parsed:
         for prop in graph.objects(None, OWL.onProperty):
             if isinstance(prop, URIRef) and str(prop) not in self.entities:
                 self.entities[str(prop)] = 'object_property'
+        # A subject with the type owl:Thing, a class of the file or an IRI outside VOCABULARIES is an individual. Another
+        # subject has no kind: it gets no kb_entity row, but its type facts and annotation facts stay, so the view
+        # fact_unknown_term lists it, and counts() lists it in subjects_without_kind.
+        for subject in subjects:
+            if str(subject) in self.entities:
+                continue
+            if any(isinstance(t, URIRef) and (t == OWL.Thing or self.entities.get(str(t)) == 'class'
+                                              or not str(t).startswith(VOCABULARIES))
+                   for t in graph.objects(subject, RDF.type)):
+                self.entities[str(subject)] = 'individual'
+            else:
+                self.without_kind.add(str(subject))
+        for subject in subjects:
+            if str(subject) in self.entities or str(subject) in self.without_kind:
+                for rdf_class in sorted(graph.objects(subject, RDF.type), key=str):
+                    if isinstance(rdf_class, URIRef):
+                        self.add_fact(self.term_name(subject), 'rdf:type', self.term_name(rdf_class), subject)
 
     # -- expressions
     def _expressions(self):
@@ -396,7 +420,8 @@ class Parsed:
     def _annotations(self):
         for predicate in ANNOTATIONS:
             for s, o in self.graph.subject_objects(predicate):
-                if not (isinstance(s, URIRef) and isinstance(o, Literal)) or str(s) not in self.entities:
+                if not (isinstance(s, URIRef) and isinstance(o, Literal)) or (
+                        str(s) not in self.entities and str(s) not in self.without_kind):
                     continue
                 text, kind, datatype, language = self.term(o)
                 self.add_fact(self.term_name(s), compact(predicate), text, s, kind, datatype, language)
@@ -427,7 +452,8 @@ class Parsed:
                     class_expressions=sum(kinds.values()) - restrictions, by_kind=dict(sorted(kinds.items())),
                     entities=len(self.entities), facts=len(self.facts),
                     unlocated=sum(1 for f in self.facts.values() if f['line'] is None),
-                    unused_predicates=dict(sorted(unused.items())))
+                    unused_predicates=dict(sorted(unused.items())),
+                    subjects_without_kind=sorted(self.without_kind))
 
 
 def count(path):
@@ -486,11 +512,78 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
                 forms=forms, facts=facts)
 
 
+def _as_of(db_path):
+    """As-of date of the merge of pointer meanings: the key as_of of the checks.json of the KB folder of db_path, else
+    the date of today."""
+    return passages.checks_as_of(passages.kb_checks(db_path)) or date.today().isoformat()
+
+
+def _merge_pointers(db, data, domain_id, as_of):
+    """Compare the new meanings of data with the meanings of db that are current at as_of in domain_id.
+
+    A new pointer meaning of an entity with a current defined meaning gets no row: its forms go to each current
+    defined meaning of the entity. A new defined meaning takes the forms of each current pointer meaning of its entity,
+    and the pointer meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
+    canonical form of one language becomes a synonym."""
+    ontology.use_as_of(db, as_of)
+    current = defaultdict(list)
+    for mid, entity, status in db.execute('SELECT meaning_id,entity_id,definition_status FROM current_meaning '
+                                          'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
+        current[entity].append((mid, status))
+
+    def attach(mid, labels):
+        held = {r[0] for r in db.execute('SELECT form_id FROM kb_meaning_form WHERE meaning_id=?', (mid,))}
+        canonical = {r[0] for r in db.execute("SELECT f.language FROM kb_meaning_form mf JOIN kb_lexical_form f "
+                                              "USING(form_id) WHERE mf.meaning_id=? AND mf.form_type='canonical'", (mid,))}
+        for f in data['forms']:
+            if f['meaning_id'] == mid:
+                held.add(ontology.form_id(f['written_form'], f['language']))
+                if f['form_type'] == 'canonical':
+                    canonical.add(f['language'])
+        for written, language, passage_id in labels:
+            if ontology.form_id(written, language) in held:
+                continue
+            held.add(ontology.form_id(written, language))
+            form_type = ontology._form_type(written, language in canonical)
+            if form_type == 'canonical':
+                canonical.add(language)
+            data['forms'].append(dict(meaning_id=mid, written_form=written, language=language, passage_id=passage_id,
+                                      form_type=form_type))
+
+    kept, closed = [], []
+    for m in data['meanings']:
+        stored = current.get(m['entity_id'], [])
+        if m.get('definition_status') == 'pointer':
+            defined = [mid for mid, status in stored if status == 'defined']
+            if defined:
+                labels = [(f['written_form'], f['language'], f['passage_id']) for f in data['forms']
+                          if f['meaning_id'] == m['meaning_id']]
+                data['forms'] = [f for f in data['forms'] if f['meaning_id'] != m['meaning_id']]
+                for mid in defined:
+                    attach(mid, labels)
+                continue
+        else:
+            for mid, status in stored:
+                if status == 'pointer' and mid not in closed:
+                    attach(m['meaning_id'], db.execute(
+                        'SELECT f.written_form,f.language,mf.passage_id FROM kb_meaning_form mf JOIN kb_lexical_form f '
+                        'USING(form_id) WHERE mf.meaning_id=? ORDER BY f.language,f.written_form', (mid,)).fetchall())
+                    closed.append(mid)
+        kept.append(m)
+    for mid in closed:
+        cursor = db.execute('SELECT * FROM kb_meaning WHERE meaning_id=?', (mid,))
+        row = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
+        kept.append(dict(row, valid_until=as_of))
+    data['meanings'] = kept
+
+
 def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False):
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
 
     A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
-    a skipped meaning. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs (see compact)."""
+    a skipped meaning. _merge_pointers compares the pointer meanings and the defined meanings with the current meanings
+    of the knowledge base. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs
+    (see compact)."""
     db = ontology.open_db(db_path, 'update' if update else 'load')
     try:
         if not db.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
@@ -508,7 +601,8 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
         meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
         data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
         data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
-        cited = {r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
+        _merge_pointers(db, data, domain_id, _as_of(db_path))
+        cited ={r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
         data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
         result = ontology.load(db, data)
     finally:

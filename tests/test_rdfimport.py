@@ -273,6 +273,115 @@ class EntityWithoutDefinition(unittest.TestCase):
             db.close()
 
 
+TURTLE_DEFINED = """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Part a owl:Class ;
+    rdfs:label "Part"@en ;
+    rdfs:comment "A piece of a system."@en .
+"""
+
+TURTLE_LABEL = """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Part a owl:Class ;
+    rdfs:label "Part"@en , "Component"@en .
+"""
+
+
+class PointerAndDefinedMeaningInTwoFiles(unittest.TestCase):
+    """One file defines an entity, another file gives only its labels. In both import orders the knowledge base holds
+    one current meaning of the entity: the defined meaning, with the labels of both files."""
+
+    def run_order(self, first, second):
+        with tempfile.TemporaryDirectory() as d:
+            db_path = schema_db(d)
+            paths = []
+            for name, text in (first, second):
+                path = Path(d) / name
+                path.write_text(text)
+                paths.append(path)
+            rdfimport.write(db_path, paths[0], 'S1')
+            rdfimport.write(db_path, paths[1], 'S2')
+            db = sqlite3.connect(db_path)
+            ontology.use_as_of(db, rdfimport._as_of(db_path))
+            current = db.execute("SELECT definition_status,definition FROM current_meaning "
+                                 "WHERE entity_id='http://example.org/Part'").fetchall()
+            forms = db.execute("SELECT label,form_type FROM entity_label WHERE entity_id='http://example.org/Part' "
+                               "ORDER BY label").fetchall()
+            closed = db.execute("SELECT count(*) FROM kb_meaning WHERE definition_status='pointer' "
+                                "AND valid_until IS NOT NULL").fetchone()[0]
+            db.close()
+        return current, forms, closed
+
+    def test_defined_then_label(self):
+        current, forms, closed = self.run_order(('a.ttl', TURTLE_DEFINED), ('b.ttl', TURTLE_LABEL))
+        self.assertEqual(current, [('defined', 'A piece of a system.')])
+        self.assertEqual(forms, [('Component', 'synonym'), ('Part', 'canonical')])
+        self.assertEqual(closed, 0)
+
+    def test_label_then_defined(self):
+        current, forms, closed = self.run_order(('b.ttl', TURTLE_LABEL), ('a.ttl', TURTLE_DEFINED))
+        self.assertEqual(current, [('defined', 'A piece of a system.')])
+        self.assertEqual(forms, [('Component', 'synonym'), ('Part', 'canonical')])
+        self.assertEqual(closed, 1)
+
+
+TURTLE_INDIVIDUAL = """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Gasket a owl:Class .
+
+ex:g1 a ex:Gasket ;
+    rdfs:label "G1"@en ;
+    rdfs:comment "Gasket number one."@en .
+
+ex:m1 a ex:Material .
+
+ex:p1 a rdf:Property ;
+    rdfs:label "P1"@en .
+
+ex:n1 rdfs:label "N1"@en .
+"""
+
+
+class SubjectWithoutKindType(unittest.TestCase):
+    """A subject typed by a class of the file or by an IRI outside the RDF, RDFS, OWL and XSD vocabularies is an
+    individual. Another subject keeps its type and label facts and counts() names it."""
+
+    def test_individual_and_subjects_without_kind(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / 'ind.ttl'
+            source.write_text(TURTLE_INDIVIDUAL)
+            parsed = rdfimport.Parsed(source)
+            self.assertEqual(parsed.entities['http://example.org/g1'], 'individual')
+            self.assertEqual(parsed.entities['http://example.org/m1'], 'individual')
+            self.assertEqual(parsed.counts()['subjects_without_kind'],
+                             ['http://example.org/n1', 'http://example.org/p1'])
+            triples = {(f['subject'], f['predicate'], f['object']) for f in parsed.facts.values()}
+            self.assertIn(('http://example.org/g1', 'rdf:type', 'http://example.org/Gasket'), triples)
+            self.assertIn(('http://example.org/p1', 'rdf:type', 'rdf:Property'), triples)
+            self.assertIn(('http://example.org/n1', 'rdfs:label', 'N1'), triples)
+            data = rdfimport.records(parsed, 'S1')
+            (meaning,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/g1']
+            self.assertEqual(meaning['definition'], 'Gasket number one.')
+            self.assertEqual([f['written_form'] for f in data['forms'] if f['meaning_id'] == meaning['meaning_id']],
+                             ['G1'])
+            db_path = schema_db(d)
+            rdfimport.write(db_path, source, 'S1')
+            db = sqlite3.connect(db_path)
+            ontology.use_as_of(db, rdfimport._as_of(db_path))
+            self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='http://example.org/g1'"
+                                        ).fetchone()[0], 'individual')
+            self.assertEqual(sorted({r[0] for r in db.execute('SELECT term FROM fact_unknown_term')}),
+                             ['http://example.org/Material', 'http://example.org/n1', 'http://example.org/p1'])
+            db.close()
+
+
 class RdfIdWithoutBase(unittest.TestCase):
     def test_line_and_iri(self):
         with tempfile.TemporaryDirectory() as d:
