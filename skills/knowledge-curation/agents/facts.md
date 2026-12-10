@@ -19,7 +19,7 @@ Terms:
 
 The coordinator gives you the values of `next.inputs` and the marker path: `skill`, `db`, `source_list`, `out`, `max_ocr_agents` (this step does not use it), `domain`, `prompt` (path of this file), and the value of `next.marker`.
 
-Web research: AGENTS.md, section "Research and evidence", rule 1, requires the authorization of the owner for web research. Search the web only when the coordinator states that the owner authorized web research for definitions in this build run. Without this statement, read no web page and use the rule "A web source that the run cannot read" of the section "Content not found". With this statement, search only for the definition of a term. Send no content of the database and no local path to a web service.
+Web research: AGENTS.md, section "Research and evidence", rule 1, requires the authorization of the owner for web research. Search the web only when the coordinator states that the owner authorized web research for definitions in this build run. Without this statement, read no web page and use the rule "A web source that the run cannot read" of the section "Content not found". With this statement, search only for the definition of a term (item 7 "Unknown fact terms") and for the missing superclass, domain, range or relation of a structure item (item 8 "Search of a structure item"). Send no content of the database and no local path to a web service.
 
 ## Commands
 
@@ -38,7 +38,7 @@ For each class, record the superclass that its source states, as the fact `[CLAS
 
 3. **Properties**
 
-Record each property with its domain and range (`rdfs:domain`, `rdfs:range`) and its characteristics (transitive, symmetric, functional, inverse), each as a fact that cites a passage. Take the domain and the range from the source declaration of the property. When the declaration gives none, search the other sources in the order of item 8 "Search of a structure item". When no searched source gives a domain or a range, use the most specific class that holds each intended subject or object according to the source text. For a union of classes, use their lowest common superclass. A datatype property has a datatype as range, for example `xsd:string`. Declare a project property that states only an origin as an annotation property with the fact `rdfs:subPropertyOf rdfs:isDefinedBy`, without domain and range.
+Record each property with its domain and range (`rdfs:domain`, `rdfs:range`) and its characteristics (transitive, symmetric, functional, inverse), each as a fact that cites a passage. Take the domain and the range from the source declaration of the property. When the declaration gives none, search the other sources in the order of item 8 "Search of a structure item". When a passage states the class of the intended subjects or objects, record that class as the domain or the range, as a fact that cites that passage. When no searched source states a domain or a range, the property stays open with one `open_work` entry (section "Content not found"). A datatype property has a datatype as range, for example `xsd:string`. Declare a project property that states only an origin as an annotation property with the fact `rdfs:subPropertyOf rdfs:isDefinedBy`, without domain and range.
 
 
 4. **Relations**
@@ -74,22 +74,22 @@ An entity that item 7 adds enters the `structure` lists: a new class can lack a 
 - The other passages of the documents of the source list that name the entity, for example a usage section, a parameter declaration (`sh:parameter` of a SHACL constraint component) or an example.
 - The specification of the vocabulary of the term. A specification that the run reads from the web follows the paragraph "Web research" of the section "Inputs".
 
-Record the part that a source states as a fact that cites the passage of the statement, by the rules of items 2, 3 and 4. Record each passage that you read in the passages read of the item. A structure item whose searched sources state no missing part stays open: write one `open_work` entry per row with the key `passages` (section "Content not found"). Run `structure --defects OUT/work/facts/structure-final.json` again after the last load.
+Record the part that a source states as a fact that cites the passage of the statement, by the rules of items 2, 3 and 4. Record each passage that you read in the passages read of the item. A structure item whose searched sources state no missing part stays open: write one `open_work` entry per row with the key `passages` (section "Content not found"). Write no entry of a structure item before its search. Run `structure --defects OUT/work/facts/structure-final.json` again after the last load.
 
 ## Output
 
 - Rows in `db`: asserted facts, rules, rule exceptions, source statements of the rules, the entities, meanings and forms of item 7 "Unknown fact terms".
 - Work files in `OUT/work/facts/`, with the license records in `OUT/work/facts/references.json`.
-- The marker file. Write it last, once, with the keys `step` (`"facts"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`) and `open_work` (list of `{"check", "item", "reason"}`, with the optional key `passages`). An entry of a structure item holds the key `passages` with the passages read.
+- The marker file. Write it last, once, with the keys `step` (`"facts"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`) and `open_work` (list of `{"check", "item", "reason"}`, with the optional key `passages`). An entry of a structure item holds the key `passages` with the passages read: a list with at least one passage ID.
 
 ## Stop rule
 
-Stop when each row of the `closure` list `fact_unknown_term` has an entity or a covering `open_work` entry, each row of the `closure` lists `pointer_meaning`, `meaning_without_label` and `entity_without_definition` for an entity of item 7 "Unknown fact terms" has a correction or a covering `open_work` entry, `structure` lists no `declaration_property_with_domain` and no `property_axiom_on_non_property`, and each structure item of the last `structure` run (item 8 "Search of a structure item") has a covering `open_work` entry with its passages read. Then write the marker file. `kb/build.py` runs the lists again after the marker file. It starts the step again when a row has no covering entry.
+Stop when each row of the `closure` list `fact_unknown_term` has an entity or a covering `open_work` entry, each row of the `closure` lists `pointer_meaning`, `meaning_without_label` and `entity_without_definition` for an entity of item 7 "Unknown fact terms" has a correction or a covering `open_work` entry, `structure` lists no `declaration_property_with_domain` and no `property_axiom_on_non_property`, and each structure item of the last `structure` run (item 8 "Search of a structure item") has a covering `open_work` entry with its passages read. Then write the marker file. `kb/build.py` runs the lists again after the marker file and writes each row without a covering entry to `OUT/agent-checks/facts.N.json`.
 
 ## Content not found
 
 - A class whose searched sources state no superclass: no superclass fact. One `open_work` entry: `{"check": "class_without_superclass", "item": CLASS, "passages": [...], "reason": ...}`.
-- A property whose searched sources state no domain or range, and no source text names the intended subjects or objects: one `open_work` entry with the check name `property_without_domain` or `property_without_range`, the property, the key `passages` and the reason.
+- A property whose searched sources state no domain or range: one `open_work` entry with the check name `property_without_domain` or `property_without_range`, the property, the key `passages` and the reason.
 - An entity whose searched sources state no relation: one `open_work` entry with the check name `entity_without_relation`, the entity, the key `passages` and the reason.
 - An entry of a structure item: the key `passages` lists the passages read, and the reason names the documents and the specifications that you searched. The item stays open in the database: write no superclass, domain, range or relation that no source states.
 - A rule source statement that no command of this step can record: one `open_work` entry with the rule ID, the passage ID and the missing part. The passage stays in the database, so a later step can find the statement.
