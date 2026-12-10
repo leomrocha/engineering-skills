@@ -47,6 +47,16 @@ class BuildTest(unittest.TestCase):
     def build(self):
         return build.build(self.db, self.listing, self.out, 3)
 
+    def write_marker(self, step, open_work=None):
+        """Write the marker file of step. open_work None: one entry with a reason for each row of the check lists of
+        the step (build.check_lists)."""
+        if open_work is None:
+            open_work = [{'check': qualified.split('.', 1)[1], 'item': build.item_key(qualified.split('.', 1)[1], row),
+                          'reason': 'no source passage states the missing part'}
+                         for qualified, rows in build.check_lists(self.db, step)['lists'].items() for row in rows]
+        (self.out / 'agent-done').mkdir(exist_ok=True)
+        (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': open_work}))
+
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
@@ -68,27 +78,106 @@ class BuildTest(unittest.TestCase):
         with mock.patch.object(build, 'run_step', side_effect=AssertionError('a finished step ran')):
             state = self.build()
         self.assertEqual(state['next']['step'], 'terms')
-        (self.out / 'agent-done').mkdir()
-        (self.out / 'agent-done' / 'terms.json').write_text('{}')
+        self.write_marker('terms')
         with mock.patch.object(build, 'run_step', side_effect=AssertionError('a finished step ran')):
             state = self.build()
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(state['finished'][-1], 'terms')
         for step in ('meanings', 'facts', 'checks'):
-            (self.out / 'agent-done' / f'{step}.json').write_text('{}')
-        state = self.build()
+            self.write_marker(step)
+            state = self.build()
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
 
     def test_each_agent_stop_holds_the_prompt_file_of_its_step(self):
         self.build()
-        (self.out / 'agent-done').mkdir()
         for step in ('terms', 'meanings', 'facts', 'checks'):
             state = self.build()
             self.assertEqual(state['next']['step'], step)
             self.assertEqual(state['next']['inputs']['prompt'], f'skills/knowledge-curation/agents/{step}.md')
-            (self.out / 'agent-done' / f'{step}.json').write_text('{}')
+            self.write_marker(step)
         self.assertEqual(self.build()['status'], 'complete')
+
+    def counts(self):
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0]
+                    for t in ('kb_entity', 'kb_meaning', 'kb_fact', 'src_source_passage')}
+
+    def test_marker_with_unresolved_items_is_not_accepted(self):
+        self.build()
+        before = self.counts()
+        self.write_marker('terms', [])
+        state = self.build()
+        self.assertEqual(state['status'], 'waiting')
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertNotIn('terms', state['finished'])
+        self.assertFalse((self.out / 'agent-done' / 'terms.json').exists())
+        rejected = self.out / 'agent-done' / 'terms.rejected-1.json'
+        self.assertEqual(json.loads(rejected.read_text())['step'], 'terms')
+        remaining = state['next']['inputs']['remaining']
+        self.assertEqual(remaining['counts'], {'coverage.document_without_recognition': 3,
+                                               'coverage.document_without_term_run': 3})
+        self.assertEqual(remaining['rejected_marker'], str(rejected))
+        result = json.loads(Path(remaining['file']).read_text())
+        self.assertFalse(result['accepted'])
+        self.assertEqual(sorted(r[0] for r in result['remaining']['coverage.document_without_term_run']),
+                         ['doc:a', 'doc:b', 'doc:c'])
+        self.assertEqual(self.counts(), before)
+        state = self.build()
+        self.assertEqual(state['next']['inputs']['remaining']['file'], remaining['file'])
+        self.assertEqual(len(state['step_checks']['terms']), 1)
+
+    def test_entry_without_reason_or_passages_covers_no_item(self):
+        self.build()
+        self.write_marker('terms', [{'check': name, 'item': document}
+                                    for name in ('document_without_recognition', 'document_without_term_run')
+                                    for document in ('doc:a', 'doc:b', 'doc:c')])
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertEqual(state['next']['inputs']['remaining']['counts'],
+                         {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
+
+    def test_entry_for_one_document_leaves_the_other_documents(self):
+        self.build()
+        self.write_marker('terms', [{'check': 'coverage', 'item': 'doc:a', 'reason': 'no text'}])
+        state = self.build()
+        self.assertEqual(state['next']['inputs']['remaining']['counts'],
+                         {'coverage.document_without_recognition': 2, 'coverage.document_without_term_run': 2})
+
+    def test_restart_then_entries_with_passages_read_accept_the_step(self):
+        self.build()
+        self.write_marker('terms', [])
+        self.assertEqual(self.build()['next']['step'], 'terms')
+        self.write_marker('terms', [{'check': name, 'item': document, 'passages': ['psg-1']}
+                                    for name in ('document_without_recognition', 'document_without_term_run')
+                                    for document in ('doc:a', 'doc:b', 'doc:c')])
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertNotIn('remaining', state['next']['inputs'])
+        self.assertEqual(state['finished'][-1], 'terms')
+        [first, second] = state['step_checks']['terms']
+        self.assertEqual((first['accepted'], second['accepted'], second['attempt']), (False, True, 2))
+        self.assertEqual(state['records']['terms']['checks'], second['file'])
+        self.assertEqual(state['records']['terms']['counts']['coverage.document_without_term_run'], 3)
+        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
+        self.assertTrue((self.out / 'agent-done' / 'terms.rejected-1.json').is_file())
+
+    def test_marker_that_is_no_json_is_not_accepted(self):
+        self.build()
+        (self.out / 'agent-done').mkdir()
+        (self.out / 'agent-done' / 'terms.json').write_text('not json')
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertEqual((self.out / 'agent-done' / 'terms.rejected-1.json').read_text(), 'not json')
+
+    def test_item_of_a_list_with_a_key_of_two_cells(self):
+        checked = {'lists': {'closure.untriaged_candidate': [['doc:a', 'pump', 'pattern', 4, None],
+                                                             ['doc:a', 'valve', 'pattern', 2, None]]}}
+        marker = {'open_work': [{'check': 'untriaged_candidate', 'item': ['doc:a', 'pump'], 'reason': 'r'},
+                                {'check': 'untriaged_candidate', 'item': 'doc:a', 'reason': 'r'}]}
+        self.assertEqual(build.remaining_items(checked, marker),
+                         {'closure.untriaged_candidate': [['doc:a', 'valve', 'pattern', 2, None]]})
 
     def pdf_sources(self):
         """A source list with one PDF of two pages."""

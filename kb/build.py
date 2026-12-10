@@ -40,13 +40,28 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 manifest.json.
   terms, meanings, facts, checks
                 Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
-                that has no marker file OUT/agent-done/STEP.json. next.inputs holds the skill file, the database,
+                that has no marker file OUT/agent-done/STEP.json or whose check (below) finds remaining items.
+                next.inputs holds the skill file, the database,
                 the source list, the output folder, max_ocr_agents, the domain and the prompt file of the step
                 (prompt: skills/knowledge-curation/agents/STEP.md, AGENT_PROMPTS). The agent of the step writes
                 the marker file when the step ends.
 
+Check of an agent step. When the marker file of an agent step exists, the command runs the check lists of the step
+(STEP_CHECKS: lists of closure, coverage and structure of kb/ontology.py) on --db. A remaining item is a row of one
+of these lists. An open_work entry of the marker file covers a remaining item when the entry holds: the key check
+with the list name or the command name (closure, coverage or structure); the key item with the key of the row (the
+first ITEM_WIDTH cells of the row: a string for a key of one cell, a list of strings for a key of more cells); and a
+non-empty string reason or a non-empty list passages (the passages that the agent read). The command accepts the step
+when each remaining item has a covering entry. Else the command renames the marker file to
+OUT/agent-done/STEP.rejected-N.json (N: the attempt number), writes the remaining items to
+OUT/agent-checks/STEP.N.json and stops at the same step again: next.inputs.remaining holds the file and the count of
+remaining items of each list. The records of the database stay unchanged. The as-of date of the checks is the key
+as_of of the checks.json of the KB folder, else the date of today. The triage rules of closure come from
+kb/triage_rules.json (kb/triage.py RULES_FILE). The record of an accepted step holds the result file and the counts.
+
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
-agent step to run next: step, inputs, marker) and the options of the run (db, source_list, max_ocr_agents,
+agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
+accepted, file, marker, attempt, counts, remaining_counts) and the options of the run (db, source_list, max_ocr_agents,
 short_pdf_pages, domain, domain_label). A later run reads the file, skips each finished step and continues with the
 first step that is not finished. A later run with another value of one of these options stops with exit code 2: the
 finished steps belong to the stored values. A code step that fails stops the run with exit code 2 and stays
@@ -56,6 +71,8 @@ Dependency order: load needs the span maps, and the span maps need the assembled
 Therefore seed runs before the pdf stop and load runs after pdf-assemble.
 """
 import argparse
+from contextlib import closing
+from datetime import date
 import json
 from pathlib import Path
 import sqlite3
@@ -68,8 +85,10 @@ import acquire  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
+import passages  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
+import triage  # noqa: E402
 
 STATE_FILE = 'build-state.json'
 # Options that the state file stores. A later run with the same --out gives the same values.
@@ -90,6 +109,26 @@ MEANINGS_PROMPT = settings.value('MEANINGS_PROMPT', 'skills/knowledge-curation/a
 FACTS_PROMPT = settings.value('FACTS_PROMPT', 'skills/knowledge-curation/agents/facts.md')
 CHECKS_PROMPT = settings.value('CHECKS_PROMPT', 'skills/knowledge-curation/agents/checks.md')
 AGENT_PROMPTS = {'terms': TERMS_PROMPT, 'meanings': MEANINGS_PROMPT, 'facts': FACTS_PROMPT, 'checks': CHECKS_PROMPT}
+CHECKS_DIR = 'agent-checks'
+# Check lists of each agent step: command of kb/ontology.py -> list names. The lists come from the stop rule and the
+# work of the prompt of the step. None: every list of closure, coverage and structure (key review excluded).
+STEP_CHECKS = {
+    'terms': {'closure': ('untriaged_candidate', 'triage_rule_unchecked'),
+              'coverage': ('document_without_term_run', 'document_without_recognition')},
+    'meanings': {'closure': ('unresolved_occurrence', 'ambiguous_occurrence', 'entity_without_definition',
+                             'pointer_meaning', 'meaning_without_label'),
+                 'coverage': ('cited_passage_without_summary',),
+                 'structure': ('shared_canonical_label', 'entity_with_two_names')},
+    'facts': {'closure': ('fact_unknown_term',),
+              'structure': ('class_without_superclass', 'entity_without_relation', 'property_without_domain',
+                            'property_without_range', 'declaration_property_with_domain',
+                            'property_axiom_on_non_property')},
+    'checks': {'closure': None, 'coverage': None, 'structure': None},
+}
+# Count of the first cells of a row that identify the item of a list. A list without a key here: 1.
+ITEM_WIDTH = {'untriaged_candidate': 2, 'decision_without_review': 4, 'fact_unknown_term': 2,
+              'shared_canonical_label': 3, 'declaration_property_with_domain': 2, 'property_axiom_on_non_property': 3,
+              'superseded_rule_open': 2, 'type_from_domain_only': 2, 'violation': 2}
 
 
 def read_state(out):
@@ -213,6 +252,103 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
                        'max_ocr_agents': max_agents, 'domain': domain, 'prompt': AGENT_PROMPTS[step]}}
 
 
+def check_lists(db, step):
+    """Run the check lists of the agent step step (STEP_CHECKS) on the database file db, read-only.
+
+    Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
+    the checks.json of the KB folder (passages.checks_as_of), else the date of today. structure reads the keys
+    declaration and upper of the same checks. closure reads the triage rules of kb/triage_rules.json."""
+    kb_file = passages.kb_checks(db)
+    as_of = passages.checks_as_of(kb_file) or date.today().isoformat()
+    path, checks = passages.read_checks(kb_file)
+    values = {name: passages.checks_option(path, checks, name) if checks is not None else passages.OPTION_DEFAULTS[name]
+              for name in ('declaration', 'upper')}
+    commands = {
+        'closure': lambda connection: ontology.closure(
+            connection, triage.read_rules(triage.rules_path())['rules']),
+        'coverage': ontology.coverage,
+        'structure': lambda connection: ontology.structure(connection, values['declaration'], values['upper']),
+    }
+    lists = {}
+    with closing(ontology.open_db(db, 'read')) as connection:
+        ontology.use_as_of(connection, as_of)
+        for command, names in STEP_CHECKS[step].items():
+            result = commands[command](connection)
+            for name, value in result.items():
+                if name == 'review' or not (isinstance(value, dict) and 'items' in value):
+                    continue
+                if names is None or name in names:
+                    lists[f'{command}.{name}'] = value['items']
+    return dict(as_of=as_of, lists=lists)
+
+
+def item_key(name, row):
+    """The key of a row of the list name: the first ITEM_WIDTH cells as strings. A row that is not a list: the row."""
+    if not isinstance(row, (list, tuple)):
+        return row
+    return [str(cell) for cell in row[:ITEM_WIDTH.get(name, 1)]]
+
+
+def entry_key(entry):
+    """The item of an open_work entry in the form of item_key: a string gives a list of one string."""
+    item = entry.get('item')
+    if isinstance(item, (list, tuple)):
+        return [str(cell) for cell in item]
+    return [str(item)] if item is not None else None
+
+
+def entry_complete(entry):
+    """True when the open_work entry names the reason (non-empty string) or the passages read (non-empty list)."""
+    reason, read = entry.get('reason'), entry.get('passages')
+    return (isinstance(reason, str) and bool(reason.strip())) or (isinstance(read, list) and bool(read))
+
+
+def remaining_items(checked, marker):
+    """The rows of the check lists that no complete open_work entry of the marker covers (module text). Result: dict
+    'COMMAND.LIST' -> rows, only lists with rows. A marker that is no JSON object, or open_work that is no list, covers
+    no row."""
+    entries = marker.get('open_work') if isinstance(marker, dict) else None
+    entries = [e for e in entries if isinstance(e, dict) and entry_complete(e)] if isinstance(entries, list) else []
+    out = {}
+    for qualified, rows in checked['lists'].items():
+        command, name = qualified.split('.', 1)
+        keys = [entry_key(e) for e in entries if e.get('check') in (command, name)]
+        left = [row for row in rows if item_key(name, row) not in keys]
+        if left:
+            out[qualified] = left
+    return out
+
+
+def check_agent_step(out, step, db, attempt):
+    """Check the agent step step after its marker file: run check_lists and compare with the open_work entries.
+
+    Writes OUT/agent-checks/STEP.ATTEMPT.json with the as-of date, the marker file, the rows of each list and the
+    remaining items. When items remain, renames the marker file to OUT/agent-done/STEP.rejected-ATTEMPT.json. Result:
+    dict(accepted, file, counts, remaining_counts, marker)."""
+    marker_file = Path(out) / AGENT_DONE_DIR / f'{step}.json'
+    try:
+        marker = json.loads(marker_file.read_text(encoding='utf-8'))
+    except ValueError:
+        marker = None
+    checked = check_lists(db, step)
+    remaining = remaining_items(checked, marker)
+    accepted = not remaining
+    if not accepted:
+        kept = marker_file.with_name(f'{step}.rejected-{attempt}.json')
+        marker_file.replace(kept)
+        marker_file = kept
+    folder = Path(out) / CHECKS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    result_file = folder / f'{step}.{attempt}.json'
+    result_file.write_text(json.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
+                                           marker=str(marker_file), accepted=accepted, lists=checked['lists'],
+                                           remaining=remaining), indent=1, ensure_ascii=False) + '\n',
+                           encoding='utf-8')
+    return dict(accepted=accepted, file=str(result_file), marker=str(marker_file), attempt=attempt,
+                counts={name: len(rows) for name, rows in checked['lists'].items()},
+                remaining_counts={name: len(rows) for name, rows in remaining.items()})
+
+
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
@@ -262,9 +398,20 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     for step in AGENT_STEPS:
         if step in state['finished']:
             continue
-        if not (out / AGENT_DONE_DIR / f'{step}.json').is_file():
-            return stop(agent_stop(out, step, db, source_list, max_ocr_agents, domain))
-        finish(step)
+        attempts = state.setdefault('step_checks', {}).setdefault(step, [])
+        if (out / AGENT_DONE_DIR / f'{step}.json').is_file():
+            result = check_agent_step(out, step, db, len(attempts) + 1)
+            attempts.append(result)
+            write_state(out, state)
+            if result['accepted']:
+                finish(step, dict(checks=result['file'], counts=result['counts']))
+                continue
+        waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
+        if attempts:
+            last = attempts[-1]
+            waiting['inputs']['remaining'] = dict(file=last['file'], counts=last['remaining_counts'],
+                                                  rejected_marker=last['marker'])
+        return stop(waiting)
     state['status'] = 'complete'
     write_state(out, state)
     return state
