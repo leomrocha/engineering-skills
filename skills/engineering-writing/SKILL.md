@@ -20,7 +20,16 @@ Select `engineering-controlled-language` by installed skill ID. If the client di
    1. Match each requested deliverable to the passage that supplies it. When reconciling records, tell the reader where to record the source location for each unmatched item. For a verification, compare the value and unit with the cited requirement and state which result fails. When assessing an unmeasured process, identify the start and end events, the record used for each total and the event counted once per cycle. A request limited to scope or one recorded value receives that scope or value.
    2. Trace each consequential claim to evidence covering the same component, operation and conditions. Supply the source locator for each discrepancy that needs verification. Describe each component’s permitted actions and limits when these determine how a procedure works. Distinguish the duration of a measured command from the duration of the entire process. For an audit, report the finding from the artifact and its source. State an approval requirement only when its governing source applies to the request.
    3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. Use the existing checker for explicit structure or protected text when needed.
-5. Correct omissions, unsupported claims and format errors together. Recheck the affected passages and deliver the answer.
+5. Check each sentence, title, heading, label and list item against these wording rules. The project owner is the person who requests the work and makes its decisions.
+   1. Write active sentences. Name the actor first. A past participle after a noun, for example "the file extracted by the script", is a passive form: write "the file that the script extracted".
+   2. State a fact with a measurement, a condition or a source. Use an evaluative adjective or adverb, for example "main", "good", "large" or "clearly", only with a cited source or a stated comparison.
+   3. Use literal words. Use no idiom and no metaphor.
+   4. Use the positive form when one exists. State what exists, then what changes. Use no double negation.
+   5. Start each title, heading and label with its subject or its action, never with "The" or a count.
+   6. Name the content that a reference points to, for example the title of an item in quotes. Use no positional pointer, such as "the point above" or "item 4".
+   7. Use the verbs "have", "contain" or "store" in place of "hold". In place of a general verb such as "cover" or "handle", list each call, case or task that the verb names.
+   8. Define each term and each acronym at first use, before the text uses it. Define a computed value with one example. Use the exact term of the source or of the project owner, and keep the names that the project owner gave. Use no label of your own. Give each code a readable name.
+6. Correct omissions, unsupported claims, wording errors and format errors together. Recheck the affected passages and deliver the answer.
 
 ## Format the content
 
@@ -31,12 +40,12 @@ Select `engineering-controlled-language` by installed skill ID. If the client di
 5. Preserve every in-scope detail when revising format. Keep the existing order and identifiers where they carry meaning.
 6. Use **Why** for the reason an action is needed. State the decision, requirement or problem that makes it necessary.
 7. Put a label line before each list. The label names the content of the list.
-8. Explain an item with new sentences: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
-9. Keep the format of the last accepted reply. On a request to resend, resend the complete text.
+8. Explain an item with sentences of your own, with no copy of the file text: what exists, what changes, what follows, and one example. Quote only the line under discussion from a file that the reader has. For a change of a text or a format, show the line before and after the change.
+9. Keep the format of the last reply that the project owner accepted. On a request to resend, resend the complete text.
 
 ## Write a plan or proposal
 
-Give each proposal subject a numbered heading. Under it, use the six unnumbered field headings shown below, in order. Leave a blank line before and after each field heading. Leave a field empty when no content exists for it.
+Give each proposal subject a numbered heading. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave a blank line before and after each field heading. Leave a field empty when no content exists for it.
 
 **What**
 
@@ -62,17 +71,17 @@ Give the steps in dependency order, one numbered action per line. State what mus
 
 Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output.
 
-Keep proposals separate from author decisions and executed work. Follow the applicable execution authorization before taking any planned action.
+Keep proposals separate from decisions of the project owner and from executed work. Follow the applicable execution authorization before taking any planned action.
 
 1. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points.
 2. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
 3. Check completed work before assigning another iteration. If an item stalls, follow the project's failure procedure and advance an independent item only when its work and dependencies permit it.
 4. Title each plan item with its actor, its action and its object, for example "Extracting tables from the supplier PDF files with one agent".
 5. Present an order of steps as an assumption until a dependency analysis exists. Name the analysis that supports the order.
-6. Describe a repeated procedure as a loop: steps, inputs, outputs, cases and parallel work.
+6. Describe a procedure that runs once per item as a loop: steps, inputs, outputs, the conditions that select a different step, and the steps that run in parallel.
 7. After a correction of one item, recheck every item of the plan for the same cause.
 8. Describe the current state first, in its own section, with file and line for each observation. Give each proposition against that state in a second section, under the label "Proposition".
-9. Use the form that the project owner stated. Add an intermediate file, a step, a tool or a format only for a named need, and name the need.
+9. Use the design, the tools and the file formats that the project owner stated. Add an intermediate file, a step, a tool or a format only for a named need, and name the need.
 
 ## Write a brief for delegated work
 
@@ -82,16 +91,16 @@ A brief is the text that assigns work to an agent or a workflow. Check each brie
 2. State the purpose of the run: a plan, a review or an execution.
 3. Give the search command or the criteria that find every target. A file list from an earlier search is an example and never the scope.
 4. Name every input path and output path explicitly. Pass each data file as an explicit argument.
-5. Give each agent the same complete inputs and scope. Split the work only on request of the project owner.
+5. Give each agent of one role the same complete inputs and scope. Split the work only on a request of the project owner.
 6. State each decision of the project owner that the work depends on, and the order of dependent work.
-7. State which rules apply to the product and which rules apply only to the local run.
-8. Store each agent prompt as a tracked project file and name its path.
+7. State which rules apply to the tracked project files and which rules apply only to the files of this run.
+8. Store each agent prompt that the project code uses at run time as a tracked project file, and name its path.
 9. Use the environment and the tools that the project declares. Code calls only libraries of that environment. Agents install nothing.
 10. Run tests in the foreground to the end, and report the result.
-11. Assign a writer, a reviewer and a fixer for code. Use the model that the project owner names.
-12. Give a failed task a retry only with a changed input, for example a smaller window or added context. Name the change.
+11. Assign three roles for a code change: a writer makes the change, a reviewer checks the change and reports findings, a fixer applies the findings. Use the model that the project owner names.
+12. When a task fails, give it a retry only with a different input, for example a page range with fewer pages or more context. Name the difference.
 13. Before launch, check that every input of the run exists. Stop and report a missing input.
-14. Require a report in three sections: done, checked with no change needed, not done.
+14. Require a report in three sections: done, check found no change, not done.
 
 ## Write research findings or an engineering report
 
@@ -103,7 +112,7 @@ A brief is the text that assigns work to an agent or a workflow. Check each brie
 6. In a status summary, report current work in scope. Place observed status with the relevant item and state the result of its check where available.
 7. Show the complete requested findings together. Preserve the requested table columns, order, filters and units. Pair codes with readable component names.
 8. Derive a progress count from identifiable items in the stated scope. Count each item once under the stated criterion. Report a failed check beside the affected item and determine the item's status from its completion criteria.
-9. Report executed work in three sections: done, checked with no change needed, not done. Name the file or the check for each item.
+9. Report executed work in three sections: done, check found no change, not done. Name the file or the check for each item.
 
 ## Check before delivery
 

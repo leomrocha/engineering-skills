@@ -18,7 +18,16 @@ Use for the authored English in engineering answers, corrections, plans and repo
    1. Match each requested deliverable to the passage that supplies it. When reconciling records, tell the reader where to record the source location for each unmatched item. For a verification, compare the value and unit with the cited requirement and state which result fails. When assessing an unmeasured process, identify the start and end events, the record used for each total and the event counted once per cycle. A request limited to scope or one recorded value receives that scope or value.
    2. Trace each consequential claim to evidence covering the same component, operation and conditions. Supply the source locator for each discrepancy that needs verification. Describe each component’s permitted actions and limits when these determine how a procedure works. Distinguish the duration of a measured command from the duration of the entire process. For an audit, report the finding from the artifact and its source. State an approval requirement only when its governing source applies to the request.
    3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. Use the existing checker for explicit structure or protected text when needed.
-5. Correct omissions, unsupported claims and format errors together. Recheck the affected passages and deliver the answer.
+5. Check each sentence, title, heading, label and list item against these wording rules. The project owner is the person who requests the work and makes its decisions.
+   1. Write active sentences. Name the actor first. A past participle after a noun, for example "the file extracted by the script", is a passive form: write "the file that the script extracted".
+   2. State a fact with a measurement, a condition or a source. Use an evaluative adjective or adverb, for example "main", "good", "large" or "clearly", only with a cited source or a stated comparison.
+   3. Use literal words. Use no idiom and no metaphor.
+   4. Use the positive form when one exists. State what exists, then what changes. Use no double negation.
+   5. Start each title, heading and label with its subject or its action, never with "The" or a count.
+   6. Name the content that a reference points to, for example the title of an item in quotes. Use no positional pointer, such as "the point above" or "item 4".
+   7. Use the verbs "have", "contain" or "store" in place of "hold". In place of a general verb such as "cover" or "handle", list each call, case or task that the verb names.
+   8. Define each term and each acronym at first use, before the text uses it. Define a computed value with one example. Use the exact term of the source or of the project owner, and keep the names that the project owner gave. Use no label of your own. Give each code a readable name.
+6. Correct omissions, unsupported claims, wording errors and format errors together. Recheck the affected passages and deliver the answer.
 
 ## Select evidence for a doubtful term
 
