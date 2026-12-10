@@ -7,11 +7,31 @@ import sys
 import tempfile
 import unittest
 import shutil
+import atexit
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / 'adapter' / 'project_setup.py'
 CLI = Path(os.environ.get('SKILLS_CLI_PATH', ROOT / 'tooling/node_modules/skills/bin/cli.mjs')).resolve()
-RUNTIME = Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME', ROOT / 'release' / 'engineering-skills')).resolve()
+PACKAGE = ROOT.parents[1]
+
+
+def build_runtime():
+    """Build the package archive with scripts/package.py build in a temporary folder and extract it."""
+    folder = Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
+    atexit.register(shutil.rmtree, folder, True)
+    archive = folder / 'engineering-skills.zip'
+    subprocess.run([sys.executable, '-B', str(PACKAGE / 'scripts' / 'package.py'), 'build', str(archive)],
+                   cwd=PACKAGE, text=True, capture_output=True, check=True)
+    runtime = folder / 'engineering-skills'
+    with zipfile.ZipFile(archive) as package:
+        package.extractall(runtime)
+    archive.unlink()
+    return runtime.resolve()
+
+
+RUNTIME = (Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve()
+           if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime())
 CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
 
 

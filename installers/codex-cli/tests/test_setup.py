@@ -1,11 +1,24 @@
 """Disposable project tests for the Codex reference setup and runtime binding."""
-import hashlib,json,os,shutil,subprocess,sys,tempfile,unittest
+import atexit,hashlib,json,os,shutil,subprocess,sys,tempfile,unittest,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
 CLI=Path(os.environ.get('SKILLS_CLI_PATH',ROOT/'tooling/node_modules/skills/bin/cli.mjs')).resolve()
 SETUP=ROOT/'adapter/setup.py'
-RUNTIME=Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME',ROOT/'release/engineering-skills')).resolve()
+PACKAGE=ROOT.parents[1]
+
+def build_runtime():
+    """Build the package archive with scripts/package.py build in a temporary folder and extract it."""
+    folder=Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
+    atexit.register(shutil.rmtree,folder,True)
+    archive=folder/'engineering-skills.zip'
+    subprocess.run([PY,'-B',str(PACKAGE/'scripts/package.py'),'build',str(archive)],cwd=PACKAGE,text=True,capture_output=True,check=True)
+    runtime=folder/'engineering-skills'
+    with zipfile.ZipFile(archive) as package:package.extractall(runtime)
+    archive.unlink()
+    return runtime.resolve()
+
+RUNTIME=Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve() if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime()
 VERSION=json.loads((RUNTIME/'engineering-package.json').read_text())['version']
 FIXTURE=ROOT/'tests/fixtures/unrelated'
 
