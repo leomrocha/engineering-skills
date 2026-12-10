@@ -11,6 +11,9 @@ Terms:
 - `DB`: the value of the input `db`. `DOMAIN`: the value of the input `domain`. `DATE`: the date of today, `YYYY-MM-DD`.
 - Document ID: `doc:ID`. Edition ID: `ed:ID`.
 - Work folder: `OUT/work/terms/`. Each work file of the step goes into this folder.
+- `RULES`: the rules file of the knowledge base folder, `triage_rules.json` in the folder of `DB`. It holds the triage rules of the knowledge base.
+- Rule decision: a form decision that a triage rule of `RULES` gives (`kb/triage.py`). A rule decision needs no review.
+- Decision review: the build step `decision-review` after this step. Reader agents read the source text of each form decision that is no rule decision, and write one review row per decision (`tmp_build_decision_review`).
 - Marker file: the path that the coordinator gives from `next.marker` of `build-state.json` (`OUT/agent-done/terms.json`).
 
 ## Inputs
@@ -58,24 +61,24 @@ Run `kb/passages.py find OUT/docling/ID.json --format docling --db DB --map MAP 
 
 5. **Triage**
 
-Triage each candidate in the order of SKILL.md step 4.1: (a) noise, (b) parser terms, (c) statistical terms by `spans`, `count` and source count, (d) fragments with `alone` below 3. A parser term and a statistical term with the result "term of the KB" get an entity, a meaning and a form from the source span (rules of the meanings agent, `skills/knowledge-curation/agents/meanings.md`). A candidate with the result "form decision" gets the decision `not_a_term` with a reason that states the test. Load the records with `load`.
+Triage each candidate in the order of SKILL.md step 4.1: (a) noise, with the triage rules of step 6, (b) parser terms, (c) statistical terms by `spans`, `count` and source count, (d) fragments with `alone` below 3. A parser term and a statistical term with the result "term of the KB" get an entity, a meaning and a form from the source span (rules of the meanings agent, `skills/knowledge-curation/agents/meanings.md`). A candidate with the result "form decision" gets the decision `not_a_term` with a reason that states the test. Load the records with `load`. A reader agent of the step `decision-review` reads the source text of each such decision and tests its reason.
 
 
 6. **Bulk rules**
 
-Read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `kb/triage_rules.json`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`.
+Decide each repeated noise pattern with a triage rule, before the reading one by one: for example the rule with the test `{"noise": ["url"]}` and the reason "URL part", and the rule with the test `{"noise": ["identifier_part"]}` and the reason "part of an identifier". Then read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `RULES`. Give `--rules RULES` to each command of `kb/ontology.py` that reads the rules: `kb/ontology.py --db DB --rules RULES COMMAND`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`. A rule decision needs no review. Each other form decision needs one review row of the step `decision-review`.
 
 
 7. **Checks**
 
-Run `closure --defects OUT/work/terms/closure.json` and `coverage --defects OUT/work/terms/coverage.json`. Repeat the triage until `untriaged_candidate` and `triage_rule_unchecked` are empty.
+Run `closure --defects OUT/work/terms/closure.json` with `--rules RULES` and `coverage --defects OUT/work/terms/coverage.json`. Repeat the triage until `untriaged_candidate` and `triage_rule_unchecked` are empty.
 
 A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. For a `.owl` or `.rdf` file of the source list, run `terms` and `find` on the file with `--format rdf`. For another structured file, write one open work entry.
 
 ## Output
 
 - Rows in `db`: extraction records, candidates, occurrences, form decisions, and the entities, meanings and forms that the triage creates.
-- `kb/triage_rules.json`: the triage rules and their samples.
+- `RULES`: the triage rules of the knowledge base and their samples.
 - Work files in `OUT/work/terms/`.
 - The marker file. Write it last, once. One JSON object:
 
@@ -106,7 +109,8 @@ Write your model ID into the key `producer` of the marker file. The records of t
 - Run no `reason` command. Run no `gate` command.
 - Change no `checks.json` and no check code.
 - Make no git commit. The coordinator commits.
-- Write no work file outside `OUT/work/terms/`, except `kb/triage_rules.json` and the marker file.
+- Write no work file outside `OUT/work/terms/`, except `RULES` and the marker file.
+- Write no triage rule into `kb/triage_rules.json`. That file holds the generic rules of all knowledge bases.
 - Give no decision a reason that states a property that nobody tested for that string, such as "no term of the KB".
 - Use no text outside the sources for a definition.
 
@@ -114,19 +118,22 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 Candidate of `OUT/work/terms/OC-S026.candidates.json`: `{"document_id": "doc:OC-S026", "term": "http", "language": "en", "method": "statistical", "count": 14, "noise": "url"}`.
 
-Triage (a): the candidate has `noise` `url`. Record:
+Triage (a): the candidate has `noise` `url`. The rule of `RULES` with the test `{"noise": ["url"]}` decides it:
 
 ```json
-{"decisions": [{"written_form": "http", "language": "en", "document_id": "doc:OC-S026",
-                "decision": "not_a_term", "reason": "URL part"}]}
+{"rules": [{"triage_rule_id": "noise-url", "test": {"noise": ["url"]}, "decision": "not_a_term",
+            "reason": "URL part",
+            "sample": {"seed": "s1", "size": 100, "terms": 0, "checked_on": "2026-12-10"}}]}
 ```
+
+`triage` with `--rules RULES` writes the form decision of the candidate, with the reason `triage rule noise-url: URL part`. The decision is a rule decision and needs no review.
 
 Marker file at the end of the step:
 
 ```json
 {"step": "terms", "producer": "MODEL_ID", "finished_on": "2026-12-10",
  "commands": ["uv run python -B kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB > OUT/work/terms/OC-S026.terms.json"],
- "files": ["OUT/work/terms/OC-S026.terms.json", "OUT/work/terms/OC-S026.candidates.json", "kb/triage_rules.json"],
+ "files": ["OUT/work/terms/OC-S026.terms.json", "OUT/work/terms/OC-S026.candidates.json", "RULES"],
  "counts": {"tmp_build_term_candidate": 412, "tmp_build_form_decision": 365},
  "open_work": []}
 ```

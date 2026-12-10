@@ -38,13 +38,29 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
   rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
                 manifest.json.
-  terms, meanings, facts, checks
+  terms, decision-review, meanings, facts, checks
                 Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
                 that has no marker file OUT/agent-done/STEP.json or whose check (below) finds remaining items.
                 next.inputs holds the skill file, the database,
                 the source list, the output folder, max_ocr_agents, the domain and the prompt file of the step
                 (prompt: skills/knowledge-curation/agents/STEP.md, AGENT_PROMPTS). The agent of the step writes
-                the marker file when the step ends.
+                the marker file when the step ends. Step decision-review has no marker file (section below).
+
+Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
+triage rule gives (kb/triage.py); it needs no review. A reader agent reads the source text of a form decision and
+tests its reason. The step gives each form decision of closure.decision_without_review (the form decisions without a
+tmp_build_decision_review row, rule decisions excluded) to reader agents, in batches of REVIEW_BATCH_SIZE decisions.
+The command writes each batch to OUT/work/decision-review/N/batch-K.json (N: the attempt number, K: the batch number)
+and stops: next.inputs.batches holds, for each batch, the batch file (input), the output file of the reader (output,
+OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
+each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null) and the
+DoclingDocument file of the document (or null). The reader writes the output file, a JSON object with the lists
+decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
+marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
+file, the command stops with the batches without output file. When each batch has its output file, the command runs
+the check of the step (STEP_CHECKS) with the open_work entries of the output files of all attempts, writes
+OUT/agent-checks/decision-review.N.json and accepts the step when each remaining decision has a covering entry. Else
+the command writes the batches of the next attempt with the remaining decisions and stops.
 
 Check of an agent step. When the marker file of an agent step exists, the command runs the check lists of the step
 (STEP_CHECKS: lists of closure, coverage and structure of kb/ontology.py) on --db. A remaining item is a row of one
@@ -98,8 +114,10 @@ RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'rdfimport']
+REVIEW_STEP = 'decision-review'
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
+    REVIEW_STEP: 'Read the source text of each form decision that no triage rule gives and test its reason.',
     'meanings': 'Give each entity one record and each domain one meaning with a definition.',
     'facts': 'Record taxonomy, relations and rules as facts that cite a passage.',
     'checks': 'Run the closure, coverage and structure checks and the gate, then correct the defects.',
@@ -110,13 +128,19 @@ TERMS_PROMPT = settings.value('TERMS_PROMPT', 'skills/knowledge-curation/agents/
 MEANINGS_PROMPT = settings.value('MEANINGS_PROMPT', 'skills/knowledge-curation/agents/meanings.md')
 FACTS_PROMPT = settings.value('FACTS_PROMPT', 'skills/knowledge-curation/agents/facts.md')
 CHECKS_PROMPT = settings.value('CHECKS_PROMPT', 'skills/knowledge-curation/agents/checks.md')
-AGENT_PROMPTS = {'terms': TERMS_PROMPT, 'meanings': MEANINGS_PROMPT, 'facts': FACTS_PROMPT, 'checks': CHECKS_PROMPT}
+DECISION_REVIEW_PROMPT = settings.value('DECISION_REVIEW_PROMPT', 'skills/knowledge-curation/agents/decision-review.md')
+AGENT_PROMPTS = {'terms': TERMS_PROMPT, REVIEW_STEP: DECISION_REVIEW_PROMPT, 'meanings': MEANINGS_PROMPT,
+                 'facts': FACTS_PROMPT, 'checks': CHECKS_PROMPT}
+# Count of form decisions in one batch of step decision-review, and the work folder of the batches (in OUT).
+REVIEW_BATCH_SIZE = 100
+REVIEW_DIR = 'work/decision-review'
 CHECKS_DIR = 'agent-checks'
 # Check lists of each agent step: command of kb/ontology.py -> list names. The lists come from the stop rule and the
 # work of the prompt of the step. None: every list of closure, coverage and structure (key review excluded).
 STEP_CHECKS = {
     'terms': {'closure': ('untriaged_candidate', 'triage_rule_unchecked'),
               'coverage': ('document_without_term_run', 'document_without_recognition')},
+    REVIEW_STEP: {'closure': ('decision_without_review',)},
     'meanings': {'closure': ('unresolved_occurrence', 'ambiguous_occurrence', 'entity_without_definition',
                              'pointer_meaning', 'meaning_without_label'),
                  'coverage': ('cited_passage_without_summary',),
@@ -339,25 +363,98 @@ def check_agent_step(out, step, db, attempt):
         marker = None
     checked = check_lists(db, step)
     remaining = remaining_items(checked, marker)
-    accepted = not remaining
-    if not accepted:
+    if remaining:
         kept = marker_file.with_name(f'{step}.rejected-{attempt}.json')
         marker_file.replace(kept)
         marker_file = kept
+    return write_check_result(out, step, attempt, checked, remaining, str(marker_file))
+
+
+def write_check_result(out, step, attempt, checked, remaining, marker):
+    """Write OUT/agent-checks/STEP.ATTEMPT.json with the result of the check of an agent step: checked (check_lists),
+    remaining (remaining_items) and marker (the path of the marker file, or None). Result: dict(accepted, file,
+    marker, attempt, counts, remaining_counts)."""
+    accepted = not remaining
     folder = Path(out) / CHECKS_DIR
     folder.mkdir(parents=True, exist_ok=True)
     result_file = folder / f'{step}.{attempt}.json'
     result_file.write_text(json.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
-                                           marker=str(marker_file), accepted=accepted, lists=checked['lists'],
+                                           marker=marker, accepted=accepted, lists=checked['lists'],
                                            remaining=remaining,
                                            remaining_items={qualified: [item_key(qualified.split('.', 1)[1], row)
                                                                         for row in rows]
                                                             for qualified, rows in remaining.items()}),
                                       indent=1, ensure_ascii=False) + '\n',
                            encoding='utf-8')
-    return dict(accepted=accepted, file=str(result_file), marker=str(marker_file), attempt=attempt,
+    return dict(accepted=accepted, file=str(result_file), marker=marker, attempt=attempt,
                 counts={name: len(rows) for name, rows in checked['lists'].items()},
                 remaining_counts={name: len(rows) for name, rows in remaining.items()})
+
+
+def review_batches(out, db, attempt, rows):
+    """Write the batch files of the attempt attempt of step decision-review for rows, the rows of the list
+    closure.decision_without_review (key columns, decision, reason). Result: for each batch dict(input, output, count).
+
+    Each decision of a batch file holds candidate (method, occurrences, passage_id and noise of the
+    tmp_build_term_candidate row with the same document_id, normalized and language, or null) and docling (the path of
+    OUT/docling/ID.json for the document doc:ID when the file exists, or null)."""
+    folder = Path(out) / REVIEW_DIR / str(attempt)
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = ('method', 'occurrences', 'passage_id', 'noise')
+    with closing(ontology.open_db(db, 'read')) as connection:
+        candidates = {tuple(row[:3]): dict(zip(fields, row[3:])) for row in connection.execute(
+            'SELECT document_id,normalized,language,' + ','.join(fields) + ' FROM tmp_build_term_candidate')}
+    decisions = []
+    for document_id, normalized, language, written_form, decision, reason in rows:
+        docling = Path(out) / 'docling' / f'{document_id[4:]}.json' if document_id.startswith('doc:') else None
+        decisions.append(dict(document_id=document_id, normalized=normalized, language=language,
+                              written_form=written_form, decision=decision, reason=reason,
+                              candidate=candidates.get((document_id, normalized, language)),
+                              docling=str(docling) if docling is not None and docling.is_file() else None))
+    batches = []
+    for start in range(0, len(decisions), REVIEW_BATCH_SIZE):
+        number = start // REVIEW_BATCH_SIZE + 1
+        batch_file, output = folder / f'batch-{number}.json', folder / f'batch-{number}.out.json'
+        part = decisions[start:start + REVIEW_BATCH_SIZE]
+        batch_file.write_text(json.dumps(dict(step=REVIEW_STEP, attempt=attempt, batch=number, output=str(output),
+                                              decisions=part), indent=1, ensure_ascii=False) + '\n',
+                              encoding='utf-8')
+        batches.append(dict(input=str(batch_file), output=str(output), count=len(part)))
+    return batches
+
+
+def output_open_work(path):
+    """The open_work entries of the output file of a reader of step decision-review. A file that does not exist, that
+    is no JSON object or whose open_work is no list gives no entry."""
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    entries = data.get('open_work') if isinstance(data, dict) else None
+    return entries if isinstance(entries, list) else []
+
+
+def review_step(out, db, attempts):
+    """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
+
+    While a batch of the last attempt has no output file: the batches without output file. Else run the check of the
+    step with the open_work entries of the output files of all attempts and append the result to attempts. Result
+    None when the check accepts the step, else the batches of the new attempt (review_batches) with the remaining
+    decisions. The new result holds the key batches."""
+    if attempts and attempts[-1].get('batches'):
+        pending = [batch for batch in attempts[-1]['batches'] if not Path(batch['output']).is_file()]
+        if pending:
+            return pending
+    entries = [entry for earlier in attempts for batch in earlier.get('batches', [])
+               for entry in output_open_work(batch['output'])]
+    attempt = len(attempts) + 1
+    checked = check_lists(db, REVIEW_STEP)
+    remaining = remaining_items(checked, {'open_work': entries})
+    result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
+    if remaining:
+        result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'])
+    attempts.append(result)
+    return result.get('batches')
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
@@ -410,6 +507,17 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         if step in state['finished']:
             continue
         attempts = state.setdefault('step_checks', {}).setdefault(step, [])
+        if step == REVIEW_STEP:
+            batches = review_step(out, db, attempts)
+            write_state(out, state)
+            if batches is None:
+                finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts']))
+                continue
+            waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
+            waiting.pop('marker')
+            waiting['inputs']['batches'] = batches
+            waiting['inputs']['remaining'] = dict(file=attempts[-1]['file'], counts=attempts[-1]['remaining_counts'])
+            return stop(waiting)
         if (out / AGENT_DONE_DIR / f'{step}.json').is_file():
             result = check_agent_step(out, step, db, len(attempts) + 1)
             attempts.append(result)
