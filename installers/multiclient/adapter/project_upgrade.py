@@ -22,6 +22,18 @@ REGISTRY = STATE / 'registry.json'
 HELPER = STATE / 'run.py'
 LOCK = Path('skills-lock.json')
 JOURNAL = STATE / 'update-journal.json'
+# DATABASE_CHOICES: the answers to the question about the database of the new runtime folder.
+# update: update-kbs adds the new package rows to the current database.
+# override: the new runtime folder gets the package database.
+# leave: the new runtime folder gets a copy of the current database.
+DATABASE_CHOICES = ('update', 'override', 'leave')
+DATABASE_DEFAULT = 'update'
+DATABASE_QUESTION = (
+    'The database changed since install. Select the database of the new runtime folder:\n'
+    '  1. update: add the new package rows to the current database (update-kbs)\n'
+    '  2. override: use the package database\n'
+    '  3. leave: keep the current database\n'
+    'Answer [1, 2, 3 or empty for update]: ')
 
 
 def dump(value):
@@ -78,8 +90,6 @@ def legacy_codex(project, binding, runtime):
         raise ValueError('legacy binding is not from the Codex CLI setup adapter')
     if runtime.name != binding['package_version']:
         raise ValueError('legacy runtime path does not match its version')
-    if setup.sha_file(project / HELPER) != setup.sha_file(legacy / 'run.py'):
-        raise ValueError('legacy runtime helper was edited')
     fingerprint(project, Path('AGENTS.md'))
     data = (project / 'AGENTS.md').read_bytes()
     marker = b'<!-- Engineering Skills project setup -->'
@@ -97,9 +107,6 @@ def installed_clients(project, binding, runtime):
     clients = registry['clients']
     if not clients or sorted(clients) != sorted(binding['clients']):
         raise ValueError('runtime binding and client registry disagree')
-    helper_sha = binding.get('runtime_helper_sha256', setup.sha_file(setup.HERE / 'run.py'))
-    if setup.sha_file(project / HELPER) != helper_sha:
-        raise ValueError('project runtime helper differs from its installed digest')
     # A registry entry written before the runtime folder checksum left out the database holds the checksum with the database.
     expected_runtime = (setup.tree_hash(project / runtime), setup.tree_hash(project / runtime, with_database=True))
     result = {}
@@ -113,9 +120,10 @@ def installed_clients(project, binding, runtime):
         seen.update((instruction, skill_dir))
         if (entry['instruction_file'] != str(instruction) or entry['skills_dir'] != str(skill_dir)
                 or entry['runtime_tree_sha256'] not in expected_runtime
-                or entry['package_version'] != binding['package_version']
-                or setup.installed_kb_sha256(entry) != setup.installed_kb_sha256(binding)):
+                or entry['package_version'] != binding['package_version']):
             raise ValueError(f'client registry differs from the project runtime: {name}')
+        if setup.installed_kb_sha256(entry) != setup.installed_kb_sha256(binding):
+            setup.log_info(f'database changed since install: registry entry {name} records another database checksum')
         fingerprint(project, instruction)
         data = (project / instruction).read_bytes()
         n = entry['prior_instruction_bytes']
@@ -128,6 +136,38 @@ def installed_clients(project, binding, runtime):
             raise ValueError(f'project instructions changed: {instruction}')
         result[name] = (entry['selected_skills'], prefix if entry['prior_instruction_present'] else None)
     return result
+
+
+def ask_database_choice(args):
+    """Return the database choice of the option --database, of the user, or the default.
+
+    The question goes to stderr, because stdout carries the plan.
+    A run without a terminal and without the option gets DATABASE_DEFAULT.
+    """
+    if getattr(args, 'database', None):
+        return args.database
+    if not sys.stdin.isatty():
+        return DATABASE_DEFAULT
+    answers = {'': DATABASE_DEFAULT, '1': 'update', '2': 'override', '3': 'leave'}
+    answers.update({choice: choice for choice in DATABASE_CHOICES})
+    while True:
+        print(DATABASE_QUESTION, end='', file=sys.stderr, flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            return DATABASE_DEFAULT
+        answer = line.strip().lower()
+        if answer in answers:
+            return answers[answer]
+
+
+def update_kbs(current_db, package_db, target_db, installed_at):
+    """Write into target_db the current database with the new package rows added.
+
+    Plan item 8 implements the merge of update-kbs. Until then, this function
+    copies the current database to target_db, so the user keeps each change.
+    """
+    setup.log_info('update-kbs is not available; the new runtime folder keeps the current database')
+    shutil.copy2(current_db, target_db)
 
 
 def stage_upgrade(args):
@@ -148,11 +188,18 @@ def stage_upgrade(args):
     if not old_db_path.is_file():
         old_db_path = project / old_runtime / 'kb' / 'engineering.sqlite3'
     old_db = setup.sha_file(old_db_path)
-    new_db = setup.sha_file(source / 'kb/engineering/engineering.sqlite3')
-    if old_version != binding['package_version'] or old_db != setup.installed_kb_sha256(binding):
-        raise ValueError('existing runtime version or database digest differs from its binding')
-    if new_version_key < old_version_key or (new_version_key == old_version_key and new_db != old_db):
-        raise ValueError('update requires a newer package version for a different database')
+    new_db = setup.sha_file(source / setup.DATABASE)
+    if old_version != binding['package_version']:
+        raise ValueError('existing runtime version differs from its binding')
+    database_changed = old_db != setup.installed_kb_sha256(binding)
+    # database_choice: None when the database did not change; the new runtime folder then gets the package database.
+    database_choice = None
+    if database_changed:
+        setup.log_info('database changed since install')
+        database_choice = ask_database_choice(args)
+        setup.log_info(f'database choice for the new runtime folder: {database_choice}')
+    if new_version_key < old_version_key:
+        raise ValueError('update requires the same or a newer package version')
     new_tree = setup.tree_hash(source)
     new_runtime = STATE / 'runtime' / (new_version + '-' + new_tree[:12])
     if new_runtime == old_runtime:
@@ -161,6 +208,8 @@ def stage_upgrade(args):
     if new_fingerprint and new_fingerprint != ['directory', new_tree]:
         raise ValueError(f'new runtime path already has different bytes: {new_runtime}')
     clients = installed_clients(project, binding, old_runtime)
+    if setup.sha_file(project / HELPER) != setup.sha_file(setup.HERE / 'run.py'):
+        setup.log_info('runtime helper differs from the current version; the update installs the current runtime helper')
     lock = read_json(project, LOCK)
     paths = {REGISTRY, BINDING, HELPER, LOCK, new_runtime}
     for name, (skills, prefix) in clients.items():
@@ -183,6 +232,17 @@ def stage_upgrade(args):
     stage.mkdir(mode=0o700)
     shadow = stage / 'after'
     shadow.mkdir()
+    runtime_source = source
+    if database_choice in ('update', 'leave'):
+        # The new runtime folder gets the package files and the database of the choice.
+        runtime_source = stage / 'runtime-source'
+        setup.copy_tree_checked(source, runtime_source)
+        target_db = runtime_source / setup.DATABASE
+        if database_choice == 'leave':
+            shutil.copy2(old_db_path, target_db)
+        else:
+            update_kbs(old_db_path, source / setup.DATABASE, target_db, binding.get('installed_at'))
+    runtime_db = setup.sha_file(runtime_source / setup.DATABASE)
     original_lock = json.loads(json.dumps(lock))
     for skills, _ in clients.values():
         for skill in skills:
@@ -195,12 +255,26 @@ def stage_upgrade(args):
             instruction.write_bytes(prefix)
         plan_dir = stage / ('install-' + name)
         options = dict(client=name, project=str(shadow), stage_dir=str(plan_dir),
-                       runtime=str(source), skill=skills, cli=args.cli)
+                       runtime=str(runtime_source), skill=skills, cli=args.cli)
         with contextlib.redirect_stdout(sys.stderr):
             setup.plan_stage(SimpleNamespace(**options))
             info = json.loads((plan_dir / 'plan.json').read_text())
             setup.apply_stage(SimpleNamespace(**options, approval=info['plan_id']))
         shutil.rmtree(plan_dir)
+    if runtime_source != source:
+        shutil.rmtree(runtime_source)
+        # The new runtime folder holds the current database or a merge of it, so the install record
+        # of the binding and of each registry entry stays the record of the previous install.
+        install_record = {'installed_kb_sha256': setup.installed_kb_sha256(binding)}
+        if binding.get('installed_at'):
+            install_record['installed_at'] = binding['installed_at']
+        shadow_binding = read_json(shadow, BINDING)
+        shadow_binding.update(install_record)
+        (shadow / BINDING).write_bytes(dump(shadow_binding))
+        shadow_registry = read_json(shadow, REGISTRY)
+        for entry in shadow_registry['clients'].values():
+            entry.update(install_record)
+        (shadow / REGISTRY).write_bytes(dump(shadow_registry))
     result_lock = read_json(shadow, LOCK)
     installed = {skill for skills, _ in clients.values() for skill in skills}
     for skill in installed:
@@ -222,6 +296,8 @@ def stage_upgrade(args):
         'old_runtime': str(old_runtime), 'old_runtime_fingerprint': old_fingerprint,
         'old_version': old_version, 'new_version': new_version,
         'old_database_sha256': old_db, 'new_database_sha256': new_db,
+        'database_changed': database_changed, 'database_choice': database_choice,
+        'runtime_database_sha256': runtime_db,
         'paths': [{'path': str(rel), 'before': before[str(rel)], 'after': fingerprint(shadow, rel)}
                   for rel in sorted(paths)],
     }
@@ -332,6 +408,9 @@ def main():
     stage = commands.add_parser('stage')
     for option in ('project', 'stage-dir', 'runtime', 'cli'):
         stage.add_argument('--' + option, required=True)
+    stage.add_argument('--database', choices=DATABASE_CHOICES,
+                       help='database of the new runtime folder when the database changed since install; '
+                            'without this option a terminal run asks the user, and another run uses update')
     stage.set_defaults(run=stage_upgrade)
     for name in ('apply', 'rollback', 'recover'):
         command = commands.add_parser(name)
