@@ -30,7 +30,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   pdf-recovery  Agent. For each PDF that needs a recovery (recovery_input): the command checks the recovery output
                 once when it exists (check_recovery) and records the result. It stops while a PDF needs a recovery
                 and its recovery output does not exist: next.inputs holds the recovery input of each such PDF, with
-                the window files around each gap (open_recovery).
+                the window files around each gap and the copies of the outputs on both sides, with the page numbers
+                of the window file (open_recovery).
   pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
                 into manifest.json. The record of the step holds pdf_gaps of each PDF.
   spans         Code. kb/load_sources.py spans.
@@ -175,7 +176,8 @@ def pdf_stop(out, short_pdf_pages, max_agents):
 def recovery_stop(out):
     """The pdf-recovery agent step. For each PDF that needs a recovery: check its recovery output once when the file
     exists and the check is not recorded. Then describe the PDFs whose recovery output does not exist, with the
-    window files around each gap (open_recovery). None when no PDF waits."""
+    window files around each gap and the copies of the outputs on both sides (open_recovery). None when no PDF
+    waits."""
     waiting = []
     for source_id in extract.pdf_ids(out):
         needed = extract.recovery_input(out, source_id)

@@ -30,8 +30,9 @@ Commands (the first argument; the default is extract):
 Functions for kb/build.py: next_windows, open_windows, check_output, record_result, failed_page_text, stitch,
 recovery_input, open_recovery, check_recovery and assemble (kb/EXTRACT.md describes the windows, the window files,
 the agent output format, the page conversion, the retry, the recovery and the assembly). State files:
-OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json. Window files: OUT/pdf/<id>/windows/ (cut_window writes them;
-record_result and check_recovery delete them).
+OUT/pdf/<id>/progress.json, OUT/pdf/<id>/stitch.json (code state, no input of an agent). Window files:
+OUT/pdf/<id>/windows/ (cut_window writes them; record_result and check_recovery delete them). Copies of the outputs
+for the recovery: OUT/pdf/<id>/windows/ (open_recovery writes them; check_recovery deletes them).
 Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
@@ -914,29 +915,88 @@ def stitch(out_dir, source_id):
     return result
 
 
-def recovery_input(out_dir, source_id):
-    """The input of the recovery agent of one PDF, or None when the stitch holds no failed page and no unresolved
-    overlap: {source_id, outputs, failed_pages (with text), stitch (path of stitch.json), output (path of
-    recovery.json), prompt}. outputs holds one entry per failed page and per unresolved overlap: the output paths
-    before and after it, window_file (path of the window file of the gap: the pages of the gap, the page before and
-    the page after, inside the PDF), start_page and end_page of the window file (pages of the original PDF) and
-    window_pages (the pages of the gap, counted in the window file). After a failed cut (key recovery_cuts of
-    progress.json), window_file is None and cut_defects holds the defects. The input holds no path of the original
-    PDF. The function cuts no window file (open_recovery)."""
+def window_copy(data, start_page, end_page, window_file_name):
+    """A copy of an agent output for a recovery window file of the pages start_page to end_page of the original PDF.
+    data holds the page numbers of the original PDF (read_output). The copy holds source_id, producer, window_file
+    (the file name of the recovery window file) and the items of texts, tables and pictures with at least one prov
+    on these pages. Each kept item keeps only its prov entries on these pages. Each page number counts in the
+    recovery window file, from 1: page_no of each prov, the page of start and of end (null when the cursor page lies
+    outside the window file) and each page of empty_pages (only the pages inside the window file). Each cref
+    #/texts/N, #/tables/N or #/pictures/N names the position of its item in the copy; a cref to an item outside
+    the copy goes out of its list, or becomes null outside a list. Returns (copy, {kind: {index in data: index in
+    the copy}})."""
+    pages, offset = range(start_page, end_page + 1), 1 - start_page
+    kept, positions = {kind: [] for kind in ITEM_LISTS}, {kind: {} for kind in ITEM_LISTS}
+    for kind in ITEM_LISTS:
+        for index, item in enumerate(data[kind]):
+            provs = [prov for prov in item.get("prov") or [] if isinstance(prov, dict) and prov.get("page_no") in pages]
+            if provs:
+                positions[kind][index] = len(kept[kind])
+                kept[kind].append(dict(copy.deepcopy(item), prov=copy.deepcopy(provs)))
+
+    def renumber(value):
+        if isinstance(value, dict):
+            match = re.fullmatch(r"#/(texts|tables|pictures)/(\d+)", str(value.get("cref", "")))
+            if match:
+                position = positions[match.group(1)].get(int(match.group(2)))
+                return None if position is None else dict(value, cref=f"#/{match.group(1)}/{position}")
+            return {key: renumber(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [item for item in map(renumber, value) if item is not None]
+        return value
+
+    result = {"source_id": data["source_id"], "producer": data["producer"], "window_file": window_file_name}
+    for key in ("start", "end"):
+        cursor = data.get(key)
+        result[key] = shift_cursor(cursor, offset) if isinstance(cursor, dict) and cursor.get("page") in pages \
+            else None
+    for kind in ITEM_LISTS:
+        result[kind] = [renumber(item) for item in kept[kind]]
+        for item in result[kind]:
+            shift_prov(item, offset)
+    result["empty_pages"] = [page + offset for page in data.get("empty_pages") or [] if page in pages]
+    return result, positions
+
+
+def recovery_parts(out_dir, source_id):
+    """(recovery input, {path of a copy: content}) of one PDF, or (None, {}) when the stitch holds no failed page
+    and no unresolved overlap. recovery_input describes the recovery input; window_copy describes each copy."""
     folder = pdf_folder(out_dir, source_id)
     data = read_json(folder / "stitch.json")
     unresolved = [overlap for overlap in data["overlaps"] if not overlap["resolved"]]
     if not data["failed_pages"] and not unresolved:
-        return None
+        return None, {}
     plan_data = read_json(folder / "plan.json")
     cuts = read_progress(folder, plan_data).get("recovery_cuts", {})
-    pdf_name = next(e["file"] for e in read_manifest(out_dir)["files"] if e["id"] == source_id)
+    entry = next(e for e in read_manifest(out_dir)["files"] if e["id"] == source_id)
+    windows = {window["output"]: window for window in data["outputs"]}
+    copies, dropped, overlaps = {}, {}, []
 
     def window(side, pages):
         start, end = max(1, min(pages) - 1), min(plan_data["pages"], max(pages) + 1)
-        name = window_name(start, end, pdf_name)
+        name = window_name(start, end, entry["file"])
+        sources = {}
+        for role in ("before", "after"):
+            if side[role] is None:
+                continue
+            path = str(folder / WINDOW_DIR / f"{Path(name).stem}.{role}.json")
+            copies[path], positions = window_copy(read_output(windows[side[role]]), start, end, name)
+            sources[side[role]] = path
+            drop = {kind: [positions[kind][index] for index in indexes if index in positions[kind]]
+                    for kind, indexes in data["dropped"].get(side[role], {}).items()}
+            if any(drop.values()):
+                dropped[path] = {kind: indexes for kind, indexes in drop.items() if indexes}
+            side[role] = path
+        for overlap in data["overlaps"]:
+            inside = [page for page in overlap["pages"] if start <= page <= end]
+            if inside and (overlap["before"] in sources or overlap["after"] in sources):
+                overlaps.append({"window_file": None if name in cuts else str(folder / WINDOW_DIR / name),
+                                 "before": sources.get(overlap["before"]), "after": sources.get(overlap["after"]),
+                                 "pages": [page - start + 1 for page in inside], "dropped": overlap["dropped"],
+                                 "resolved": overlap["resolved"]})
         side.update(window_file=str(folder / WINDOW_DIR / name), start_page=start, end_page=end,
-                    window_pages=[page - start + 1 for page in pages])
+                    window_pages=[page - start + 1 for page in pages],
+                    page_sizes=[list(size) for size in entry["pdf"]["page_sizes"][start - 1:end]])
         if name in cuts:
             side.update(window_file=None, cut_defects=cuts[name])
         return side
@@ -950,18 +1010,41 @@ def recovery_input(out_dir, source_id):
     for overlap in unresolved:
         sides.append(window({"overlap_pages": overlap["pages"], "before": overlap["before"],
                              "after": overlap["after"]}, overlap["pages"]))
-    return {"source_id": source_id, "outputs": sides, "failed_pages": data["failed_pages"],
-            "stitch": str(folder / "stitch.json"), "output": str(folder / "recovery.json"), "prompt": RECOVERY_PROMPT}
+    recovery = {"source_id": source_id, "outputs": sides, "dropped": dropped, "overlaps": overlaps,
+                "failed_pages": data["failed_pages"], "output": str(folder / "recovery.json"),
+                "prompt": RECOVERY_PROMPT}
+    return recovery, copies
+
+
+def recovery_input(out_dir, source_id):
+    """The input of the recovery agent of one PDF, or None when the stitch holds no failed page and no unresolved
+    overlap: {source_id, outputs, dropped, overlaps, failed_pages (with text), output (path of recovery.json),
+    prompt}. outputs holds one entry per failed page and per unresolved overlap: window_file (path of the recovery
+    window file of the gap: the pages of the gap, the page before and the page after, inside the PDF), start_page
+    and end_page of the window file (pages of the original PDF), window_pages (the pages of the gap, counted in the
+    window file), page_sizes ([width, height] in PDF points of each page of the window file, from page_sizes of the
+    manifest entry), and before and after: the path of the copy of the output before and after the gap, with the
+    page numbers of the window file (window_copy), or None. A copy lies next to the window file, with the name of
+    the window file without .pdf, then .before.json or .after.json. dropped ({path of a copy: {kind: [index in the
+    copy]}}) holds the items of each copy that the code stitch dropped. overlaps holds each overlap of the stitch on
+    the pages of a window file whose before or after output has a copy for that window file: window_file, before
+    and after (path of the copy, or None), pages (counted in the window file), dropped (count) and resolved. After a
+    failed cut (key recovery_cuts of progress.json), window_file is None and cut_defects holds the defects. The input
+    holds no path of the original PDF and no path of stitch.json. The function cuts no window file and writes no
+    copy (open_recovery)."""
+    return recovery_parts(out_dir, source_id)[0]
 
 
 def open_recovery(out_dir, source_id):
     """The recovery input of one PDF (recovery_input) after the cut of each of its window files that does not exist
-    (cut_window: same cut, name rule and content check as a window of an extraction agent). A failed cut goes into
-    the key recovery_cuts of progress.json; code cuts that window file no second time. None when the PDF needs no
-    recovery."""
-    recovery = recovery_input(out_dir, source_id)
+    (cut_window: same cut, name rule and content check as a window of an extraction agent) and after the write of
+    each copy of an output (window_copy). A failed cut goes into the key recovery_cuts of progress.json; code cuts
+    that window file no second time. None when the PDF needs no recovery."""
+    recovery, copies = recovery_parts(out_dir, source_id)
     if recovery is None:
         return None
+    for path, content in copies.items():
+        write_json(path, content)
     folder = pdf_folder(out_dir, source_id)
     plan_data = read_json(folder / "plan.json")
     failed = {}
@@ -1030,8 +1113,8 @@ def recovery_to_original(data, recovery):
 def check_recovery(out_dir, source_id):
     """Check the recovery output OUT/pdf/<id>/recovery.json once: the keys RECOVERY_KEYS, the source_id, a producer,
     items that validate with check_items and the window file references (window_defects). Records {output, defects}
-    under the key recovery of progress.json, then deletes the window files of the recovery input. Returns the
-    defects; an empty list means the output is valid."""
+    under the key recovery of progress.json, then deletes the window files and the copies of the recovery input.
+    Returns the defects; an empty list means the output is valid."""
     folder = pdf_folder(out_dir, source_id)
     path = folder / "recovery.json"
     defects = []
@@ -1059,8 +1142,9 @@ def check_recovery(out_dir, source_id):
     progress["recovery"] = {"output": str(path), "defects": defects}
     write_json(folder / "progress.json", progress)
     for side in (recovery or {}).get("outputs", []):
-        if side["window_file"]:
-            delete_window_file(side["window_file"])
+        for path in (side["window_file"], side["before"], side["after"]):
+            if path:
+                delete_window_file(path)
     return defects
 
 

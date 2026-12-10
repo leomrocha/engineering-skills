@@ -456,10 +456,13 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual([(o["pages"], o["dropped"], o["resolved"]) for o in result["overlaps"]], [([2], 1, True)])
         recovery = extract.recovery_input(out, "p")
         window_file = out / "pdf" / "p" / "windows" / "000001-000003_p.pdf"
-        self.assertEqual(recovery["outputs"], [{"failed_page": 2, "before": w1["output"], "after": None,
+        before = out / "pdf" / "p" / "windows" / "000001-000003_p.before.json"
+        self.assertEqual(recovery["outputs"], [{"failed_page": 2, "before": str(before), "after": None,
                                                 "window_file": str(window_file), "start_page": 1, "end_page": 3,
-                                                "window_pages": [2]}])
+                                                "window_pages": [2], "page_sizes": [[612.0, 792.0]] * 3}])
         self.assertNotIn("pdf", recovery)
+        self.assertNotIn("stitch", recovery)
+        self.assertNotIn(str(pdf), json.dumps(recovery))
         self.assertEqual(recovery["prompt"], "skills/knowledge-curation/agents/pdf-recovery.md")
         self.assertEqual(recovery["output"], str(out / "pdf" / "p" / "recovery.json"))
         # assembly without a recovery output: the failed page goes into pdf_gaps
@@ -545,10 +548,82 @@ class ExtractTest(unittest.TestCase):
             result = extract.stitch(out, "p")
         self.assertEqual([(o["pages"], o["resolved"]) for o in result["overlaps"]], [([2], False)])
         recovery = extract.recovery_input(out, "p")
-        window_file = out / "pdf" / "p" / "windows" / "000001-000003_p.pdf"
-        self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": w1["output"], "after": w4["output"],
+        windows = out / "pdf" / "p" / "windows"
+        window_file = windows / "000001-000003_p.pdf"
+        before, after = str(windows / "000001-000003_p.before.json"), str(windows / "000001-000003_p.after.json")
+        self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": before, "after": after,
                                                 "window_file": str(window_file),
-                                                "start_page": 1, "end_page": 3, "window_pages": [2]}])
+                                                "start_page": 1, "end_page": 3, "window_pages": [2],
+                                                "page_sizes": [[612.0, 792.0]] * 3}])
+        self.assertEqual(recovery["overlaps"], [{"window_file": str(window_file), "before": before, "after": after,
+                                                 "pages": [2], "dropped": 0, "resolved": False}])
+        self.assertEqual(recovery["dropped"], {})
+
+    def test_recovery_input_gives_the_page_numbers_of_the_recovery_window_file(self):
+        out = self.tmp / "out"
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, f"Page {n} text") for n in range(1, 11)])
+        sizes = [[600.0 + n, 800.0 + n] for n in range(1, 11)]
+        write_pdf_state(out, pdf, 10, 4, page_sizes=sizes)
+        folder = out / "pdf" / "p"
+        # output of window 5-8 before the failed page 7, output of window 8-10 after it; pages of the window files
+        before = {"source_id": "p", "sequence": 1, "start_page": 5, "end_page": 8, "start": None,
+                  "end": {"page": 2, "text": "B."}, "producer": "model-x", "sequence_end": False,
+                  "texts": [text_item("A.", 1), text_item("B.", 2), text_item("C.", 3), text_item("D.", 4)],
+                  "tables": [{"label": "table", "prov": prov(2, 300), "captions": [{"cref": "#/texts/0"},
+                                                                                    {"cref": "#/texts/1"}],
+                              "data": {"table_cells": []}}],
+                  "pictures": [], "empty_pages": [1, 3], "not_found": []}
+        after = {"source_id": "p", "sequence": 1, "start_page": 8, "end_page": 10, "start": None,
+                 "end": {"page": 3, "text": "F."}, "producer": "model-x", "sequence_end": True,
+                 "texts": [text_item("E.", 1), text_item("F.", 3)], "tables": [], "pictures": [],
+                 "empty_pages": [], "not_found": []}
+        (folder / "1-5-1.json").write_text(json.dumps(before))
+        (folder / "1-8-2.json").write_text(json.dumps(after))
+        before_out, after_out = str(folder / "1-5-1.json"), str(folder / "1-8-2.json")
+        extract.write_json(folder / "stitch.json", {
+            "source_id": "p", "pdf": str(pdf),
+            "outputs": [{"output": before_out, "sequence": 1, "start_page": 5, "end_page": 8, "start": None,
+                         "end": {"page": 6, "text": "B."}},
+                        {"output": after_out, "sequence": 1, "start_page": 8, "end_page": 10, "start": None,
+                         "end": {"page": 10, "text": "F."}}],
+            "dropped": {after_out: {"texts": [0]}},
+            "overlaps": [{"before": before_out, "after": after_out, "pages": [8], "dropped": 1, "resolved": True}],
+            "failed_pages": [{"sequence": 1, "page": 7, "defects": ["defect"], "text": "Page 7 text"}]})
+        recovery = extract.open_recovery(out, "p")
+        windows = folder / "windows"
+        window_file = windows / "000006-000008_p.pdf"
+        before_copy, after_copy = windows / "000006-000008_p.before.json", windows / "000006-000008_p.after.json"
+        [side] = recovery["outputs"]
+        self.assertEqual(side, {"failed_page": 7, "before": str(before_copy), "after": str(after_copy),
+                                "window_file": str(window_file), "start_page": 6, "end_page": 8,
+                                "window_pages": [2], "page_sizes": sizes[5:8]})
+        # the input holds no path of the original PDF and no path of stitch.json
+        for text in (json.dumps(recovery), before_copy.read_text(), after_copy.read_text()):
+            self.assertNotIn(str(pdf), text)
+            self.assertNotIn("stitch.json", text)
+        # the before items on the pages 6, 7 and 8 arrive with the pages 1, 2 and 3 of the recovery window file
+        copied = json.loads(before_copy.read_text())
+        self.assertEqual([(t["text"], t["prov"][0]["page_no"]) for t in copied["texts"]],
+                         [("B.", 1), ("C.", 2), ("D.", 3)])
+        self.assertEqual(copied["window_file"], window_file.name)
+        self.assertEqual((copied["start"], copied["end"]), (None, {"page": 1, "text": "B."}))
+        self.assertEqual(copied["empty_pages"], [2])
+        # the caption of A. (page 5) goes out; the caption of B. names the position of B. in the copy
+        self.assertEqual([t["prov"][0]["page_no"] for t in copied["tables"]], [1])
+        self.assertEqual(copied["tables"][0]["captions"], [{"cref": "#/texts/0"}])
+        copied = json.loads(after_copy.read_text())
+        self.assertEqual([(t["text"], t["prov"][0]["page_no"]) for t in copied["texts"]], [("E.", 3)])
+        self.assertEqual(copied["end"], None)
+        # the dropped items and the overlaps name the copies and count in the recovery window file
+        self.assertEqual(recovery["dropped"], {str(after_copy): {"texts": [0]}})
+        self.assertEqual(recovery["overlaps"], [{"window_file": str(window_file), "before": str(before_copy),
+                                                 "after": str(after_copy), "pages": [3], "dropped": 1,
+                                                 "resolved": True}])
+        # check_recovery deletes the window file, the copies and the folder windows
+        self.assertTrue(window_file.is_file())
+        self.assertTrue(extract.check_recovery(out, "p"))
+        self.assertFalse(windows.exists())
 
     def test_window_name(self):
         self.assertEqual(extract.window_name(1, 1, "OC-S026.pdf"), "000001_OC-S026.pdf")
