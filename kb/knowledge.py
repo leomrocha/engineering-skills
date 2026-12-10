@@ -3,6 +3,7 @@
 Every command needs --db FILE; build also needs --seed FILE. No command has a default database file."""
 from relational import build, migrate, records, save_run
 from resource_store import public_only, verify_common
+from row_write import TIME_COLUMNS
 import argparse
 import hashlib
 import json
@@ -115,7 +116,8 @@ def main():
             result=migrate(db,args.old)
         elif args.action=='navigate':
             db.row_factory=sqlite3.Row
-            result=[dict(row) for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
+            # The output holds the content columns of citation_path, without the row time columns.
+            result=[{k:row[k] for k in row.keys() if k not in TIME_COLUMNS} for row in db.execute('SELECT * FROM citation_path WHERE ? IN (statement_id,document_id,edition_id,section_id,rule_id) ORDER BY statement_id,rule_id',(args.id,))]
         elif args.action=='search':
             result=search(db,args.term)
         else:

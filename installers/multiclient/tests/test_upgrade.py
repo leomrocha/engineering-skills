@@ -273,14 +273,19 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
         self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertGreater(binding['installed_at'], before['installed_at'])
 
-    def test_default_without_answer_runs_update_kbs(self):
-        """No option --database and no terminal: the upgrade runs update-kbs on the changed database."""
-        project = self.installed_project('default')
-        before = json.loads((project / '.engineering-skills/binding.json').read_text())
-        with closing(sqlite3.connect(self.runtime_db(project))) as db, db:
-            key = db.execute('SELECT document_id FROM source_document ORDER BY document_id LIMIT 1').fetchone()[0]
-            row_write.write(db, 'source_document', changes={'title': 'User title'}, where='document_id=?', params=(key,))
-        runtime = self.root / 'default-runtime'
+    def document_keys(self, project):
+        with closing(sqlite3.connect(self.runtime_db(project))) as db:
+            return [r[0] for r in db.execute('SELECT document_id FROM source_document ORDER BY document_id LIMIT 2')]
+
+    @staticmethod
+    def set_title(path, key, title):
+        with closing(sqlite3.connect(path)) as db, db:
+            row_write.write(db, 'source_document', changes={'title': title}, where='document_id=?', params=(key,))
+
+    def row_runtime(self, name, key):
+        """Copy the package runtime with the next patch version. The package database gets the new row
+        DOC-NEW-PACKAGE and the title 'Package title' in the row key."""
+        runtime = self.root / name
         shutil.copytree(RUNTIME, runtime)
         manifest = runtime / 'engineering-package.json'
         package = json.loads(manifest.read_text())
@@ -289,8 +294,16 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
         manifest.write_text(json.dumps(package))
         with closing(sqlite3.connect(runtime / 'kb/engineering/engineering.sqlite3')) as db, db:
             row_write.write(db, 'source_document', ('DOC-NEW-PACKAGE', 'Issuer', 'New package document'))
-            row_write.write(db, 'source_document', changes={'title': 'Package title'}, where='document_id=?',
-                            params=(key,))
+        self.set_title(runtime / 'kb/engineering/engineering.sqlite3', key, 'Package title')
+        return runtime
+
+    def test_default_without_answer_runs_update_kbs(self):
+        """No option --database and no terminal: the upgrade runs update-kbs on the changed database."""
+        project = self.installed_project('default')
+        before = json.loads((project / '.engineering-skills/binding.json').read_text())
+        key = self.document_keys(project)[0]
+        self.set_title(self.runtime_db(project), key, 'User title')
+        runtime = self.row_runtime('default-runtime', key)
         stage, plan, log = self.stage_only(project, 'default-update', runtime=runtime)
         self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
         self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'update'))
@@ -419,10 +432,21 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
     def test_database_write_between_stage_and_apply_reaches_new_runtime(self):
         for choice in ('leave', 'update'):
             with self.subTest(choice=choice):
-                project, _, _ = self.changed_project('late-' + choice)
-                stage, plan, _ = self.stage_only(project, f'late-{choice}-update', '--database', choice)
-                with self.runtime_db(project).open('ab') as f:
-                    f.write(b'write-after-stage')
+                if choice == 'leave':
+                    project, _, _ = self.changed_project('late-' + choice)
+                    stage, plan, _ = self.stage_only(project, f'late-{choice}-update', '--database', choice)
+                    with self.runtime_db(project).open('ab') as f:
+                        f.write(b'write-after-stage')
+                else:
+                    # update: a user row change before stage, a package database with new rows, and a second user
+                    # row change after stage.
+                    project = self.installed_project('late-' + choice)
+                    key, late_key = self.document_keys(project)
+                    self.set_title(self.runtime_db(project), key, 'User title')
+                    runtime = self.row_runtime(f'late-{choice}-runtime', key)
+                    stage, plan, _ = self.stage_only(project, f'late-{choice}-update', '--database', choice,
+                                                     runtime=runtime)
+                    self.set_title(self.runtime_db(project), late_key, 'Title after stage')
                 current = self.runtime_db(project).read_bytes()
                 applied = self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
                 self.assertIn('INFO database changed since stage; the new runtime folder gets the current database',
@@ -431,7 +455,12 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
                     self.assertEqual(self.runtime_db(project).read_bytes(), current)
                 else:
                     # update: apply runs update-kbs again on the current database.
-                    self.assertIn('INFO update-kbs: ', applied.stderr)
+                    self.assertIn('INFO update-kbs: 1 rows added', applied.stderr)
+                    with closing(sqlite3.connect(self.runtime_db(project))) as db:
+                        titles = dict(db.execute('SELECT document_id,title FROM source_document WHERE document_id '
+                                                 'IN (?,?,?)', (key, late_key, 'DOC-NEW-PACKAGE')))
+                    self.assertEqual(titles, {key: 'User title', late_key: 'Title after stage',
+                                              'DOC-NEW-PACKAGE': 'New package document'})
                 self.call(UPGRADE, 'rollback', '--stage-dir', stage, '--approval', plan['plan_id'])
                 self.assertEqual(self.runtime_db(project).read_bytes(), current)
 

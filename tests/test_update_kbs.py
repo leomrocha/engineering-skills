@@ -204,6 +204,39 @@ class UpdateKbsTests(unittest.TestCase):
         self.assertEqual(merged['time_columns_added'], ['source_document'])
         self.assertEqual(titles(self.dir / 'old-merged.sqlite3')['D-new'], 'new')
 
+    def test_adds_a_package_column_before_the_package_index_on_it(self):
+        with sqlite3.connect(self.package) as db:
+            db.execute('ALTER TABLE source_document ADD COLUMN edition TEXT')
+            db.execute('CREATE INDEX source_document_edition ON source_document(edition)')
+            row_write.write(db, 'source_document', changes={'edition': 'E-1'}, where="document_id='D-new'",
+                            times=(PACKAGE_TIME, PACKAGE_TIME))
+        result = self.merge()
+        self.assertIn('source_document.edition', result['columns_added'])
+        self.assertIn('source_document_edition', result['created'])
+        with sqlite3.connect(self.output) as db:
+            self.assertEqual(db.execute("SELECT edition FROM source_document WHERE document_id='D-new'").fetchone(),
+                             ('E-1',))
+            self.assertIsNotNone(db.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND "
+                                            "name='source_document_edition'").fetchone())
+
+    def test_keeps_a_changed_user_row_without_row_time_and_lists_the_conflict(self):
+        # A user row of a tool before the row time columns: null row times and a content of a user edit.
+        with sqlite3.connect(self.user) as db:
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old','issuer','user edit')")
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old-same','issuer','same')")
+        with sqlite3.connect(self.package) as db:
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old','issuer','package')")
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old-same','issuer','same')")
+        result = self.merge()
+        merged = titles(self.output)
+        self.assertEqual((merged['D-old'], merged['D-old-same']), ('user edit', 'same'))
+        self.assertIn(dict(table='source_document', key={'document_id': 'D-old'},
+                           reason='the user row has no row time (_last_updated_at is null), and its content differs '
+                                  'from the package row'), result['conflicts'])
+        self.assertNotIn('D-old-same', [c['key']['document_id'] for c in result['conflicts']])
+        self.assertEqual((result['tables']['source_document']['updated'],
+                          result['tables']['source_document']['kept']), (1, 2))
+
     def test_command_needs_db_and_writes_the_merge(self):
         out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--package-db', str(self.package), '--installed-at',
                               INSTALLED_AT], capture_output=True, text=True)
