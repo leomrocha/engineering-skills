@@ -79,7 +79,7 @@ Inspect the disable plan before applying. The adapter removes unchanged managed 
 
 ## Run the installer fixtures
 
-Set `SKILLS_CLI_PATH` to the pinned CLI file and `ENGINEERING_SKILLS_TEST_RUNTIME` to the extracted candidate root. Set `ENGINEERING_SKILLS_TEST_BASELINE` to an extracted 0.5.23 runtime to exercise an upgrade from 0.5.23. Run from the repository root:
+Set `SKILLS_CLI_PATH` to the pinned CLI file. The tests build the package runtime with `scripts/package.py build` in a temporary folder. The variable `ENGINEERING_SKILLS_TEST_RUNTIME` selects a different runtime folder. Set `ENGINEERING_SKILLS_TEST_BASELINE` to an extracted 0.5.23 runtime to exercise an upgrade from 0.5.23. Run from the repository root:
 
 ```sh
 uv run python -B -m unittest discover -s installers/multiclient/tests -v

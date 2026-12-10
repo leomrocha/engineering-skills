@@ -1,4 +1,5 @@
 """Disposable project tests for the generic project-scoped setup lifecycle."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ def build_runtime():
     atexit.register(shutil.rmtree, folder, True)
     archive = folder / 'engineering-skills.zip'
     subprocess.run([sys.executable, '-B', str(PACKAGE / 'scripts' / 'package.py'), 'build', str(archive)],
-                   cwd=PACKAGE, text=True, capture_output=True, check=True)
+                   cwd=PACKAGE, text=True, check=True)
     runtime = folder / 'engineering-skills'
     with zipfile.ZipFile(archive) as package:
         package.extractall(runtime)
@@ -297,6 +298,29 @@ class MultiClientSetup(unittest.TestCase):
         for p in paths:
             self.assertEqual(p.read_bytes(), before[p.relative_to(project).as_posix()])
 
+
+    def test_runner_runs_command_and_logs_info_on_database_change(self):
+        # This test copies the runner script and the runtime without the Skills CLI.
+        project = self.project('runner')
+        helper = project / '.engineering-skills'
+        version = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
+        runtime = helper / 'runtime' / version
+        shutil.copytree(RUNTIME, runtime)
+        shutil.copy(ROOT / 'adapter' / 'run.py', helper / 'run.py')
+        db = runtime / 'kb' / 'engineering' / 'engineering.sqlite3'
+        binding = {'runtime_path': f'.engineering-skills/runtime/{version}', 'package_version': version,
+                   'database_sha256': hashlib.sha256(db.read_bytes()).hexdigest()}
+        (helper / 'binding.json').write_text(json.dumps(binding))
+        command = [sys.executable, str(helper / 'run.py'), 'scripts/package.py', 'route', 'architect']
+        same = run(command, cwd=project, ok=False)
+        self.assertEqual(same.returncode, 0, same.stderr)
+        self.assertNotIn('database changed since install', same.stderr)
+        with db.open('ab') as f:
+            f.write(b'fixture-change')
+        changed = run(command, cwd=project, ok=False)
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        self.assertIn('INFO database changed since install', changed.stderr)
+        self.assertEqual(json.loads(changed.stdout)['role'], 'architect')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
