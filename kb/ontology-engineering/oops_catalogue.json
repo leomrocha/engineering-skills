@@ -12,7 +12,7 @@
   ],
   "licence_statement": "SPDX-License-Identifier: Apache-2.0 (OC-S035-oops-README.md:5; OC-S035-oops-catalogue.jsp:6; OC-S035-oops-CheckersCatalogue.java:5; OC-S035-oops-PitfallCategory.java:4; OC-S035-oops-PitfallId.java:4; OC-S035-oops-PitfallInfo.java:4). No OOPS! file states another licence.",
   "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
-  "extraction_date": "2026-12-10",
+  "extraction_date": "2026-12-09",
   "licence_evidence": {
    "statement": "The Apache-2.0 headers are in the README, Java and JSP files of the OOPS! repository. The page OC-S035.html holds no licence statement.",
    "pitfalls_with_text_in_a_file_with_an_apache_2_0_header": [
@@ -2552,6 +2552,16 @@
    "name": "extract_oops.py",
    "role": "script of the catalogue build: tools/oops/extract_oops.py",
    "sha256": "268af7a85419034479866fa6d2e06ebf1e69b97e366ce656c7f5a8a915d5e13c"
+  },
+  {
+   "name": "extract_oops.py",
+   "role": "work script of the catalogue build that ran catalogue.py from outside the repository; the file is absent from the repository; the catalogue file of that build recorded this SHA-256",
+   "sha256": "4a269f2d274969ffe51632c02208be3f640e708305d7cf2239c45cc5c4a9b615"
+  },
+  {
+   "name": "manifest.json",
+   "role": "manifest of kb/extract.py for the source folder, an input of the catalogue build that ran catalogue.py from outside the repository; the file is absent from the repository; the catalogue file of that build recorded this SHA-256",
+   "sha256": "4ff8c25e861266c9b7ea8b712115d406176929b28a35eb2130cb765a97d0555e"
   }
  ],
  "checks": {

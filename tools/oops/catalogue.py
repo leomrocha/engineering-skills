@@ -46,6 +46,23 @@ ROLE_PITFALLS = ("work file of the catalogue build: the pitfall records that too
 ROLE_EXTRACT = "script of the catalogue build: tools/oops/extract_oops.py"
 ROLE_MANIFEST = "manifest of kb/extract.py for the source folder; not in the repository"
 
+# Inputs of the catalogue build that ran catalogue.py from outside the repository. The catalogue file of that
+# build recorded these SHA-256 values.
+# No file in the repository has these SHA-256 values. The script writes these records in each run, so that the
+# key inputs keeps this evidence.
+RECORDED_INPUTS = [
+    {"name": "extract_oops.py",
+     "role": "work script of the catalogue build that ran catalogue.py from outside the repository; "
+             "the file is absent from the repository; "
+             "the catalogue file of that build recorded this SHA-256",
+     "sha256": "4a269f2d274969ffe51632c02208be3f640e708305d7cf2239c45cc5c4a9b615"},
+    {"name": "manifest.json",
+     "role": "manifest of kb/extract.py for the source folder, an input of the catalogue build that ran "
+             "catalogue.py from outside the repository; "
+             "the file is absent from the repository; the catalogue file of that build recorded this SHA-256",
+     "sha256": "4ff8c25e861266c9b7ea8b712115d406176929b28a35eb2130cb765a97d0555e"},
+]
+
 
 def ws(s):
     return re.sub(r"\s+", " ", s).strip()
@@ -250,6 +267,7 @@ def main():
     inputs = [{"name": p.name, "role": role, "sha256": sha(p)} for p, role in
               ((HTML, ROLE_HTML), (JAVA, ROLE_PITFALLS), (EXTRACT, ROLE_EXTRACT))
               + (((a.manifest, ROLE_MANIFEST),) if a.manifest else ())]
+    inputs += [dict(record) for record in RECORDED_INPUTS]
     html_only = sorted(set(html_p) - set(java_p))
     java_only = sorted(set(java_p) - set(html_p))
     ids = [p["id"] for p in pitfalls]

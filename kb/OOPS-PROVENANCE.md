@@ -29,7 +29,7 @@
 
    - `tools/oops/extract_oops.py` reads the Java and JSP files of the folder `--sources` and writes `pitfalls.json` to the path `--out` (8 unimplemented pitfalls, 19 categories, importance labels).
    - `tools/oops/catalogue.py` reads `OC-S035.html` (`--html`) and `pitfalls.json` (`--pitfalls`) and writes `catalogue.json` to the path `--out` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
-   - `kb/ontology-engineering/oops_catalogue.json` is the catalogue file that the repository tracks. Its `header` names the inputs with SHA-256.
+   - `kb/ontology-engineering/oops_catalogue.json` is the catalogue file that the repository tracks. Its key `inputs` names each input file with its name, role and SHA-256.
 
 2. **Content**
 
