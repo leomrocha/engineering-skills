@@ -442,14 +442,35 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(out.returncode, 2, out.stderr)
                 self.assertIn('invalid choice', out.stderr)
 
+    def test_create_drops_the_digest_table_of_an_earlier_layer_and_keeps_its_rows(self):
+        import resource_store
+        db = new_db()
+        with db:
+            db.execute('CREATE TABLE kb_ontology_release(release_id TEXT PRIMARY KEY, rows_sha256 TEXT NOT NULL, '
+                       'author TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_at TEXT NOT NULL, '
+                       'CHECK(author<>reviewer))')
+            db.execute("INSERT INTO kb_ontology_release VALUES('r1','abc','author','reviewer','2026-01-01')")
+        resource_store.public_only(db)
+        ontology.create(db)
+        self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='kb_ontology_release'").fetchone())
+        kept = db.execute("SELECT record,reason FROM hist_record_withdrawal WHERE table_name='kb_ontology_release'").fetchall()
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(json.loads(kept[0][0])['release_id'], 'r1')
+        self.assertEqual(kept[0][1], ontology.DIGEST_TABLE_REASON)
+        resource_store.public_only(db)
+
     def test_kb_code_and_documentation_name_no_digest_table_and_no_seal_command(self):
-        files = sorted(p for p in (ROOT / 'kb').iterdir()
+        # The upgrade of an earlier layer names the digest table to drop it: these counts are the only occurrences.
+        upgrade_names = {'kb/ontology.py': 1, 'kb/resource_store.py': 1, 'kb/ONTOLOGY.md': 1, 'kb/CODE-RECORD.md': 1}
+        files = sorted(p for p in (ROOT / 'kb').rglob('*')
                        if p.is_file() and p.suffix in ('.py', '.sql', '.md', '.json'))
+        files += [ROOT / 'skills' / 'knowledge-curation' / 'SKILL.md', ROOT / 'skills' / 'knowledge-search' / 'SKILL.md']
         self.assertTrue(files)
         for path in files:
             text = path.read_text(encoding='utf-8')
-            with self.subTest(file=path.name):
-                self.assertNotIn('kb_ontology_release', text)
+            name = path.relative_to(ROOT).as_posix()
+            with self.subTest(file=name):
+                self.assertEqual(text.count('kb_ontology_release'), upgrade_names.get(name, 0))
                 self.assertNotRegex(text, r"ontology\.py[^\n]* seal\b|`seal`|'seal'|\bseal RELEASE")
 
 
