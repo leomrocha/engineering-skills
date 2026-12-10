@@ -1,7 +1,8 @@
 """Build catalogue.json from OC-S035.html (OOPS! catalogue page)
 and pitfalls.json (Java and JSP data, written by extract_oops.py).
-Standard library only. Run: uv run python tools/oops/catalogue.py --html FILE --pitfalls FILE --out FILE [--manifest FILE]"""
-import argparse, json, re, hashlib
+Standard library only.
+Run: uv run python tools/oops/catalogue.py --html FILE --pitfalls FILE --extraction-date YYYY-MM-DD --out FILE [--manifest FILE]"""
+import argparse, datetime, json, re, hashlib
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -9,6 +10,41 @@ SCRIPT = "tools/oops/catalogue.py"
 EXTRACT = Path(__file__).resolve().with_name("extract_oops.py")
 HTML_NAME = "OC-S035.html"
 VOID = {"br", "img", "meta", "link", "hr", "input"}
+EXTRACTION_SCRIPTS = ["tools/oops/extract_oops.py", SCRIPT]
+
+# Header block of the catalogue file. The script adds extraction_scripts, extraction_date and the
+# two pitfall lists of licence_evidence.
+HEADER = {
+    "source": "OOPS! pitfall catalogue (OC-S035), https://oops.linkeddata.es/catalogue.jsp; "
+              "Java and README files of the OOPS! repository",
+    "archive_url": "https://github.com/oeg-upm/OOPS",
+    "title": "OOPS! pitfall catalogue, extracted knowledge",
+    "description": "Knowledge that scripts extracted from the OOPS! catalogue page and from the OOPS! repository files. "
+                   "The file holds extracted knowledge, not the original files. "
+                   "Provenance, extraction method and licence are in kb/OOPS-PROVENANCE.md.",
+    "provenance_document": "kb/OOPS-PROVENANCE.md",
+    "wayback_machine": "https://web.archive.org/web/2026*/https://oops.linkeddata.es/catalogue.jsp "
+                       "(snapshot of 2026-12-04; the exact snapshot URL is not recorded)",
+    "licence_statement": "SPDX-License-Identifier: Apache-2.0 (OC-S035-oops-README.md:5; OC-S035-oops-catalogue.jsp:6; "
+                         "OC-S035-oops-CheckersCatalogue.java:5; OC-S035-oops-PitfallCategory.java:4; "
+                         "OC-S035-oops-PitfallId.java:4; OC-S035-oops-PitfallInfo.java:4). "
+                         "No OOPS! file states another licence.",
+    "licence": "Apache-2.0 (SPDX-License-Identifier: Apache-2.0 in OC-S035-oops-README.md:5 and the Java and JSP headers); "
+               "copyright 2014 Maria Poveda Villalon, 2025 Pieter Hijma, 2025 Robin Vobruba",
+}
+LICENCE_STATEMENT = ("The Apache-2.0 headers are in the README, Java and JSP files of the OOPS! repository. "
+                     "The page OC-S035.html holds no licence statement.")
+LICENCE_OPEN_POINT = ("The licence of the page text of the pitfalls of the second list has no recorded evidence. "
+                      "The owner of this repository decides: record a locator in the Apache-2.0 repository for each of "
+                      "these texts, or remove these entries. The repository holds no copy of the Apache-2.0 licence text "
+                      "and no change notice for this file.")
+
+# Role of each input file in the key inputs, by kind of input.
+ROLE_HTML = "source file: the saved page https://oops.linkeddata.es/catalogue.jsp"
+ROLE_PITFALLS = ("work file of the catalogue build: the pitfall records that tools/oops/extract_oops.py wrote; "
+                 "not in the repository")
+ROLE_EXTRACT = "script of the catalogue build: tools/oops/extract_oops.py"
+ROLE_MANIFEST = "manifest of kb/extract.py for the source folder; not in the repository"
 
 
 def ws(s):
@@ -100,10 +136,34 @@ def examples_of(text):
     return out
 
 
+def header(pitfalls, extraction_date):
+    """Header block: the fixed fields, the scripts, the date and the pitfalls by licence evidence."""
+    out = {}
+    for key, value in HEADER.items():
+        if key == "licence_statement":
+            out["extraction_scripts"] = list(EXTRACTION_SCRIPTS)
+        out[key] = value
+    out["extraction_date"] = extraction_date
+    in_file = [p["id"] for p in pitfalls if any(f != HTML_NAME for f in p["source_files"])]
+    out["licence_evidence"] = {
+        "statement": LICENCE_STATEMENT,
+        "pitfalls_with_text_in_a_file_with_an_apache_2_0_header": in_file,
+        "pitfalls_with_text_in_the_page_only": [p["id"] for p in pitfalls if p["id"] not in in_file],
+        "open_point": LICENCE_OPEN_POINT,
+    }
+    return out
+
+
+def iso_date(text):
+    return datetime.date.fromisoformat(text).isoformat()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--html", required=True, type=Path, help="path of the saved page OC-S035.html")
     ap.add_argument("--pitfalls", required=True, type=Path, help="path of the pitfalls.json file of extract_oops.py")
+    ap.add_argument("--extraction-date", required=True, type=iso_date,
+                    help="date of the extraction run, YYYY-MM-DD; the header key extraction_date holds it")
     ap.add_argument("--out", required=True, type=Path, help="path of the catalogue.json file to write")
     ap.add_argument("--manifest", type=Path, help="optional manifest file; the key inputs holds its SHA-256")
     a = ap.parse_args()
@@ -187,8 +247,9 @@ def main():
     cats = [dict(c) for c in java["categories"]]
     levels = [{"java": k, "page_label": v, "locator": jsp["importance_label_locator"]}
               for k, v in jsp["importance_labels"].items()]
-    inputs = [{"path": p.name, "sha256": sha(p)} for p in
-              (HTML, JAVA, EXTRACT) + ((a.manifest,) if a.manifest else ())]
+    inputs = [{"name": p.name, "role": role, "sha256": sha(p)} for p, role in
+              ((HTML, ROLE_HTML), (JAVA, ROLE_PITFALLS), (EXTRACT, ROLE_EXTRACT))
+              + (((a.manifest, ROLE_MANIFEST),) if a.manifest else ())]
     html_only = sorted(set(html_p) - set(java_p))
     java_only = sorted(set(java_p) - set(html_p))
     ids = [p["id"] for p in pitfalls]
@@ -210,6 +271,7 @@ def main():
         "dimensions_in_html": False,
     }
     out = {
+        "header": header(pitfalls, a.extraction_date),
         "detection_logic": "not in the sources; the Checker classes of OOPS! are absent",
         "pitfalls": pitfalls,
         "categories": cats,
