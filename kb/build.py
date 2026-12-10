@@ -6,8 +6,10 @@ The first four options are required. --db is the database file, --source-list th
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
 --domain is the kb_domain row of the knowledge base and --domain-label its label; steps seed and rdfimport use them.
-Without --domain, the command takes the keys domain and domain_label of the file kb.json in the folder of --db (the
-KB folder, kb/load_sources.py kb_domain).
+The file kb.json in the folder of --db (the KB folder) holds the keys domain and domain_label. Without --domain, the
+command takes the key domain. Without --domain-label, the command takes the key domain_label when the domain equals
+the key domain, else the domain (kb/load_sources.py kb_domain). An explicit option wins over the key. The command
+writes the resulting domain and label into OUT/build-state.json, and step seed writes them into the kb_domain row.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -203,7 +205,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
-    domain = load_sources.kb_domain(db, domain, domain_label)[0]
+    domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
     options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
@@ -263,7 +265,9 @@ def main(argv=None):
     parser.add_argument('--domain', metavar='ID',
                         help='kb_domain row of the knowledge base, for steps seed and rdfimport; default: the key '
                              'domain of kb.json in the folder of --db')
-    parser.add_argument('--domain-label', metavar='TEXT', help='label of the row of --domain')
+    parser.add_argument('--domain-label', metavar='TEXT',
+                        help='label of the row of --domain; default: the key domain_label of kb.json in the folder '
+                             'of --db when the domain equals the key domain, else the domain')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,

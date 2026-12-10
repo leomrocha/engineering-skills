@@ -146,6 +146,24 @@ class BuildTest(unittest.TestCase):
             self.assertEqual({d for d, in db.execute('SELECT DISTINCT domain_id FROM kb_meaning')},
                              {'process-engineering'})
 
+    def test_domain_label_comes_from_kb_json_of_the_db_folder(self):
+        state = self.build()
+        self.assertEqual((state['domain'], state['domain_label']), ('ontology-engineering', 'Ontology engineering'))
+        stored = json.loads((self.out / 'build-state.json').read_text())
+        self.assertEqual(stored['domain_label'], 'Ontology engineering')
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT domain_id,label FROM kb_domain').fetchall(),
+                             [('ontology-engineering', 'Ontology engineering')])
+
+    def test_explicit_domain_label_wins_over_kb_json(self):
+        state = build.build(self.db, self.listing, self.out, 3, domain_label='Ontology work')
+        self.assertEqual((state['domain'], state['domain_label']), ('ontology-engineering', 'Ontology work'))
+        import sqlite3
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT domain_id,label FROM kb_domain').fetchall(),
+                             [('ontology-engineering', 'Ontology work')])
+
     def test_command_without_db_fails(self):
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), '--source-list',
                                  str(self.listing), '--out', str(self.out), '--max-ocr-agents', '2'],
