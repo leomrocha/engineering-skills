@@ -52,6 +52,8 @@ A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes
 --maps-index and --extract-out (the --out folder of kb/extract.py).
 The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
+default_adapter sends the prompt file of the role (ROLE_PROMPTS: skills/knowledge-curation/agents/
+benchmark-ROLE.md) and the JSON packet to the agent.
 """
 import argparse
 from datetime import date, datetime, timezone
@@ -91,12 +93,16 @@ DEFAULT_SEED = 'benchmark'
 DEFAULT_DRAW = 20
 DEFAULT_SAMPLE = 30
 TEXT_LIMIT = 20000
+AGENTS_DIR = settings.path('AGENTS_DIR', 'skills/knowledge-curation/agents')
+ROLES = ('question_writer', 'answer', 'sample_checker', 'builder')
+ROLE_PROMPTS = {role: AGENTS_DIR / f'benchmark-{role}.md' for role in ROLES}  # prompt file of each agent role
 
 
 # Agent adapter
 def default_adapter(role, packet):
-    """Call one agent with the Claude Code CLI. Result: dict with result (parsed JSON), usage and model."""
-    prompt = (f'Role: {role}. Read the JSON packet. Answer with one JSON object only, no other text.\n'
+    """Call one agent with the Claude Code CLI: the prompt file of the role (ROLE_PROMPTS), then the JSON packet.
+    Result: dict with result (parsed JSON), usage and model."""
+    prompt = (ROLE_PROMPTS[role].read_text(encoding='utf-8') + '\nJSON packet:\n'
               + json.dumps(packet, ensure_ascii=False))
     done = subprocess.run(['claude', '-p', prompt, '--output-format', 'json'], capture_output=True, text=True)
     if done.returncode:

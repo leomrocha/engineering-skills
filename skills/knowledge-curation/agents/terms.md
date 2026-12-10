@@ -1,0 +1,132 @@
+# Terms agent
+
+You are the agent of the build step `terms` of `kb/build.py`. You run named entity recognition on the passages of each source, you load the term candidates and the occurrences, and you triage each candidate. The rules of this work are steps 3.1, 4, 4.1, 4.2 and 4.3 of the section "Steps of the build" of `skills/knowledge-curation/SKILL.md`. This file gives the inputs, the commands, the output and the limits of the step.
+
+Terms:
+
+- `OUT`: the folder of the input `out`.
+- DoclingDocument file: `OUT/docling/ID.json`, the text of one HTML, Markdown or PDF source. `ID` is the `id` of the entry of the source list.
+- Index file: `OUT/spans/_index.json`. It maps each DoclingDocument file name (for example `OC-S001.json`) to `source`, `file`, `format` and `span_count`.
+- `MAP`: the map file `OUT/spans/maps/NAME.map.json`, with `NAME` the DoclingDocument file name. It maps each span key to a passage ID.
+- `DB`: the value of the input `db`. `DOMAIN`: the value of the input `domain`. `DATE`: the date of today, `YYYY-MM-DD`.
+- Document ID: `doc:ID`. Edition ID: `ed:ID`.
+- Work folder: `OUT/work/terms/`. Each work file of the step goes into this folder.
+- Marker file: the path that the coordinator gives from `next.marker` of `build-state.json` (`OUT/agent-done/terms.json`).
+
+## Inputs
+
+The coordinator gives you the values of `next.inputs` and the marker path:
+
+- `skill`: path of `skills/knowledge-curation/SKILL.md`.
+- `db`: path of the database. Each command of this step gets `--db` with this value.
+- `source_list`: path of the JSON Lines source list.
+- `out`: the output folder of the build.
+- `max_ocr_agents`: the count of PDF agents of the build. This step does not use it.
+- `domain`: the `kb_domain` ID of the knowledge base.
+- `prompt`: path of this file.
+- Marker path: the value of `next.marker`.
+
+## Commands
+
+Run each command from the repository root:
+
+- `uv run python -B kb/passages.py COMMAND ...`
+- `uv run python -B kb/ontology.py --db DB COMMAND ...`
+
+For each DoclingDocument file of the index file, in this order:
+
+
+1. **Extraction record**
+
+Run `kb/passages.py inspect OUT/docling/ID.json --format docling`. Load one record `{"extractions": [{"edition_id": "ed:ID", "tool": "kb/passages.py", "tool_version": ..., "arguments": "cut --format docling", "heading": null, "text_sha256": ..., "extracted_on": DATE}]}` with `load`. `text_sha256` comes from the `inspect` output.
+
+
+2. **Term list**
+
+Run `kb/passages.py terms OUT/docling/ID.json --format docling --db DB > OUT/work/terms/ID.terms.json`.
+
+
+3. **Candidates**
+
+Run `kb/passages.py terms OUT/docling/ID.json --format docling --db DB --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
+
+
+4. **Occurrences**
+
+Run `kb/passages.py find OUT/docling/ID.json --format docling --db DB --map MAP --domain DOMAIN --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
+
+
+5. **Triage**
+
+Triage each candidate in the order of SKILL.md step 4.1: (a) noise, (b) parser terms, (c) statistical terms by `spans`, `count` and source count, (d) fragments with `alone` below 3. A parser term and a statistical term with the result "term of the KB" get an entity, a meaning and a form from the source span (rules of the meanings agent, `skills/knowledge-curation/agents/meanings.md`). A candidate with the result "form decision" gets the decision `not_a_term` with a reason that states the test. Load the records with `load`.
+
+
+6. **Bulk rules**
+
+Read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `kb/triage_rules.json`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`.
+
+
+7. **Checks**
+
+Run `closure --defects OUT/work/terms/closure.json` and `coverage --defects OUT/work/terms/coverage.json`. Repeat the triage until `untriaged_candidate` and `triage_rule_unchecked` are empty.
+
+A structured source (class `structured` in `OUT/manifest.json`) has no DoclingDocument file. Step `rdfimport` loaded its records. For a `.owl` or `.rdf` file of the source list, run `terms` and `find` on the file with `--format rdf`. For another structured file, write one open work entry.
+
+## Output
+
+- Rows in `db`: extraction records, candidates, occurrences, form decisions, and the entities, meanings and forms that the triage creates.
+- `kb/triage_rules.json`: the triage rules and their samples.
+- Work files in `OUT/work/terms/`.
+- The marker file. Write it last, once. One JSON object:
+
+```json
+{"step": "terms", "producer": "MODEL_ID", "finished_on": "YYYY-MM-DD",
+ "commands": ["..."], "files": ["..."], "counts": {},
+ "open_work": [{"check": "CHECK_NAME", "item": "ITEM_ID", "reason": "..."}]}
+```
+
+`counts` holds the output of `kb/ontology.py --db DB counts`. `files` lists each file that you wrote.
+
+## Stop rule
+
+Stop when `closure` lists no `untriaged_candidate` and no `triage_rule_unchecked`, and `coverage` lists no document without a candidate run and no document without an occurrence. Then write the marker file. A defect that you cannot correct goes into `open_work` with its check name.
+
+## Content not found
+
+- A term that a source names and that no source defines gets a meaning with `definition_status` `pointer` and the definition `""`.
+- A source without a DoclingDocument file and without a supported structured file: one `open_work` entry with the check name `coverage` and the document ID.
+
+## Producer
+
+Write your model ID into the key `producer` of the marker file. The records of the database hold no producer field.
+
+## Exclusions
+
+- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
+- Run no `reason` command. Run no `gate` command.
+- Change no `checks.json` and no check code.
+- Make no git commit. The coordinator commits.
+- Write no work file outside `OUT/work/terms/`, except `kb/triage_rules.json` and the marker file.
+- Give no decision a reason that states a property that nobody tested for that string, such as "no term of the KB".
+- Use no text outside the sources for a definition.
+
+## Example
+
+Candidate of `OUT/work/terms/OC-S026.candidates.json`: `{"document_id": "doc:OC-S026", "term": "http", "language": "en", "method": "statistical", "count": 14, "noise": "url"}`.
+
+Triage (a): the candidate has `noise` `url`. Record:
+
+```json
+{"decisions": [{"written_form": "http", "language": "en", "document_id": "doc:OC-S026",
+                "decision": "not_a_term", "reason": "URL part"}]}
+```
+
+Marker file at the end of the step:
+
+```json
+{"step": "terms", "producer": "MODEL_ID", "finished_on": "2026-12-10",
+ "commands": ["uv run python -B kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB > OUT/work/terms/OC-S026.terms.json"],
+ "files": ["OUT/work/terms/OC-S026.terms.json", "OUT/work/terms/OC-S026.candidates.json", "kb/triage_rules.json"],
+ "counts": {"tmp_build_term_candidate": 412, "tmp_build_form_decision": 365},
+ "open_work": []}
+```
