@@ -231,6 +231,48 @@ class SubjectAloneOnItsLine(unittest.TestCase):
         self.assertEqual([f['written_form'] for f in forms if f['form_type'] == 'synonym'], ['Teil'])
 
 
+TURTLE_LABEL_ONLY = """@prefix ex: <http://example.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+ex:Part a owl:Class ;
+    rdfs:label "Part"@en ;
+    rdfs:comment "A piece of a system."@en .
+
+ex:Gasket a owl:Class ;
+    rdfs:label "Gasket"@en ;
+    rdfs:subClassOf ex:Part .
+
+ex:Shim a owl:Class .
+"""
+
+
+class EntityWithoutDefinition(unittest.TestCase):
+    """An entity with a label and no definition keeps its label: the import writes a pointer meaning."""
+
+    def test_pointer_meaning_with_label_form(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / 'label.ttl'
+            source.write_text(TURTLE_LABEL_ONLY)
+            data = rdfimport.records(rdfimport.Parsed(source), 'S1')
+            (pointer,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/Gasket']
+            self.assertEqual((pointer['definition'], pointer['definition_status']), ('', 'pointer'))
+            self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms']
+                              if f['meaning_id'] == pointer['meaning_id']], [('Gasket', 'canonical')])
+            (defined,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/Part']
+            self.assertNotIn('definition_status', defined)
+            self.assertNotIn('http://example.org/Shim', {m['entity_id'] for m in data['meanings']})
+            db_path = schema_db(d)
+            rdfimport.write(db_path, source, 'S1')
+            db = sqlite3.connect(db_path)
+            self.assertEqual(db.execute("SELECT entity_id FROM kb_meaning WHERE definition_status='pointer' "
+                                        "AND definition=''").fetchall(),
+                             [('http://example.org/Gasket',)])
+            self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='http://example.org/Shim'"
+                                        ).fetchone()[0], 'class')
+            db.close()
+
+
 class RdfIdWithoutBase(unittest.TestCase):
     def test_line_and_iri(self):
         with tempfile.TemporaryDirectory() as d:
