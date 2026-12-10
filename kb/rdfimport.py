@@ -17,6 +17,9 @@ rdflib reads the file into triples. Own code rebuilds from the blank-node triple
           owl:AllDifferent
   types: one rdf:type fact per type of an entity
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
+  meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment); an entity
+            with an rdfs:label and no definition gets a pointer meaning (definition_status 'pointer', definition '')
+            with its labels as forms
 
 Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
 namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
@@ -460,12 +463,18 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
             row['language'] = f['language']
         facts.append(row)
     meanings, forms = [], []
-    for iri, (text, _) in sorted(parsed.definitions.items()):
+    # An entity with a label and no definition gets a pointer meaning: definition_status 'pointer' and the
+    # definition ''. The labels stay as forms, and closure lists the pointer meaning until a source defines it.
+    labelled = {iri: (None, None) for iri, labels in parsed.labels.items() if labels and iri not in parsed.definitions}
+    for iri, (text, _) in sorted({**parsed.definitions, **labelled}.items()):
         entity = parsed.term_name(iri)
-        mid = identity('mean', entity, domain_id, text)
+        mid = identity('mean', entity, domain_id, text or '')
         line = parsed.lines.get(iri)
-        meanings.append(dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition=text,
-                             authority='domain_passage', passage_id=passage(line)))
+        meaning = dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition=text or '',
+                       authority='domain_passage', passage_id=passage(line))
+        if text is None:
+            meaning['definition_status'] = 'pointer'
+        meanings.append(meaning)
         canonical_languages = set()
         for label, language in sorted(set(parsed.labels[iri]), key=lambda item: (item[1], item[0])):
             form_type = ontology._form_type(label, language in canonical_languages)

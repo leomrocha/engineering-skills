@@ -62,7 +62,7 @@ Stop when `structure` lists no `property_without_domain`, no `property_without_r
 
 - A class whose source states no superclass: no superclass fact. Write one `open_work` entry with the check name `class_without_superclass` and the class.
 - A property whose source states no domain or range, and no source text names the intended subjects or objects: one `open_work` entry with the check name `property_without_domain` or `property_without_range`.
-- A rule source statement that no command of this step can record: one `open_work` entry with the rule ID.
+- A rule source statement that no command of this step can record: one `open_work` entry with the rule ID, the passage ID and the missing part. The passage stays in the database, so a later step can find the statement.
 
 ## Producer
 

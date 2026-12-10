@@ -31,6 +31,7 @@ Correct each defect in the record that the source states:
 - A missing record: add it with `load FILE`.
 - A wrong record (it states what its source does not state): correct it with `--update load FILE`.
 - A form attachment, an occurrence, a form decision or a candidate to remove: `withdraw FILE` with a reason.
+- An incomplete record (a record that lacks a part, for example a pointer meaning or an occurrence without a meaning): search the sources for the missing part. When a source states it, add it. Else keep the record and write one `open_work` entry that names the missing part.
 - A replaced meaning, fact or rule: add a new record or version and set `valid_until` of the old one with `load`.
 
 Each correction follows the rule of its step in SKILL.md: steps 3.4 and 4 (terms agent), steps 5 to 7 (meanings agent), steps 8 and 9 (facts agent).
@@ -72,6 +73,7 @@ Write your model ID into the key `producer` of the marker file. The records of t
 - Run no `verify-extraction` command: the workflow script runs it.
 - Make no git commit.
 - Correct no defect with a record that its source does not state.
+- Withdraw no record because it is incomplete. Force no value into an incomplete record.
 - Write no work file outside `OUT/work/checks/`, except the marker file.
 
 ## Example
