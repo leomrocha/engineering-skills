@@ -1,4 +1,4 @@
-"""Upgrade regressions using the shipped Codex installer and pinned Skills CLI."""
+"""Upgrade regressions of the multi-client setup. The legacy Codex installer still uses the pinned Skills CLI."""
 from contextlib import closing
 import hashlib
 import io
@@ -14,13 +14,16 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from test_multiclient import CLI, ROOT, RUNTIME, fake_cli
+from test_multiclient import ROOT, RUNTIME
 
 sys.path.insert(0, str(ROOT.parent.parent / 'kb'))
 import row_write  # noqa: E402
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 LEGACY = ROOT.parent / 'codex-cli/adapter/setup.py'
+# CLI: the pinned Skills CLI of the legacy Codex installer. Only the legacy installer and its fixture use it.
+CLI = Path(os.environ.get('SKILLS_CLI_PATH',
+                          ROOT.parent / 'codex-cli/tooling/node_modules/skills/bin/cli.mjs')).resolve()
 BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
 VERSION = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
 
@@ -64,7 +67,7 @@ class ProjectUpgradeTests(unittest.TestCase):
 
     def preview(self, runtime=RUNTIME, ok=True):
         return self.call(UPGRADE, 'stage', '--project', self.project,
-                         '--stage-dir', self.stage, '--runtime', runtime, '--cli', CLI, ok=ok)
+                         '--stage-dir', self.stage, '--runtime', runtime, ok=ok)
 
     def update(self, action, ok=True):
         plan = json.loads((self.stage / 'plan.json').read_text())
@@ -86,11 +89,14 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(self.marker.read_bytes(), self.secret)
         self.assertEqual(unrelated, json.loads(self.lock.read_text())['skills']['owner-unrelated'])
         self.assertIn(b'codex-cli --> BEGIN', (self.project / 'AGENTS.md').read_bytes())
+        # The lockfile entry names the new runtime folder, so the skill folder can come back from it.
         isolated = self.root / 'lock-restore'
         shutil.copytree(self.project, isolated)
         shutil.rmtree(isolated / '.agents/skills/engineering-discussion')
-        self.call(CLI, 'install', '--skill', 'engineering-discussion', '--agent', 'codex',
-                  '--yes', '--frozen-lockfile', node=True, cwd=isolated)
+        entry = json.loads((isolated / 'skills-lock.json').read_text())['skills']['engineering-discussion']
+        self.assertEqual(entry['sourceType'], 'local')
+        shutil.copytree(isolated / entry['source'] / 'skills/engineering-discussion',
+                        isolated / '.agents/skills/engineering-discussion')
         self.assertEqual(self.skill.read_bytes(), (isolated / self.skill.relative_to(self.project)).read_bytes())
         self.update('rollback')
         for path, data in before.items():
@@ -130,9 +136,9 @@ class ProjectUpgradeTests(unittest.TestCase):
         setup = ROOT / 'adapter/project_setup.py'
         staged = self.call(setup, 'stage', '--client', 'claude-code',
                            '--project', self.project, '--stage-dir', claude_stage,
-                           '--runtime', RUNTIME, '--cli', CLI, '--skill', 'engineering-writing')
+                           '--runtime', RUNTIME, '--skill', 'engineering-writing')
         approval = json.loads(staged.stdout)['plan_id']
-        self.call(setup, 'apply', '--stage-dir', claude_stage, '--approval', approval, '--cli', CLI)
+        self.call(setup, 'apply', '--stage-dir', claude_stage, '--approval', approval)
         previous = json.loads(self.binding.read_text())
         previous_claude = claude_file.read_bytes()
         runtime = self.root / 'new-runtime'
@@ -167,13 +173,12 @@ def sha(path):
 
 
 class DatabaseChoiceUpgradeTests(unittest.TestCase):
-    """Upgrade tests with a Node.js script in place of the Skills CLI."""
+    """Upgrade tests of the database choice. The setup copies the skill folders with Python."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='engineering-database-choice-')
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        self.cli = fake_cli(self.root, lock=True)
         self.binding = None
 
     def call(self, tool, *args, ok=True):
@@ -187,9 +192,9 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
     def install(self, project, client, name):
         stage = self.root / name
         staged = self.call(SETUP, 'stage', '--client', client, '--project', project, '--stage-dir', stage,
-                           '--runtime', RUNTIME, '--cli', self.cli, '--skill', 'knowledge-search')
+                           '--runtime', RUNTIME, '--skill', 'knowledge-search')
         plan = json.loads(staged.stdout)
-        applied = self.call(SETUP, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'], '--cli', self.cli)
+        applied = self.call(SETUP, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
         return staged.stderr + applied.stderr
 
     def installed_project(self, name):
@@ -219,7 +224,7 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
     def upgrade(self, project, name, *options):
         stage = self.root / name
         staged = self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage,
-                           '--runtime', self.new_runtime(), '--cli', self.cli, *options)
+                           '--runtime', self.new_runtime(), *options)
         plan = json.loads(staged.stdout)
         self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
         return plan, staged.stderr
@@ -396,7 +401,7 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
     def stage_only(self, project, name, *options, runtime=None, ok=True):
         stage = self.root / name
         staged = self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage,
-                           '--runtime', runtime or self.new_runtime(), '--cli', self.cli, *options, ok=ok)
+                           '--runtime', runtime or self.new_runtime(), *options, ok=ok)
         return stage, (json.loads(staged.stdout) if ok else None), staged.stderr
 
     def test_registry_entry_with_other_database_checksum_writes_info_line(self):

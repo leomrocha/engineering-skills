@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CONFIG = ROOT / 'contracts/config.json'
 
 
 def unique(pairs):
@@ -280,7 +281,7 @@ def build(m, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=ROOT / '_local/config.json')
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG)
     commands = parser.add_subparsers(dest='action', required=True)
     commands.add_parser('resolve').add_argument('id')
     routing = commands.add_parser('route', help='Select a role and optional procedure and drafting skills')

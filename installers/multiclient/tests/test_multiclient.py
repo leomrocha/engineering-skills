@@ -15,7 +15,6 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / 'adapter' / 'project_setup.py'
-CLI = Path(os.environ.get('SKILLS_CLI_PATH', ROOT / 'tooling/node_modules/skills/bin/cli.mjs')).resolve()
 PACKAGE = ROOT.parents[1]
 
 
@@ -36,27 +35,6 @@ def build_runtime():
 RUNTIME = (Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve()
            if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime())
 CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
-
-
-def fake_cli(root, lock=False):
-    """Write a Node.js script that replaces the Skills CLI: it prints the pinned version and copies each selected skill.
-
-    lock True: the script also writes a lockfile entry with the project-relative runtime path for each skill.
-    """
-    cli = root / ('lock-skills.cjs' if lock else 'fake-skills.cjs')
-    lock_write = (
-        "const file=path.join(process.cwd(),'skills-lock.json');\n"
-        "const lock=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{version:2,skills:{}};\n"
-        "a.forEach((v,i)=>{if(v==='--skill'){lock.skills[a[i+1]]={source:path.relative(process.cwd(),a[1]),sourceType:'local'};}});\n"
-        "fs.writeFileSync(file,JSON.stringify(lock,null,2)+'\\n');\n")
-    cli.write_text(
-        "const fs=require('fs'),path=require('path');const a=process.argv.slice(2);\n"
-        "if(a[0]==='--version'){console.log('1.10.0');process.exit(0);}\n"
-        "if(a[0]!=='add'){process.exit(1);}\n"
-        "const dir={'claude-code':'.claude/skills'}[a[a.indexOf('--agent')+1]]||'.agents/skills';\n"
-        "a.forEach((v,i)=>{if(v==='--skill'){fs.cpSync(path.join(a[1],'skills',a[i+1]),path.join(process.cwd(),dir,a[i+1]),{recursive:true});}});\n"
-        + (lock_write if lock else ''))
-    return cli
 
 
 def project_modules():
@@ -89,14 +67,13 @@ class MultiClientSetup(unittest.TestCase):
     def install(self, client, project, name, skills=None):
         stage = self.root / (name + '-stage')
         args = [sys.executable, str(SETUP), 'stage', '--client', client,
-                '--project', str(project), '--stage-dir', str(stage),
-                '--cli', str(CLI), '--runtime', str(RUNTIME)]
+                '--project', str(project), '--stage-dir', str(stage), '--runtime', str(RUNTIME)]
         for skill in skills or []:
             args.extend(['--skill', skill])
         staged = run(args)
         plan = json.loads(staged.stdout)
         applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
-                       '--approval', plan['plan_id'], '--cli', str(CLI)], cwd=project)
+                       '--approval', plan['plan_id']], cwd=project)
         shutil.rmtree(stage)
         return json.loads(applied.stdout), stage
 
@@ -106,7 +83,7 @@ class MultiClientSetup(unittest.TestCase):
                       '--client', client, '--stage-dir', str(stage)])
         plan = json.loads(staged.stdout)
         applied = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
-                       '--approval', plan['plan_id'], '--cli', str(CLI)], cwd=project)
+                       '--approval', plan['plan_id']], cwd=project)
         return plan, json.loads(applied.stdout)
 
     def test_all_priority_and_documented_targets_install_to_cli_path(self):
@@ -146,12 +123,12 @@ class MultiClientSetup(unittest.TestCase):
         for name in result['skills']:
             self.assertTrue((project / '.agents/skills' / name / 'SKILL.md').is_file())
 
-    def test_lock_restore_reinstall_and_project_isolation_one_off(self):
+    def test_reinstall_after_disable_and_project_isolation_one_off(self):
         a, b = self.project('project-a'), self.project('project-b')
         self.install('codex-cli', a, 'project-a-install', ['engineering-writing'])
         self.install('claude-code', b, 'project-b-install', ['engineering-writing'])
         shared = run([sys.executable, str(SETUP), 'stage', '--client', 'pi', '--project', str(a),
-                      '--stage-dir', str(self.root/'project-a-pi-stage'), '--cli', str(CLI),
+                      '--stage-dir', str(self.root/'project-a-pi-stage'),
                       '--runtime', str(RUNTIME), '--skill', 'engineering-writing'], ok=False)
         self.assertIn('shares this project skill directory', shared.stderr)
         removed_plan, removed = self.disable('codex-cli', a, 'project-a-disable')
@@ -160,25 +137,25 @@ class MultiClientSetup(unittest.TestCase):
         self.assertTrue((a / '.engineering-skills/runtime').is_dir())
         self.assertTrue((b / '.claude/skills/engineering-writing/SKILL.md').is_file())
         self.assertNotIn('codex-cli', json.loads((a / '.engineering-skills/registry.json').read_text())['clients'])
-        # Restore the client skill through the official lockfile, then reinstall is not duplicated.
-        r = run(['node', str(CLI), 'install', '--agent', 'codex', '--yes', '--frozen-lockfile'], cwd=a)
+        # The lockfile keeps the entry of the removed skill. A new setup copies the skill again.
+        entry = json.loads((a / 'skills-lock.json').read_text())['skills']['engineering-writing']
+        self.assertEqual(entry['sourceType'], 'local')
+        self.assertTrue((a / entry['source'] / 'skills/engineering-writing/SKILL.md').is_file())
+        self.install('codex-cli', a, 'project-a-reinstall', ['engineering-writing'])
         self.assertTrue((a / '.agents/skills/engineering-writing/SKILL.md').is_file())
         self.assertEqual(removed_plan['scope'], 'project')
 
-    def test_adopt_codex_npx_copy_rebinds_lock_without_replacing_files(self):
-        project = self.project('npx-adoption')
-        raw = self.root / 'raw-npx-source'
-        shutil.copytree(RUNTIME / 'skills/engineering-writing', raw / 'skills/engineering-writing')
+    def test_adopt_owner_copy_rebinds_lock_without_replacing_files(self):
+        project = self.project('owner-copy-adoption')
         (project / 'AGENTS.md').write_bytes(b'# Owner instructions\r\nKeep these bytes.\r\n')
         owner_bytes = (project / 'AGENTS.md').read_bytes()
-        run(['node', str(CLI), 'add', str(raw), '--agent', 'codex', '--yes',
-             '--skill', 'engineering-writing'], cwd=project)
-        owner_source = self.root / 'owner-skill-source'
-        owner_skill = owner_source / 'skills/owner-notes'
+        # The owner copied one package skill and one owner skill into the project before the setup.
+        shutil.copytree(RUNTIME / 'skills/engineering-writing', project / '.agents/skills/engineering-writing')
+        owner_skill = project / '.agents/skills/owner-notes'
         owner_skill.mkdir(parents=True)
         owner_skill.joinpath('SKILL.md').write_text('---\nname: owner-notes\ndescription: Track owner notes.\n---\nKeep these owner notes.\n')
-        run(['node', str(CLI), 'add', str(owner_source), '--agent', 'codex', '--yes',
-             '--skill', 'owner-notes'], cwd=project)
+        (project / 'skills-lock.json').write_text(json.dumps(
+            {'version': 2, 'skills': {'owner-notes': {'source': 'owner-source', 'sourceType': 'local'}}}, indent=2) + '\n')
         installed = project / '.agents/skills/engineering-writing/SKILL.md'
         raw_bytes = installed.read_bytes()
         raw_lock = (project / 'skills-lock.json').read_bytes()
@@ -188,7 +165,7 @@ class MultiClientSetup(unittest.TestCase):
         inode = installed.stat().st_ino
         stage = self.root / 'adopt-stage'
         stage_command = [sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
-                         '--project', str(project), '--stage-dir', str(stage), '--cli', str(CLI),
+                         '--project', str(project), '--stage-dir', str(stage),
                          '--runtime', str(RUNTIME), '--skill', 'engineering-writing',
                          '--skill', 'engineering-discussion']
         collision = run(stage_command, ok=False)
@@ -198,7 +175,7 @@ class MultiClientSetup(unittest.TestCase):
         self.assertNotIn('.agents/skills/engineering-writing', plan['planned_paths'])
         self.assertIn('.agents/skills/engineering-discussion', plan['planned_paths'])
         apply_command = [sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
-                         '--approval', plan['plan_id'], '--cli', str(CLI)]
+                         '--approval', plan['plan_id']]
         installed.write_bytes(raw_bytes + b'\nOwner edit.\n')
         stale = run(apply_command, ok=False)
         self.assertIn('adopted skill changed since plan', stale.stderr)
@@ -216,41 +193,39 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual(owner_installed.read_bytes(), owner_skill_bytes)
         for skill in ('engineering-writing', 'engineering-discussion'):
             self.assertEqual(Path(lock['skills'][skill]['source']), Path(result['runtime']))
-        shutil.rmtree(raw)
         self.disable('codex-cli', project, 'adopt-disable')
         self.assertEqual((project / 'AGENTS.md').read_bytes(), owner_bytes)
         self.assertFalse(installed.exists())
         self.assertEqual(owner_installed.read_bytes(), owner_skill_bytes)
-        run(['node', str(CLI), 'install', '--agent', 'codex', '--yes', '--frozen-lockfile'], cwd=project)
+        self.install('codex-cli', project, 'adopt-reinstall', ['engineering-writing'])
         self.assertEqual(installed.read_bytes(), raw_bytes)
 
     def test_bad_approval_stale_plan_and_collision_write_nothing(self):
         project = self.project('guarded')
         stage = self.root / 'guarded-stage'
         staged = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
-                      '--project', str(project), '--stage-dir', str(stage), '--cli', str(CLI),
+                      '--project', str(project), '--stage-dir', str(stage),
                       '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
         plan = json.loads(staged.stdout)
         bad = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
-                   '--approval', 'wrong', '--cli', str(CLI)], ok=False)
+                   '--approval', 'wrong'], ok=False)
         self.assertNotEqual(bad.returncode, 0)
         self.assertFalse((project / 'AGENTS.md').exists())
         (project / 'AGENTS.md').write_text('owner changed after review\n')
         stale = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage),
-                     '--approval', plan['plan_id'], '--cli', str(CLI)], ok=False)
+                     '--approval', plan['plan_id']], ok=False)
         self.assertIn('changed since plan', stale.stderr)
         self.assertEqual((project / 'AGENTS.md').read_text(), 'owner changed after review\n')
         tamper_project = self.project('tamper-plan')
         tamper_stage = self.root / 'tamper-stage'
         staged2 = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
-                       '--project', str(tamper_project), '--stage-dir', str(tamper_stage),
-                       '--cli', str(CLI), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
+                       '--project', str(tamper_project), '--stage-dir', str(tamper_stage), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
         plan2 = json.loads(staged2.stdout)
         plan_path = tamper_stage / 'plan.json'
         plan2['instruction_file'] = 'OWNER.md'
         plan_path.write_text(json.dumps(plan2))
         tampered = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(tamper_stage),
-                        '--approval', plan2['plan_id'], '--cli', str(CLI)], ok=False)
+                        '--approval', plan2['plan_id']], ok=False)
         self.assertIn('staged plan changed after review', tampered.stderr)
         self.assertFalse((tamper_project / 'OWNER.md').exists())
         shutil.rmtree(tamper_stage)
@@ -259,8 +234,7 @@ class MultiClientSetup(unittest.TestCase):
         existing.mkdir(parents=True)
         (existing / 'SKILL.md').write_text('owner skill\n')
         fail = run([sys.executable, str(SETUP), 'stage', '--client', 'codex-cli',
-                    '--project', str(collision), '--stage-dir', str(self.root/'collision-stage'),
-                    '--cli', str(CLI), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'], ok=False)
+                    '--project', str(collision), '--stage-dir', str(self.root/'collision-stage'), '--runtime', str(RUNTIME), '--skill', 'engineering-writing'], ok=False)
         self.assertIn('skill collision', fail.stderr)
         self.assertEqual((existing / 'SKILL.md').read_text(), 'owner skill\n')
         self.assertFalse((collision / 'AGENTS.md').exists())
@@ -280,7 +254,7 @@ class MultiClientSetup(unittest.TestCase):
         instructions = project / 'CLAUDE.md'
         instructions.write_text(instructions.read_text() + '\nowner edit\n')
         stale = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
-                     '--approval', plan['plan_id'], '--cli', str(CLI)], ok=False)
+                     '--approval', plan['plan_id']], ok=False)
         self.assertIn('changed since disable preview', stale.stderr)
         self.assertIn('Owner addition.', skill.read_text())
         self.assertIn('claude-code', json.loads((project/'.engineering-skills/registry.json').read_text())['clients'])
@@ -310,7 +284,7 @@ class MultiClientSetup(unittest.TestCase):
         self.disable('codex-cli', project, 'crlf-disable')
         self.assertEqual((project / 'AGENTS.md').read_bytes(), original)
 
-    def test_disable_cli_failure_rolls_back_all_managed_bytes(self):
+    def test_disable_removal_failure_rolls_back_all_managed_bytes(self):
         project = self.project('disable-rollback')
         self.install('codex-cli', project, 'disable-rollback-install', ['engineering-writing'])
         stage = self.root / 'disable-rollback-stage'
@@ -321,17 +295,19 @@ class MultiClientSetup(unittest.TestCase):
                  project / '.engineering-skills/binding.json', project / 'skills-lock.json',
                  project / '.agents/skills/engineering-writing/SKILL.md']
         before = {p.relative_to(project).as_posix(): p.read_bytes() for p in paths}
-        fake = self.root / 'failing-cli.mjs'
-        fake.write_text("if (process.argv.includes('--version')) console.log('1.10.0'); else process.exit(1);\n")
+        # A skill folder without write permission makes the removal fail.
+        skill = project / '.agents/skills/engineering-writing'
+        skill.chmod(0o555)
+        self.addCleanup(skill.chmod, 0o755)
         failed = run([sys.executable, str(SETUP), 'apply-disable', '--stage-dir', str(stage),
-                      '--approval', plan['plan_id'], '--cli', str(fake)], ok=False)
+                      '--approval', plan['plan_id']], ok=False)
         self.assertNotEqual(failed.returncode, 0)
         for p in paths:
             self.assertEqual(p.read_bytes(), before[p.relative_to(project).as_posix()])
 
 
     def test_runner_runs_command_and_logs_info_on_database_change(self):
-        # This test copies the runner script and the runtime without the Skills CLI.
+        # This test copies the runner script and the runtime without the setup.
         project = self.project('runner')
         helper = project / '.engineering-skills'
         version = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
@@ -368,20 +344,19 @@ class MultiClientSetup(unittest.TestCase):
         (runtime / 'README.md').write_text('changed')
         self.assertNotEqual(project_setup.tree_hash(runtime), before)
 
-    def stage_and_apply(self, cli, project, client, name):
+    def stage_and_apply(self, project, client, name):
         folder = self.root / name
         staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
-                      '--stage-dir', str(folder), '--cli', str(cli), '--runtime', str(RUNTIME),
+                      '--stage-dir', str(folder), '--runtime', str(RUNTIME),
                       '--skill', 'knowledge-search'])
         plan = json.loads(staged.stdout)
         applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
-                       '--approval', plan['plan_id'], '--cli', str(cli)], cwd=project)
+                       '--approval', plan['plan_id']], cwd=project)
         return plan, staged.stderr + applied.stderr
 
     def test_skill_command_runs_and_logs_info_after_database_record_write(self):
-        # A Node.js script replaces the Skills CLI: it copies each selected skill.
         project = self.project('record-write')
-        self.stage_and_apply(fake_cli(self.root), project, 'claude-code', 'record-write-stage')
+        self.stage_and_apply(project, 'claude-code', 'record-write-stage')
         binding = json.loads((project / '.engineering-skills' / 'binding.json').read_text())
         db = project / binding['runtime_path'] / 'kb' / 'engineering' / 'engineering.sqlite3'
         query = json.dumps({'term': 'R-SEH-NTRS-C4-ORDERED', 'method': 'exact', 'kind': 'checklist',
@@ -402,20 +377,19 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual([hit['id'] for hit in json.loads(after.stdout)], ['R-SEH-NTRS-C4-ORDERED'])
 
     def test_setup_logs_info_on_database_change_and_records_install(self):
-        cli = fake_cli(self.root)
         project = self.project('database-change')
         info = 'INFO database changed since install'
 
         def stage(client, name):
             folder = self.root / name
             staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
-                          '--stage-dir', str(folder), '--cli', str(cli), '--runtime', str(RUNTIME),
+                          '--stage-dir', str(folder), '--runtime', str(RUNTIME),
                           '--skill', 'knowledge-search'])
             return folder, json.loads(staged.stdout), staged.stderr
 
         def apply(folder, plan):
             return run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
-                        '--approval', plan['plan_id'], '--cli', str(cli)], cwd=project, ok=False)
+                        '--approval', plan['plan_id']], cwd=project, ok=False)
 
         folder, plan, _ = stage('claude-code', 'first-stage')
         self.assertNotIn('database_sha256', plan)
@@ -460,9 +434,8 @@ class MultiClientSetup(unittest.TestCase):
         # A binding written before the runtime folder checksum left out the database names the runtime
         # folder with the checksum with the database and holds the key database_sha256.
         project_setup, project_upgrade = project_modules()
-        cli = fake_cli(self.root)
         project = self.project('legacy-binding')
-        self.stage_and_apply(cli, project, 'claude-code', 'first-stage')
+        self.stage_and_apply(project, 'claude-code', 'first-stage')
         state = project / '.engineering-skills'
         binding = json.loads((state / 'binding.json').read_text())
         runtime = project / binding['runtime_path']
@@ -481,7 +454,7 @@ class MultiClientSetup(unittest.TestCase):
         entry.update(runtime_tree_sha256=legacy_tree, database_sha256=database)
         (state / 'registry.json').write_text(json.dumps(registry, indent=2) + '\n')
         before = project_setup.utc_now()
-        plan, log = self.stage_and_apply(cli, project, 'codex-cli', 'second-stage')
+        plan, log = self.stage_and_apply(project, 'codex-cli', 'second-stage')
         self.assertEqual(plan['runtime_relative'], legacy_rel)
         self.assertNotIn('database changed since install', log)
         self.assertEqual(sorted(p.name for p in (state / 'runtime').iterdir()), [legacy.name])

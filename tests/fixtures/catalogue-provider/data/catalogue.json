@@ -1,0 +1,18 @@
+[
+  {
+    "id": "blickle-ls-ps310k",
+    "designation": "LS-PS310K",
+    "name": "Test swivel castor LS-PS310K",
+    "attributes": {"wheel_diameter_mm": 100},
+    "package_assets": [],
+    "file": "models/blickle-ls-ps310k.step"
+  },
+  {
+    "id": "blickle-ls-ps310k-fi",
+    "designation": "LS-PS310K-FI",
+    "name": "Test swivel castor LS-PS310K-FI",
+    "attributes": {"wheel_diameter_mm": 100},
+    "package_assets": [],
+    "file": "models/blickle-ls-ps310k-fi.step"
+  }
+]

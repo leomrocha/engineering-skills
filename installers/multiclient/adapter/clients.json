@@ -1,6 +1,5 @@
 {
   "schema": 1,
-  "cli": {"package": "skills", "version": "1.10.0", "telemetry_env": "DISABLE_TELEMETRY", "telemetry_value": "1"},
   "clients": {
     "codex-cli": {"label": "Codex CLI", "agent": "codex", "skills_dir": ".agents/skills", "instruction_file": "AGENTS.md", "discovery": "Codex project instruction chain and Agent Skills directory"},
     "claude-code": {"label": "Claude Code", "agent": "claude-code", "skills_dir": ".claude/skills", "instruction_file": "CLAUDE.md", "discovery": "Claude Code project memory and project skills"},
