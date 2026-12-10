@@ -80,6 +80,16 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
 
+    def test_each_agent_stop_holds_the_prompt_file_of_its_step(self):
+        self.build()
+        (self.out / 'agent-done').mkdir()
+        for step in ('terms', 'meanings', 'facts', 'checks'):
+            state = self.build()
+            self.assertEqual(state['next']['step'], step)
+            self.assertEqual(state['next']['inputs']['prompt'], f'skills/knowledge-curation/agents/{step}.md')
+            (self.out / 'agent-done' / f'{step}.json').write_text('{}')
+        self.assertEqual(self.build()['status'], 'complete')
+
     def pdf_sources(self):
         """A source list with one PDF of two pages."""
         make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])

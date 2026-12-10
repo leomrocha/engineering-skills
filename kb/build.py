@@ -40,8 +40,10 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 manifest.json.
   terms, meanings, facts, checks
                 Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
-                that has no marker file OUT/agent-done/STEP.json. The agent of the step writes that file when
-                the step ends.
+                that has no marker file OUT/agent-done/STEP.json. next.inputs holds the skill file, the database,
+                the source list, the output folder, max_ocr_agents, the domain and the prompt file of the step
+                (prompt: skills/knowledge-curation/agents/STEP.md, AGENT_PROMPTS). The agent of the step writes
+                the marker file when the step ends.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker) and the options of the run (db, source_list, max_ocr_agents,
@@ -80,6 +82,13 @@ AGENT_STEPS = {
     'facts': 'Record taxonomy, relations and rules as facts that cite a passage.',
     'checks': 'Run the closure, coverage and structure checks and the gate, then correct the defects.',
 }
+# Prompt file of the agent of each agent step, relative to the repository root. The key of .env is the name of the
+# constant (kb/settings.py).
+TERMS_PROMPT = settings.value('TERMS_PROMPT', 'skills/knowledge-curation/agents/terms.md')
+MEANINGS_PROMPT = settings.value('MEANINGS_PROMPT', 'skills/knowledge-curation/agents/meanings.md')
+FACTS_PROMPT = settings.value('FACTS_PROMPT', 'skills/knowledge-curation/agents/facts.md')
+CHECKS_PROMPT = settings.value('CHECKS_PROMPT', 'skills/knowledge-curation/agents/checks.md')
+AGENT_PROMPTS = {'terms': TERMS_PROMPT, 'meanings': MEANINGS_PROMPT, 'facts': FACTS_PROMPT, 'checks': CHECKS_PROMPT}
 
 
 def read_state(out):
@@ -195,10 +204,12 @@ def recovery_stop(out):
 
 
 def agent_stop(out, step, db, source_list, max_agents, domain):
+    """The stop of the agent step step (terms, meanings, facts or checks): the description, the marker file and
+    the inputs, with the prompt file of the step (AGENT_PROMPTS)."""
     marker = Path(out) / AGENT_DONE_DIR / f'{step}.json'
     return {'step': step, 'description': AGENT_STEPS[step], 'marker': str(marker),
             'inputs': {'skill': SKILL, 'db': str(db), 'source_list': str(source_list), 'out': str(out),
-                       'max_ocr_agents': max_agents, 'domain': domain}}
+                       'max_ocr_agents': max_agents, 'domain': domain, 'prompt': AGENT_PROMPTS[step]}}
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
