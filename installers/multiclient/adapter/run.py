@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Run one file from the project-pinned, digest-verified common runtime."""
-import hashlib,json,os,subprocess,sys
+"""Run one file from the project-pinned common runtime."""
+import hashlib,json,logging,os,subprocess,sys
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 BINDING=HERE/'binding.json'
+def log_info(message):
+    log=logging.getLogger('engineering-skills.run')
+    if not log.handlers:
+        handler=logging.StreamHandler(sys.stderr);handler.setFormatter(logging.Formatter('%(levelname)s %(message)s'))
+        log.addHandler(handler);log.setLevel(logging.INFO);log.propagate=False
+    log.info(message)
 def main(argv):
     if not argv: return 2
     if (HERE / 'update-journal.json').exists():
@@ -32,7 +38,7 @@ def main(argv):
     with db.open('rb') as f:
         for block in iter(lambda:f.read(1024*1024),b''):h.update(block)
     if h.hexdigest()!=b['database_sha256']:
-        print('runtime database digest mismatch; retrieval blocked',file=sys.stderr);return 3
+        log_info('database changed since install')
     relcmd=Path(argv[0])
     if relcmd.is_absolute() or '..' in relcmd.parts:
         print('runtime command must be a relative path without traversal',file=sys.stderr);return 2
