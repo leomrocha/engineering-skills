@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 
 
 class LowerProduct(unittest.TestCase):
@@ -16,8 +17,8 @@ class LowerProduct(unittest.TestCase):
         route=run('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(route['procedure']['id'],'knowledge-search')
         pin=dict(id='R-ECSS-MATRIX-LOWER-PRODUCT',rev=1,snapshot='ecss-lower-product')
-        rec=run('kb/resources.py','get',data=pin)
-        src=run('kb/resources.py','source',data=pin)
+        rec=run('kb/resources.py','--db',DB,'get',data=pin)
+        src=run('kb/resources.py','--db',DB,'source',data=pin)
         self.assertEqual(src['citation']['locator'],'§7, Table 7-1, applicability status, printed p. 39')
         self.assertIn('2017',src['citation']['revision'])
         facts=dict(applicable_level='lower product type')
@@ -27,6 +28,6 @@ class LowerProduct(unittest.TestCase):
         for other in ('X','-','//','X1','//1'):
             cases.append((rec['scope'].replace('>>',other),complete,'NOT_APPLICABLE'))
         for scope,observations,expected in cases:
-            result=run('kb/resources.py','evaluate',data=dict(pin,scope=scope,facts=observations))
+            result=run('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=scope,facts=observations))
             self.assertEqual(result['outcome'],expected)
             if expected=='UNKNOWN':self.assertIn('tailoring_owner_if_needed',result['missing_facts'])

@@ -5,6 +5,7 @@ import unittest
 from .test_installed_fhwa_civil_review import call
 
 ROOT = Path(__file__).resolve().parents[2]
+DB = ROOT / 'kb/engineering/engineering.sqlite3'
 SNAPSHOT = 'structural-footing-b2'
 
 
@@ -21,7 +22,7 @@ class StructuralFooting(unittest.TestCase):
             self.assertEqual(len(selected),6)
             for case in selected:
                 with self.subTest(id=case['id']):
-                    result = call('kb/resources.py','evaluate',data=dict(id=resource,rev=1,snapshot=SNAPSHOT,scope=case['scope'],facts=case['facts']))
+                    result = call('kb/resources.py','--db',DB,'evaluate',data=dict(id=resource,rev=1,snapshot=SNAPSHOT,scope=case['scope'],facts=case['facts']))
                     self.assertEqual(result['outcome'],case['expected'])
                     if case['expected']=='PASS':
                         self.assertAlmostEqual(result['calculation']['value'],number,places=12)

@@ -40,7 +40,8 @@ class SetupTests(unittest.TestCase):
         install(self.tmp/'separate-source',['knowledge-search'],runtime=source)
         project=self.tmp/'separate-source'
         binding=json.loads((project/'.engineering-skills/binding.json').read_text())
-        self.assertEqual(binding['database_sha256'],hashlib.sha256((project/binding['runtime_path']/'kb/engineering/engineering.sqlite3').read_bytes()).hexdigest())
+        db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
+        self.assertEqual(binding['database_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
         sub=project/'nested/subdir';sub.mkdir(parents=True)
         helper=project/'.engineering-skills/run.py'
         source.rename(hidden)
@@ -52,9 +53,9 @@ class SetupTests(unittest.TestCase):
             row=json.loads(result.stdout);self.assertEqual((row['role'],row['mode']),('mechanical-engineer','local-retrieval'))
             self.assertEqual(row['procedure']['id'],'knowledge-search')
             query={'term':'R-SEH-NTRS-C4-ORDERED','method':'exact','kind':'checklist','snapshot':'nasa-tolerance-22'}
-            found=run([PY,str(helper),'kb/resources.py','discover'],cwd=sub,input=json.dumps(query))
+            found=run([PY,str(helper),'kb/resources.py','--db',str(db),'discover'],cwd=sub,input=json.dumps(query))
             hit=json.loads(found.stdout)[0];self.assertEqual(hit['id'],'R-SEH-NTRS-C4-ORDERED');self.assertIn('Appendix C.4',hit['locator'])
-            c4=run([PY,str(helper),'skills/knowledge-search/c4_review.py'],cwd=sub,input=json.dumps({'snapshot':'nasa-tolerance-22','items':{}}))
+            c4=run([PY,str(helper),'skills/knowledge-search/c4_review.py','--db',str(db)],cwd=sub,input=json.dumps({'snapshot':'nasa-tolerance-22','items':{}}))
             report=json.loads(c4.stdout);self.assertEqual(len(report['items']),53);self.assertTrue(all(x['outcome']=='UNKNOWN' for x in report['items']))
             self.assertEqual(snapshot(),before,'read-only routing/retrieval/review wrote project files')
             shutil.rmtree(project/'.agents/skills/knowledge-search')

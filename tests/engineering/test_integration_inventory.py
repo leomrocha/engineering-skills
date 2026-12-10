@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='nasa-h-integration'
 
 
@@ -17,8 +18,8 @@ class IntegrationInventory(unittest.TestCase):
         self.assertEqual(run('scripts/package.py','route','mechanical-engineer','--mode','local-retrieval')['procedure']['id'],'knowledge-search')
         def check(number,facts,expected):
             pin=dict(id='R-SEH-NTRS-DETAIL-INTEGRATION-FIELD-'+str(number),rev=1,snapshot=PIN)
-            r=run('kb/resources.py','get',req=pin)
-            ans=run('kb/resources.py','evaluate',req=dict(pin,scope=r['scope'],facts=facts))
+            r=run('kb/resources.py','--db',DB,'get',req=pin)
+            ans=run('kb/resources.py','--db',DB,'evaluate',req=dict(pin,scope=r['scope'],facts=facts))
             self.assertEqual(ans['outcome'],expected)
             self.assertIn('H.'+('2' if number==1 else '3'),ans['source']['locator'])
             return ans

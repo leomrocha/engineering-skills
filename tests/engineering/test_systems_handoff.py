@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='systems-reviews-02'
 
 
@@ -23,10 +24,10 @@ class SystemsHandoff(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def get(self,key):
-        return self.call('kb/resources.py','get',payload=dict(id=key,rev=1,snapshot=PIN))
+        return self.call('kb/resources.py','--db',DB,'get',payload=dict(id=key,rev=1,snapshot=PIN))
 
     def evaluate(self,item,facts,scope=None):
-        return self.call('kb/resources.py','evaluate',payload=dict(
+        return self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(
             id=item['id'],rev=item['rev'],snapshot=PIN,scope=scope or item['scope'],facts=facts))
 
     def test_routed_budget_and_task_review(self):
@@ -36,7 +37,7 @@ class SystemsHandoff(unittest.TestCase):
         self.assertIn('systems-review.md',discussion['profile'])
         local=self.call('scripts/package.py','route',role,'--mode','local-retrieval')
         self.assertIn('references/systems-review.md',local['procedure']['content'])
-        hits=self.call('kb/resources.py','discover',payload=dict(term='memory budget',publisher='ECSS',snapshot=PIN))
+        hits=self.call('kb/resources.py','--db',DB,'discover',payload=dict(term='memory budget',publisher='ECSS',snapshot=PIN))
         key='R-ECSS-SW-MEMORY-MARGIN'
         self.assertIn(key,[h['id'] for h in hits])
         r=self.get(key)
@@ -55,11 +56,11 @@ class SystemsHandoff(unittest.TestCase):
         common=ROOT/'kb/engineering/engineering.sqlite3'
         before=hashlib.sha256(common.read_bytes()).digest()
         localdb=self.work/'private.sqlite3'
-        self.call('kb/resources.py','private-init',localdb)
-        self.call('kb/resources.py','private-add',localdb,payload=dict(id='discrepancy',rev=1,access_scope='PROJECT',kind='decision',
+        self.call('kb/resources.py','--db',DB,'private-init',localdb)
+        self.call('kb/resources.py','--db',DB,'private-add',localdb,payload=dict(id='discrepancy',rev=1,access_scope='PROJECT',kind='decision',
              content='Fixture: return T-3 for reconciliation against T-7.',
              references=[dict(id=task['id'],rev=task['rev'],snapshot=PIN)]))
-        self.assertEqual(self.call('kb/resources.py','private-list',localdb,payload=dict(access_scope='PRIVATE')),[])
+        self.assertEqual(self.call('kb/resources.py','--db',DB,'private-list',localdb,payload=dict(access_scope='PRIVATE')),[])
         self.assertEqual(hashlib.sha256(common.read_bytes()).digest(),before)
 
     def test_authority_of_indexed_passage(self):

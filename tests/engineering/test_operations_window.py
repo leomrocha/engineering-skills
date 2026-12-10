@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 
 
 class OperationsWindow(unittest.TestCase):
@@ -16,11 +17,11 @@ class OperationsWindow(unittest.TestCase):
         role=call('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
         pin=dict(id='R-SEH-NTRS-OPS-DOWNTIME',rev=1,snapshot='nasa-t-operations')
-        record=call('kb/resources.py','get',req=pin)
+        record=call('kb/resources.py','--db',DB,'get',req=pin)
         lookup=dict(pin,scope=record['scope'])
-        missing=call('kb/resources.py','evaluate',req=dict(lookup,facts={}))
+        missing=call('kb/resources.py','--db',DB,'evaluate',req=dict(lookup,facts={}))
         self.assertEqual(missing['outcome'],'UNKNOWN')
         self.assertIn('maintenance_coordinated',missing['missing_facts'])
-        observed=call('kb/resources.py','evaluate',req=dict(lookup,facts={'maintenance_coordinated':True}))
+        observed=call('kb/resources.py','--db',DB,'evaluate',req=dict(lookup,facts={'maintenance_coordinated':True}))
         self.assertEqual(observed['outcome'],'PASS')
         self.assertIn('Appendix T',observed['source']['locator'])

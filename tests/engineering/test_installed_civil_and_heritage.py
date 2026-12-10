@@ -2,7 +2,7 @@
 import unittest
 import json
 from pathlib import Path
-from .test_installed_fhwa_civil_review import call
+from .test_installed_fhwa_civil_review import DB, call
 
 
 class CivilAndHeritage(unittest.TestCase):
@@ -10,10 +10,10 @@ class CivilAndHeritage(unittest.TestCase):
         route = call('scripts/package.py','route',role,'--mode','local-retrieval')
         self.assertEqual(route['procedure']['id'],'knowledge-search')
         pin = dict(id=resource,rev=1,snapshot=snapshot)
-        record = call('kb/resources.py','get',data=pin)
-        origin = call('kb/resources.py','source',data=pin)['citation']
+        record = call('kb/resources.py','--db',DB,'get',data=pin)
+        origin = call('kb/resources.py','--db',DB,'source',data=pin)['citation']
         def evaluate(facts, expected, scope=None):
-            result = call('kb/resources.py','evaluate',
+            result = call('kb/resources.py','--db',DB,'evaluate',
                           data=dict(pin,scope=record['scope'] if scope is None else scope,facts=facts))
             self.assertEqual(result['outcome'],expected)
             return result

@@ -14,4 +14,4 @@ Source locator: RAIC, *Canadian Handbook of Practice for Architects*, Third Edit
 
 ## Verification
 
-From the installed package root run `python -B kb/rework/run_depth_cases.py`. This increment contains six cases. See replay.json for the accepted snapshot and outcomes.
+From the installed package root run `python -B kb/rework/run_depth_cases.py --db kb/engineering/engineering.sqlite3`. This increment contains six cases. See replay.json for the accepted snapshot and outcomes.

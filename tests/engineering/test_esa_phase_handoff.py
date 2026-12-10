@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='esa-07'
 
 
@@ -41,7 +42,7 @@ class EsaPhaseHandoff(unittest.TestCase):
             add('get',key)
         reqs=[dict(method='initialize',id=1,params=dict(protocolVersion='2025-06-18')),
               dict(method='notifications/initialized')]+calls
-        lines=run('kb/resources.py','mcp',text=''.join(json.dumps(dict(jsonrpc='2.0',**q))+'\n' for q in reqs))
+        lines=run('kb/resources.py','--db',DB,'mcp',text=''.join(json.dumps(dict(jsonrpc='2.0',**q))+'\n' for q in reqs))
         results=[json.loads(line)['result']['structuredContent']['result'] for line in lines.splitlines()[1:]]
         for i,phase in enumerate(tests):
             resource,good,missing=results[i*3:i*3+3]

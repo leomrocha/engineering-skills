@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='esa-13'
 
 
@@ -15,10 +16,10 @@ class EquationHandoff(unittest.TestCase):
         return json.loads(p.stdout)
 
     def get(self,key):
-        return self.call('kb/resources.py','get',data=dict(id=key,rev=1,snapshot=PIN))
+        return self.call('kb/resources.py','--db',DB,'get',data=dict(id=key,rev=1,snapshot=PIN))
 
     def calc(self,r,facts):
-        return self.call('kb/resources.py','evaluate',data=dict(id=r['id'],rev=1,snapshot=PIN,scope=r['scope'],facts=facts))
+        return self.call('kb/resources.py','--db',DB,'evaluate',data=dict(id=r['id'],rev=1,snapshot=PIN,scope=r['scope'],facts=facts))
 
     def test_equations(self):
         role=self.call('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')

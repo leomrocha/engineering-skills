@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 
 
 class SempMaturity(unittest.TestCase):
@@ -18,14 +19,14 @@ class SempMaturity(unittest.TestCase):
         locators=[]
         for n,printed,wrong in [(7,'blank','As required'),(9,'As required','blank')]:
             pin=dict(id=f'R-SEH-NTRS-DETAIL-SEMP-CELL-{n}',rev=1,snapshot='nasa-j-maturity')
-            rec=run('kb/resources.py','get',data=pin)
+            rec=run('kb/resources.py','--db',DB,'get',data=pin)
             locators.append(rec['citation']['locator'])
             for scope,facts,expected in [
                 (rec['scope'],dict(printed_maturity=printed),'PASS'),
                 (rec['scope'],dict(printed_maturity=wrong),'FAIL'),
                 (rec['scope'],{},'UNKNOWN'),
                 ('project-specific PDR release decision',dict(printed_maturity=printed),'NOT_APPLICABLE')]:
-                result=run('kb/resources.py','evaluate',data=dict(pin,scope=scope,facts=facts))
+                result=run('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=scope,facts=facts))
                 self.assertEqual(result['outcome'],expected)
             self.assertEqual(rec['details']['source_representation_sha256'],'3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e')
         self.assertNotEqual(*locators)

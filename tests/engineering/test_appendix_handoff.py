@@ -6,6 +6,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+DB=ROOT/'kb/engineering/engineering.sqlite3'
 PIN='nasa-back-passages'
 URL='https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf'
 SHA='3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e'
@@ -25,19 +26,19 @@ class AppendixHandoff(unittest.TestCase):
         for appendix,passage,rule,facts,missing in cases:
             with self.subTest(appendix=appendix):
                 p=dict(id='R-SEH-NTRS-PASSAGE-'+passage,rev=1,snapshot=PIN)
-                ref=self.call('kb/resources.py','get',payload=p)
-                result=self.call('kb/resources.py','evaluate',payload=dict(p,scope=ref['scope'],facts={}))
+                ref=self.call('kb/resources.py','--db',DB,'get',payload=p)
+                result=self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(p,scope=ref['scope'],facts={}))
                 self.assertEqual(result['outcome'],'UNKNOWN')
-                src=self.call('kb/resources.py','source',payload=p)
+                src=self.call('kb/resources.py','--db',DB,'source',payload=p)
                 self.assertEqual(src['original_url'],URL)
                 self.assertIn((URL,SHA),[(r['url'],r['sha256']) for r in src['citation']['representations']])
                 self.assertIn('Appendix '+appendix,src['citation']['locator'])
                 self.assertIn('layout lines',src['citation']['locator'])
                 target=dict(id='R-SEH-NTRS-APPX-'+rule,rev=1,snapshot=PIN)
-                check=self.call('kb/resources.py','get',payload=target)
+                check=self.call('kb/resources.py','--db',DB,'get',payload=target)
                 q=dict(target,scope=check['scope'])
-                self.assertEqual(self.call('kb/resources.py','evaluate',payload=dict(q,facts=facts))['outcome'],'PASS')
+                self.assertEqual(self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(q,facts=facts))['outcome'],'PASS')
                 without={k:v for k,v in facts.items() if k!=missing}
-                outcome=self.call('kb/resources.py','evaluate',payload=dict(q,facts=without))
+                outcome=self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(q,facts=without))
                 self.assertEqual(outcome['outcome'],'UNKNOWN')
                 self.assertIn(missing,outcome['missing_facts'])
