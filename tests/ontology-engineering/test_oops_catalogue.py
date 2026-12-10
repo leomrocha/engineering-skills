@@ -51,6 +51,8 @@ class CatalogueReproductionTest(unittest.TestCase):
         for item in tracked['inputs']:
             self.assertEqual(sorted(item), ['name', 'role', 'sha256'])
             self.assertTrue(item['role'])
+        recorded = load_script().RECORDED_INPUTS
+        self.assertEqual(tracked['inputs'][-len(recorded):], recorded)
 
 
 class HeaderTest(unittest.TestCase):
