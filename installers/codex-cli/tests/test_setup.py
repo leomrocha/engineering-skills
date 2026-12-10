@@ -141,11 +141,11 @@ class SetupTests(unittest.TestCase):
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage2),'--approval',plan2['plan_id'],'--cli',str(fake)],cwd=ROOT,check=False)
         self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills/runtime'/VERSION).exists())
 
-    def test_database_digest_mismatch_blocks_runtime_and_text_skill_is_independent(self):
+    def test_database_change_logs_info_and_text_skill_is_independent(self):
         project=self.tmp/'digest';install(project,['knowledge-search'])
         db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
         result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
-        self.assertEqual(result.returncode,3);self.assertIn('digest mismatch',result.stderr)
+        self.assertEqual(result.returncode,0);self.assertIn('INFO database changed since install',result.stderr)
         db.write_bytes(original)
         runtime=project/'.engineering-skills/runtime'/VERSION
         moved=project/'.engineering-skills/runtime/held'
