@@ -12,7 +12,8 @@ Terms:
 - Document ID: `doc:ID`. Edition ID: `ed:ID`.
 - Work folder: `OUT/work/terms/`. Each work file of the step goes into this folder.
 - `RULES`: the rules file of the knowledge base folder, `triage_rules.json` in the folder of `DB`. It holds the triage rules of the knowledge base.
-- Rule decision: a form decision that a triage rule of `RULES` gives (`kb/triage.py`). A rule decision needs no review.
+- Generic rules: the triage rules of `kb/triage_rules.json`. They apply to all knowledge bases, for example the rule with the test `{"noise": ["url"]}` and the rule with the test `{"noise": ["identifier_part"]}`.
+- Rule decision: a form decision that a triage rule of `RULES` or a generic rule gives (`kb/triage.py`). A rule decision needs no review.
 - Decision review: the build step `decision-review` after this step. Reader agents read the source text of each form decision that is no rule decision, and write one review row per decision (`tmp_build_decision_review`).
 - Marker file: the path that the coordinator gives from `next.marker` of `build-state.json` (`OUT/agent-done/terms.json`).
 
@@ -66,7 +67,7 @@ Triage each candidate in the order of SKILL.md step 4.1: (a) noise, with the tri
 
 6. **Bulk rules**
 
-Decide each repeated noise pattern with a triage rule, before the reading one by one: for example the rule with the test `{"noise": ["url"]}` and the reason "URL part", and the rule with the test `{"noise": ["identifier_part"]}` and the reason "part of an identifier". Then read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `RULES`. Give `--rules RULES` to each command of `kb/ontology.py` that reads the rules: `kb/ontology.py --db DB --rules RULES COMMAND`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`. A rule decision needs no review. Each other form decision needs one review row of the step `decision-review`.
+Decide each repeated noise pattern with a triage rule, before the reading one by one. A generic rule decides the noise classes `url` and `identifier_part`. Write a rule into `RULES` only for a pattern that no generic rule tests, for example a `prefix` or a `passage_prefix` test of the sources of the knowledge base. Then read the candidates one by one in the order of `terms`. After 200 consecutive candidates without a new entity, decide the rest with triage rules (SKILL.md step 4.1.1). Write each rule into `RULES`. Give `--rules RULES` to each command of `kb/ontology.py` that reads the rules: `kb/ontology.py --db DB --rules RULES COMMAND`. Run `triage-sample RULE --seed SEED --size 100`, read each sampled string, write the record `sample` of the rule, then run `triage`. A rule decision needs no review. Each other form decision needs one review row of the step `decision-review`.
 
 
 7. **Checks**
@@ -116,17 +117,17 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 ## Example
 
-Candidate of `OUT/work/terms/OC-S026.candidates.json`: `{"document_id": "doc:OC-S026", "term": "http", "language": "en", "method": "statistical", "count": 14, "noise": "url"}`.
+Candidate of `OUT/work/terms/OC-S026.candidates.json`: `{"document_id": "doc:OC-S026", "term": "figure 3", "language": "en", "method": "statistical", "count": 14, "noise": null}`.
 
-Triage (a): the candidate has `noise` `url`. The rule of `RULES` with the test `{"noise": ["url"]}` decides it:
+Triage (a): the candidates `figure 1` to `figure 40` of the sources of the knowledge base are caption labels. No generic rule tests the prefix `figure `. The rule of `RULES` with the test `{"prefix": ["figure "]}` decides them:
 
 ```json
-{"rules": [{"triage_rule_id": "noise-url", "test": {"noise": ["url"]}, "decision": "not_a_term",
-            "reason": "URL part",
-            "sample": {"seed": "s1", "size": 100, "terms": 0, "checked_on": "2026-12-10"}}]}
+{"rules": [{"triage_rule_id": "kb-figure-label", "test": {"prefix": ["figure "]}, "decision": "not_a_term",
+            "reason": "the candidate starts with the caption label figure",
+            "sample": {"seed": "s1", "size": 40, "terms": 0, "checked_on": "2026-12-10"}}]}
 ```
 
-`triage` with `--rules RULES` writes the form decision of the candidate, with the reason `triage rule noise-url: URL part`. The decision is a rule decision and needs no review.
+`triage` with `--rules RULES` writes the form decision of the candidate, with the reason `triage rule kb-figure-label: the candidate starts with the caption label figure`. The decision is a rule decision and needs no review.
 
 Marker file at the end of the step:
 

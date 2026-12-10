@@ -223,13 +223,24 @@ class BuildTest(unittest.TestCase):
         self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
         self.assertFalse((self.out / 'agent-checks').exists())
 
-    def add_decisions(self):
-        """Four form decisions of doc:a: one rule decision (http, rule noise-url of the rule file of the test) and
-        three other decisions (head, pump, valve). The candidate of pump has noise null and method statistical."""
-        rules = self.tmp / 'rules.json'
-        rules.write_text(json.dumps({'rules': [{'triage_rule_id': 'noise-url', 'test': {'noise': ['url']},
-                                                'decision': 'not_a_term', 'reason': 'URL part'}]}))
-        patcher = mock.patch.object(build.triage, 'RULES_FILE', rules)
+    def add_decisions(self, kb_rules=False):
+        """Four form decisions of doc:a: one rule decision (http) and three other decisions (head, pump, valve). The
+        candidate of pump has noise null and method statistical. kb_rules False: rule noise-url (test noise url) of
+        the rule file of the test replaces kb/triage_rules.json (triage.RULES_FILE). kb_rules True: rule kb-http (test
+        prefix http) is in the file triage_rules.json in the folder of the database, and the generic rule file of the
+        test holds only rule ident (test noise identifier_part), which matches no candidate."""
+        rule = {'triage_rule_id': 'noise-url', 'test': {'noise': ['url']}, 'decision': 'not_a_term',
+                'reason': 'URL part'}
+        generic = self.tmp / 'rules.json'
+        if kb_rules:
+            rule = dict(rule, triage_rule_id='kb-http', test={'prefix': ['http']})
+            (self.tmp / 'triage_rules.json').write_text(json.dumps({'rules': [rule]}))
+            generic.write_text(json.dumps({'rules': [{'triage_rule_id': 'ident',
+                                                      'test': {'noise': ['identifier_part']},
+                                                      'decision': 'not_a_term', 'reason': 'identifier part'}]}))
+        else:
+            generic.write_text(json.dumps({'rules': [rule]}))
+        patcher = mock.patch.object(build.triage, 'RULES_FILE', generic)
         patcher.start()
         self.addCleanup(patcher.stop)
         with closing(ontology.open_db(self.db, 'load')) as db:
@@ -239,7 +250,7 @@ class BuildTest(unittest.TestCase):
                                {'document_id': 'doc:a', 'term': 'pump', 'language': 'en', 'method': 'statistical',
                                 'count': 4, 'noise': None}],
                 'decisions': [{'written_form': 'http', 'language': 'en', 'document_id': 'doc:a',
-                               'decision': 'not_a_term', 'reason': 'triage rule noise-url: URL part'}]
+                               'decision': 'not_a_term', 'reason': f"triage rule {rule['triage_rule_id']}: URL part"}]
                              + [{'written_form': form, 'language': 'en', 'document_id': 'doc:a',
                                  'decision': 'not_a_term', 'reason': 'the span of a states no definition'}
                                 for form in ('head', 'pump', 'valve')]})
@@ -318,6 +329,19 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0], 4)
             self.assertEqual(sorted(r for r, in db.execute('SELECT written_form FROM tmp_build_decision_review')),
                              ['head', 'pump'])
+
+    def test_review_step_excludes_the_decisions_of_a_rule_of_the_rule_file_of_the_kb_folder(self):
+        self.build()
+        self.add_decisions(kb_rules=True)
+        self.assertEqual([r['triage_rule_id'] for r in build.check_rules(self.db)], ['ident', 'kb-http'])
+        # The check of the step terms lists the rule of the KB folder: the rule has strings and no valid sample.
+        unchecked = build.check_lists(self.db, 'terms')['lists']['closure.triage_rule_unchecked']
+        self.assertEqual([row[0] for row in unchecked], ['kb-http'])
+        self.write_marker('terms')
+        state = self.build()
+        [batch] = state['next']['inputs']['batches']
+        self.assertEqual([d['written_form'] for d in json.loads(Path(batch['input']).read_text())['decisions']],
+                         ['head', 'pump', 'valve'])
 
     def test_review_entry_without_reason_or_passages_covers_no_decision(self):
         self.build()

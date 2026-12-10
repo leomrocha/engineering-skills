@@ -76,7 +76,8 @@ remaining items of each list. The key remaining of the file holds the rows of ea
 holds the item key of each row, in the same order: an open_work entry copies the list name and the item key. The
 records of the database stay unchanged. The as-of date of the checks is the key as_of of the checks.json of the KB
 folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
-kb/triage_rules.json (kb/triage.py RULES_FILE). The record of an accepted step holds the result file and the counts.
+kb/triage_rules.json (kb/triage.py RULES_FILE) and from the file triage_rules.json in the folder of --db, when this file
+exists (check_rules). The record of an accepted step holds the result file and the counts.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
@@ -271,12 +272,23 @@ def recovery_stop(out):
 
 
 def agent_stop(out, step, db, source_list, max_agents, domain):
-    """The stop of the agent step step (terms, meanings, facts or checks): the description, the marker file and
-    the inputs, with the prompt file of the step (AGENT_PROMPTS)."""
+    """The stop of the agent step step (terms, meanings, facts or checks; review_step stops the step
+    decision-review): the description, the marker file and the inputs, with the prompt file of the step
+    (AGENT_PROMPTS)."""
     marker = Path(out) / AGENT_DONE_DIR / f'{step}.json'
     return {'step': step, 'description': AGENT_STEPS[step], 'marker': str(marker),
             'inputs': {'skill': SKILL, 'db': str(db), 'source_list': str(source_list), 'out': str(out),
                        'max_ocr_agents': max_agents, 'domain': domain, 'prompt': AGENT_PROMPTS[step]}}
+
+
+def check_rules(db):
+    """The triage rules of the checks on the database file db: the rules of kb/triage_rules.json (triage.RULES_FILE),
+    then the rules of the file triage_rules.json in the folder of db, when this file exists and is another file."""
+    rules = list(triage.read_rules(triage.rules_path())['rules'])
+    kb_rules = Path(db).resolve().parent / 'triage_rules.json'
+    if kb_rules.is_file() and kb_rules != Path(triage.rules_path()).resolve():
+        rules += triage.read_rules(kb_rules)['rules']
+    return rules
 
 
 def check_lists(db, step):
@@ -285,7 +297,7 @@ def check_lists(db, step):
     Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
     the checks.json of the KB folder (passages.checks_as_of). ValueError (ontology.NO_AS_OF) without this key, as
     closure and structure of kb/ontology.py. structure reads the keys declaration and upper of the same checks.
-    closure reads the triage rules of kb/triage_rules.json."""
+    closure reads the triage rules of check_rules."""
     kb_file = passages.kb_checks(db)
     as_of = passages.checks_as_of(kb_file)
     if as_of is None:
@@ -294,8 +306,7 @@ def check_lists(db, step):
     values = {name: passages.checks_option(path, checks, name) if checks is not None else passages.OPTION_DEFAULTS[name]
               for name in ('declaration', 'upper')}
     commands = {
-        'closure': lambda connection: ontology.closure(
-            connection, triage.read_rules(triage.rules_path())['rules']),
+        'closure': lambda connection: ontology.closure(connection, check_rules(db)),
         'coverage': ontology.coverage,
         'structure': lambda connection: ontology.structure(connection, values['declaration'], values['upper']),
     }
