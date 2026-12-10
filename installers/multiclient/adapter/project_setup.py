@@ -255,8 +255,10 @@ def plan_stage(args) -> None:
             log_info('database changed since install')
     helper = project / '.engineering-skills' / 'run.py'
     helper_sha = sha_file(HERE / 'run.py')
-    if helper.exists() and (not helper.is_file() or sha_file(helper) != helper_sha):
-        raise ValueError('existing runtime helper differs; no overwrite allowed')
+    if helper.exists() and not helper.is_file():
+        raise ValueError('existing runtime helper is not a regular file')
+    if helper.is_file() and sha_file(helper) != helper_sha:
+        log_info('runtime helper differs from the current version; apply installs the current runtime helper')
     stage_dir.mkdir(parents=True)
     copy_tree_checked(runtime, stage_dir / 'runtime')
     adopted_entries = {}
@@ -429,6 +431,10 @@ def apply_stage(args) -> None:
         atomic_write(binding_path, (json.dumps(binding, indent=2) + '\n').encode())
         if not helper_path.exists():
             atomic_write(helper_path, (stage / 'run.py').read_bytes())
+        elif sha_file(helper_path) != plan['staged_helper_sha256']:
+            # A project installed with another runtime helper gets the current runtime helper.
+            atomic_write(helper_path, (stage / 'run.py').read_bytes())
+            log_info('runtime helper replaced with the current version')
         plan['status'] = 'APPLIED'
         plan['installed_paths'] = plan['planned_paths']
         plan['managed_skill_paths'] = [str(skills_rel / name) for name in plan['selected_skills']]

@@ -52,7 +52,15 @@ Open a fresh client session and start with the engineering task. The installed g
 
 ## Update or roll back an installed project
 
-The project upgrade adapter stages a replacement for all registered clients. It also recognizes the project installed by the preceding [Codex CLI adapter](../codex-cli/README.md). Select a packaged runtime with a `major.minor.patch` version. A different SQLite digest requires a version increase. A same-version update can adopt a new runtime tree with the same database or migrate the legacy Codex setup.
+The project upgrade adapter stages a replacement for all registered clients. It also recognizes the project installed by the preceding [Codex CLI adapter](../codex-cli/README.md). Select a packaged runtime with a `major.minor.patch` version. The new version is the same version or a newer version. A same-version update can adopt a new runtime tree or migrate the legacy Codex setup.
+
+The upgrade compares the database of the current runtime folder with the checksum `installed_kb_sha256` of the binding file. On a difference, the upgrade writes the INFO line `database changed since install` and selects the database of the new runtime folder:
+
+- `update`: the command `update-kbs` adds the new package rows to the current database. The upgrade uses `update` when no terminal and no option `--database` give an answer.
+- `override`: the new runtime folder gets the package database.
+- `leave`: the new runtime folder gets a copy of the current database.
+
+The option `--database update|override|leave` of `stage` gives the answer. Without the option, a run in a terminal asks the user. When the installed runtime helper `.engineering-skills/run.py` differs from the current runtime helper, the setup and the upgrade install the current runtime helper and write an INFO line.
 
 ```sh
 uv run python installers/multiclient/adapter/project_upgrade.py stage \
