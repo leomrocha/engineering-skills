@@ -194,12 +194,46 @@ After all sequences of one PDF end, the build step `pdf-stitch` runs `stitch`:
 
 ## Assembly
 
-The build step `pdf-assemble` runs `assemble` for each PDF:
+The build step `pdf-assemble` runs `assemble` for each PDF. After a rerun from a step before `pdf` (section "Adding a source to a build"), the step runs `assemble` only for each PDF whose manifest entry holds no `docling` value:
 
 1. The code joins the accepted outputs in page order, without the items that the stitch dropped. For each page that a valid recovery output holds, the recovery items replace the items of the outputs.
 2. The DoclingDocument holds the body tree, `texts`, `tables`, `pictures`, `pages` with the page sizes of the metadata step and `origin` with the hash of the PDF file. The item meta key `pdf__producer` holds the producer of each item.
 3. The code validates the document with `DoclingDocument.model_validate`, writes `OUT/docling/<id>.json` and writes its SHA-256 into `manifest.json` (key `docling_sha256`).
 4. The manifest key `pdf_gaps` and the record of the build step `pdf-assemble` hold the failed pages without a recovery item, the `not_found` points and the unresolved overlaps without a recovery item.
+
+## Adding a source to a build
+
+A person adds a source to a built knowledge base with the command option `--rerun extract` of `kb/build.py`. The run keeps the finished work of each earlier source. Rules:
+
+
+1. **Command**
+
+   First, `kb/acquire.py` writes a new line of the source into the same `--source-list` file. Second, the person runs the same command of `kb/build.py` with `--rerun extract`.
+
+
+2. **Work that the run keeps**
+
+   - The DoclingDocument file of each unchanged source (keep rule of `kb/extract.py extract`). The record of the build step `extract` holds the manifest keys `extracted` and `kept`.
+   - The PDF windows and the agent outputs of each PDF. The step `pdf` opens no window of a finished PDF.
+   - The assembly of each assembled PDF. When the named step of the newest rerun lies before the step `pdf` (`init`, `extract`, `plan` or `seed`), the steps `pdf-stitch` and `pdf-assemble` work only on each PDF whose manifest entry holds no `docling` value. The record of `pdf-assemble` holds the `pdf_gaps` of each PDF: the result of `assemble` for an assembled PDF, and the manifest key `pdf_gaps` for a kept PDF.
+   - Each record of the database.
+   - The import of each structured source with an unchanged digest. The key `imported` of `OUT/build-state.json` holds `{source id: source_sha256}`. The record of the step `rdfimport` is `{"files": [imported ids], "kept": [ids without a new import]}`.
+
+
+3. **Steps that run again on each source**
+
+   The steps `plan`, `seed`, `spans`, `load` and `verify-extraction` run again. They are code steps that keep each existing row and each existing file content. The step `seed` accepts a `kb_domain` row whose chain of `parent_domain_id` ends at the row of `--domain` (a sub-domain).
+
+
+4. **Agent steps**
+
+   Each agent step waits one time again. The check lists of the agent steps come from the database, so an item that a record closed stays closed. Each entry of `next.inputs.documents` of the step `terms` holds `term_run` (false when the view `document_without_term_run` holds the document) and `recognition` (false when the view `document_without_recognition` holds the document). An entry with `term_run` true and `recognition` true needs no new term run, unless the items of the brief name its document. The prompt file `skills/knowledge-curation/agents/terms.md` holds this rule (open work of lane `instructions`).
+
+
+5. **Repetition of finished work**
+
+   - A move of `OUT/docling/ID.json` aside gives a new conversion of the source `ID`, or a new assembly of the PDF `ID`.
+   - `kb/build.py --rerun pdf-assemble` assembles each PDF again.
 
 ## PDF extraction by agents
 

@@ -20,8 +20,11 @@ Steps (all run by default, in this order):
               --maps-index OUT/spans/maps/_index.json and --map-root out=OUT. The files hold offsets and digests, no
               text.
   seed        Write the kb_domain row of --domain (label from --domain-label, no parent) and kb_namespace rows
-              from the prefixes that the .ttl, .owl and .rdf files of the source list declare. The step stops when table kb_domain holds another domain than --domain; --add-domain lets
-              it add the row. Without --domain, the step takes the keys domain and domain_label of the file
+              from the prefixes that the .ttl, .owl and .rdf files of the source list declare. A row of table
+              kb_domain whose chain of parent_domain_id ends at the row of --domain is a sub-domain of the
+              knowledge base: it does not stop the step. The step stops when table kb_domain holds another row with
+              another domain_id; --add-domain lets it add the row. The code that reads the chain ends on a cycle
+              (sub_domains). Without --domain, the step takes the keys domain and domain_label of the file
               kb.json in the folder of --db (the KB folder).
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
@@ -162,12 +165,32 @@ def kb_domain(db_path, domain=None, label=None):
     return domain, label or domain
 
 
+def sub_domains(db, domain):
+    """The domain_id of each kb_domain row whose chain of parent_domain_id ends at the row of domain: the sub-domains
+    of domain. The walk of a chain ends at a row without a parent, at domain or at a row that the chain holds already
+    (a cycle)."""
+    parents = dict(db.execute('SELECT domain_id,parent_domain_id FROM kb_domain'))
+    found = set()
+    for start in parents:
+        seen, current = set(), start
+        while current is not None and current != domain and current not in seen:
+            seen.add(current)
+            current = parents.get(current)
+        if current == domain and start != domain:
+            found.add(start)
+    return found
+
+
 def seed(db, paths, domain, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
-    the transaction. ValueError when kb_domain holds another domain than domain, unless add_domain."""
+    the transaction. A kb_domain row whose chain of parent_domain_id ends at the row of domain is a sub-domain
+    (sub_domains) and does not stop the step. ValueError when kb_domain holds another row with another domain_id,
+    unless add_domain."""
     if label is None:
         label = domain
-    others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))]
+    subs = sub_domains(db, domain)
+    others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))
+              if d not in subs]
     if others and not add_domain:
         raise ValueError(f"kb_domain holds the domain {', '.join(others)}; --add-domain adds the domain {domain}")
     stored = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))

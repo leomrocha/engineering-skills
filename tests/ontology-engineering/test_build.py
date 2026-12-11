@@ -3,6 +3,7 @@ one SQLite database file."""
 from contextlib import closing
 from datetime import date
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -90,7 +91,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['next']['step'], 'terms')
         self.assertEqual(state['records']['plan'], {'sequences': {}})
         self.assertEqual(state['short_pdf_pages'], 4)
-        self.assertEqual(state['records']['rdfimport'], {'files': ['c']})
+        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        self.assertEqual(state['imported'], {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
         import sqlite3
         with sqlite3.connect(self.db) as db:
             self.assertGreater(db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0], 0)
@@ -157,6 +159,8 @@ class BuildTest(unittest.TestCase):
         turtle = documents['c']
         self.assertEqual((turtle['class'], turtle['format'], turtle['document_id'], turtle['reason']),
                          ('structured', 'rdf', 'doc:c', None))
+        for source in ('a', 'b', 'c'):
+            self.assertEqual((documents[source]['term_run'], documents[source]['recognition']), (False, False))
         self.assertEqual(turtle['text'], str(self.out / 'terms-input' / 'c.rdf'))
         mapping = json.loads(Path(turtle['map']).read_text())
         self.assertEqual(turtle['mapped'], len(mapping))
@@ -180,6 +184,7 @@ class BuildTest(unittest.TestCase):
         documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
         self.assertEqual((documents['d']['text'], documents['d']['format'], documents['d']['map']), (None, None, None))
         self.assertEqual(documents['d']['reason'], 'class unsupported: kb/passages.py has no cut of this file')
+        self.assertEqual((documents['d']['term_run'], documents['d']['recognition']), (True, True))
 
     def add_source(self, name, text, kind='structured'):
         """Write src/NAME, add it to the source list and to manifest.json. Return its id."""
@@ -792,6 +797,120 @@ class BuildTest(unittest.TestCase):
         spans = json.loads((self.out / 'spans' / 'p.json.spans.json').read_text())
         self.assertTrue(any(s['locator'].endswith('p.1') for s in spans['spans']))
 
+    def write_pdf_output(self, window):
+        """Write a valid output of the window of the PDF p of two pages (pdf_sources)."""
+        texts = [{'label': 'section_header', 'text': 'Scope', 'orig': 'Scope', 'level': 1, 'prov': [
+                     {'page_no': 1, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 5]}]},
+                 {'label': 'text', 'text': 'Page one.', 'orig': 'Page one.', 'prov': [
+                     {'page_no': 1, 'bbox': {'l': 72, 't': 100, 'r': 300, 'b': 112, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 9]}]},
+                 {'label': 'text', 'text': 'Page two.', 'orig': 'Page two.', 'prov': [
+                     {'page_no': 2, 'bbox': {'l': 72, 't': 72, 'r': 300, 'b': 84, 'coord_origin': 'TOPLEFT'},
+                      'charspan': [0, 9]}]}]
+        Path(window['output']).write_text(json.dumps({
+            'producer': 'model-x', 'source_id': 'p', 'sequence': 1, 'start_page': 1, 'end_page': 2, 'start': None,
+            'end': {'page': 2, 'text': 'Page two.'}, 'sequence_end': True, 'texts': texts, 'tables': [], 'pictures': [],
+            'empty_pages': [], 'not_found': []}))
+
+    def build_with_pdf(self, listing):
+        """Build listing to the stop at step terms: write the output of the window of the PDF p at the stop at
+        step pdf."""
+        state = build.build(self.db, listing, self.out, 3)
+        self.assertEqual(state['next']['step'], 'pdf')
+        [window] = state['next']['inputs']['windows']
+        self.write_pdf_output(window)
+        state = build.build(self.db, listing, self.out, 3)
+        self.assertEqual(state['next']['step'], 'terms')
+        return state
+
+    def finish_agent_steps(self, listing):
+        """Write the marker of each agent step with a marker file and build listing to the status complete."""
+        for step in ('terms', 'meanings', 'facts', 'checks'):
+            self.write_marker(step)
+            state = build.build(self.db, listing, self.out, 3)
+        self.assertEqual(state['status'], 'complete')
+        return state
+
+    def load_term_run(self, document):
+        """Load the tmp_build_term_candidate rows of the term run of document (an entry of next.inputs.documents),
+        as the terms agent does: kb/passages.py terms with the document and the map, then kb/ontology.py load."""
+        found = passages.terms(document['text'], document['format'], min_count=1, document=document['document_id'])
+        records = passages.candidates(found, document['document_id'], json.loads(Path(document['map']).read_text()))
+        self.assertTrue(records['candidates'])
+        with closing(ontology.open_db(self.db, 'load')) as db, db:
+            ontology.load(db, records)
+
+    def section_passages(self):
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            return dict(db.execute('SELECT section_id,count(*) FROM src_source_passage GROUP BY section_id'))
+
+    def test_rerun_extract_after_a_new_source_keeps_the_finished_work(self):
+        make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [dict(id='p', path='src/p.pdf')])
+        state = self.build_with_pdf(self.listing)
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        for source in ('a', 'b'):
+            self.load_term_run(documents[source])
+        self.finish_agent_steps(self.listing)
+        docling = {path.name: (path.read_bytes(), path.stat().st_mtime_ns)
+                   for path in sorted((self.out / 'docling').iterdir())}
+        self.assertEqual(sorted(docling), ['a.json', 'b.json', 'p.json'])
+        before = self.section_passages()
+        gaps = json.loads((self.out / 'manifest.json').read_text())
+        gaps = next(e for e in gaps['files'] if e['id'] == 'p')['pdf_gaps']
+        (self.tmp / 'src' / 'd.md').write_text('# Vorn\n\nKelt text of the new source.\n', encoding='utf-8')
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [dict(id='d', path='src/d.md')])
+        state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
+        self.assertEqual((state['status'], state['next']['step']), ('waiting', 'terms'))
+        records = state['records']
+        self.assertEqual((records['extract']['extracted'], records['extract']['kept']), (['d'], ['a', 'b', 'c', 'p']))
+        for name, (data, written) in docling.items():
+            path = self.out / 'docling' / name
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (data, written), name)
+        self.assertEqual(records['pdf-stitch'], {})
+        self.assertEqual(records['pdf-assemble'], {'p': gaps})
+        self.assertEqual(records['rdfimport'], {'files': [], 'kept': ['c']})
+        after = self.section_passages()
+        self.assertEqual({section: after[section] for section in before}, before)
+        self.assertGreater(after.get('sec:d', 0), 0)
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        self.assertEqual({source: documents[source]['term_run'] for source in ('a', 'b', 'd')},
+                         {'a': True, 'b': True, 'd': False})
+        self.finish_agent_steps(self.listing)
+
+    def test_rerun_of_pdf_assemble_assembles_each_pdf_again(self):
+        listing = self.pdf_sources()
+        self.build_with_pdf(listing)
+        self.finish_agent_steps(listing)
+        path = self.out / 'docling' / 'p.json'
+        digest = acquire.sha256_file(path)
+        os.utime(path, ns=(10 ** 9, 10 ** 9))
+        state = build.build(self.db, listing, self.out, 3, rerun='pdf-assemble')
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertEqual(sorted(state['records']['pdf-assemble']), ['p'])
+        self.assertNotEqual(path.stat().st_mtime_ns, 10 ** 9)
+        self.assertEqual(acquire.sha256_file(path), digest)
+
+    def test_rerun_of_rdfimport_imports_each_structured_source_again(self):
+        self.build()
+        state = build.build(self.db, self.listing, self.out, 3, rerun='rdfimport')
+        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
+        self.assertEqual(state['records']['rdfimport'], {'files': [], 'kept': ['c']})
+
+    def test_state_without_the_key_imported_imports_each_structured_source_one_time(self):
+        self.build()
+        saved = json.loads((self.out / 'build-state.json').read_text())
+        saved.pop('imported')
+        (self.out / 'build-state.json').write_text(json.dumps(saved))
+        state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
+        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['imported'],
+                         {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
+        state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
+        self.assertEqual(state['records']['rdfimport'], {'files': [], 'kept': ['c']})
+
     def test_second_run_with_another_db_stops(self):
         self.build()
         with self.assertRaisesRegex(ValueError, 'db'):
@@ -944,7 +1063,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((entry['class'], entry['format'], entry['text']), ('docling', 'docling', str(text)))
         mapping = json.loads(Path(entry['map']).read_text())
         self.assertEqual(sorted(mapping), sorted(span['key'] for span in spans))
-        self.assertEqual(state['records']['extract'], {'database_gaps': {}})
+        self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
+                                                       'kept': []})
 
     def test_extract_record_holds_the_database_gaps(self):
         rows = extract.DATABASE_MAX_ROWS + 1
