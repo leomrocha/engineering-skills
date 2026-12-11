@@ -26,17 +26,109 @@
 
    The work that one step does. Each task has a difficulty and a size.
 
+
+6. **Finding**
+
+   One defect that a measure of the iteration reports: a defect row of `kb/ontology.py gate`, a failing competency question, a failing test or an open work entry of a build step. A row of table `kb_finding` records each finding (section "Findings").
+
+
+7. **Proposal**
+
+   A change to the code, the skills, the scripts, the instructions or the commands that an iteration writes and leaves unapplied (section "Changes to code, skills, scripts, instructions and commands").
+
+
+8. **Iteration file**
+
+   The JSON file that the user writes before a run. It holds the input, the target and the settings of each iteration of the run (section "Iteration file and command").
+
+
+9. **Run configuration**
+
+   The JSON file of the user that maps each task level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files.
+
 ## Improvement in place
 
 An iteration starts from the current knowledge base, the current build folder and the current code. No iteration rebuilds a knowledge base from scratch. No iteration deletes a knowledge base to start again.
 
 An iteration adds content and improves the existing records. Where the iteration needs a change, the iteration also improves the code, the skills, the scripts, the instructions and the commands.
 
+## Iteration file and command
+
+The command `uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR` runs the iterations of the iteration file. The options `--iteration`, `--run-config` and `--out` have no default value. The option `--apply-changes` sets `apply_changes` to `true` for the run (section "Changes to code, skills, scripts, instructions and commands").
+
+The iteration file holds the key `iterations`: a list with 1 to 3 entries. Each entry holds these keys:
+
+- `kb`: the folder of the knowledge base, for example `kb/ontology-engineering`.
+- `db`: the database file. The key has no default value.
+- `build_out`: the build folder of `kb/build.py` (option `--out`).
+- `input`: the input of the iteration (section "Iteration input").
+- `target`: the target of the iteration (section "Iteration target").
+- `held_out`: optional. The path of a file of competency questions and expected answers that no agent of the run reads (section "Held-out competency questions").
+- `generalization`: optional. The source list and the folder of the generalization check (section "Benchmark knowledge base").
+
+`kb/improve.py` writes each output of iteration N into `DIR/iteration-N/`. Each step writes into `DIR/iteration-N/STEP/`.
+
+## Steps of an iteration
+
+Each iteration runs these steps in this order. A failure of one step stops no other step. The step writes the failure into `DIR/iteration-N/to-review.md` at the moment of the failure. Each step that needs the output of a failed step records the status `not done`.
+
+1. **`start`**
+
+   Code reads the iteration file and the run configuration. Code checks that each task kind of the run has an entry in the run configuration. Code copies `kb/checks.json` and the `checks.json` of the knowledge base folder into `DIR/iteration-N/start/`. These copies freeze the checks of the iteration. Code creates the Git tag `iteration/KB-N` on `HEAD` and writes a row of table `kb_iteration`.
+
+
+2. **`measure`**
+
+   Code runs `kb/ontology.py gate` with the frozen checks, the competency queries of the knowledge base and the test suite. Code writes `DIR/iteration-N/measure/measures.json`. A measure that fails gets the value `unavailable`, never 0.
+
+
+3. **`findings`**
+
+   Code writes a row of table `kb_finding` for each defect of the measures inside the target. Code updates the row of a finding that an earlier iteration recorded.
+
+
+4. **`select`**
+
+   Code selects the open findings of the target that the input reaches, in the order of the count of affected records. The run configuration gives the count of findings per iteration (`findings_per_iteration`). Code writes `DIR/iteration-N/select/selection.json`.
+
+
+5. **`builder-change`**
+
+   For each selected finding with a cause in the code, the skills, the scripts, the instructions or the commands, one writer agent writes a change, one reviewer agent reviews it, and one fixer agent fixes the review findings. Code runs the tests of the changed module. With `apply_changes` `false`, code writes a proposal. With `apply_changes` `true`, code applies the change and commits it. Builder changes come before content changes, so the content steps use the changed builder.
+
+
+6. **`content-change`**
+
+   Code runs `kb/build.py --rerun STEP` from the first build step that the selected findings name. The agents of the agent steps get only the items of the input inside the target. A missing record blocks nothing: the build records it as open work.
+
+
+7. **`measure-after`**
+
+   Code runs the measures of step `measure` again, with the same frozen checks.
+
+
+8. **`close`**
+
+   Code sets the status of each finding from the measures after the change. A finding that the measures no longer report gets the status `closed` and the identifier of the iteration. A closed finding that the measures report again gets the status `reopened`. Only a measure closes a finding. A statement of an agent, a marker file or a commit closes nothing.
+
+
+9. **`report`**
+
+   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their levels and actual sizes, cost (agent calls, seconds). Code commits the database file.
+
 ## Iteration input
 
 The input of an iteration is the set of material that the iteration processes. The user decides the input before the run starts. No agent, no script and no command chooses the input.
 
-A set of terms, a subset of documents and a subset of pages are examples of an input. These examples do not define the input.
+The key `input` of the iteration file holds a list. Each entry holds the key `kind` and the keys of its kind:
+
+- `sources`: `ids`, a list of source identifiers of the `sources.jsonl` of the knowledge base folder.
+- `pages`: `id`, a source identifier, and `pages`, a list of page numbers or of ranges `[first, last]`.
+- `terms`: `forms`, a list of written forms.
+- `open_work`: `checks`, a list of check names (for example `closure.decision_without_review`), and the optional `items`, a list of item keys.
+- `questions`: `ids`, a list of competency question identifiers.
+
+An empty list of entries is an error. Code refuses an identifier that the knowledge base folder does not hold and writes the refusal into the report.
 
 ## Iteration target
 
@@ -44,23 +136,44 @@ The target of an iteration is the part of the knowledge base, the code, the skil
 
 A `kb_domain` row is one option for a target. A `kb_domain` row records a field of use of a meaning (table `kb_domain` of `kb/ontology.sql`). The user can also choose a target that names no domain.
 
+The key `target` of the iteration file holds a list. Each entry holds the key `kind` and the keys of its kind:
+
+- `domain`: `domain_id`, a row of `kb_domain`.
+- `checks`: `names`, a list of gate checks in the form `SECTION.NAME`.
+- `questions`: `ids`, a list of competency question identifiers.
+- `files`: `paths`, a list of tracked paths of code, skills, scripts, instructions or commands.
+
+Steps `findings` and `select` keep only the defects inside the target. Step `builder-change` changes only the files of a target of kind `files`; without such a target, step `builder-change` writes proposals only. Step `content-change` gives the agents only the items inside the target.
+
+## Findings
+
+Table `kb_finding` of the database holds the findings. The table holds one row per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding.
+
+Table `kb_iteration` holds one row per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text.
+
 ## Benchmark knowledge base
 
 A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds from the target files of a benchmark profile (key `targets` of `kb/benchmark.py`) and measures. A measure is a check of `kb/benchmark.py` that gives a value for one property of a built knowledge base.
 
 A run builds and measures the benchmark knowledge base only when the user gives the instruction.
 
-A generalization check builds a knowledge base with the changed code, skills, scripts, instructions and commands. This knowledge base lies outside the target of the iteration. This specification names no command for the generalization check yet. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction.
+A generalization check builds a knowledge base with the changed code, skills, scripts, instructions and commands. This knowledge base lies outside the target of the iteration. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction: the key `generalization` of the iteration file.
+
+The key `generalization` holds `targets`, the source files of the check, and `out`, its folder. The user chooses the source files. The command of the check is `uv run python -B kb/benchmark.py run --targets FILE... --out OUT/after --db OUT/after/kb.sqlite3`. The same command on the tag of step `start` writes `OUT/before`. The command `uv run python -B kb/benchmark.py compare OUT/before OUT/after` lists each measure with its value before and after. The check passes when no measure of `M1` to `M5` and no test count moves in its bad direction. A failed check turns each applied change of the iteration into a proposal: code reverts its commit and writes the proposal.
 
 ## Git
 
-When git is available, each agent of a run makes at least 1 commit. When git is not available, no agent makes a commit.
+When Git is available, each agent of a run that changes a tracked file makes at least 1 commit. An agent that changes no tracked file makes no commit. When Git is not available, no agent makes a commit.
+
+Agents of one step that run at the same time write disjoint files (section "Concurrent writes"). Each agent stages only the paths that it wrote, by an explicit path list. No agent stages a path under `tmp/` or `_local/`. Commits run one after another: `kb/improve.py` holds one commit lock in its process, and an agent asks it to commit. The commit message has the form `TYPE(SCOPE): CHANGE` and names the iteration, for example `fix(kb): iteration 2, review batches with source locations`. Step `report` commits the database file.
 
 ## Gaps, unknowns and faults
 
 A gap is a missing part of a record. A known unknown is a missing part that a mark of the knowledge base names. A fault is an error in a record, in the code, in a skill, in a script, in an instruction or in a command.
 
-An iteration closes a gap, a known unknown or a fault only with the sources that the same iteration acquired, loaded and indexed. An iteration closes an item when these sources give the missing part or the correction. The iteration leaves the other items open for a later iteration.
+An iteration closes a gap, a known unknown or a fault only with sources that the knowledge base holds acquired, loaded and indexed at the end of the same iteration. A source that the iteration finds goes through `kb/acquire.py`, the load and the index in the same iteration before it closes an item. An iteration closes an item when these sources give the missing part or the correction. The iteration leaves the other items open for a later iteration.
+
+Code checks this rule in step `close`: each record that closes an item cites a passage of `src_source_passage` whose edition has a row of `src_extraction_record`. Code leaves an item open when its record cites no such passage, and writes the item into the report.
 
 These rules apply to every gap, every unknown and every fault. An iteration can target them by `kb_domain`.
 
@@ -72,11 +185,17 @@ An unknown unknown is a missing part that no mark of the knowledge base names. T
 
 The plan of a run prevents 2 writes to the same file or to the same database at the same time. The plan gives each file and each database to one step at a time.
 
-SQLite controls the writes to a database file. No run lock file exists.
+SQLite controls the writes to a database file. No run lock file exists. `kb/improve.py` runs the loads of the agents of one step one after another.
 
 ## Changes to code, skills, scripts, instructions and commands
 
-By default, an iteration proposes each change to the code, the skills, the scripts, the instructions and the commands. A setting of the run lets the iteration apply the change. This specification names no setting and no command option yet.
+By default, an iteration proposes each change to the code, the skills, the scripts, the instructions and the commands. The setting `apply_changes` lets the iteration apply the change. Its values are `false` and `true`. The order of the sources of the value: the option `--apply-changes` of `kb/improve.py`, then the key `APPLY_CHANGES` of `.env` (`kb/settings.py`), then the default value `false`.
+
+A proposal is the file `DIR/iteration-N/proposals/P-K.json` with the patch `P-K.patch` beside it. The JSON file holds `proposal_id`, `finding` (the finding keys), `files`, `patch` (the path of the unified diff), `tests` (the test identifiers that the change adds or changes), `test_result`, `reason` and `evidence` (the files and keys that support the reason). The report lists each proposal.
+
+The user reads a proposal. The command `uv run python -B kb/improve.py apply --proposal FILE` checks the patch with `git apply --check`, applies it, runs the tests of the key `tests` and commits the change. The command applies nothing when the check or a test fails.
+
+A change that only adds a table or a column follows the same rule. A change that renames or removes a table, a column or a stored key stays a proposal also with `apply_changes` `true`.
 
 ## Agents and commands
 
@@ -84,10 +203,45 @@ Agents run the scripts and the commands directly. No agent writes a list of comm
 
 ## Task difficulty and task size
 
-Each task carries a difficulty number and a size number. Both numbers come from one scale of the project. The level of a task is its difficulty number and its size number. Each task also carries its actual size when the run knows the size at runtime.
+Each task carries a difficulty number and a size number. The level of a task is its difficulty number and its size number. Each task also carries its actual size when the run knows the size at runtime.
 
-Code sets the levels of single tasks. Prompts carry initial levels from earlier runs. The run configuration maps the levels to models. This specification sets no value of the scale yet.
+Difficulty numbers:
+
+- 1: a task that code does with no judgment: a copy, a count, a format change, a commit.
+- 2: a simple mechanical task with a fixed rule: a triage by a listed rule, a check against a listed value.
+- 3: a complex task: a review of a decision against a source text, a definition, a fact, a competency query, a code change.
+- 4: a task above the complex class: a task that a difficulty 3 run of the same input did not solve, a design, a plan.
+
+Size numbers (an item is the unit of input of the task kind: a page, a decision, a passage, a row of a check list, a question, a changed line):
+
+- 1: 1 to 100 items.
+- 2: 101 to 250 items.
+- 3: more than 250 items.
+
+Code sets the levels of single tasks from runtime facts: the reasons of the decisions of a review batch, the check lists of an agent step, the pages of a window, the files of a code change. A task without a runtime fact gets the initial level of its prompt file. Each prompt file of `skills/knowledge-curation/agents/` states its initial level. Code splits a task of size 3 into tasks of size 1 when the task kind accepts batches.
+
+The run configuration maps each difficulty number to an agent configuration (key `levels`). The size number selects no agent configuration. It sets the batch count.
+
+Code writes each task into `DIR/iteration-N/tasks.jsonl`: the task identifier, the task kind, the difficulty, the size, the actual size (values with units, for example `{"decisions": 100}`), the agent configuration of the run configuration, the result and the seconds.
+
+## Retry
+
+No step retries a failed task inside the iteration. A failed task becomes an open finding. A later iteration retries it with a changed input: a smaller batch, a higher difficulty number or added sources.
+
+## Resume
+
+`kb/improve.py` writes `DIR/state.json` after each step: the iteration, the finished steps and the outputs. A new call with the same options resumes at the first unfinished step. A step resumes from its own records: `kb/build.py` resumes from its build state.
+
+## Held-out competency questions
+
+The key `held_out` of the iteration file names a file of competency questions with expected answers. Steps `measure` and `measure-after` run them. No agent of the run reads the file. Without the key, the measures hold no held-out result.
+
+## Web research
+
+The agents of step `meanings` and the agents of an iteration whose target is gaps search the web for definitions and sources. Each source that they find goes through `kb/acquire.py` before it closes an item (section "Gaps, unknowns and faults").
 
 ## Loops
 
-No step runs an unconstrained loop. Each step has a fixed round count. The plan of a run states the round count of each step. No retry repeats the same input.
+No step runs an unconstrained loop. Each step has a fixed round count of at most 3: one work round, one review and one fix. The plan of a run states the round count of each step. No retry repeats the same input.
+
+A run holds at most 3 iterations. The run configuration states the agent count of each step (`agents_per_step`) and the count of findings per iteration (`findings_per_iteration`). Before a run starts, `kb/improve.py` prints the maximum agent count and the round count of the run.
