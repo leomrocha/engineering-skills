@@ -412,5 +412,423 @@ class StateAndResumeTest(ImproveTestCase):
         self.assertEqual(state['earlier_runs'][0]['last_iteration'], 1)
 
 
+DEMO_CQ = """-- CQ: CQ-DM-01
+-- expect: [[1]]
+SELECT 1
+
+-- CQ: CQ-DM-02
+-- expect: [[5]]
+SELECT count(*) FROM kb_entity WHERE entity_id LIKE 'ex:%'
+"""
+DEMO_QUESTIONS = """| ID | Level | Question |
+|---|---|---|
+| CQ-DM-01 | L1 | Which question passes? |
+| CQ-DM-02 | L1 | How many demo entities does the knowledge base hold? |
+"""
+HELD_OUT_CQ = """-- CQ: CQ-HO-01
+-- expect: [[1]]
+SELECT 1
+
+-- CQ: CQ-HO-02
+-- expect: [[2]]
+SELECT 1
+"""
+DEMO_TESTS = """import unittest
+
+
+class DemoTest(unittest.TestCase):
+    def test_passes(self):
+        self.assertTrue(True)
+
+    def test_fails(self):
+        for number in (1, 2):
+            with self.subTest(number=number):
+                self.assertEqual(number, 0)
+"""
+DECISION_ITEM = ['gamma', 'en', 'doc:S-2', 'keep']
+
+
+class MeasureRepo:
+    """A temporary Git repository with one commit: kb/checks.json (copy of the generic file of the repository), the
+    knowledge base folder kb/demo (checks.json, sources.jsonl, questions, competency queries, held-out questions and
+    the database demo.sqlite3 with known defects), a test module tests/test_demo.py with one failing test, and the
+    build folder _local/build with build-state.json and one open_work entry. Git ignores /tmp/ and /_local/.
+
+    Records: domains demo, demo-sub (below demo) and other; documents doc:S-1 and doc:S-2 with one passage each;
+    entity ex:Alpha (meaning in demo-sub, passage of S-1, form alpha), ex:Beta (meaning in other, passage of S-2, form
+    beta), ex:Gamma (meaning in demo, passage of S-2, form gamma) and ex:Delta (no meaning).
+
+    pages true: the passage of S-1 has the locator '#/texts/1 p.1', a second passage psg:S-1:0002 of S-1 has the locator
+    '#/texts/2 p.3', and the meaning of ex:Gamma cites psg:S-1:0002."""
+
+    def __init__(self, pages=False):
+        self.pages = pages
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.kb = self.root / 'kb' / 'demo'
+        self.db = self.kb / 'demo.sqlite3'
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        (self.root / '.gitignore').write_text('/tmp/\n/_local/\n', encoding='utf-8')
+        self.kb.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'kb' / 'checks.json', self.root / 'kb' / 'checks.json')
+        (self.kb / 'questions.md').write_text(DEMO_QUESTIONS, encoding='utf-8')
+        (self.kb / 'cq.sql').write_text(DEMO_CQ, encoding='utf-8')
+        (self.kb / 'held-out.sql').write_text(HELD_OUT_CQ, encoding='utf-8')
+        (self.kb / 'checks.json').write_text(json.dumps(dict(
+            as_of='2026-12-01', declaration=[], upper=[], cq=dict(questions=str(self.kb / 'questions.md')))),
+            encoding='utf-8')
+        (self.kb / 'sources.jsonl').write_text(
+            '{"id": "S-1", "path": "s1.html"}\n{"id": "S-2", "path": "s2.html"}\n', encoding='utf-8')
+        (self.root / 'tests').mkdir()
+        (self.root / 'tests' / 'test_demo.py').write_text(DEMO_TESTS, encoding='utf-8')
+        self.make_db()
+        build_out = self.root / '_local' / 'build'
+        build_out.mkdir(parents=True)
+        (build_out / 'build-state.json').write_text(json.dumps(dict(
+            cq_file=str(self.kb / 'cq.sql'), cq_expect=None,
+            open_work=[dict(step='decision-review', check='closure.decision_without_review', item=DECISION_ITEM,
+                            row=DECISION_ITEM + ['reason'], file='x.json', reason='r', passages=[])])),
+            encoding='utf-8')
+        git = ['git', '-C', str(self.root), '-c', 'user.name=test', '-c', 'user.email=test@example.org']
+        subprocess.run(git + ['add', '-A'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'fixture'], check=True)
+        self.head = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, capture_output=True,
+                                   text=True).stdout.strip()
+
+    def make_db(self):
+        with contextlib.closing(improve.ontology.open_db(self.db, 'init')) as db:
+            with db:
+                for source in ('S-1', 'S-2'):
+                    db.execute('INSERT INTO source_document(document_id,issuer,title) VALUES (?,?,?)',
+                               (f'doc:{source}', 'Demo', f'Source {source}'))
+                    db.execute('INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) '
+                               'VALUES (?,?,?,?,?)', (f'ed:{source}', f'doc:{source}', '1', 'guide', 'https://x'))
+                    db.execute('INSERT INTO document_section(section_id,edition_id,locator) VALUES (?,?,?)',
+                               (f'sec:{source}', f'ed:{source}', 'whole document'))
+            passages = [dict(passage_id='psg:S-1:0001', section_id='sec:S-1', locator='#/texts/1'),
+                        dict(passage_id='psg:S-2:0001', section_id='sec:S-2', locator='#/texts/1')]
+            gamma = 'psg:S-2:0001'
+            if self.pages:
+                passages[0]['locator'] = '#/texts/1 p.1'
+                passages.append(dict(passage_id='psg:S-1:0002', section_id='sec:S-1', locator='#/texts/2 p.3'))
+                gamma = 'psg:S-1:0002'
+            improve.ontology.load(db, dict(
+                passages=passages,
+                domains=[dict(domain_id='demo', label='Demo'),
+                         dict(domain_id='demo-sub', label='Demo sub-domain', parent_domain_id='demo'),
+                         dict(domain_id='other', label='Other')],
+                entities=[dict(entity_id=f'ex:{name}', kind='class') for name in ('Alpha', 'Beta', 'Gamma', 'Delta')],
+                meanings=[dict(meaning_id='mA', entity_id='ex:Alpha', domain_id='demo-sub', authority='domain_passage',
+                               definition='An alpha thing.', passage_id='psg:S-1:0001'),
+                          dict(meaning_id='mB', entity_id='ex:Beta', domain_id='other', authority='domain_passage',
+                               definition='A beta thing.', passage_id='psg:S-2:0001'),
+                          dict(meaning_id='mG', entity_id='ex:Gamma', domain_id='demo', authority='domain_passage',
+                               definition='A gamma thing.', passage_id=gamma)],
+                forms=[dict(meaning_id='mA', written_form='alpha', language='en', form_type='canonical'),
+                       dict(meaning_id='mB', written_form='beta', language='en', form_type='canonical'),
+                       dict(meaning_id='mG', written_form='gamma', language='en', form_type='canonical')]))
+
+    def iteration(self, target, inputs=None, **extra):
+        entry = dict(kb='kb/demo', db='kb/demo/demo.sqlite3', build_out='_local/build',
+                     input=inputs or [{'kind': 'sources', 'ids': ['S-1', 'S-2']}], target=target, **extra)
+        path = self.root / 'tmp' / 'iteration.json'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(iterations=[entry])), encoding='utf-8')
+        return path
+
+    def run(self, target, inputs=None, config=None, out='tmp/loop', steps=None, **extra):
+        """Run the steps of steps, default the steps start, measure, findings and select of improve.STEP_FUNCTIONS.
+        Result: the exit code, the output and the error output of main (exit code 3: the run stops before a step
+        without code)."""
+        iteration = self.iteration(target, inputs, **extra)
+        run_config = self.root / 'tmp' / 'run-config.json'
+        run_config.write_text(json.dumps(config or fixture('run-config.json')), encoding='utf-8')
+        argv = ['--iteration', str(iteration), '--run-config', str(run_config), '--out', str(self.root / out)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = improve.main(argv, root=self.root, steps=dict(improve.STEP_FUNCTIONS) if steps is None else steps,
+                                env={})
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def read(self, path):
+        return json.loads((self.root / path).read_text(encoding='utf-8'))
+
+    def lines(self, path):
+        return [json.loads(line) for line in (self.root / path).read_text(encoding='utf-8').splitlines()]
+
+    def close(self):
+        self.temp.cleanup()
+
+
+def digests(folder):
+    """The SHA-256 of each file below folder, by relative path."""
+    return {str(path.relative_to(folder)): improve.sha256(path) for path in sorted(Path(folder).rglob('*'))
+            if path.is_file()}
+
+
+def with_noop_steps():
+    """improve.STEP_FUNCTIONS with a step function that returns no output for each step without code."""
+    steps = dict(improve.STEP_FUNCTIONS)
+    for step in improve.STEPS:
+        steps.setdefault(step, lambda context: {})
+    return steps
+
+
+FIXTURE_TARGET = [{'kind': 'domain', 'domain_id': 'demo'}, {'kind': 'checks', 'names': ['source.closure']},
+                  {'kind': 'questions', 'ids': ['CQ-DM-02']}, {'kind': 'files', 'paths': ['tests/test_demo.py']}]
+FIXTURE_INPUT = [{'kind': 'sources', 'ids': ['S-1']}, {'kind': 'terms', 'forms': ['Gamma']},
+                 {'kind': 'questions', 'ids': ['CQ-DM-02']}]
+TEST_FAILURE = 'test_demo.DemoTest.test_fails'
+
+
+class MeasureRepoTestCase(unittest.TestCase):
+    def setUp(self):
+        self.repo = MeasureRepo()
+        self.addCleanup(self.repo.close)
+
+    def status(self, out='tmp/loop'):
+        return {(r['iteration'], r['step']): r['status'] for r in self.repo.read(f'{out}/state.json')['finished']}
+
+
+class StartStepTest(MeasureRepoTestCase):
+    def test_start_freezes_checks_tags_head_and_writes_iteration_line(self):
+        code, _, err = self.repo.run(FIXTURE_TARGET, steps={'start': improve.step_start})
+        self.assertEqual(code, 3, err)
+        start = self.repo.root / 'tmp/loop/iteration-1/start'
+        self.assertEqual((start / 'generic-checks.json').read_bytes(),
+                         (self.repo.root / 'kb' / 'checks.json').read_bytes())
+        self.assertEqual((start / 'kb-checks.json').read_bytes(), (self.repo.kb / 'checks.json').read_bytes())
+        tag = subprocess.run(['git', '-C', str(self.repo.root), 'rev-parse', 'iteration/demo-1^{commit}'],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(tag, self.repo.head)
+        lines = self.repo.lines('tmp/loop/iterations.jsonl')
+        self.assertEqual(len(lines), 1)
+        self.assertEqual({key: lines[0][key] for key in ('iteration', 'kb', 'tag', 'commit', 'end')},
+                         dict(iteration=1, kb='kb/demo', tag='iteration/demo-1', commit=self.repo.head, end=None))
+        self.assertEqual(json.loads(lines[0]['input']), [{'kind': 'sources', 'ids': ['S-1', 'S-2']}])
+        self.assertEqual(json.loads(lines[0]['target']), FIXTURE_TARGET)
+
+    def test_start_again_keeps_one_tag_and_one_line(self):
+        self.repo.run(FIXTURE_TARGET, steps={'start': improve.step_start})
+        entry = json.loads((self.repo.root / 'tmp/iteration.json').read_text(encoding='utf-8'))['iterations'][0]
+        folder = self.repo.root / 'tmp/loop/iteration-1/start'
+        context = dict(root=self.repo.root, out=self.repo.root / 'tmp/loop', iteration=1, entry=entry,
+                       run_config=fixture('run-config.json'), kb_name='demo', step='start', folder=folder, outputs={})
+        outputs = improve.step_start(context)
+        self.assertEqual((outputs['tag'], outputs['commit']), ('iteration/demo-1', self.repo.head))
+        self.assertEqual(len(self.repo.lines('tmp/loop/iterations.jsonl')), 1)
+        tags = subprocess.run(['git', '-C', str(self.repo.root), 'tag', '--list', 'iteration/*'], capture_output=True,
+                              text=True, check=True).stdout.split()
+        self.assertEqual(tags, ['iteration/demo-1'])
+
+    def test_start_refuses_a_task_kind_without_difficulty_level(self):
+        config = fixture('run-config.json')
+        del config['difficulty_levels']['2']
+        code, _, err = self.repo.run(FIXTURE_TARGET, config=config)
+        self.assertEqual(code, 3, err)
+        status = self.status()
+        self.assertEqual([status[(1, step)] for step in ('start', 'measure', 'findings', 'select')],
+                         ['failed', 'not done', 'not done', 'not done'])
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('difficulty_levels holds no entry 2 for the task kind content-change', review)
+        self.assertFalse((self.repo.root / 'tmp/loop/iterations.jsonl').exists())
+
+
+    def test_tag_of_earlier_run_on_other_commit_refused(self):
+        git = ['git', '-C', str(self.repo.root), '-c', 'user.name=test', '-c', 'user.email=test@example.org']
+        subprocess.run(git + ['tag', 'iteration/demo-1', self.repo.head], check=True)
+        (self.repo.root / 'second.txt').write_text('second\n', encoding='utf-8')
+        subprocess.run(git + ['add', 'second.txt'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'second'], check=True)
+        head = subprocess.run(git + ['rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        code, out, err = self.repo.run(FIXTURE_TARGET, steps={'start': improve.step_start})
+        self.assertEqual(code, 2, err)
+        text = (f'tag iteration/demo-1 exists on commit {self.repo.head}; HEAD is commit {head}: an earlier run in an '
+                f'output folder other than {self.repo.root / "tmp/loop"} holds iteration 1')
+        self.assertIn(text, err)
+        self.assertEqual(out, '')
+        self.assertIn(text, self.repo.read('tmp/loop/refusals.json')['refusals'][0])
+        self.assertFalse((self.repo.root / 'tmp/loop/state.json').exists())
+        self.assertFalse((self.repo.root / 'tmp/loop/iterations.jsonl').exists())
+        tag = subprocess.run(git + ['rev-parse', 'iteration/demo-1^{commit}'], check=True, capture_output=True,
+                             text=True).stdout.strip()
+        self.assertEqual(tag, self.repo.head)
+
+    def test_resume_keeps_the_tag_of_its_own_start_on_an_earlier_commit(self):
+        code, _, err = self.repo.run(FIXTURE_TARGET, steps={'start': improve.step_start})
+        self.assertEqual(code, 3, err)
+        git = ['git', '-C', str(self.repo.root), '-c', 'user.name=test', '-c', 'user.email=test@example.org']
+        (self.repo.root / 'second.txt').write_text('second\n', encoding='utf-8')
+        subprocess.run(git + ['add', 'second.txt'], check=True)
+        subprocess.run(git + ['commit', '-q', '-m', 'second'], check=True)
+        steps = {'start': improve.step_start, 'measure': lambda context: {}}
+        code, _, err = self.repo.run(FIXTURE_TARGET, steps=steps)
+        self.assertEqual(code, 3, err)
+        self.assertEqual((self.status()[(1, 'start')], self.status()[(1, 'measure')]), ('done', 'done'))
+
+
+class MeasureStepTest(MeasureRepoTestCase):
+    def test_measure_uses_frozen_checks_and_writes_nothing_into_database_or_build_folder(self):
+        database, build_out = improve.sha256(self.repo.db), digests(self.repo.root / '_local' / 'build')
+        code, _, _ = self.repo.run(FIXTURE_TARGET, steps={'start': improve.step_start}, held_out='kb/demo/held-out.sql')
+        self.assertEqual(code, 3)
+        checks = json.loads((self.repo.kb / 'checks.json').read_text(encoding='utf-8'))
+        checks['upper'] = ['ex:Nothing']
+        (self.repo.kb / 'checks.json').write_text(json.dumps(checks), encoding='utf-8')
+        code, _, err = self.repo.run(FIXTURE_TARGET, held_out='kb/demo/held-out.sql')
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'measure')], 'done')
+        measures = self.repo.read('tmp/loop/iteration-1/measure/measures.json')
+        self.assertEqual(measures['errors'], {})
+        self.assertEqual(measures['competency_queries']['source.cq'],
+                         dict(status='FAIL', level='L1', blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1))
+        self.assertEqual(measures['gate']['checks']['source.closure']['defects']['entity_without_definition'], 1)
+        self.assertEqual(measures['gate']['checks']['source.structure']['defects']['class_outside_upper'], 0)
+        self.assertEqual(measures['gate']['checks']['source.quote_check']['defects'], 'unavailable')
+        self.assertEqual(measures['held_out'], dict(blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1))
+        tests = measures['tests']
+        self.assertEqual((tests['ran'], tests['failures'], tests['errors']), (2, 2, 0))
+        self.assertEqual(tests['failed'], [['failure', TEST_FAILURE], ['failure', TEST_FAILURE]])
+        self.assertEqual(measures['build_open_work']['count'], 1)
+        gate = self.repo.read('tmp/loop/iteration-1/measure/gate.json')
+        self.assertEqual(gate['checks']['file'], str(self.repo.root / 'tmp/loop/iteration-1/start/kb-checks.json'))
+        self.assertEqual(gate['checks']['generic_file'],
+                         str(self.repo.root / 'tmp/loop/iteration-1/start/generic-checks.json'))
+        self.assertEqual(improve.sha256(self.repo.db), database)
+        self.assertEqual(digests(self.repo.root / '_local' / 'build'), build_out)
+
+    def test_failed_measure_gets_unavailable_never_zero(self):
+        (self.repo.root / '_local' / 'build' / 'build-state.json').unlink()
+        self.repo.db.unlink()
+        self.repo.db.write_bytes(b'')
+        code, _, err = self.repo.run([{'kind': 'checks', 'names': ['source.closure', 'tests.failure']}])
+        self.assertEqual(code, 3, err)
+        measures = self.repo.read('tmp/loop/iteration-1/measure/measures.json')
+        for key in ('gate', 'competency_queries', 'build_open_work'):
+            self.assertEqual(measures[key], 'unavailable', key)
+        self.assertEqual(sorted(measures['errors']), ['build_state', 'gate'])
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step measure: measure gate unavailable', review)
+        self.assertIn('### Step measure: measure build_state unavailable', review)
+        self.assertIn(str(self.repo.root / '_local' / 'build' / 'build-state.json'), review)
+        self.assertNotIn('measure tests unavailable', review)
+        self.assertEqual(self.status()[(1, 'findings')], 'done')
+        findings = self.repo.read('tmp/loop/iteration-1/findings/findings.json')
+        self.assertEqual(findings['measured'], ['tests'])
+        self.assertEqual([(r['check'], r['item']) for r in findings['records']], [('tests.failure', TEST_FAILURE)])
+
+
+class FindingsAndSelectionTest(MeasureRepoTestCase):
+    def test_findings_and_selection_equal_expected_lists(self):
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT)
+        self.assertEqual(code, 3, err)
+        lines = self.repo.lines('tmp/loop/findings.jsonl')
+        self.assertEqual([(line['check'], line['item'], line['cause'], line['affected']) for line in lines], [
+            ('tests.failure', TEST_FAILURE, 'builder', 2),
+            ('oops.pitfalls.P04', 'ex:Alpha', 'content', 1),
+            ('oops.pitfalls.P04', 'ex:Gamma', 'content', 1),
+            ('open_work.structure.class_without_superclass', 'ex:Alpha', 'content', 1),
+            ('open_work.structure.class_without_superclass', 'ex:Gamma', 'content', 1),
+            ('source.closure.entity_without_definition', 'ex:Delta', 'content', 1),
+            ('source.cq.not_passed', 'CQ-DM-02', 'unclassified', 1),
+            ('source.structure.entity_without_relation', 'ex:Alpha', 'content', 1),
+            ('source.structure.entity_without_relation', 'ex:Gamma', 'content', 1),
+        ])
+        for line in lines:
+            self.assertEqual((line['kb'], line['status'], line['first_iteration'], line['last_iteration'],
+                              line['closed_by']), ('kb/demo', 'open', 1, 1, None))
+        selection = self.repo.read('tmp/loop/iteration-1/select/selection.json')
+        self.assertEqual((selection['findings_per_iteration'], selection['open_in_target'], selection['reached']),
+                         (5, 9, 8))
+        self.assertEqual([(r['check'], r['item'], r['affected'], r['input']) for r in selection['selected']], [
+            ('tests.failure', TEST_FAILURE, 2, [0, 1, 2]),
+            ('oops.pitfalls.P04', 'ex:Alpha', 1, [0]),
+            ('oops.pitfalls.P04', 'ex:Gamma', 1, [1]),
+            ('open_work.structure.class_without_superclass', 'ex:Alpha', 1, [0]),
+            ('open_work.structure.class_without_superclass', 'ex:Gamma', 1, [1]),
+        ])
+
+    def test_open_work_input_and_pages_input(self):
+        repo = MeasureRepo(pages=True)
+        self.addCleanup(repo.close)
+        inputs = [{'kind': 'open_work', 'checks': ['closure.decision_without_review'], 'items': [['gamma', 'en']]},
+                  {'kind': 'pages', 'id': 'S-1', 'pages': [1]}, {'kind': 'pages', 'id': 'S-1', 'pages': [[2, 4]]},
+                  {'kind': 'pages', 'id': 'S-2', 'pages': [1]}]
+        target = [{'kind': 'checks', 'names': ['build.closure', 'source.structure']}]
+        code, _, err = repo.run(target, inputs)
+        self.assertEqual(code, 3, err)
+        selection = repo.read('tmp/loop/iteration-1/select/selection.json')
+        self.assertEqual([(r['check'], r['item'], r['input']) for r in selection['selected']], [
+            ('build.closure.decision_without_review', DECISION_ITEM, [0]),
+            ('source.structure.entity_without_relation', 'ex:Alpha', [1]),
+            ('source.structure.entity_without_relation', 'ex:Gamma', [2]),
+        ])
+        self.assertEqual(selection['open_in_target'], 5)
+        self.assertNotIn('notes', selection)
+        findings = repo.read('tmp/loop/iteration-1/findings/findings.json')
+        refs = {record['item']: record['refs']['passages'] for record in findings['records']
+                if record['check'] == 'source.structure.entity_without_relation'}
+        self.assertEqual(refs, {'ex:Alpha': ['psg:S-1:0001'], 'ex:Beta': ['psg:S-2:0001'], 'ex:Delta': [],
+                                'ex:Gamma': ['psg:S-1:0002']})
+
+    def test_closed_finding_reported_again_gets_reopened(self):
+        target = [{'kind': 'checks', 'names': ['source.closure']}]
+        inputs = [{'kind': 'open_work', 'checks': ['closure.entity_without_definition']}]
+        code, _, err = self.repo.run(target, inputs, steps=with_noop_steps())
+        self.assertEqual(code, 0, err)
+        path = self.repo.root / 'tmp/loop/findings.jsonl'
+        lines = self.repo.lines('tmp/loop/findings.jsonl')
+        self.assertEqual([(line['check'], line['item']) for line in lines],
+                         [('source.closure.entity_without_definition', 'ex:Delta')])
+        lines[0].update(status='closed', closed_by=1)
+        path.write_text(json.dumps(lines[0]) + '\n', encoding='utf-8')
+        config = fixture('run-config.json')
+        config['findings_per_iteration'] = 2
+        code, _, err = self.repo.run(target, inputs, config=config, steps=with_noop_steps())
+        self.assertEqual(code, 0, err)
+        lines = self.repo.lines('tmp/loop/findings.jsonl')
+        self.assertEqual(len(lines), 1)
+        self.assertEqual({key: lines[0][key] for key in ('status', 'first_iteration', 'last_iteration', 'closed_by')},
+                         dict(status='reopened', first_iteration=1, last_iteration=2, closed_by=1))
+        self.assertEqual([line['tag'] for line in self.repo.lines('tmp/loop/iterations.jsonl')],
+                         ['iteration/demo-1', 'iteration/demo-2'])
+        selection = self.repo.read('tmp/loop/iteration-2/select/selection.json')
+        self.assertEqual([(r['item'], r['status']) for r in selection['selected']], [('ex:Delta', 'reopened')])
+
+
+class MatchingTest(unittest.TestCase):
+    def test_check_name_and_item_key_matching(self):
+        self.assertTrue(improve.check_matches('source.closure.decision_without_review', 'source.closure'))
+        self.assertTrue(improve.check_matches('build.closure.decision_without_review', 'closure.decision_without_review'))
+        self.assertTrue(improve.check_matches('source.closure.decision_without_review', 'closure'))
+        self.assertFalse(improve.check_matches('source.closure.decision_without_review', 'source.clos'))
+        self.assertFalse(improve.check_matches('build.closure.decision_without_review', 'source.closure'))
+        self.assertTrue(improve.item_matches(['gamma', 'en', 'doc:S-2', 'keep'], ['gamma', 'en']))
+        self.assertTrue(improve.item_matches('ex:Alpha', 'ex:Alpha'))
+        self.assertFalse(improve.item_matches(['gamma', 'en'], ['gamma', 'fr']))
+        self.assertEqual(improve.test_file('test_demo.DemoTest.test_fails'), 'tests/test_demo.py')
+        self.assertEqual(improve.test_file('unittest.loader._FailedTest.test_demo'), 'tests/test_demo.py')
+        self.assertEqual(improve.test_id('test_b', 'test_demo.DemoTest'), 'test_demo.DemoTest.test_b')
+
+    def test_inconsistent_check_owl_gives_one_finding_per_message(self):
+        with tempfile.TemporaryDirectory() as temp:
+            defects = Path(temp) / 'derived.check_owl.json'
+            defects.write_text(json.dumps(dict(check='derived.check_owl', lists={})), encoding='utf-8')
+            result = dict(derived=dict(check_owl=dict(asserted=3, closure=5, consistent=False,
+                                                      errors=['disjoint classes share ex:Alpha'],
+                                                      defects_file=str(defects))))
+            checks = improve.gate_measures(result)['checks']
+            self.assertEqual(checks['derived.check_owl'], dict(
+                status=None, defects_file=str(defects), defects={}, consistent=False,
+                errors=['disjoint classes share ex:Alpha']))
+            found, measured = improve.collect_defects(Path(temp), dict(gate=dict(checks=checks)))
+        self.assertEqual(measured, ['derived.check_owl'])
+        self.assertEqual(list(found.values()), [dict(check='derived.check_owl.errors',
+                                                     item='disjoint classes share ex:Alpha', cause='content',
+                                                     measure='gate', rows=[['disjoint classes share ex:Alpha']])])
+        finding = dict(list(found.values())[0], refs=dict(domains=[]))
+        self.assertEqual(improve.in_target(finding, [{'kind': 'checks', 'names': ['derived.check_owl']}], {}), [0])
+
+
 if __name__ == '__main__':
     unittest.main()

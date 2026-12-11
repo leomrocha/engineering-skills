@@ -29,6 +29,48 @@ Iteration N writes into DIR/iteration-N/, and each step into DIR/iteration-N/STE
 other step: the command appends the failure to DIR/iteration-N/to-review.md at the moment of the failure, and each step
 that needs the output of the failed step gets the status not done. The table STEP_FUNCTIONS holds the code of each
 step. The command stops before a step without code (exit code 3); a later call resumes at this step.
+
+Step start (step_start): the command checks that difficulty_levels holds an entry for each task difficulty level of
+each task kind of the run (TASK_KIND_LEVELS: the steps of agents_per_step with agents). The command copies
+ROOT/kb/checks.json to DIR/iteration-N/start/generic-checks.json and the checks.json of the knowledge base folder to
+DIR/iteration-N/start/kb-checks.json. These copies freeze the checks of the iteration. The command creates the Git tag
+iteration/KB-N on HEAD (KB: the name of the knowledge base folder) and writes the line of the iteration into
+DIR/iterations.jsonl: iteration, kb, tag, commit, start, end (null until step report), input and target as JSON text.
+A repository without a commit gets no tag: the command writes the cause into DIR/iteration-N/to-review.md. Before the
+run, the command refuses a tag iteration/KB-N on a commit other than HEAD for each iteration of the run without a
+finished step start (tag_errors, exit code 2): an earlier run in another output folder holds this tag. For a resume,
+step start keeps the tag of the iteration on HEAD and fails for a tag on another commit.
+
+Step measure (step_measure, function measure): the command runs kb/ontology.py gate (function ontology.gate) on the
+database of the key db with the frozen checks of step start, the output folder DIR/iteration-N/measure/, the
+competency query file and the expectation file of BUILD_OUT/build-state.json (keys cq_file and cq_expect) and the map
+index BUILD_OUT/spans/maps/_index.json with the map root out=BUILD_OUT. The command runs the held-out competency
+questions of the key held_out (a competency question SQL file, function ontology.competency) and the test suite
+(python -B -m unittest discover -s tests in the repository). The command copies the open_work entries of
+BUILD_OUT/build-state.json to DIR/iteration-N/measure/open-work.json and writes DIR/iteration-N/measure/measures.json.
+A measure that fails gets the value unavailable, never 0, and the key errors holds the cause. The command writes each
+failed measure into DIR/iteration-N/to-review.md at the moment of the failure. The loop reads the build folder and the
+database and writes into neither.
+
+Step findings (step_findings): each row of a defect list of the gate (defect_lists), each failing test and each
+open_work entry of the build state gives a defect. A finding groups the defects with the same check name and the same
+item key (build.item_key). The check name of a gate defect is SECTION.NAME.LIST (for example
+source.closure.decision_without_review), of a failing test tests.failure or tests.error, of an open_work entry
+build.COMMAND.LIST. The cause is content for a gate defect and an open_work entry, unclassified for a competency
+question, builder for a failing test. Each message of the list errors of the check derived.check_owl with consistent
+false gives a defect with the check name derived.check_owl.errors, the message as item key and the cause content. The
+command keeps the findings inside the target (in_target), writes a line of
+DIR/findings.jsonl for each and updates the line of a finding that an earlier iteration recorded: last iteration,
+count of affected records, and the status reopened for a closed finding. DIR/iteration-N/findings/findings.json
+holds the findings of the iteration inside the target with the records that they reach (record_refs).
+
+Step select (step_select): the command keeps the open and reopened findings of DIR/iteration-N/findings/findings.json
+that the input reaches (reached_by), orders them by the count of affected records (descending), then by the check
+name and the item key, and keeps the first findings_per_iteration findings. An input entry of kind sources reaches a
+finding whose records name a document of a source of the entry (RecordIndex.source_documents). An input entry of kind
+pages reaches a finding whose records name a passage psg:ID:* with a locator page p.N inside a page or a range of the
+entry (RecordIndex.page_passages); a passage without a page in its locator lies on no page. The command writes
+DIR/iteration-N/select/selection.json.
 """
 import argparse
 import contextlib
@@ -38,10 +80,14 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
 
+import build
+import ontology
+import passages
 import settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -564,6 +610,659 @@ def run(root, out, state, entries, config, steps=None):
     return 0
 
 
+# Task difficulty levels of each task kind of the run (kb/IMPROVEMENT-LOOP.md, section "Task difficulty and task
+# size"): the levels of the agents of a step of agents_per_step. builder-change: a code change, its review and its fix
+# (3), a commit (1). content-change: a triage by a listed rule (2), a review of a decision against a source text (3).
+TASK_KIND_LEVELS = {'builder-change': ('1', '3'), 'content-change': ('2', '3')}
+GENERIC_CHECKS = 'generic-checks.json'
+KB_CHECKS = 'kb-checks.json'
+UNAVAILABLE = 'unavailable'
+# Lists of a defects file of the gate that hold no defect: questions without a level, definitions that a passage check
+# skipped, and the review lists of structure (names that start with review.).
+NOT_DEFECT_LISTS = ('no_level', 'skipped_definitions')
+OPEN_STATUSES = ('open', 'reopened')
+FAILED_TEST = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)]*)\)', re.M)
+RAN_TESTS = re.compile(r'^Ran (\d+) tests? in ', re.M)
+FAILED_COUNTS = re.compile(r'^FAILED \(([^)]*)\)', re.M)
+# The page of a passage locator: the document item reference plus ' p.N' (kb/passages.py, function of the docling
+# headings).
+LOCATOR_PAGE = re.compile(r'\sp\.(\d+)$')
+
+
+def review_file(context):
+    return Path(context['out']) / f'iteration-{context["iteration"]}' / 'to-review.md'
+
+
+def read_jsonl(path):
+    """The JSON objects of the lines of the file path; an empty list when the file is absent."""
+    path = Path(path)
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+
+def write_jsonl(path, records):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + '.part')
+    part.write_text(''.join(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n' for record in records),
+                    encoding='utf-8')
+    os.replace(part, path)
+
+
+def task_kind_errors(config):
+    """The refusal texts of the run configuration for the task kinds of the run: each task difficulty level of
+    TASK_KIND_LEVELS of each step of agents_per_step needs an entry of difficulty_levels."""
+    levels = config['difficulty_levels']
+    return [f'run configuration: difficulty_levels holds no entry {level} for the task kind {kind}'
+            for kind in config['agents_per_step'] for level in TASK_KIND_LEVELS.get(kind, ()) if level not in levels]
+
+
+def step_start(context):
+    """Step start (module text): task kinds of the run configuration, frozen checks, tag iteration/KB-N, line of
+    DIR/iterations.jsonl."""
+    root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
+    errors = task_kind_errors(context['run_config'])
+    if errors:
+        raise ValueError('; '.join(errors))
+    checks = {}
+    for name, source in ((GENERIC_CHECKS, root / 'kb' / 'checks.json'),
+                         (KB_CHECKS, repo_path(root, entry['kb']) / 'checks.json')):
+        if not source.is_file():
+            raise ValueError(f'no checks file {source}')
+        shutil.copyfile(source, folder / name)
+        checks[name] = dict(file=str(folder / name), source=str(source), sha256=sha256(folder / name))
+    tag = f'iteration/{context["kb_name"]}-{iteration}'
+    head = git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    commit = head.stdout.strip() if head.returncode == 0 else None
+    if commit is None:
+        append_review(review_file(context), 'Step start: no tag',
+                      f'Iteration {iteration}: the repository {root} has no commit HEAD; the command created no tag '
+                      f'`{tag}`.')
+        tag = None
+    else:
+        existing = git(root, 'rev-parse', '--verify', '-q', f'refs/tags/{tag}^{{commit}}')
+        if existing.returncode == 0:
+            if existing.stdout.strip() != commit:
+                raise ValueError(f'tag {tag} exists on commit {existing.stdout.strip()}; HEAD is commit {commit}')
+        else:
+            made = git(root, 'tag', tag, commit)
+            if made.returncode != 0:
+                raise ValueError(f'git tag {tag}: {made.stderr.strip()}')
+    line = dict(iteration=iteration, kb=entry['kb'], tag=tag, commit=commit, start=now(), end=None,
+                input=json.dumps(entry['input'], ensure_ascii=False, sort_keys=True),
+                target=json.dumps(entry['target'], ensure_ascii=False, sort_keys=True))
+    path = Path(context['out']) / 'iterations.jsonl'
+    lines = [record for record in read_jsonl(path) if record.get('iteration') != iteration] + [line]
+    write_jsonl(path, sorted(lines, key=lambda record: record['iteration']))
+    return dict(checks=checks, tag=tag, commit=commit, iterations=str(path))
+
+
+def tag_errors(root, out, state, entries):
+    """The refusal texts of the tags iteration/KB-N of the iterations of the run without a finished step start: a
+    tag on a commit other than HEAD belongs to an earlier run in another output folder. A repository without a commit
+    gives no refusal (step start writes the cause into to-review.md)."""
+    head = git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    if head.returncode != 0:
+        return []
+    commit, errors = head.stdout.strip(), []
+    for index, entry in enumerate(entries):
+        iteration = state['first_iteration'] + index
+        if 'start' in finished_steps(state, iteration):
+            continue
+        tag = f'iteration/{Path(entry["kb"]).name}-{iteration}'
+        existing = git(root, 'rev-parse', '--verify', '-q', f'refs/tags/{tag}^{{commit}}')
+        if existing.returncode == 0 and existing.stdout.strip() != commit:
+            errors.append(f'tag {tag} exists on commit {existing.stdout.strip()}; HEAD is commit {commit}: an earlier '
+                          f'run in an output folder other than {out} holds iteration {iteration}; call the command '
+                          f'with the --out DIR of that run')
+    return errors
+
+
+def run_gate(db, folder, generic, kb_checks, inputs):
+    """ontology.gate on the database file db with the frozen checks: generic replaces kb/checks.json and kb_checks
+    the checks.json of the knowledge base folder for the call. The call writes folder/gate.json, gate.ttl and
+    defects/."""
+    saved_generic, saved_kb = passages.CHECKS_FILE, passages.checks_file()
+    passages.CHECKS_FILE = Path(generic).resolve()
+    passages.use_checks(kb_checks)
+    try:
+        return ontology.gate(db, folder, inputs)
+    finally:
+        passages.CHECKS_FILE = saved_generic
+        passages.use_checks(saved_kb)
+
+
+def gate_checks(result):
+    """The checks of a gate result with a status or a defects file: (SECTION.NAME, value) for the sections source
+    and derived, and oops.pitfalls and open_work.structure."""
+    for section in ('source', 'derived'):
+        for name, value in (result.get(section) or {}).items():
+            if isinstance(value, dict) and ('status' in value or 'defects_file' in value):
+                yield f'{section}.{name}', value
+    for check, key in (('oops.pitfalls', 'oops'), ('open_work.structure', 'open_work')):
+        if isinstance(result.get(key), dict):
+            yield check, result[key]
+
+
+def defect_lists(path):
+    """The defect lists of a defects file of the gate: list name to rows, without the lists of NOT_DEFECT_LISTS and
+    the review lists."""
+    lists = json.loads(Path(path).read_text(encoding='utf-8')).get('lists') or {}
+    return {name: rows for name, rows in lists.items()
+            if name not in NOT_DEFECT_LISTS and not name.startswith('review.') and isinstance(rows, list)}
+
+
+def gate_measures(result):
+    """The measures of a gate result: for each check its status and the row count of each defect list; a check with
+    the status ERROR gets defects unavailable."""
+    checks = {}
+    for check, value in gate_checks(result):
+        if value.get('status') == 'ERROR' or not value.get('defects_file'):
+            checks[check] = dict(status=value.get('status'), defects=UNAVAILABLE, error=value.get('error'))
+        else:
+            checks[check] = dict(status=value.get('status'), defects_file=value['defects_file'],
+                                 defects={name: len(rows) for name, rows in defect_lists(value['defects_file']).items()})
+            if 'consistent' in value:
+                checks[check]['consistent'] = value['consistent']
+                checks[check]['errors'] = [str(message) for message in value.get('errors') or []]
+    competency_queries = {}
+    for check in ('source.cq', 'derived.cq'):
+        value = (result.get(check.split('.')[0]) or {}).get('cq') or {}
+        if value.get('status') in (None, 'ERROR'):
+            competency_queries[check] = UNAVAILABLE
+        else:
+            competency_queries[check] = dict(status=value['status'], level=value.get('level'),
+                                             blocks=value.get('blocks'), by_status=value.get('by_status'),
+                                             not_passed=(value.get('not_passed') or {}).get('count'))
+    derived = result.get('derived') or {}
+    return dict(checks=checks, competency_queries=competency_queries, violates=derived.get('violates'),
+                options=result.get('checks', {}).get('options'))
+
+
+def frozen_checks(start):
+    """The content of the frozen checks of step start: the generic copy, then the copy of the knowledge base folder
+    (a key of the second replaces the same key of the first)."""
+    content = {}
+    for name in (GENERIC_CHECKS, KB_CHECKS):
+        value = json.loads(Path(start['checks'][name]['file']).read_text(encoding='utf-8'))
+        if not isinstance(value, dict):
+            raise ValueError(f'{start["checks"][name]["file"]}: no JSON object')
+        content.update(value)
+    return content
+
+
+def held_out_measures(db, path, as_of, folder):
+    """The blocks of the held-out competency question file path on the database db (read-only), with the status of
+    each block in folder/held-out.json. Result: the counts."""
+    with contextlib.closing(ontology.open_db(db, 'read')) as con:
+        ontology.use_as_of(con, as_of)
+        results = ontology.competency(con, path)
+    statuses = [[result['id'], result.get('status', 'NONE')] for result in results]
+    write_json(folder / 'held-out.json', dict(file=str(path), blocks=statuses))
+    by_status = {}
+    for _, status in statuses:
+        by_status[status] = by_status.get(status, 0) + 1
+    return dict(blocks=len(statuses), by_status=by_status,
+                not_passed=sum(1 for _, status in statuses if status != 'PASS'))
+
+
+def test_id(name, inner):
+    """The test identifier of a line FAIL: NAME (INNER) of unittest: INNER, with NAME appended when INNER does not end
+    with it."""
+    return inner if inner.endswith(f'.{name}') or inner == name else f'{inner}.{name}'
+
+
+def test_measures(root, folder):
+    """Run the test suite of the repository root (python -B -m unittest discover -s tests) and write its output to
+    folder/tests.txt. Result: ran, failures, errors, failed (a list of [kind, test identifier], kind failure or
+    error). ValueError when the output holds no line Ran N tests."""
+    result = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests'], cwd=root,
+                            capture_output=True, text=True)
+    (folder / 'tests.txt').write_text(result.stdout + result.stderr, encoding='utf-8')
+    ran = RAN_TESTS.search(result.stderr)
+    if ran is None:
+        raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode})')
+    counts = {}
+    summary = FAILED_COUNTS.search(result.stderr)
+    for part in (summary.group(1).split(',') if summary else ()):
+        key, _, value = part.strip().partition('=')
+        if value.isdigit():
+            counts[key] = int(value)
+    failed = [['failure' if kind == 'FAIL' else 'error', test_id(name, inner)]
+              for kind, name, inner in FAILED_TEST.findall(result.stderr)]
+    return dict(ran=int(ran.group(1)), failures=counts.get('failures', 0), errors=counts.get('errors', 0),
+                skipped=counts.get('skipped', 0), failed=failed, returncode=result.returncode,
+                output=str(folder / 'tests.txt'))
+
+
+def measure(context):
+    """The measures of step measure and of step measure-after (module text) in the folder of the step."""
+    root, folder, entry = context['root'], context['folder'], context['entry']
+    start = context['outputs']['start']
+    db, build_out = repo_path(root, entry['db']), repo_path(root, entry['build_out'])
+    errors = {}
+    measures = dict(iteration=context['iteration'], step=context['step'], db=str(db), build_out=str(build_out),
+                    checks={name: record['sha256'] for name, record in start['checks'].items()}, errors=errors)
+
+    def failed(key, error, file):
+        """Record the failed measure key in errors and in DIR/iteration-N/to-review.md at the moment of the
+        failure."""
+        errors[key] = f'{type(error).__name__}: {error}'
+        append_review(review_file(context), f'Step {context["step"]}: measure {key} unavailable',
+                      f'Iteration {context["iteration"]}, step `{context["step"]}`: the measure `{key}` gets the value '
+                      f'unavailable. Cause: {errors[key]}. File: `{file}`. Output: `{folder / "measures.json"}`.')
+
+    state_file = build_out / build.STATE_FILE
+    build_state = None
+    try:
+        build_state = json.loads(state_file.read_text(encoding='utf-8'))
+        if not isinstance(build_state, dict):
+            raise ValueError(f'{state_file}: no JSON object')
+    except (OSError, ValueError) as error:
+        build_state = None
+        failed('build_state', error, state_file)
+    inputs = dict(maps_index=str(build_out / build.load_sources.MAP_INDEX),
+                  map_roots={build.load_sources.MAP_ROOT: str(build_out)},
+                  cq_file=(build_state or {}).get('cq_file'), cq_expect=(build_state or {}).get('cq_expect'))
+    measures['gate_inputs'] = inputs
+    try:
+        gate = gate_measures(run_gate(db, folder, start['checks'][GENERIC_CHECKS]['file'],
+                                      start['checks'][KB_CHECKS]['file'], inputs))
+        measures['gate'] = dict(file=str(folder / 'gate.json'), checks=gate['checks'], violates=gate['violates'],
+                                options=gate['options'])
+        measures['competency_queries'] = gate['competency_queries']
+    except Exception as error:  # a measure that fails gets the value unavailable
+        measures['gate'] = measures['competency_queries'] = UNAVAILABLE
+        failed('gate', error, db)
+    if entry.get('held_out'):
+        try:
+            as_of = frozen_checks(start).get('as_of')
+            if as_of is None:
+                raise ValueError('the frozen checks hold no key as_of')
+            measures['held_out'] = held_out_measures(db, repo_path(root, entry['held_out']), as_of, folder)
+        except Exception as error:
+            measures['held_out'] = UNAVAILABLE
+            failed('held_out', error, repo_path(root, entry['held_out']))
+    try:
+        measures['tests'] = test_measures(root, folder)
+    except Exception as error:
+        measures['tests'] = UNAVAILABLE
+        failed('tests', error, folder / 'tests.txt')
+    if build_state is None:
+        measures['build_open_work'] = UNAVAILABLE
+    else:
+        entries = build_state.get('open_work') or []
+        write_json(folder / 'open-work.json', dict(file=str(state_file), open_work=entries))
+        measures['build_open_work'] = dict(count=len(entries), file=str(folder / 'open-work.json'))
+    write_json(folder / 'measures.json', measures)
+    return dict(measures=str(folder / 'measures.json'),
+                unavailable=sorted(key for key in ('gate', 'competency_queries', 'held_out', 'tests', 'build_open_work')
+                                   if measures.get(key) == UNAVAILABLE))
+
+
+def step_measure(context):
+    return measure(context)
+
+
+def item_of(name, row):
+    """The item key of a row of the list name (build.item_key): a text for a key of one cell, a list of texts for a
+    key of several cells, the JSON text for a row that is a JSON object."""
+    if isinstance(row, dict):
+        return json.dumps(row, ensure_ascii=False, sort_keys=True)
+    key = build.item_key(name, row) if isinstance(row, (list, tuple)) else [str(row)]
+    return key[0] if len(key) == 1 else key
+
+
+def finding_key(kb, check, item):
+    return (kb, check, json.dumps(item, ensure_ascii=False, sort_keys=True))
+
+
+def collect_defects(folder, measures):
+    """The findings of the measures of measures.json of folder: a dict from (check, item JSON) to dict(check, item,
+    cause, measure, rows). Result: (findings, measured): measured lists the measures with a value."""
+    found, measured = {}, []
+
+    def add(check, item, cause, source, row):
+        key = (check, json.dumps(item, ensure_ascii=False, sort_keys=True))
+        found.setdefault(key, dict(check=check, item=item, cause=cause, measure=source, rows=[]))['rows'].append(row)
+
+    gate = measures.get('gate')
+    if isinstance(gate, dict):
+        for check, value in gate['checks'].items():
+            if value.get('defects') == UNAVAILABLE:
+                continue
+            measured.append(check)
+            cause = 'unclassified' if check.endswith('.cq') else 'content'
+            for name, rows in defect_lists(value['defects_file']).items():
+                for row in rows:
+                    add(f'{check}.{name}', item_of(name.rsplit('.', 1)[-1], row), cause, 'gate', row)
+            if value.get('consistent') is False:  # derived.check_owl: one defect per inconsistency message
+                for message in value.get('errors') or []:
+                    add(f'{check}.errors', message, 'content', 'gate', [message])
+    tests = measures.get('tests')
+    if isinstance(tests, dict):
+        measured.append('tests')
+        for kind, name in tests['failed']:
+            add(f'tests.{kind}', name, 'builder', 'tests', [name])
+    open_work = measures.get('build_open_work')
+    if isinstance(open_work, dict):
+        measured.append('build_open_work')
+        for entry in json.loads(Path(open_work['file']).read_text(encoding='utf-8'))['open_work']:
+            check = str(entry.get('check'))
+            item = entry.get('item')
+            item = [str(cell) for cell in item] if isinstance(item, list) else [str(item)]
+            add(f'build.{check}', item[0] if len(item) == 1 else item, 'content', 'build_open_work',
+                entry.get('row', entry.get('item')))
+    return found, measured
+
+
+def cells(value):
+    """The texts of a row: each text of the row and of its nested lists and objects."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from cells(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from cells(item)
+
+
+class RecordIndex:
+    """The records of the database db (read-only) that a text of a defect row names: the domains, the documents and
+    the written forms of a meaning, an entity, a lexical form, an occurrence, a passage, a section, an edition or a
+    document."""
+
+    def __init__(self, db):
+        self.con = sqlite3.connect(f'{Path(db).resolve().as_uri()}?mode=ro', uri=True)
+        self.tables = {name for name, in self.con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        self.cache = {}
+
+    def close(self):
+        self.con.close()
+
+    def values(self, tables, sql, args):
+        if not set(tables) <= self.tables:
+            return set()
+        return {row[0] for row in self.con.execute(sql, args) if row[0] is not None}
+
+    def passage_documents(self, passage):
+        return self.values(('src_source_passage', 'document_section', 'document_edition'),
+                           'SELECT e.document_id FROM src_source_passage p JOIN document_section s USING(section_id) '
+                           'JOIN document_edition e USING(edition_id) WHERE p.passage_id=?', (passage,))
+
+    def refs(self, value):
+        """dict(domains, documents, passages, forms) of the text value: sets of domain identifiers, document
+        identifiers, passage identifiers and written forms in lower case."""
+        if value in self.cache:
+            return self.cache[value]
+        meanings = self.values(('kb_meaning',), 'SELECT meaning_id FROM kb_meaning WHERE meaning_id=? OR entity_id=?',
+                               (value, value))
+        forms = self.values(('kb_lexical_form',), 'SELECT form_id FROM kb_lexical_form WHERE form_id=?', (value,))
+        passages_ = self.values(('src_source_passage',), 'SELECT passage_id FROM src_source_passage WHERE passage_id=?',
+                                (value,))
+        if 'src_entity_occurrence' in self.tables:
+            for passage, form, meaning in self.con.execute(
+                    'SELECT passage_id,form_id,meaning_id FROM src_entity_occurrence WHERE occurrence_id=?', (value,)):
+                passages_.add(passage)
+                forms.add(form)
+                if meaning is not None:
+                    meanings.add(meaning)
+        for form in list(forms):
+            meanings |= self.values(('kb_meaning_form',), 'SELECT meaning_id FROM kb_meaning_form WHERE form_id=?',
+                                    (form,))
+        domains = set()
+        for meaning in meanings:
+            domains |= self.values(('kb_meaning',), 'SELECT domain_id FROM kb_meaning WHERE meaning_id=?', (meaning,))
+            passages_ |= self.values(('kb_meaning',), 'SELECT passage_id FROM kb_meaning WHERE meaning_id=?',
+                                     (meaning,))
+            forms |= self.values(('kb_meaning_form',), 'SELECT form_id FROM kb_meaning_form WHERE meaning_id=?',
+                                 (meaning,))
+        documents = set()
+        for passage in passages_:
+            documents |= self.passage_documents(passage)
+        documents |= self.values(('document_section', 'document_edition'),
+                                 'SELECT e.document_id FROM document_section s JOIN document_edition e '
+                                 'USING(edition_id) WHERE s.section_id=?', (value,))
+        documents |= self.values(('document_edition',), 'SELECT document_id FROM document_edition WHERE edition_id=?',
+                                 (value,))
+        documents |= self.values(('source_document',), 'SELECT document_id FROM source_document WHERE document_id=?',
+                                 (value,))
+        written = set()
+        for form in forms:
+            written |= {text.casefold() for text in self.values(
+                ('kb_lexical_form',), 'SELECT written_form FROM kb_lexical_form WHERE form_id=?', (form,))}
+        self.cache[value] = dict(domains=domains, documents=documents, passages=passages_, forms=written)
+        return self.cache[value]
+
+    def row_refs(self, rows):
+        """The union of refs over the texts of rows, with texts: the texts of the rows in lower case."""
+        out = dict(domains=set(), documents=set(), passages=set(), forms=set(), texts=set())
+        for value in cells(rows):
+            out['texts'].add(value.casefold())
+            for key, found in self.refs(value).items():
+                out[key] |= found
+        return out
+
+    def domain_tree(self, domain):
+        """The domain and each domain below it (key parent_domain_id of kb_domain)."""
+        if 'kb_domain' not in self.tables:
+            return set()
+        return {row[0] for row in self.con.execute(
+            'WITH RECURSIVE tree(domain_id) AS (SELECT domain_id FROM kb_domain WHERE domain_id=? UNION '
+            'SELECT d.domain_id FROM kb_domain d JOIN tree t ON d.parent_domain_id=t.domain_id) '
+            'SELECT domain_id FROM tree', (domain,))}
+
+    def source_documents(self, source):
+        """The documents of the source identifier source of sources.jsonl: the document source or doc:SOURCE, the
+        documents of the passages psg:SOURCE:* and of the section sec:SOURCE."""
+        documents = self.values(('source_document',), 'SELECT document_id FROM source_document WHERE document_id IN '
+                                                      '(?,?)', (source, f'doc:{source}'))
+        prefix = f'psg:{source}:'
+        documents |= self.values(('src_source_passage', 'document_section', 'document_edition'),
+                                 'SELECT DISTINCT e.document_id FROM src_source_passage p JOIN document_section s '
+                                 'USING(section_id) JOIN document_edition e USING(edition_id) '
+                                 'WHERE substr(p.passage_id,1,?)=?', (len(prefix), prefix))
+        documents |= self.values(('document_section', 'document_edition'),
+                                 'SELECT e.document_id FROM document_section s JOIN document_edition e '
+                                 'USING(edition_id) WHERE s.section_id=?', (f'sec:{source}',))
+        return documents
+
+    def page_passages(self, source, pages):
+        """The passages psg:SOURCE:* whose locator ends with a page p.N (kb/passages.py) with N in pages: a list of
+        page numbers and of ranges [first, last]."""
+        if 'src_source_passage' not in self.tables:
+            return set()
+        prefix = f'psg:{source}:'
+        found = set()
+        for passage, locator in self.con.execute('SELECT passage_id,locator FROM src_source_passage '
+                                                 'WHERE substr(passage_id,1,?)=?', (len(prefix), prefix)):
+            page = LOCATOR_PAGE.search(locator or '')
+            if page and any(int(page.group(1)) in (range(item[0], item[1] + 1) if isinstance(item, list)
+                                                   else (item,)) for item in pages):
+                found.add(passage)
+        return found
+
+
+def check_matches(check, name):
+    """True when the check name name covers the check of a finding: name equals the check or a start of it at a
+    dot, with or without the first part of the check (the section of the gate, tests or build)."""
+    parts = check.split('.')
+    return any(text == name or text.startswith(name + '.') for text in (check, '.'.join(parts[1:])))
+
+
+def is_question(finding):
+    return finding['check'].endswith('.cq.not_passed')
+
+
+def test_file(name):
+    """The path of the test module of the test identifier name (unittest discover -s tests)."""
+    parts = name.split('.')
+    module = parts[-1] if name.startswith('unittest.loader._FailedTest.') else '.'.join(parts[:-2])
+    return 'tests/' + module.replace('.', '/') + '.py'
+
+
+def covers(path, file):
+    path = str(path).strip('/')
+    return file == path or file.startswith(path + '/')
+
+
+def in_target(finding, target, domains):
+    """The indexes of the target entries that hold the finding. domains: for each target entry of kind domain, the
+    domain and the domains below it."""
+    found = []
+    for index, entry in enumerate(target):
+        kind = entry['kind']
+        if kind == 'checks':
+            hit = any(check_matches(finding['check'], name) for name in entry['names'])
+        elif kind == 'questions':
+            hit = is_question(finding) and finding['item'] in entry['ids']
+        elif kind == 'domain':
+            hit = bool(set(finding['refs']['domains']) & domains[index])
+        elif kind == 'files':
+            hit = finding['cause'] == 'builder' and any(covers(path, test_file(finding['item']))
+                                                        for path in entry['paths'])
+        else:
+            hit = False
+        if hit:
+            found.append(index)
+    return found
+
+
+def item_matches(item, wanted):
+    """True when the item key item equals the item key wanted: a text, or a list whose first cells equal the cells of
+    item."""
+    have = item if isinstance(item, list) else [item]
+    want = [str(cell) for cell in wanted] if isinstance(wanted, list) else [str(wanted)]
+    return have == want or (len(want) < len(have) and have[:len(want)] == want)
+
+
+def reached_by(finding, inputs, scope):
+    """The indexes of the input entries that reach the finding. scope: for each input entry of kind sources, the
+    documents of its sources; for each input entry of kind pages, the passages of its pages (page_passages). A finding
+    with the cause builder serves each input."""
+    if finding['cause'] == 'builder':
+        return list(range(len(inputs)))
+    found = []
+    refs = finding['refs']
+    for index, entry in enumerate(inputs):
+        kind = entry['kind']
+        if kind == 'sources':
+            hit = bool(set(refs['documents']) & scope[index])
+        elif kind == 'pages':
+            hit = bool(set(refs.get('passages', ())) & scope[index])
+        elif kind == 'terms':
+            forms = {form.casefold() for form in entry['forms']}
+            hit = bool(forms & (set(refs['forms']) | set(refs['texts'])))
+        elif kind == 'open_work':
+            hit = any(check_matches(finding['check'], name) for name in entry['checks']) and (
+                'items' not in entry or any(item_matches(finding['item'], item) for item in entry['items']))
+        elif kind == 'questions':
+            hit = is_question(finding) and finding['item'] in entry['ids']
+        else:
+            hit = False
+        if hit:
+            found.append(index)
+    return found
+
+
+def sort_key(finding):
+    return -finding['affected'], finding['check'], json.dumps(finding['item'], ensure_ascii=False, sort_keys=True)
+
+
+def step_findings(context):
+    """Step findings (module text): the findings of the measures inside the target, DIR/findings.jsonl and
+    DIR/iteration-N/findings/findings.json."""
+    root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
+    measure_out = context['outputs']['measure']
+    measures = json.loads(Path(measure_out['measures']).read_text(encoding='utf-8'))
+    found, measured = collect_defects(Path(measure_out['measures']).parent, measures)
+    index = RecordIndex(repo_path(root, entry['db']))
+    try:
+        domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
+                   if target['kind'] == 'domain'}
+        inside = []
+        for finding in found.values():
+            refs = index.row_refs(finding['rows'])
+            record = dict(check=finding['check'], item=finding['item'], cause=finding['cause'],
+                          measure=finding['measure'], affected=len(finding['rows']),
+                          refs={key: sorted(value) for key, value in refs.items()})
+            record['target'] = in_target(record, entry['target'], domains)
+            if record['target']:
+                inside.append(record)
+    finally:
+        index.close()
+    inside.sort(key=sort_key)
+    path = Path(context['out']) / 'findings.jsonl'
+    lines = read_jsonl(path)
+    by_key = {finding_key(line['kb'], line['check'], line['item']): line for line in lines}
+    opened, reopened = 0, 0
+    for record in inside:
+        key = finding_key(entry['kb'], record['check'], record['item'])
+        line = by_key.get(key)
+        if line is None:
+            line = dict(check=record['check'], item=record['item'], kb=entry['kb'], cause=record['cause'],
+                        affected=record['affected'], first_iteration=iteration, last_iteration=iteration,
+                        status='open', closed_by=None)
+            lines.append(line)
+            by_key[key] = line
+            opened += 1
+        else:
+            if line['status'] == 'closed':
+                line['status'] = 'reopened'
+                reopened += 1
+            line.update(cause=record['cause'], affected=record['affected'], last_iteration=iteration)
+        record['status'] = line['status']
+    write_jsonl(path, lines)
+    write_json(folder / 'findings.json', dict(iteration=iteration, kb=entry['kb'], measured=measured,
+                                              defects=sum(len(f['rows']) for f in found.values()),
+                                              findings=len(found), inside_target=len(inside), records=inside))
+    return dict(findings=str(folder / 'findings.json'), file=str(path), count=len(found), inside_target=len(inside),
+                opened=opened, reopened=reopened)
+
+
+def step_select(context):
+    """Step select (module text): the open findings of the target that the input reaches, in the order of the count
+    of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
+    root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
+    data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
+    status = {finding_key(line['kb'], line['check'], line['item']): line['status']
+              for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
+    inputs = entry['input']
+    index = RecordIndex(repo_path(root, entry['db']))
+    try:
+        scope = {}
+        for number, item in enumerate(inputs):
+            if item['kind'] == 'sources':
+                scope[number] = set().union(*(index.source_documents(source) for source in item['ids']))
+            elif item['kind'] == 'pages':
+                scope[number] = index.page_passages(item['id'], item['pages'])
+    finally:
+        index.close()
+    candidates, reached = [], []
+    for record in data['records']:
+        if status.get(finding_key(entry['kb'], record['check'], record['item'])) not in OPEN_STATUSES:
+            continue
+        candidates.append(record)
+        record = dict(record, status=status[finding_key(entry['kb'], record['check'], record['item'])],
+                      input=reached_by(record, inputs, scope))
+        if record['input']:
+            reached.append(record)
+    reached.sort(key=sort_key)
+    count = context['run_config']['findings_per_iteration']
+    selected = [{key: record[key] for key in ('check', 'item', 'cause', 'affected', 'status', 'target', 'input')}
+                for record in reached[:count]]
+    write_json(folder / 'selection.json', dict(iteration=iteration, kb=entry['kb'], findings_per_iteration=count,
+                                               open_in_target=len(candidates), reached=len(reached),
+                                               selected=selected))
+    return dict(selection=str(folder / 'selection.json'), selected=len(selected), reached=len(reached))
+
+
+STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,
+                       'select': step_select})
+
+
 def main(argv=None, root=ROOT, steps=None, env=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--iteration', type=Path, required=True, metavar='FILE', help='iteration file')
@@ -585,6 +1284,9 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         if errors:
             raise Refusal(errors)
         state = load_state(out, options_record(a.iteration, a.run_config, apply_changes))
+        errors = tag_errors(root, out, state, data['iterations'])
+        if errors:
+            raise Refusal(errors)
     except Refusal as refusal:
         write_json(out / 'refusals.json', dict(refusals=refusal.messages, at=now()))
         print('\n'.join(refusal.messages), file=sys.stderr)
