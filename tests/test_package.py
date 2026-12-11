@@ -147,6 +147,37 @@ class PackageTests(unittest.TestCase):
             invoke(self.install,self.work,'--config',config,'resolve','catalogue-lookup',error=diagnostic)
             invoke(self.install,self.work,'--config',config,'resolve','mechanical-engineer')
 
+    def test_lookup_with_locally_verified_entry_outside_checkout(self):
+        sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
+        installed = self.install / 'contracts/catalogue-lookup.json'
+        bundled = installed.read_bytes()
+        op = json.loads(bundled)
+        provider = self.work / 'provider'
+        shutil.copytree(PROVIDER_FIXTURE, provider)
+        sqlite3.connect(provider / 'data/catalogue.sqlite').close()
+        digest = hashlib.sha256((provider / op['entry']).read_bytes()).hexdigest()
+        self.assertNotEqual(digest, op['verified_entry_sha256'])
+        config = self.work / 'settings.json'
+        def bind(pins):
+            save(config, {'providers':{'cad-models':{'path':'provider','contracts':{'catalogue-lookup':1},
+                                                     'verified_entry_sha256':pins}}})
+        for pins, diagnostic in [({}, 'verify changed provider entry'),
+                                 ({'catalogue-lookup':'0'*64}, 'verify changed provider entry'),
+                                 ({'catalogue-lookup':'x'}, 'map of SHA-256 digests')]:
+            bind(pins)
+            invoke(self.install, self.work, '--config', config, 'resolve', 'catalogue-lookup', error=diagnostic)
+        bind({'catalogue-lookup':digest})
+        result = invoke(self.install, self.work, '--config', config, 'resolve', 'catalogue-lookup')
+        self.assertEqual(installed.read_bytes(), bundled)
+        self.assertEqual(Path(result['provider_root']), provider)
+        self.assertEqual(result['contract'], op)
+        self.assertFalse(Path(result['provider_root']).is_relative_to(ROOT))
+        output = subprocess.check_output([sys.executable, '-B', provider / op['entry'],
+                                          '--data', provider / 'data', sample['query'], '--limit','1'],
+                                         cwd=self.work, text=True)
+        row, = json.loads(output)
+        self.assertEqual((row['id'],row['exact']), (sample['id'],sample['exact']))
+
     def test_ambiguous_id_and_broken_heading(self):
         path = self.install / 'engineering-package.json'
         entry = self.manifest['components'][0]

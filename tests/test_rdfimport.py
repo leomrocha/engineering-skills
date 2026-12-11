@@ -385,6 +385,13 @@ class SubjectWithoutKindType(unittest.TestCase):
             db.close()
 
 
+class SubjectWithEmptyPrefix(unittest.TestCase):
+    def test_subject_line(self):
+        p = rdfimport.Parsed(ROOT / 'tests' / 'fixtures' / 'empty_prefix.ttl')
+        self.assertEqual(p.lines['http://example.org/empty#Thing'], 5)
+        self.assertEqual(p.lines['http://example.org/empty#Part'], 8)
+
+
 class RdfIdWithoutBase(unittest.TestCase):
     def test_line_and_iri(self):
         with tempfile.TemporaryDirectory() as d:
