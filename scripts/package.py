@@ -120,8 +120,13 @@ def resolve(m, key, config, *, include_procedure=True):
     for name in [op['entry'], op['guide'], *op['data']]:
         if not inside(root, name).is_file():
             raise ValueError(f"{key}: missing {provider}/{name}")
+    local = binding.get('verified_entry_sha256', {})
+    if not isinstance(local, dict) or not all(
+            isinstance(v, str) and len(v) == 64 and set(v) <= set('0123456789abcdef') for v in local.values()):
+        raise ValueError(f"{key}: set providers.{provider}.verified_entry_sha256 to a map of SHA-256 digests")
     digest = hashlib.sha256((root / op['entry']).read_bytes()).hexdigest()
-    if digest != op['verified_entry_sha256']:
+    # The local binding can pin the digest of an entry that its owner verified on this machine.
+    if digest not in (op['verified_entry_sha256'], local.get(key)):
         raise ValueError(f"{key}: verify changed provider entry and update its contract fingerprint")
     return dict(result, provider_root=str(root), contract=op)
 

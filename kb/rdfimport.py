@@ -179,10 +179,10 @@ def xml_lines(path, document_base=None):
 
 
 def turtle_lines(path, graph):
-    """IRI to the line of the first statement that starts with the subject."""
+    """IRI to the line of the first statement that starts with the subject. A subject can use the empty prefix."""
     starts = {}
     for number, text in enumerate(Path(path).read_text(encoding='utf-8').splitlines(), 1):
-        match = re.match(r'(<[^>]*>|[^\s#;,.\[\]()]+:[^\s;,.\[\]()]*)(?=\s|$)', text)
+        match = re.match(r'(<[^>]*>|[^\s#;,.\[\]()]*:[^\s;,.\[\]()]*)(?=\s|$)', text)
         if match:
             starts.setdefault(match.group(1), number)
     prefixes = {str(iri): prefix for prefix, iri in graph.namespaces()}
