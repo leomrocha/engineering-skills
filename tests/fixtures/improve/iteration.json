@@ -1,0 +1,23 @@
+{
+ "iterations": [
+  {
+   "kb": "kb",
+   "db": "kb/demo.sqlite3",
+   "build_out": "_local/build",
+   "input": [
+    {"kind": "sources", "ids": ["S-1"]},
+    {"kind": "pages", "id": "S-2", "pages": [1, [3, 5]]},
+    {"kind": "terms", "forms": ["ontology"]},
+    {"kind": "open_work", "checks": ["closure.decision_without_review"], "items": ["S-1"]},
+    {"kind": "questions", "ids": ["CQ-DM-01"]}
+   ],
+   "target": [
+    {"kind": "domain", "domain_id": "demo-sub"},
+    {"kind": "checks", "names": ["source.closure"]},
+    {"kind": "questions", "ids": ["CQ-DM-02"]}
+   ],
+   "held_out": "kb/questions.md",
+   "generalization": {"targets": ["kb/sources.jsonl"], "out": "generalization"}
+  }
+ ]
+}
