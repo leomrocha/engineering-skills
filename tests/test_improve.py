@@ -1691,6 +1691,64 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertIn(dict(step='close', check='closure.record_of_item', finding=decision, item=no_record),
                       report['failed_checks']['checks'])
 
+    def test_old_record_with_extracted_passage_keeps_finding_open_without_record_of_iteration(self):
+        with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+            with db:
+                db.execute('INSERT INTO src_extraction_record(edition_id,tool,tool_version,arguments,text_sha256,'
+                           "extracted_on) VALUES ('ed:S-1','docling','1','--demo',?,'2026-12-01')", ('0' * 64,))
+                db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                           "VALUES ('f0','ex:Delta','rdfs:comment','An old delta note.','literal','asserted',"
+                           "'psg:S-1:0001')")
+
+        def change(context):
+            # The finding disappears for another reason: the change removes the entity, and adds no record of ex:Delta.
+            # A new run of the step verify-extraction on another day writes the dates and the tool version again.
+            with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+                with db:
+                    db.execute("DELETE FROM kb_entity WHERE entity_id='ex:Delta'")
+                    db.execute("UPDATE src_extraction_record SET extracted_on='2026-12-11',verified_on='2026-12-11',"
+                               "tool_version='2',span_count=3 WHERE edition_id='ed:S-1'")
+            return {}
+
+        code, _, err = self.repo.run(CLOSE_TARGET, CLOSE_INPUT, steps=close_steps(change))
+        self.assertEqual(code, 0, err)
+        start = self.repo.read('tmp/loop/iteration-1/start/records-start.json')
+        self.assertTrue(start['exists'])
+        self.assertIn('kb_fact:f0', start['digests'])
+        self.assertIn('src_extraction_record:ed:S-1', start['digests'])
+        close = self.repo.read('tmp/loop/iteration-1/close/close.json')
+        self.assertNotIn(DELTA, self.keys(close['closed']))
+        self.assertEqual([(item['check'], item['item'], item['cause']) for item in close['no_iteration_record']],
+                         [(*DELTA, 'no record of the item that the iteration added or changed')])
+        self.assertEqual((close['open_without_passage'], close['no_record']), ([], []))
+        lines = [line for line in self.repo.lines('tmp/loop/findings.jsonl') if (line['check'], line['item']) == DELTA]
+        self.assertEqual([(line['status'], line['closed_by']) for line in lines], [('open', None)])
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        self.assertEqual(self.keys(report['findings']['no_iteration_record']), [DELTA])
+        self.assertIn(dict(step='close', check='closure.record_of_iteration', finding=DELTA[0], item=DELTA[1],
+                           cause='no record of the item that the iteration added or changed'),
+                      report['failed_checks']['checks'])
+        index = improve.RecordIndex(self.repo.db)
+        try:
+            unchanged = improve.closure_records(index, 'ex:Delta', start['digests'])
+            added = improve.closure_records(index, 'ex:Delta', {})
+            without_start = improve.closure_records(index, 'ex:Delta')
+        finally:
+            index.close()
+        self.assertEqual(unchanged, [dict(record='kb_fact:f0', cited=['psg:S-1:0001'], extracted=['psg:S-1:0001'],
+                                          changed=False)])
+        self.assertEqual([record['changed'] for record in added], [True])
+        self.assertEqual([record['changed'] for record in without_start], [False])
+        with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+            with db:
+                db.execute("UPDATE src_extraction_record SET text_sha256=? WHERE edition_id='ed:S-1'", ('1' * 64,))
+        index = improve.RecordIndex(self.repo.db)
+        try:
+            text_changed = improve.closure_records(index, 'ex:Delta', start['digests'])
+        finally:
+            index.close()
+        self.assertEqual([record['changed'] for record in text_changed], [True])
+
     def test_item_with_one_record_without_extracted_passage_stays_open_and_report_lists_tasks(self):
         tasks = [dict(task_id='T-1', kind='content-change', difficulty_level=2, task_size=1, actual_size=1,
                       result='done', seconds=30, agent=dict(level=2)),

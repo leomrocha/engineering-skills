@@ -40,7 +40,9 @@ DIR/iterations.jsonl: iteration, kb, tag, commit, start, end (null until step re
 A repository without a commit gets no tag: the command writes the cause into DIR/iteration-N/to-review.md. Before the
 run, the command refuses a tag iteration/KB-N on a commit other than HEAD for each iteration of the run without a
 finished step start (tag_errors, exit code 2): an earlier run in another output folder holds this tag. For a resume,
-step start keeps the tag of the iteration on HEAD and fails for a tag on another commit.
+step start keeps the tag of the iteration on HEAD and fails for a tag on another commit. The command writes the
+content digest of each row of the tables of RECORD_TABLES of the database of the key db, without the columns of
+ROW_TIME_COLUMNS (for a table of DIGEST_COLUMNS: only its columns of DIGEST_COLUMNS), into DIR/iteration-N/start/records-start.json (write_records_start; key records of the output).
 
 Step measure (step_measure, function measure): the command runs kb/ontology.py gate (function ontology.gate) on the
 database of the key db with the frozen checks of step start, the output folder DIR/iteration-N/measure/, the
@@ -174,7 +176,14 @@ the rows of kb_meaning of a text of the item, the lexical forms, occurrences, pa
 documents that a text of the item names, and the asserted rows of kb_fact whose subject is a text of the item. When a
 record cites no such passage, the line stays open (key open_without_passage of close.json with the records without
 such a passage, section failed checks of the report). When the item names no record of the database, the line stays
-open (key no_record of close.json, section failed checks of the report). A line with the cause builder or
+open (key no_record of close.json, section failed checks of the report). The check takes only the records that the
+iteration added or changed: a row of the record, or the rows of src_extraction_record of the edition of a passage
+that the record cites, have a content digest other than the digest of records-start.json of step start. The digest
+of the rows of src_extraction_record takes only the column text_sha256 (DIGEST_COLUMNS): the step verify-extraction
+of kb/build.py writes extracted_on, verified_on, tool_version and span_count again on each run. When the
+iteration added or changed no record of the item, the line stays open (key no_iteration_record of close.json,
+section failed checks of the report); a step start output without records-start.json keeps each such line open and
+writes the cause into to-review.md. A line with the cause builder or
 unclassified closes by the measure alone. A finding of the measures after the change inside the target without a
 line gets a new line with the status open (key opened of close.json). The command writes
 DIR/iteration-N/close/close.json. Only a measure closes a finding.
@@ -901,7 +910,27 @@ def step_start(context):
     path = Path(context['out']) / 'iterations.jsonl'
     lines = [record for record in read_jsonl(path) if record.get('iteration') != iteration] + [line]
     write_jsonl(path, sorted(lines, key=lambda record: record['iteration']))
-    return dict(checks=checks, tag=tag, commit=commit, iterations=str(path))
+    return dict(checks=checks, tag=tag, commit=commit, iterations=str(path), records=write_records_start(context))
+
+
+def write_records_start(context):
+    """The content digests of the records of the database of the key db at the start of the iteration
+    (RecordIndex.record_digests) into DIR/iteration-N/start/records-start.json: dict(db, exists, digests). A database
+    file that does not exist gives exists false and no digest. A file of an earlier call stays: no step before step
+    start changes the database. Result: the path of the file."""
+    path = Path(context['folder']) / RECORDS_START_FILE
+    if path.is_file():
+        return str(path)
+    db = repo_path(context['root'], context['entry']['db'])
+    digests = {}
+    if db.is_file() and db.stat().st_size:
+        index = RecordIndex(db)
+        try:
+            digests = index.record_digests()
+        finally:
+            index.close()
+    write_json(path, dict(db=str(db), exists=db.is_file(), digests=digests))
+    return str(path)
 
 
 def tag_errors(root, out, state, entries):
@@ -1175,6 +1204,24 @@ def cells(value):
             yield from cells(item)
 
 
+# Tables of the records of an item (closure_records) and the key column of each: step start stores the content digest
+# of each row (RECORDS_START_FILE), step close compares the rows of an item with it. src_extraction_record: the
+# extraction records of an edition (key edition_id).
+RECORD_TABLES = (('kb_meaning', 'meaning_id'), ('kb_fact', 'fact_id'), ('kb_lexical_form', 'form_id'),
+                 ('src_entity_occurrence', 'occurrence_id'), ('src_source_passage', 'passage_id'),
+                 ('document_section', 'section_id'), ('document_edition', 'edition_id'),
+                 ('source_document', 'document_id'), ('src_extraction_record', 'edition_id'))
+# Tables of the records that a text of an item names (RecordIndex.text_record).
+TEXT_RECORD_TABLES = RECORD_TABLES[2:8]
+# Columns of the time of a row write (kb/row_write.py): no part of the content digest of a row.
+ROW_TIME_COLUMNS = ('_created_at', '_last_updated_at')
+# Content columns of a table whose digest takes only these columns (RecordIndex.digests). src_extraction_record: the
+# step verify-extraction of kb/build.py writes extracted_on, verified_on, tool_version and span_count of each edition
+# of manifest.json again on each run; only text_sha256 tells a change of the extracted text.
+DIGEST_COLUMNS = {'src_extraction_record': ('text_sha256',)}
+RECORDS_START_FILE = 'records-start.json'
+
+
 class RecordIndex:
     """The records of the database db (read-only) that a text of a defect row names: the domains, the documents and
     the written forms of a meaning, an entity, a lexical form, an occurrence, a passage, a section, an edition or a
@@ -1277,6 +1324,32 @@ class RecordIndex:
             for key, found in self.refs(value).items():
                 out[key] |= found
         return out
+
+    def digests(self, table, column, key=None):
+        """The content digests of the rows of table: dict 'TABLE:KEY' to the SHA-256 of the rows with the value KEY of
+        the column column, without the columns of ROW_TIME_COLUMNS. A table of DIGEST_COLUMNS: only the columns of
+        DIGEST_COLUMNS. key: one value of column, else each value."""
+        if table not in self.tables:
+            return {}
+        names = [row[1] for row in self.con.execute(f'PRAGMA table_info("{table}")')]
+        if column not in names:
+            return {}
+        content = [name for name in names if name not in ROW_TIME_COLUMNS
+                   and (table not in DIGEST_COLUMNS or name in DIGEST_COLUMNS[table])]
+        sql = f'SELECT "{column}",{",".join(chr(34) + name + chr(34) for name in content)} FROM "{table}"'
+        rows = self.con.execute(sql + f' WHERE "{column}"=?', (key,)) if key is not None else self.con.execute(sql)
+        grouped = {}
+        for row in rows:
+            grouped.setdefault(row[0], []).append(json.dumps(list(row[1:]), ensure_ascii=False, default=str))
+        return {f'{table}:{value}': hashlib.sha256('\n'.join(sorted(texts)).encode('utf-8')).hexdigest()
+                for value, texts in grouped.items()}
+
+    def record_digests(self):
+        """The content digests (digests) of each row of the tables of RECORD_TABLES."""
+        result = {}
+        for table, column in RECORD_TABLES:
+            result.update(self.digests(table, column))
+        return result
 
     def domain_tree(self, domain):
         """The domain and each domain below it (key parent_domain_id of kb_domain)."""
@@ -2887,14 +2960,19 @@ def measured_by(check, measured):
     return False
 
 
-def closure_records(index, item):
+def closure_records(index, item, start=None):
     """The closure check of an item (kb/IMPROVEMENT-LOOP.md, section "Gaps, unknowns and faults") on the database of
-    the RecordIndex index. Result: one dict(record, cited, extracted) per record of the item. The records of the item:
-    each row of kb_meaning whose meaning_id or entity_id is a text of the item (record kb_meaning:ID); each lexical
-    form, occurrence, passage, section, edition or document that a text of the item names (record TEXT, passages of
-    RecordIndex.text_record); each asserted row of kb_fact whose subject is a text of the item (record kb_fact:ID).
-    cited: the passages that the record cites. extracted: the passages of cited whose edition has a row of
-    src_extraction_record. An empty list: the item names no record of the database."""
+    the RecordIndex index. Result: one dict(record, cited, extracted, changed) per record of the item. The records of
+    the item: each row of kb_meaning whose meaning_id or entity_id is a text of the item (record kb_meaning:ID); each
+    lexical form, occurrence, passage, section, edition or document that a text of the item names (record TEXT,
+    passages of RecordIndex.text_record); each asserted row of kb_fact whose subject is a text of the item (record
+    kb_fact:ID). cited: the passages that the record cites. extracted: the passages of cited whose edition has a row of
+    src_extraction_record. changed: true when the iteration added or changed the record: a row of the record, or the
+    rows of src_extraction_record of the edition of a cited passage, have a content digest (RecordIndex.digests) other
+    than the digest of start (the digests of records-start.json, dict 'TABLE:KEY' to digest); a row without digest in
+    start is a row that the iteration added. The digest of src_extraction_record takes only the column text_sha256
+    (DIGEST_COLUMNS): a new run of the step verify-extraction of kb/build.py changes no record. start None: changed false. An empty list: the item names no record of the
+    database."""
     records = {}
     for text in cells(item):
         meanings = index.rows(('kb_meaning',), 'SELECT meaning_id,passage_id FROM kb_meaning WHERE meaning_id=? OR '
@@ -2917,7 +2995,22 @@ def closure_records(index, item):
                 'SELECT p.passage_id FROM src_source_passage p JOIN document_section s USING(section_id) WHERE '
                 'p.passage_id=? AND EXISTS(SELECT 1 FROM src_extraction_record x WHERE x.edition_id=s.edition_id)',
                 (passage,))
-        result.append(dict(record=record, cited=sorted(cited), extracted=sorted(extracted)))
+        changed = False
+        if start is not None:
+            current = {}
+            kind, _, key = record.partition(':')
+            if kind in ('kb_meaning', 'kb_fact') and key:
+                current.update(index.digests(kind, dict(RECORD_TABLES)[kind], key))
+            else:
+                for table, column in TEXT_RECORD_TABLES:
+                    current.update(index.digests(table, column, record))
+            for passage in cited:
+                for edition in index.values(('src_source_passage', 'document_section'),
+                                            'SELECT s.edition_id FROM src_source_passage p JOIN document_section s '
+                                            'USING(section_id) WHERE p.passage_id=?', (passage,)):
+                    current.update(index.digests('src_extraction_record', 'edition_id', edition))
+            changed = any(start.get(name) != digest for name, digest in current.items())
+        result.append(dict(record=record, cited=sorted(cited), extracted=sorted(extracted), changed=changed))
     return result
 
 
@@ -2936,7 +3029,9 @@ def step_close(context):
     path = Path(context['out']) / 'findings.jsonl'
     lines = read_jsonl(path)
     result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
-                  open_without_passage=[], no_record=[], unmeasured=[])
+                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[])
+    start = read_json_file((context['outputs'].get('start') or {}).get('records'))
+    start = start.get('digests') if isinstance(start, dict) else None
     index = RecordIndex(repo_path(root, entry['db']))
     try:
         known = set()
@@ -2959,9 +3054,16 @@ def step_close(context):
                 continue
             extracted = []
             if line['cause'] == 'content':
-                records = closure_records(index, line['item'])
+                records = closure_records(index, line['item'], start)
                 if not records:
                     result['no_record'].append(finding_brief(line))
+                    continue
+                records = [{key: record[key] for key in ('record', 'cited', 'extracted')} for record in records
+                           if record['changed']]
+                if not records:
+                    result['no_iteration_record'].append(dict(
+                        finding_brief(line), cause='no record of the item that the iteration added or changed' if
+                        start is not None else 'no content digests of the records at the start of the iteration'))
                     continue
                 without = [record for record in records if not record['extracted']]
                 if without:
@@ -2988,11 +3090,16 @@ def step_close(context):
             result['opened'].append(finding_brief(line))
     finally:
         index.close()
+    if start is None and result['no_iteration_record']:
+        append_review(review_file(context), 'Step close: no content digests of the records at the start',
+                      f'Iteration {iteration}: the output of step start names no file {RECORDS_START_FILE}. The '
+                      f'closure check keeps {len(result["no_iteration_record"])} findings with the cause content open '
+                      f'(key no_iteration_record of `{folder / CLOSE_FILE}`).')
     write_jsonl(path, lines)
     write_json(folder / CLOSE_FILE, result)
     return dict(close=str(folder / CLOSE_FILE), file=str(path),
                 **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
-                                                     'no_record', 'unmeasured')})
+                                                     'no_record', 'no_iteration_record', 'unmeasured')})
 
 
 def commit_database(root, db, iteration):
@@ -3071,6 +3178,9 @@ def failed_checks(summary, step, close):
                            item=item['item'], cited=item['cited'], records=item.get('records', [])))
     for item in (close or {}).get('no_record', []):
         failed.append(dict(step='close', check='closure.record_of_item', finding=item['check'], item=item['item']))
+    for item in (close or {}).get('no_iteration_record', []):
+        failed.append(dict(step='close', check='closure.record_of_iteration', finding=item['check'],
+                           item=item['item'], cause=item['cause']))
     return failed
 
 
@@ -3163,6 +3273,7 @@ def step_report(context):
                       reopened=reopened + (close or {}).get('reopened', []),
                       open_without_passage=(close or {}).get('open_without_passage', []),
                       no_record=(close or {}).get('no_record', []),
+                      no_iteration_record=(close or {}).get('no_iteration_record', []),
                       unmeasured=(close or {}).get('unmeasured', [])),
         changes_and_proposals=dict(
             builder_changes=[{key: change.get(key) for key in ('number', 'finding', 'status', 'commit', 'proposal',
