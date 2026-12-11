@@ -34,6 +34,13 @@ class Opener:
         return Response(self.data, url)
 
 
+class MissingPage:
+    """Opener of a publisher that answers with HTTP status 404."""
+
+    def open(self, url, timeout):
+        raise acquire.urllib.error.HTTPError(url, 404, 'Not Found', email.message.Message(), None)
+
+
 class Acquire(unittest.TestCase):
     URL = 'https://publisher.example/spec.html'
 
@@ -126,6 +133,23 @@ class Acquire(unittest.TestCase):
         acquire.fetch(self.URL, path, listing, 'S1', edition='2')
         entry = acquire.read_source_list(listing)[0]
         self.assertEqual((entry['url'], entry['download_url'], entry['edition']), (page, self.URL, '2'))
+
+    def test_404_response_marks_the_entry_as_invalid_source(self):
+        path = self.work / 'spec.html'
+        listing = self.work / 'sources.jsonl'
+        with mock.patch.object(acquire.urllib.request, 'build_opener', return_value=MissingPage()):
+            result = acquire.fetch(self.URL, path, listing, 'S1', title='Spec')
+        self.assertFalse(result['downloaded'])
+        self.assertFalse(path.exists())
+        entry = acquire.read_source_list(listing)[0]
+        self.assertEqual((entry['status'], entry['reason'], entry['sha256']),
+                         ('invalid-source', 'HTTP status 404', None))
+        self.assertEqual(json.loads(listing.read_text())['status'], 'invalid-source')
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ['sources.jsonl'])
+        path.write_bytes(b'owner bytes')
+        acquire.fetch(self.URL, path, listing, 'S1')
+        self.assertNotIn('status', json.loads(listing.read_text()))
+        self.assertNotIn('reason', acquire.read_source_list(listing)[0])
 
     def test_entry_needs_id_and_path_and_ids_are_unique(self):
         listing = self.work / 'sources.jsonl'

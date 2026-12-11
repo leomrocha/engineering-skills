@@ -21,6 +21,12 @@ Commands (the first argument; the default is extract):
       Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
       Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
       download_url, sha256), the DoclingDocument file and, for a PDF, the key "pdf".
+      Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
+      entry that it cannot read, and leaves the entry out of the manifest. The line holds time, id, path,
+      "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
+      its reason), the file holds no byte (reason "empty file"), or a read of the file fails (reason
+      "read failed: ..."). The command writes the mark into no other file and into no database row. A missing
+      file stops the command (ValueError).
       The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
       metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
   plan  --out DIR [--short-pdf-pages N]
@@ -49,7 +55,7 @@ import os
 import re
 import shutil
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -59,6 +65,7 @@ import acquire  # noqa: E402
 import settings  # noqa: E402
 
 DOCLING_DIR = "docling"
+EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of the invalid sources, one JSON object per line
 PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
@@ -348,10 +355,33 @@ def record_extractions(source_list, documents, extractions):
     return locations
 
 
+def log_invalid_source(out_dir, entry_id, path, reason):
+    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG. Returns the line as a dict."""
+    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
+              "status": acquire.INVALID_SOURCE, "reason": reason}
+    with (Path(out_dir) / EXTRACT_LOG).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
+def read_reason(src):
+    """The reason of the invalid source mark of the file src, or None when the file holds bytes and code can read
+    it."""
+    try:
+        if src.stat().st_size == 0:
+            return "empty file"
+        sha256_file(src)
+    except OSError as error:
+        return f"read failed: {error.strerror or error}"
+    return None
+
+
 def main(source_list, out_dir, extractions=None):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
-    (record_extractions). Returns the manifest. ValueError when a file of an entry is missing."""
+    (record_extractions). Returns the manifest. ValueError when a file of an entry is missing. An entry with the
+    invalid source mark of kb/acquire.py, an empty file or a file that code cannot read gets one line in
+    OUT/EXTRACT_LOG (log_invalid_source) and no manifest entry."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
@@ -359,8 +389,15 @@ def main(source_list, out_dir, extractions=None):
     files, documents = [], {}
     for item in entries:
         src = acquire.entry_path(source_list, item)
+        if item.get("status") == acquire.INVALID_SOURCE:
+            log_invalid_source(out_dir, item["id"], src, item.get("reason"))
+            continue
         if not src.is_file():
             raise ValueError(f"entry {item['id']}: no file at {src}")
+        reason = read_reason(src)
+        if reason is not None:
+            log_invalid_source(out_dir, item["id"], src, reason)
+            continue
         errors = []
         kind = entry_class(src)
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": sha256_file(src),
