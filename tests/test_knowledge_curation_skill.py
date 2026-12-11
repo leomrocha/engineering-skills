@@ -76,6 +76,30 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         present = sorted(path.relative_to(ROOT).as_posix() for path in AGENTS.rglob('*') if path.is_file())
         self.assertEqual([path for path in present if path not in files], [])
 
+    def test_tested_prompts_of_the_decision_review_and_the_competency_query_writer(self):
+        # Plan item "Keeping the working prompts and testing the new prompts": the PDF and recovery prompts stay,
+        # SKILL.md names the 2 tested prompt files, each kb/ontology.py command of the 2 prompts gives --db DB, the
+        # 2 prompts name no untracked folder, and the block lines of cq-writer.md are the lines of `cq`.
+        for name in ('pdf.md', 'pdf-recovery.md', 'decision-review.md', 'cq-writer.md'):
+            self.assertTrue((AGENTS / name).is_file(), name)
+        skill = SKILL.read_text(encoding='utf-8')
+        for name in ('decision-review.md', 'cq-writer.md'):
+            self.assertIn(f'`skills/knowledge-curation/agents/{name}`', skill)
+            text = (AGENTS / name).read_text(encoding='utf-8')
+            commands = [line for line in text.splitlines() if 'python -B kb/ontology.py' in line]
+            self.assertTrue(commands, name)
+            for line in commands:
+                self.assertIn('kb/ontology.py --db DB ', line)
+            self.assertNotIn('_local/', text)
+            self.assertNotIn('tmp/', text)
+        writer = (AGENTS / 'cq-writer.md').read_text(encoding='utf-8')
+        section = writer.split('## Output file', 1)[1].split('```')[1]
+        block = [line for line in section.splitlines() if line.startswith('--')]
+        self.assertEqual(len(block), 3)
+        # The patterns of the block lines that kb/ontology.py `competency` reads.
+        for line, pattern in zip(block, (r'--\s*CQ:\s*(\S+)', r'--\s*question:\s*(.+)', r'--\s*expect:\s*(.+)')):
+            self.assertRegex(line, pattern)
+
     def test_item_schema_file_equals_the_output_of_its_generator(self):
         import sys
         sys.path.insert(0, str(ROOT / 'kb'))
