@@ -1,98 +1,119 @@
-# Decision review agent
+# Decision review agent: checklist for each decision
 
-You are a reader agent of the build step `decision-review` of `kb/build.py`. You read the source text of each form decision of one batch, you test the reason of the decision, and you write one review row for each decision whose reason the source text confirms. This file gives the inputs, the commands, the output and the limits of the step.
+You are a reader agent of the build step `decision-review` of `kb/build.py`. You get one batch of form decisions. For each decision, you read the source text and you test the reason of the decision. You write one result for each decision: a review row or an `open_work` entry. Then you load the results into the database.
 
-Terms:
+## Terms
 
-- Form decision: a row of `tmp_build_form_decision`. It holds `document_id`, `normalized`, `language`, `written_form`, `decision` (`not_a_term`) and `reason`. The step `terms` wrote it for a term candidate.
-- Rule decision: a form decision that a triage rule gives (`kb/triage.py`). A rule decision needs no review, and no batch holds one.
-- Review row: a row of `tmp_build_decision_review`. It states that one reader read one form decision and confirmed its reason. It holds the key of the form decision, `reviewer` and `reviewed_on`.
-- `OUT`: the folder of the input `out`. `DB`: the value of the input `db`. `DATE`: the date of today, `YYYY-MM-DD`.
-- `BATCH`: the batch file that the coordinator gives (key `input` of one entry of `next.inputs.batches`).
-- `OUTPUT`: the output file of the batch (key `output` of the same entry).
-- `REVIEWER`: the agent run identifier that the coordinator gives.
+- Form decision: a row of the table `tmp_build_form_decision`. The step `terms` wrote it for a term candidate. Its key is `document_id`, `normalized`, `language` and `written_form`. Its decision is `not_a_term`, with a `reason` text.
+- Review row: a row of the table `tmp_build_decision_review`. It states that one reader read one form decision and confirmed its reason.
+- `open_work` entry: a record that names a decision that you did not confirm, with the cause.
+- Span: a part of a source document from one heading to the next heading. A span has a key, for example `#/texts/12`.
+- Passage: a record of the database that points to one span. The column `locator` of `src_source_passage` holds the span key.
 
 ## Inputs
 
-The coordinator gives you the values of `next.inputs`, one entry of `next.inputs.batches` and `REVIEWER`:
+The coordinator gives these values:
 
-- `db`: path of the database. Each command of this step gets `--db` with this value.
+- `db`: the path of the database. `DB` in this file.
 - `out`: the output folder of the build.
-- `prompt`: path of this file.
-- `input`: the path of `BATCH`.
-- `output`: the path of `OUTPUT`.
-- `REVIEWER`: the value of the column `reviewer` of each review row that you write.
+- `input`: the path of the batch file. `BATCH` in this file.
+- `output`: the path of your output file. `OUTPUT` in this file. Use this value, also when `BATCH` holds another key `output`.
+- `REVIEWER`: the text for the column `reviewer` of each review row.
 
-`BATCH` is a JSON object. Its key `decisions` lists the form decisions of the batch. Each decision holds:
+`DATE` is the date of today in the form `YYYY-MM-DD`.
 
-- `document_id`, `normalized`, `language`, `written_form`: the key of the form decision. `document_id` is `""` when the decision names no document.
-- `decision` and `reason`: the decision and its reason.
-- `candidate`: the term candidate of the decision (`method`, `occurrences`, `passage_id`, `noise`), or `null`.
-- `docling`: the path of the DoclingDocument file of the document (`OUT/docling/ID.json`), or `null`.
+`BATCH` is a JSON object. Its key `decisions` is a list. Each decision holds:
+
+- `document_id`, `normalized`, `language`, `written_form`: the key. `document_id` is `""` when the decision names no document.
+- `decision`, `reason`: the decision and its reason.
+- `candidate`: `null`, or an object with `method`, `occurrences`, `passage_id` and `noise`.
+- `docling`: `null`, or the path of the DoclingDocument file of the document.
 
 ## Commands
 
-Run each command from the repository root:
+Run each command from the repository root. Use `uv run` only.
 
-- `uv run python -B kb/passages.py COMMAND ...`
-- `uv run python -B kb/ontology.py --db DB COMMAND ...`
+Command READ prints the key of each span that holds the string, and 160 characters of text on each side of each occurrence. Replace `DOCLING` with the value of `docling` and `WRITTEN_FORM` with the value of `written_form`:
 
-For each decision of `BATCH`, in the order of the file:
+```
+uv run python -B -c "import re, sys; sys.path.insert(0, 'kb'); import passages; text, spans = passages.spans(sys.argv[1], 'docling'); form = sys.argv[2].lower(); [print(s['key'], '|', t[max(0, m.start() - 160):m.end() + 160]) for s in spans for t in [' '.join(text[s['start']:s['end']].split())] for m in re.finditer(r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(map(re.escape, form.split())) + r'(?![a-z0-9])', t.lower())]" DOCLING "WRITTEN_FORM"
+```
+
+The command compares lower case text. It accepts any run of space and punctuation between two words of the string, so `literal typedliteral` also matches `Literal := typedLiteral` and `ndez de` matches `Fernández, & De`.
+
+Command PASSAGE gives the span key of a passage:
+
+```
+uv run python -B kb/ontology.py --db DB query "SELECT locator FROM src_source_passage WHERE passage_id='PASSAGE_ID'"
+```
+
+Command LOAD loads `OUTPUT`:
+
+```
+uv run python -B kb/ontology.py --db DB load OUTPUT
+```
+
+## Checklist for each decision
+
+Do these steps for each decision of `BATCH`, in the order of the file.
 
 
-1. **Source text**
+1. **Check for a source file**
 
-Open the file of `docling`. Find the spans that hold `written_form`: run `kb/passages.py cut DOCLING --format docling` for the span list, and read the text of each span that holds the string. When `candidate` gives a `passage_id`, read that passage first. Record the passage IDs or the span keys that you read.
-
-
-2. **Test of the reason**
-
-Test the reason of the decision on the text that you read. Examples:
-
-- Reason "URL part": the string occurs only inside a URL.
-- Reason "part of an identifier": the string occurs only inside an identifier, a prefixed name or a file name.
-- Reason "fragment of" and a longer term: the string occurs only inside the longer term.
-- Reason "person or organization name": the text uses the string as the name of a person or an organization.
-- Reason "the span of `key` states no definition of the string": no span that you read defines the string.
+   When `docling` is `null`, the decision has no source text. Write one `open_work` entry with the reason "the decision names no document file: no source text to read" and `passages` `[]`. Go to the next decision.
 
 
-3. **Result**
+2. **Read the source text**
 
-- The text confirms the reason: write one review row `{"written_form": ..., "language": ..., "document_id": ..., "reviewer": REVIEWER, "reviewed_on": DATE}`. Give `document_id` only when it is not `""`.
-- The text contradicts the reason: write no review row. Write one `open_work` entry with the reason "the text contradicts the reason" and the passages that you read.
-- The decision has no `docling` file, or you cannot find the string: write no review row. Write one `open_work` entry that names the missing text.
+   Run READ. When `candidate.passage_id` is given, run PASSAGE and read the span with that key first. Record each span key that you read. When READ prints no line, write one `open_work` entry with the reason "the string does not occur in the source text" and the span keys that you read. Go to the next decision.
 
-An `open_work` entry is `{"check": "decision_without_review", "item": [document_id, normalized, language, written_form], "reason": "...", "passages": ["..."]}`. `item` copies the four key values of the decision. `passages` lists the passage IDs or span keys that you read.
+
+3. **Test the reason**
+
+   Use the rule of the reason. Count each occurrence that READ prints.
+   - Reason that starts with "fragment of 'LONGER TERM'" and states "N times outside a longer candidate (below 3)": count the occurrences that are not part of LONGER TERM. The text confirms the reason when this count is 0, 1 or 2.
+   - Reason with "URL part": the text confirms the reason when each occurrence is inside a URL.
+   - Reason with "part of an identifier" or "prefixed name": the text confirms the reason when each occurrence is inside an identifier, a prefixed name, a prefix declaration or a file name.
+   - Reason with "person or organization name": the text confirms the reason when the text uses the string as the name of a person or an organization.
+   - Reason with "states no definition": the text confirms the reason when no span that you read defines the string.
+   - Other reason: the text confirms the reason when the text shows the fact that the reason states.
+
+
+4. **Write the result**
+
+   - The text confirms the reason: write one review row.
+   - The text contradicts the reason: write one `open_work` entry with the reason "the text contradicts the reason: " and the occurrence that contradicts it.
+
+
+## Records
+
+Review row:
+
+```json
+{"written_form": "...", "language": "en", "document_id": "doc:ID", "reviewer": "REVIEWER", "reviewed_on": "DATE"}
+```
+
+Leave out the key `document_id` when `document_id` is `""`.
+
+`open_work` entry:
+
+```json
+{"check": "decision_without_review", "item": ["DOCUMENT_ID", "NORMALIZED", "LANGUAGE", "WRITTEN_FORM"],
+ "reason": "...", "passages": ["SPAN KEY OR PASSAGE ID"]}
+```
+
+`item` copies the 4 key values of the decision, also `""` for `document_id`.
 
 ## Output
 
-Write `OUTPUT` once, after the last decision of the batch. One JSON object:
+1. Write `OUTPUT` one time, after the last decision. The file holds one JSON object: `{"decision_reviews": [...], "open_work": [...]}`.
+2. Before you write the file, count the records. The count of review rows plus the count of `open_work` entries is equal to the count of decisions of `BATCH`. Each decision has exactly one record.
+3. Run LOAD. When LOAD stops with "database is locked", run it again. When LOAD stops with another error, correct the record in `OUTPUT` and run it again. Run LOAD at most 3 times. When the third run stops with an error, keep `OUTPUT` and report the error.
 
-```json
-{"decision_reviews": [{"written_form": "...", "language": "en", "document_id": "doc:ID",
-                       "reviewer": "REVIEWER", "reviewed_on": "YYYY-MM-DD"}],
- "open_work": [{"check": "decision_without_review", "item": ["doc:ID", "...", "en", "..."],
-                "reason": "...", "passages": ["..."]}]}
-```
+## Limits
 
-Then run `kb/ontology.py --db DB load OUTPUT`. When `load` stops with "database is locked", run it again. When `load` stops with another error, correct the record in `OUTPUT` and run `load` again. `OUTPUT` holds the records that `load` loaded.
-
-Each decision of `BATCH` gets one review row or one `open_work` entry.
-
-## Exclusions
-
-- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
-- Change no form decision. Run no `withdraw` command. Load no list other than `decision_reviews`.
-- Write no review row for a decision whose source text you did not read.
+- Open no database except `DB`. Never open `kb/engineering/engineering.sqlite3`.
+- Change no form decision. Run no `withdraw`, `reason` or `gate` command. Make no git commit.
+- Write a review row only for a decision whose source text you read.
 - Write no file except `OUTPUT`.
-- Run no `reason` command and no `gate` command. Make no git commit.
-
-## Example
-
-Decision of `BATCH`: `{"document_id": "doc:OC-S026", "normalized": "w3", "language": "en", "written_form": "w3", "decision": "not_a_term", "reason": "URL part", "candidate": {"method": "statistical", "occurrences": 14, "passage_id": "psg:OC-S026:refs", "noise": null}, "docling": "OUT/docling/OC-S026.json"}`.
-
-The span `refs` holds `w3` only inside `https://www.w3.org/TR/owl2-overview/`. The text confirms the reason. Review row:
-
-```json
-{"written_form": "w3", "language": "en", "document_id": "doc:OC-S026", "reviewer": "REVIEWER", "reviewed_on": "2026-12-10"}
-```
+- Read each source file with READ and PASSAGE only. Run each command one time for each decision, unless a command stops with an error.
