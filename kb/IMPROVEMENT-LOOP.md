@@ -44,7 +44,7 @@
 
 9. **Run configuration**
 
-   The JSON file of the user that maps each task level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files.
+   The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files.
 
 ## Improvement in place
 
@@ -114,7 +114,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 9. **`report`**
 
-   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their levels and actual sizes, cost (agent calls, seconds). Code commits the database file.
+   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). Code commits the database file.
 
 ## Iteration input
 
@@ -203,26 +203,26 @@ Agents run the scripts and the commands directly. No agent writes a list of comm
 
 ## Task difficulty and task size
 
-Each task carries a difficulty number and a size number. The level of a task is its difficulty number and its size number. Each task also carries its actual size when the run knows the size at runtime.
+Each task carries a task difficulty level and a task size. Each task also carries its actual size when the run knows the size at runtime.
 
-Difficulty numbers:
+Task difficulty levels:
 
 - 1: a task that code does with no judgment: a copy, a count, a format change, a commit.
 - 2: a simple mechanical task with a fixed rule: a triage by a listed rule, a check against a listed value.
 - 3: a complex task: a review of a decision against a source text, a definition, a fact, a competency query, a code change.
-- 4: a task above the complex class: a task that a difficulty 3 run of the same input did not solve, a design, a plan.
+- 4: a task above the complex class: a task that a run with task difficulty level 3 did not solve on the same input, a design, a plan.
 
-Size numbers (an item is the unit of input of the task kind: a page, a decision, a passage, a row of a check list, a question, a changed line):
+Task sizes (an item is the unit of input of the task kind: a page, a decision, a passage, a row of a check list, a question, a changed line):
 
 - 1: 1 to 100 items.
 - 2: 101 to 250 items.
 - 3: more than 250 items.
 
-Code sets the levels of single tasks from runtime facts: the reasons of the decisions of a review batch, the check lists of an agent step, the pages of a window, the files of a code change. A task without a runtime fact gets the initial level of its prompt file. Each prompt file of `skills/knowledge-curation/agents/` states its initial level. Code splits a task of size 3 into tasks of size 1 when the task kind accepts batches.
+Code sets the task difficulty level and the task size of each task from runtime facts: the reasons of the decisions of a review batch, the check lists of an agent step, the pages of a window, the files of a code change. A task without a runtime fact gets the initial task difficulty level and the initial task size of its prompt file. Each prompt file of `skills/knowledge-curation/agents/` states both. Code splits a task of task size 3 into tasks of task size 1 when the task kind accepts batches.
 
-The run configuration maps each difficulty number to an agent configuration (key `levels`). The size number selects no agent configuration. It sets the batch count.
+The run configuration maps each task difficulty level to an agent configuration (key `difficulty_levels`). The task size selects no agent configuration. It sets the batch count.
 
-Code writes each task into `DIR/iteration-N/tasks.jsonl`: the task identifier, the task kind, the difficulty, the size, the actual size (values with units, for example `{"decisions": 100}`), the agent configuration of the run configuration, the result and the seconds.
+Code writes each task into `DIR/iteration-N/tasks.jsonl`: the task identifier, the task kind, the task difficulty level, the task size, the actual size (values with units, for example `{"decisions": 100}`), the agent configuration of the run configuration, the result and the seconds.
 
 ## Retry
 
