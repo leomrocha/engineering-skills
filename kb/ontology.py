@@ -1901,9 +1901,20 @@ def cq_levels(path):
     return dict(CQ_LEVEL.findall(Path(path).read_text()))
 
 
+def cq_expect_levels(path):
+    """Level of each competency question of an expectation file (a JSON list of entries with the keys id and
+    level): question ID to L1 or L2. An entry without the key level gives no level."""
+    entries = json.loads(Path(path).read_text())
+    if not isinstance(entries, list):
+        raise ValueError(f'{path}: the expectation file is no JSON list')
+    return {entry['id']: entry['level'] for entry in entries
+            if isinstance(entry, dict) and entry.get('id') and entry.get('level') in ('L1', 'L2')}
+
+
 def gate_cq(db, checks_file, keys, level, inputs):
     """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
-    questions file of the key cq.questions. Status PASS when each block of the level has the status PASS, else FAIL. A
+    questions file of the key cq.questions, and by the key level of the expectation file of the parameter --cq-expect
+    (cq_expect_levels; a level of the expectation file replaces the level of the questions file). Status PASS when each block of the level has the status PASS, else FAIL. A
     block without an expectation counts as status NONE. The parameter --cq-expect names the expectation file; cq of
     this code reads the expectations from the '-- expect:' lines of the SQL file, and gate reports the path only."""
     if not inputs.get('cq_file'):
@@ -1912,6 +1923,8 @@ def gate_cq(db, checks_file, keys, level, inputs):
         raise ValueError(f'{checks_file}: no key cq.questions')
     sql_file, questions = Path(inputs['cq_file']), checks_path(checks_file, keys['questions'])
     levels = cq_levels(questions)
+    if inputs.get('cq_expect') is not None:
+        levels.update(cq_expect_levels(inputs['cq_expect']))
     by_status, not_passed, no_level, blocks = {}, [], [], 0
     for result in competency(db, sql_file):
         status = result.get('status', 'NONE')

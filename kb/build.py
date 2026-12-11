@@ -172,9 +172,19 @@ leaves the step finished; the step fails only when the gate command fails (for e
 KB folder). When a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new
 value and runs step gate again with it.
 
+Option --rerun STEP. The command runs STEP and each later step again (function rerun_from). It removes these steps
+from the key finished and moves their earlier records aside under the suffix before-rerun-N (N: the number of the
+rerun): the marker file OUT/agent-done/STEP.json, the check result files OUT/agent-checks/STEP.ATTEMPT.json and, for
+step decision-review, each attempt folder OUT/work/decision-review/ATTEMPT. The key reruns of the state holds one
+entry for each rerun: number, step, steps, suffix, the moved paths, and the earlier step_checks and records of the
+steps. The open_work entries of the steps go. A rerun of an agent step also runs step clear-derived again, so the
+agents read asserted facts only. The command stops with exit code 2 when a target path of a move exists, and moves
+nothing then. The command moves files and deletes none.
+
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
-accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work) and the options of the run
+accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun)
+and the options of the run
 (db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
 Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
@@ -192,6 +202,7 @@ from contextlib import closing
 from datetime import date
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -831,6 +842,49 @@ def record_open_work(state, step, result):
     return len(entries)
 
 
+def rerun_from(out, state, step):
+    """Prepare a new run of step and of each later step (module text, option --rerun). Changes state in place.
+    Result: the entry of the key reruns. ValueError for an unknown step or when a target path exists."""
+    order = FIRST_STEPS + list(AGENT_STEPS) + REASONING_STEPS + [GATE_STEP]
+    if step not in order:
+        raise ValueError(f'--rerun {step}: no such step; steps: {", ".join(order)}')
+    steps = order[order.index(step):]
+    if any(name in AGENT_STEPS for name in steps) and 'clear-derived' not in steps:
+        steps = ['clear-derived'] + steps
+    number = len(state.get('reruns', [])) + 1
+    suffix = f'before-rerun-{number}'
+    out = Path(out)
+    moves = []
+    for name in steps:
+        if name not in AGENT_STEPS:
+            continue
+        marker = out / AGENT_DONE_DIR / f'{name}.json'
+        if marker.is_file():
+            moves.append((marker, marker.with_name(f'{name}.{suffix}.json')))
+        for result in sorted((out / CHECKS_DIR).glob(f'{name}.*.json')):
+            attempt = re.fullmatch(re.escape(name) + r'\.([0-9]+)\.json', result.name)
+            if attempt:
+                moves.append((result, result.with_name(f'{name}.{attempt.group(1)}.{suffix}.json')))
+        if name == REVIEW_STEP and (out / REVIEW_DIR).is_dir():
+            moves.extend((folder, folder.with_name(f'{folder.name}.{suffix}'))
+                         for folder in sorted((out / REVIEW_DIR).iterdir())
+                         if folder.is_dir() and folder.name.isdigit())
+    existing = [str(target) for _, target in moves if target.exists()]
+    if existing:
+        raise ValueError(f'--rerun {step}: the target paths exist: {", ".join(existing)}; nothing moved')
+    for source, target in moves:
+        source.rename(target)
+    checks, records = state.get('step_checks') or {}, state.get('records') or {}
+    entry = dict(number=number, step=step, steps=steps, suffix=suffix,
+                 moved=[[str(source), str(target)] for source, target in moves],
+                 step_checks={name: checks.pop(name) for name in steps if name in checks},
+                 records={name: records.pop(name) for name in steps if name in records})
+    state['finished'] = [name for name in state.get('finished', []) if name not in steps]
+    state['open_work'] = [item for item in state.get('open_work', []) if item.get('step') not in steps]
+    state.setdefault('reruns', []).append(entry)
+    return entry
+
+
 def gate_inputs(out, cq_file=None, cq_expect=None):
     """The arguments of kb/ontology.py gate for the step gate: --out OUT, the map index of step spans
     (load_sources.MAP_INDEX) with --map-root out=OUT, and --cq-file and --cq-expect when given."""
@@ -865,8 +919,9 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
-          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None):
+          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
+    rerun: a step that runs again with each later step (rerun_from), or None.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
@@ -896,6 +951,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
                          + '; the finished steps belong to the stored values; use another --out')
     state.update(options, out=str(out))
     state.pop('next', None)
+    if rerun is not None:
+        rerun_from(out, state, rerun)
+        write_state(out, state)
     for key, value in (('cq_file', cq_file), ('cq_expect', cq_expect)):
         if value is None:
             continue
@@ -994,10 +1052,13 @@ def main(argv=None):
     parser.add_argument('--cq-expect', type=Path, metavar='FILE',
                         help='expectation file of the competency questions of step gate (kb/ontology.py gate '
                              '--cq-expect)')
+    parser.add_argument('--rerun', metavar='STEP',
+                        help='run STEP and each later step again; moves their earlier records aside (module text, '
+                             'option --rerun)')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
-                      args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect)
+                      args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

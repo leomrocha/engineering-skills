@@ -2223,7 +2223,7 @@ WITH anchor(entity_id) AS (
   WHERE substr(iri, length(iri) - length('BFO_0000001') + 1) = 'BFO_0000001')
 SELECT DISTINCT e.iri FROM current_fact f JOIN anchor a ON f.object = a.entity_id
 JOIN kb_entity e ON e.entity_id = f.subject
-WHERE f.predicate = 'rdfs:subClassOf'
+WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
 ORDER BY 1;
 
 -- CQ: CQ-OC-25b
@@ -2234,7 +2234,7 @@ WITH anchor(entity_id) AS (
   WHERE substr(iri, length(iri) - length('BFO_0000001') + 1) = 'BFO_0000001')
 SELECT DISTINCT l.object FROM current_fact f JOIN anchor a ON f.object = a.entity_id
 JOIN current_fact l ON l.subject = f.subject AND l.predicate = 'rdfs:label'
-WHERE f.predicate = 'rdfs:subClassOf'
+WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
 ORDER BY 1;
 
 -- CQ: CQ-OC-25c
@@ -2245,7 +2245,7 @@ WITH anchor(entity_id) AS (
   WHERE substr(iri, length(iri) - length('IAO_0000030') + 1) = 'IAO_0000030')
 SELECT DISTINCT e.iri FROM current_fact f JOIN anchor a ON f.subject = a.entity_id
 JOIN kb_entity e ON e.entity_id = f.object
-WHERE f.predicate = 'rdfs:subClassOf' AND e.kind = 'class'
+WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf' AND e.kind = 'class'
 ORDER BY 1;
 
 -- CQ: CQ-OC-25d
@@ -2256,7 +2256,7 @@ WITH anchor(entity_id) AS (
   WHERE substr(iri, length(iri) - length('BFO_0000031') + 1) = 'BFO_0000031')
 SELECT DISTINCT e.iri FROM current_fact f JOIN anchor a ON f.subject = a.entity_id
 JOIN kb_entity e ON e.entity_id = f.object
-WHERE f.predicate = 'rdfs:subClassOf' AND e.kind = 'class'
+WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf' AND e.kind = 'class'
 ORDER BY 1;
 
 -- CQ: CQ-OC-25e
@@ -3447,7 +3447,7 @@ ORDER BY 1;
 -- question: Of which SHACL class is each value of sh:result an instance?
 -- expect: [["http://www.w3.org/ns/shacl#ValidationResult"]]
 SELECT DISTINCT e.iri FROM current_fact f JOIN kb_entity e ON e.entity_id = f.object
-WHERE f.subject = 'sh:result' AND f.predicate = 'rdfs:range'
+WHERE f.subject = 'sh:result' AND f.origin = 'asserted' AND f.predicate = 'rdfs:range'
 ORDER BY 1;
 
 -- CQ: CQ-OC-38i
@@ -4030,8 +4030,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('BFO_0000023') + 1) = 'BFO_0000023'),
 up(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM up JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'class' AND (instr(e.iri, 'BFO') > 0)
 ORDER BY 1;
@@ -4043,8 +4043,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('BFO_0000034') + 1) = 'BFO_0000034'),
 up(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM up JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'class' AND (instr(e.iri, 'BFO') > 0)
 ORDER BY 1;
@@ -4056,8 +4056,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('BFO_0000141') + 1) = 'BFO_0000141'),
 down(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM down JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'class' AND (instr(e.iri, 'BFO') > 0)
 ORDER BY 1;
@@ -4111,8 +4111,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('IAO_0000013') + 1) = 'IAO_0000013'),
 up(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.object FROM current_fact f JOIN anchor a ON f.subject = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM up JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'class' AND (instr(e.iri, 'IAO') > 0 OR instr(e.iri, 'BFO') > 0)
 ORDER BY 1;
@@ -4124,8 +4124,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('IAO_0000136') + 1) = 'IAO_0000136'),
 down(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.predicate = 'rdfs:subPropertyOf'
-  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.predicate = 'rdfs:subPropertyOf')
+  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subPropertyOf'
+  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subPropertyOf')
 SELECT DISTINCT e.iri FROM down JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'object_property' AND instr(e.iri, 'IAO') > 0
 ORDER BY 1;
@@ -4137,8 +4137,8 @@ WITH RECURSIVE anchor(entity_id) AS (
   SELECT entity_id FROM kb_entity
   WHERE substr(iri, length(iri) - length('IAO_8000006') + 1) = 'IAO_8000006'),
 down(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.subject FROM current_fact f JOIN anchor a ON f.object = a.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM down JOIN kb_entity e USING(entity_id)
 WHERE e.kind = 'class' AND (instr(e.iri, 'IAO') > 0)
 ORDER BY 1;
@@ -4161,8 +4161,8 @@ ORDER BY 1;
 -- question: Which SKOS properties are super-properties of skos:broadMatch, direct or indirect?
 -- expect: [["http://www.w3.org/2004/02/skos/core#broader"], ["http://www.w3.org/2004/02/skos/core#broaderTransitive"], ["http://www.w3.org/2004/02/skos/core#mappingRelation"], ["http://www.w3.org/2004/02/skos/core#semanticRelation"]]
 WITH RECURSIVE up(entity_id) AS (
-  SELECT f.object FROM current_fact f WHERE f.subject = 'skos:broadMatch' AND f.predicate = 'rdfs:subPropertyOf'
-  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.predicate = 'rdfs:subPropertyOf')
+  SELECT f.object FROM current_fact f WHERE f.subject = 'skos:broadMatch' AND f.origin = 'asserted' AND f.predicate = 'rdfs:subPropertyOf'
+  UNION SELECT f.object FROM current_fact f JOIN up u ON f.subject = u.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subPropertyOf')
 SELECT DISTINCT e.iri FROM up JOIN kb_entity e USING(entity_id)
 WHERE instr(up.entity_id, 'skos:') = 1
 ORDER BY 1;
@@ -4216,8 +4216,8 @@ ORDER BY 1;
 -- question: Which DCAT classes are subclasses of dcat:Resource, direct or indirect?
 -- expect: [["http://www.w3.org/ns/dcat#Catalog"], ["http://www.w3.org/ns/dcat#DataService"], ["http://www.w3.org/ns/dcat#Dataset"], ["http://www.w3.org/ns/dcat#DatasetSeries"]]
 WITH RECURSIVE down(entity_id) AS (
-  SELECT f.subject FROM current_fact f WHERE f.object = 'dcat:Resource' AND f.predicate = 'rdfs:subClassOf'
-  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.predicate = 'rdfs:subClassOf')
+  SELECT f.subject FROM current_fact f WHERE f.object = 'dcat:Resource' AND f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf'
+  UNION SELECT f.subject FROM current_fact f JOIN down d ON f.object = d.entity_id WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:subClassOf')
 SELECT DISTINCT e.iri FROM down JOIN kb_entity e USING(entity_id)
 WHERE instr(down.entity_id, 'dcat:') = 1
 ORDER BY 1;

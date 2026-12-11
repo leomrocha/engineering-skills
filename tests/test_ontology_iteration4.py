@@ -1527,6 +1527,15 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
         db.close()
 
+    def test_the_expectation_file_gives_the_level_of_a_question_that_the_questions_file_lacks(self):
+        expect = self.folder / 'expect.json'
+        expect.write_text(json.dumps([dict(id='CQ-T-03', level='L1'), dict(id='CQ-T-02', level='L2'),
+                                      dict(id='CQ-T-09')]))
+        out = ontology.gate(self.db, self.out, dict(self.inputs, cq_expect=str(expect)))
+        self.assertEqual((out['source']['cq']['status'], out['source']['cq']['blocks']), ('PASS', 2))
+        self.assertEqual(out['source']['cq']['no_level'], dict(count=0))
+        self.assertEqual(out['derived']['cq']['blocks'], 1)
+
     def test_each_section_holds_its_own_structure_sets(self):
         out = ontology.gate(self.db, self.out, self.inputs)
         source, derived = out['source']['structure'], out['derived']['structure']
