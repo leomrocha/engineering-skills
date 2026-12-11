@@ -304,19 +304,32 @@ class CompareTests(unittest.TestCase):
         self.write_run('after', '20261202T000000', dict(M1=4))
         code, result = self.call()
         self.assertEqual(code, benchmark.COMPARE_NO_RESULT)
-        self.assertEqual((result['passed'], result['worse'], result['unavailable']),
-                         (None, [], ['M2', 'M3', 'M4', 'M5']))
+        self.assertEqual((result['passed'], result['worse'], result['unavailable']), (None, [], ['M2']))
         self.assertTrue(result['after'].endswith('20261202T000000/result.json'))
         moves = {entry['code']: entry['move'] for entry in result['measures']}
-        self.assertEqual(moves, dict(M1='same', M2='unavailable', M3='unavailable', M4='unavailable',
-                                     M5='unavailable'))
+        self.assertEqual(moves, dict(M1='same', M2='unavailable', M3=benchmark.NOT_MEASURED,
+                                     M4=benchmark.NOT_MEASURED, M5=benchmark.NOT_MEASURED))
+
+    def test_measure_without_entry_in_both_folders_blocks_no_result(self):
+        self.write_run('before', 'r1', dict(M1=2, M3=0.0, M10=1.0))
+        self.write_run('after', 'r2', dict(M1=2, M3=0.1, M10=1.0))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']), (0, True, [], []))
+        moves = {entry['code']: entry['move'] for entry in result['measures']}
+        self.assertEqual(moves, dict(M1='same', M2=benchmark.NOT_MEASURED, M3='better', M4=benchmark.NOT_MEASURED,
+                                     M5=benchmark.NOT_MEASURED, M10='not checked'))
+        shutil.rmtree(self.dir / 'before')
+        shutil.rmtree(self.dir / 'after')
+        self.write_run('before', 'r1', dict(M10=1.0))
+        self.write_run('after', 'r2', dict(M10=1.0))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['unavailable']), (benchmark.COMPARE_NO_RESULT, None, []))
 
     def test_worse_move_fails_and_each_measure_of_the_check_passes(self):
         self.write_run('before', 'r1', dict(M1=4))
         self.write_run('after', 'r2', dict(M1=5))
         code, result = self.call()
-        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']),
-                         (1, False, ['M1'], ['M2', 'M3', 'M4', 'M5']))
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']), (1, False, ['M1'], []))
         shutil.rmtree(self.dir / 'before')
         shutil.rmtree(self.dir / 'after')
         values = dict(M1=4, M2=0.5, M3=0.5, M4=2, M5=0.4)
@@ -330,6 +343,79 @@ class CompareTests(unittest.TestCase):
         (self.dir / 'after').mkdir()
         with self.assertRaises(ValueError):
             benchmark.compare(self.dir / 'before', self.dir / 'after')
+
+
+class BuildTargetsTests(unittest.TestCase):
+    """Command run with targets and a database file that does not exist: the code steps of kb/build.py build the
+    database from the targets, then the run measures it (generalization check of kb/IMPROVEMENT-LOOP.md)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.target = self.dir / 'sources' / 'probe.md'
+        self.target.parent.mkdir()
+        self.target.write_text('# Pump\n\nA pump is a machine that moves a fluid.\n\n## Valve\n\n'
+                               'A valve is a device that controls the flow of a fluid.\n', encoding='utf-8')
+
+    def run_side(self, side):
+        out = self.dir / side
+        profile = benchmark.load_profile(None, name='g', targets=[str(self.target)], db=str(out / 'kb.sqlite3'),
+                                         agents=False, seed='s')
+        return benchmark.run(profile, out)
+
+    def test_run_builds_the_database_from_the_targets(self):
+        result = self.run_side('after')
+        out = self.dir / 'after'
+        self.assertTrue((out / 'kb.sqlite3').is_file())
+        entries = [json.loads(line) for line in (out / 'sources.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([(entry['id'], entry['path']) for entry in entries], [('probe', str(self.target.resolve()))])
+        build = result['build']
+        self.assertEqual((build['db'], build['out'], build['next_step']), (str(out / 'kb.sqlite3'),
+                                                                           str(out / 'build'), 'terms'))
+        self.assertIn('load', build['finished'])
+        self.assertIn('M1', result['measures'])
+        self.assertGreater(result['measures']['M3']['passages']['total'], 0)
+        profile = json.loads((out / 'g' / result['run'] / 'profile.json').read_text())
+        self.assertEqual(profile['maps'], benchmark.build_maps(out))
+
+    def test_two_runs_on_the_same_targets_give_a_result(self):
+        self.run_side('before')
+        self.run_side('after')
+        result = benchmark.compare(self.dir / 'before', self.dir / 'after')
+        self.assertIn(result['passed'], (True, False))
+        self.assertEqual((result['passed'], result['worse'], result['unavailable']), (True, [], []))
+
+    def test_target_that_is_no_file_stops_the_run(self):
+        profile = benchmark.load_profile(None, name='g', targets=[str(self.dir / 'missing.md')],
+                                         db=str(self.dir / 'after' / 'kb.sqlite3'), agents=False, seed='s')
+        with self.assertRaises(ValueError):
+            benchmark.run(profile, self.dir / 'after')
+        self.assertFalse((self.dir / 'after' / 'kb.sqlite3').exists())
+
+    def test_missing_database_outside_the_out_folder_gets_no_build(self):
+        db = self.dir / 'kb' / 'ontolgy.sqlite3'
+        profile = benchmark.load_profile(None, name='g', targets=[str(self.target)], db=str(db), agents=False,
+                                         seed='s')
+        try:
+            result = benchmark.run(profile, self.dir / 'out')
+        except Exception as error:  # a run on a missing database may stop; it builds nothing in both cases
+            result = dict(error=str(error))
+        self.assertNotIn('build', result)
+        self.assertFalse(db.exists())
+        self.assertFalse((self.dir / 'out' / 'sources.jsonl').exists())
+        self.assertFalse((self.dir / 'out' / 'build').exists())
+        self.assertFalse(benchmark.db_below_out(db, self.dir / 'out'))
+        self.assertTrue(benchmark.db_below_out(self.dir / 'out' / 'kb.sqlite3', self.dir / 'out'))
+
+    def test_existing_database_gets_no_build(self):
+        db = self.dir / 'kb.sqlite3'
+        make_db(db)
+        profile = benchmark.load_profile(None, name='g', targets=[str(self.target)], db=str(db), as_of=AS_OF,
+                                         agents=False, seed='s')
+        result = benchmark.run(profile, self.dir / 'out')
+        self.assertNotIn('build', result)
+        self.assertFalse((self.dir / 'out' / 'sources.jsonl').exists())
 
 
 if __name__ == '__main__':

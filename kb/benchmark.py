@@ -5,6 +5,13 @@ Commands:
       [--variants FILE] [--repeat 2] [--no-agents]
       Run the measures whose inputs exist and write OUT/PROFILE/RUN/result.json. Append one line to
       OUT/PROFILE/history.jsonl. A measure without inputs has no entry in result.json.
+      Build of the targets: when the targets name files, the file of --db does not exist and the path of --db lies
+      below the folder of --out, the command first writes
+      OUT/sources.jsonl (one entry per target, format of kb/acquire.py) and runs the code steps of kb/build.py of
+      this repository: --db DB --source-list OUT/sources.jsonl --out OUT/build --max-ocr-agents 1 --domain DOMAIN.
+      kb/build.py stops before the first agent step, and the run starts no agent step. OUT/build.txt holds the output
+      of kb/build.py; the key build of result.json holds the finished steps and the agent step that waits
+      (next_step). Without the key maps in the profile, M2 reads the map index OUT/build/spans/maps/_index.json.
   rescore RUN_DIR
       Compute the code measures again on the stored snapshot, for each entry whose measure code digest differs from
       the current digest.
@@ -17,11 +24,12 @@ Commands:
       FOLDER/result.json, else the result.json of the last run (key run) below FOLDER/PROFILE/RUN/. The file
       FOLDER/tests.json (keys ran, failures, errors), when both folders hold it, gives the test counts. Each measure of
       BAD_DIRECTION (M1 to M5) and each test count of TEST_BAD_DIRECTION gets the move worse (a move in its bad
-      direction), better, same or unavailable (a value absent or not a number in one of the folders). The check fails
-      (passed false) when a measure or a test count gets the move worse. Else a measure of BAD_DIRECTION with the move
-      unavailable gives no result (passed null, list unavailable): a measure without value never passes. Else the check
-      passes. Exit code 0 for a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the
-      code of an error).
+      direction), better, same, not measured (no entry in both result files: no run had the inputs of the measure) or
+      unavailable (a value absent or not a number in one of the folders). The check fails (passed false) when a measure
+      or a test count gets the move worse. Else a measure of BAD_DIRECTION with the move unavailable gives no result
+      (passed null, list unavailable): a measure without value in one folder never passes. Else a check without a
+      measure of BAD_DIRECTION with the move better or same gives no result. Else the check passes. Exit code 0 for
+      a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the code of an error).
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
@@ -966,20 +974,90 @@ def snapshot(subject, run_dir):
         source.close()
 
 
+BUILD_FOLDER = 'build'  # --out folder of kb/build.py below the --out folder of run (build_targets)
+BUILD_SOURCE_LIST = 'sources.jsonl'  # source list of the targets below the --out folder of run (build_targets)
+BUILD_SCRIPT = ROOT / 'kb' / 'build.py'
+
+
+def target_source_list(targets, path):
+    """Write the JSON Lines source list path (format of kb/acquire.py) with one entry per target file: id (the file
+    name without suffix; a repeated name gets the suffix -2, -3, ...), path (absolute), sha256, and null for title,
+    publisher, edition, url, download_url, licence and extraction. Result: the entries."""
+    entries, seen = [], {}
+    for target in targets:
+        path_of = Path(target).resolve()
+        stem = path_of.stem
+        seen[stem] = seen.get(stem, 0) + 1
+        entries.append(dict(id=stem if seen[stem] == 1 else f'{stem}-{seen[stem]}', path=str(path_of), title=None,
+                            publisher=None, edition=None, url=None, download_url=None, licence=None,
+                            sha256=hashlib.sha256(path_of.read_bytes()).hexdigest(), extraction=None))
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(''.join(json.dumps(entry, ensure_ascii=False) + '\n' for entry in entries), encoding='utf-8')
+    return entries
+
+
+def build_targets(targets, db, folder, domain):
+    """Build the database db from the target files with the code steps of kb/build.py of this repository (ROOT): the
+    command writes FOLDER/sources.jsonl (target_source_list) and runs kb/build.py --db db --source-list
+    FOLDER/sources.jsonl --out FOLDER/build --max-ocr-agents 1 --domain domain. kb/build.py stops before the first agent
+    step; the run starts no agent step. ValueError for a target that is no file or for an exit code other than 0.
+    Result: db, source_list, out, finished (the finished steps) and next_step (the agent step that waits, or null)."""
+    missing = [str(target) for target in targets if not Path(target).is_file()]
+    if missing:
+        raise ValueError(f'target is no file: {", ".join(missing)}')
+    folder = Path(folder)
+    source_list = folder / BUILD_SOURCE_LIST
+    target_source_list(targets, source_list)
+    command = [sys.executable, '-B', str(BUILD_SCRIPT), '--db', str(db), '--source-list', str(source_list),
+               '--out', str(folder / BUILD_FOLDER), '--max-ocr-agents', '1', '--domain', domain]
+    done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    (folder / 'build.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
+    if done.returncode != 0:
+        raise ValueError(f'kb/build.py: exit code {done.returncode} (output {folder / "build.txt"})')
+    state = json.loads(done.stdout)
+    return dict(db=str(db), source_list=str(source_list), out=str(folder / BUILD_FOLDER),
+                finished=state.get('finished', []), next_step=(state.get('next') or {}).get('step'))
+
+
+def build_maps(folder):
+    """The key maps of a profile for the map index of the build of build_targets: index FOLDER/build/spans/maps/
+    _index.json, source_dir FOLDER/build (the root of the map entries of kb/load_sources.py)."""
+    build_out = Path(folder) / BUILD_FOLDER
+    return dict(index=str(build_out / 'spans' / 'maps' / '_index.json'), source_dir=str(build_out))
+
+
+def db_below_out(db, out_root):
+    """True when the database path db (relative to ROOT, or absolute) lies below the folder out_root. Only such a
+    database gets the build of the targets (run): the build writes no database outside the folder of the run."""
+    return (ROOT / db).resolve().is_relative_to((ROOT / out_root).resolve())
+
+
 def run(profile, out_root=None, run_id=None):
-    """Run the measures of a profile. Result: the result record, also written to RUN_DIR/result.json."""
+    """Run the measures of a profile. Result: the result record, also written to RUN_DIR/result.json. When the profile
+    gives targets and a database file db that does not exist, the command first builds db from the targets
+    (build_targets, key build of the result) and, without the key maps in the profile, measures M2 with the map index
+    of this build (build_maps). The build starts only for a database path below out_root (db_below_out): a database
+    path elsewhere, for example a mistyped path of a knowledge base folder, gets no build."""
     stamp = run_id or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%f')
     if not out_root:
         raise ValueError('out_root is required')
     folder = Path(out_root)
     profile_dir = folder / profile['name']
     run_dir = profile_dir / stamp
+    targets = resolve_targets(profile['targets'])
+    db = profile.get('db')
+    built = None
+    if db and profile['targets'] and not (ROOT / db).exists() and db_below_out(db, folder):
+        if not targets:
+            raise ValueError(f'the targets {", ".join(map(str, profile["targets"]))} name no file')
+        built = build_targets(targets, ROOT / db, folder, profile['domain'])
+        if not profile.get('maps'):
+            profile['maps'] = build_maps(folder)
     run_dir.mkdir(parents=True)
     log = RunLog(run_dir / 'agent_log.jsonl')
-    targets = resolve_targets(profile['targets'])
     agents = profile['agents'] is not False
     map_entries = read_map_index(profile.get('maps'))
-    db = profile.get('db')
     as_of = profile.get('as_of') or (_as_of_of(ROOT / db) if db else date.today().isoformat())
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
@@ -997,6 +1075,8 @@ def run(profile, out_root=None, run_id=None):
             measures[key] = entry
     result = dict(profile=profile['name'], run=stamp, version=json.loads(VERSION_FILE.read_text()).get('version')
                   if VERSION_FILE.is_file() else None, measures=measures)
+    if built:
+        result['build'] = built
     (run_dir / 'result.json').write_text(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
     line = dict(run=stamp, time=datetime.now(timezone.utc).isoformat(), version=result['version'],
                 values={k: v['value'] for k, v in sorted(measures.items())})
@@ -1055,8 +1135,12 @@ BAD_DIRECTION = {'M1': 'up', 'M2': 'down', 'M3': 'down', 'M4': 'up', 'M5': 'down
 TESTS_FILE = 'tests.json'
 # The bad direction of each test count of TESTS_FILE.
 TEST_BAD_DIRECTION = {'failures': 'up', 'errors': 'up'}
-# Exit code of compare for a check without result (a measure of BAD_DIRECTION with the move unavailable).
+# Exit code of compare for a check without result (a measure of BAD_DIRECTION with the move unavailable, or no measure
+# of BAD_DIRECTION with a value in both folders).
 COMPARE_NO_RESULT = 3
+# Move of a measure of BAD_DIRECTION without an entry in both result files: no run measured it (a measure without inputs
+# has no entry in result.json).
+NOT_MEASURED = 'not measured'
 
 
 def result_file(folder):
@@ -1094,7 +1178,7 @@ def compare(before, after):
     """Compare the run folders before and after (module text, command compare). Result: the files, one entry per
     measure (code, name, before, after, bad_direction, move), one entry per test count, the list worse, the list
     unavailable (the measures of BAD_DIRECTION with the move unavailable) and passed (true, false, or null without
-    result)."""
+    result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED."""
     files = dict(before=result_file(before), after=result_file(after))
     values = {side: json.loads(path.read_text(encoding='utf-8')).get('measures', {}) for side, path in files.items()}
     codes = sorted(set(values['before']) | set(values['after']) | set(BAD_DIRECTION), key=lambda c: int(c[1:]))
@@ -1102,8 +1186,14 @@ def compare(before, after):
     for code in codes:
         old, new = (values[side].get(code, {}).get('value') for side in ('before', 'after'))
         bad = BAD_DIRECTION.get(code)
+        if not bad:
+            state = 'not checked'
+        elif code not in values['before'] and code not in values['after']:
+            state = NOT_MEASURED
+        else:
+            state = move(old, new, bad)
         measures.append(dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
-                             bad_direction=bad, move=move(old, new, bad) if bad else 'not checked'))
+                             bad_direction=bad, move=state))
     counts = {side: _test_counts(folder) for side, folder in (('before', before), ('after', after))}
     tests = []
     for key, bad in TEST_BAD_DIRECTION.items():
@@ -1112,7 +1202,8 @@ def compare(before, after):
     worse = [entry['code'] for entry in measures + tests if entry['move'] == 'worse']
     unavailable = [entry['code'] for entry in measures if entry['code'] in BAD_DIRECTION
                    and entry['move'] == 'unavailable']
-    passed = False if worse else (None if unavailable else True)
+    compared = [entry['code'] for entry in measures if entry['move'] in ('worse', 'better', 'same')]
+    passed = False if worse else (None if unavailable or not compared else True)
     return dict(before=str(files['before']), after=str(files['after']), measures=measures, tests=tests, worse=worse,
                 unavailable=unavailable, passed=passed)
 

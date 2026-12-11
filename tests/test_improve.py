@@ -2399,17 +2399,86 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
         self.assertIn('### Step measure-after: generalization check unavailable', review)
 
+    def test_earlier_run_folder_moves_aside_before_the_run(self):
+        side = self.repo.root / 'tmp/loop/generalization/after'
+        side.mkdir(parents=True)
+        (side / 'kb.sqlite3').write_text('earlier', encoding='utf-8')
+        seen = {}
+        stub = benchmark_stub(dict(before=dict(M1=2), after=dict(M1=2)), seen)
+
+        def run(tree, targets, folder):
+            seen[f'{Path(folder).name}-earlier-db'] = (Path(folder) / 'kb.sqlite3').exists()
+            return stub(tree, targets, folder)
+        check = self.run_check_with(run)
+        moved = Path(check['moved_aside']['after'])
+        self.assertEqual(moved.parent, self.repo.root / 'tmp/loop/generalization/moved-aside')
+        self.assertEqual((moved / 'kb.sqlite3').read_text(encoding='utf-8'), 'earlier')
+        self.assertFalse(seen['after-earlier-db'])
+        self.assertNotIn('before', check['moved_aside'])
+        self.assertEqual(check['status'], 'passed')
+
+    def run_check_with(self, run):
+        steps = builder_steps()
+        steps['measure-after'] = improve.STEP_FUNCTIONS['measure-after']
+        options = ('--apply-changes',)
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                     generalization=GENERALIZATION)
+        self.assertEqual(code, 3, err)
+        self.deliver(demo_patch('self.assertTrue(number)'))
+        with mock.patch.object(improve, 'run_benchmark', run):
+            code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                         generalization=GENERALIZATION)
+        self.assertEqual(code, 3, err)
+        return self.repo.read('tmp/loop/generalization/generalization.json')
+
+    def test_check_without_stub_on_a_markdown_target_gives_passed(self):
+        listed = subprocess.run(['git', '-C', str(ROOT), 'ls-files', 'kb'], check=True, capture_output=True,
+                                text=True).stdout.split()
+        for name in listed:
+            if len(Path(name).parts) == 2:
+                shutil.copyfile(ROOT / name, self.repo.root / name)
+        (self.repo.kb / 'probe.md').write_text('# Pump\n\nA pump is a machine that moves a fluid.\n\n## Valve\n\n'
+                                               'A valve is a device that controls the flow of a fluid.\n',
+                                               encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'code of kb')
+        generalization = dict(targets=['kb/demo/probe.md'], out='generalization')
+        steps = builder_steps()
+        steps['measure-after'] = improve.STEP_FUNCTIONS['measure-after']
+        options = ('--apply-changes',)
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                     generalization=generalization)
+        self.assertEqual(code, 3, err)
+        self.deliver(demo_patch('self.assertTrue(number)'))
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                     generalization=generalization)
+        self.assertEqual(code, 3, err)
+        check = self.repo.read('tmp/loop/generalization/generalization.json')
+        self.assertEqual(check['errors'], [])
+        self.assertIn(check['status'], ('passed', 'failed'))
+        self.assertEqual((check['status'], check['worse'], check['unavailable']), ('passed', [], []))
+        for side in ('before', 'after'):
+            self.assertEqual(check['runs'][side]['returncode'], 0)
+            self.assertTrue((self.repo.root / 'tmp/loop/generalization' / side / 'kb.sqlite3').is_file())
+        moves = {entry['code']: entry['move'] for entry in check['compare']['measures']}
+        self.assertEqual(check['not_measured'], sorted(code for code, move in moves.items()
+                                                       if move == improve.NOT_MEASURED))
+        self.assertEqual([change['status'] for change in
+                          self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']],
+                         ['applied'])
+
     def test_benchmark_command_of_the_check(self):
         command = improve.benchmark_command('/t', ['/a.pdf', '/b.pdf'], Path('/o/after'))
         self.assertEqual(command[1:], ['-B', '/t/kb/benchmark.py', 'run', '--targets', '/a.pdf', '/b.pdf', '--out',
                                        '/o/after', '--db', '/o/after/kb.sqlite3', '--no-agents'])
 
     def test_compare_without_result_gives_unavailable_and_reverts_nothing(self):
-        check, changes, _ = self.run_check(dict(before=dict(M1=2), after=dict(M1=2)))
+        check, changes, _ = self.run_check(dict(before=dict(M1=2, M2=0.5), after=dict(M1=2)))
         self.assertEqual((check['status'], check['worse'], check['unavailable'], check['reverted']),
-                         ('unavailable', [], ['M2', 'M3', 'M4', 'M5'], []))
+                         ('unavailable', [], ['M2'], []))
         self.assertIsNone(check['compare']['passed'])
         self.assertIn('compare: no result', check['errors'][0])
+        self.assertEqual(check['not_measured'], ['M3', 'M4', 'M5'])
         self.assertEqual([change['status'] for change in changes], ['applied'])
         self.assertEqual(self.git('rev-parse', 'HEAD'), changes[0]['commit'])
 
@@ -2495,6 +2564,25 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
                          ('failed', [head]))
         changes = self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']
         self.assertEqual([(change['status'], change['revert_commit']) for change in changes], [('proposal', head)])
+
+
+class RealBenchmarkRunTest(unittest.TestCase):
+    """The commands of the generalization check without stub: run_benchmark of the repository tree builds the database
+    of each side from a Markdown target (kb/benchmark.py run, code steps of kb/build.py), and compare_runs gives a
+    result (passed true or false)."""
+
+    def test_two_runs_of_the_check_give_passed_or_failed(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            target = folder / 'probe.md'
+            target.write_text('# Pump\n\nA pump is a machine that moves a fluid.\n', encoding='utf-8')
+            runs = {side: improve.run_benchmark(ROOT, [str(target)], folder / side) for side in ('before', 'after')}
+            for side, run in runs.items():
+                self.assertEqual(run['returncode'], 0, Path(run['output']).read_text(encoding='utf-8'))
+                self.assertTrue((folder / side / 'kb.sqlite3').is_file())
+            result = improve.compare_runs(folder / 'before', folder / 'after')
+        self.assertIn(result['passed'], (True, False))
+        self.assertEqual((result['passed'], result['worse'], result['unavailable']), (True, [], []))
 
 
 if __name__ == '__main__':
