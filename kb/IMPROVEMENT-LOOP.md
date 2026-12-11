@@ -103,6 +103,8 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
    Code runs `kb/build.py --rerun STEP` from the first build step that the selected findings name, with the existing options of `kb/build.py` only. The loop adds no option to `kb/build.py` and writes nothing into the build state or the build folder. The briefs of the agents of the agent steps hold the items of the input inside the target: `kb/improve.py` writes these items into `DIR/iteration-N/content-change/STEP.json`, and the workflow script of the iteration gives each agent this file. A missing record blocks nothing: the build records it as open work.
 
+   `kb/build.py` stops with the status `waiting` at each agent step. Step `content-change` then waits for the output files of the agents of that build step: the marker file `BUILD_OUT/agent-done/STEP.json`, or the output file of each batch of step `decision-review`. `kb/improve.py` stops with the exit code 3, before steps `measure-after`, `close` and `report`. The next call of `kb/improve.py` runs no second `kb/build.py --rerun`. While an output file is missing, the call runs no build and waits again. With each output file present, the call runs `kb/build.py` without `--rerun`, and `kb/build.py` continues from its build state. Step `content-change` ends when `kb/build.py` stops at no agent step.
+
 
 7. **`measure-after`**
 
