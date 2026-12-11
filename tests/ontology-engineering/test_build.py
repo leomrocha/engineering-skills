@@ -714,8 +714,9 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(texts['doc:c'][1], 'rdf')
         self.assertEqual(texts['doc:a'], (self.out / 'docling' / 'a.json', 'docling'))
         head, pump, absent, missing = build.form_locations(
-            texts, [('doc:a', 'head'), ('', 'pump'), ('doc:a', 'pump'), ('doc:x', 'pump')])
-        self.assertEqual([entry['document_id'] for entry in head], ['doc:a'])
+            texts, [('doc:b', 'head'), ('', 'pump'), ('doc:a', 'pump'), ('doc:x', 'pump')])
+        # The text file of doc:b holds the word head. The source of doc:a holds head only as an HTML tag.
+        self.assertEqual([entry['document_id'] for entry in head], ['doc:b'])
         self.assertEqual([(entry['document_id'], entry['format']) for entry in pump], [('doc:c', 'rdf')])
         self.assertTrue(pump[0]['span_keys'])
         self.assertEqual(absent, [])

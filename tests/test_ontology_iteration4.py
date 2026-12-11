@@ -1533,7 +1533,7 @@ class GateTests(GateFixture, unittest.TestCase):
         pitfalls = sorted(c['pitfall'] for c in generic['checks'] if c['kind'] == 'oops')
         oops = out['oops']
         self.assertEqual(sorted(k for k in oops if k.startswith('P')), pitfalls)
-        self.assertEqual(oops['not_detectable'], generic['oops_not_detectable'])
+        self.assertEqual(oops['not_detectable'], list(generic['oops_not_detectable']))
         self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in pitfalls) else 'FAIL')
         self.assertEqual(oops['P02']['check'], 'oops.P02')
         lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
