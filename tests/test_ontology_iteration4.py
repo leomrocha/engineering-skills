@@ -996,8 +996,11 @@ class DefectFileTests(unittest.TestCase):
             target = sqlite3.connect(path)
             self.db.backup(target)
             target.close()
-            # The command closure adds the record of the rule file of kb/triage.py: no file in this folder.
-            closure = dict(ontology.closure(self.db), triage_rules=dict(file=None, sha256=None))
+            # The command closure adds the record of the rule files of kb/triage.py: no rule file of the knowledge
+            # base in this folder, and the generic rule file kb/triage_rules.json.
+            rules = triage.read_rule_set(path, Path(tmp) / 'triage_rules.json')
+            self.assertEqual((rules['file'], rules['generic_file']), (None, str(triage.RULES_FILE)))
+            closure = dict(ontology.closure(self.db, rules.pop('rules')), triage_rules=rules)
             for check, expected in (('closure', closure), ('coverage', ontology.coverage(self.db)),
                                     ('structure', ontology.structure(self.db))):
                 defects = Path(tmp) / 'out' / f'{check}.json'
@@ -1478,7 +1481,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(options['status'], 'NONSTANDARD')
         self.assertEqual(options['rules_file'], str(rules.resolve()))
         self.assertEqual(options['nonstandard']['rules_file'],
-                         dict(value=str(rules.resolve()), standard=str(ROOT / 'kb' / 'triage_rules.json')))
+                         dict(value=str(rules.resolve()), standard=str(self.folder.resolve() / 'triage_rules.json')))
 
     def test_gate_writes_one_file_with_the_sections_source_and_derived(self):
         before = hashlib.sha256(self.db.read_bytes()).hexdigest()
@@ -1493,7 +1496,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(written['derived']['violates'], 0)
         self.assertEqual(written['derived']['reasoning_run']['run_id'], self.run_id)
         checks_file = str((self.folder / 'checks.json').resolve())
-        rules_file = str(ROOT / 'kb' / 'triage_rules.json')
+        rules_file = str(self.folder.resolve() / 'triage_rules.json')
         self.assertEqual(written['checks']['options'], dict(
             status='STANDARD', checks_file=checks_file, generic_file=str(ROOT / 'kb' / 'checks.json'),
             rules_file=rules_file, nonstandard={}))

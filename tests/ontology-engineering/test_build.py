@@ -399,9 +399,10 @@ class BuildTest(unittest.TestCase):
     def add_decisions(self, kb_rules=False):
         """Four form decisions of doc:a: one rule decision (http) and three other decisions (head, pump, valve). The
         candidate of pump has noise null and method statistical. kb_rules False: rule noise-url (test noise url) of
-        the rule file of the test replaces kb/triage_rules.json (triage.RULES_FILE). kb_rules True: rule kb-http (test
-        prefix http) is in the file triage_rules.json in the folder of the database, and the generic rule file of the
-        test holds only rule ident (test noise identifier_part), which matches no candidate."""
+        the generic rule file of the test replaces kb/triage_rules.json (triage.RULES_FILE). kb_rules True: rule
+        kb-http (test prefix http) is in the file triage_rules.json in the folder of the database, and the generic
+        rule file of the test holds only rule ident (test noise identifier_part), which matches no candidate. The
+        rules of the folder of the database come before the generic rules."""
         rule = {'triage_rule_id': 'noise-url', 'test': {'noise': ['url']}, 'decision': 'not_a_term',
                 'reason': 'URL part'}
         generic = self.tmp / 'rules.json'
@@ -506,7 +507,7 @@ class BuildTest(unittest.TestCase):
     def test_review_step_excludes_the_decisions_of_a_rule_of_the_rule_file_of_the_kb_folder(self):
         self.build()
         self.add_decisions(kb_rules=True)
-        self.assertEqual([r['triage_rule_id'] for r in build.check_rules(self.db)], ['ident', 'kb-http'])
+        self.assertEqual([r['triage_rule_id'] for r in build.check_rules(self.db)], ['kb-http', 'ident'])
         # The check of the step terms lists the rule of the KB folder: the rule has strings and no valid sample.
         unchecked = build.check_lists(self.db, 'terms')['lists']['closure.triage_rule_unchecked']
         self.assertEqual([row[0] for row in unchecked], ['kb-http'])

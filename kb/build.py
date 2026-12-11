@@ -119,8 +119,8 @@ remaining items of each list. The key remaining of the file holds the rows of ea
 holds the item key of each row, in the same order: an open_work entry copies the list name and the item key. The
 records of the database stay unchanged. The as-of date of the checks is the key as_of of the checks.json of the KB
 folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
-kb/triage_rules.json (kb/triage.py RULES_FILE) and from the file triage_rules.json in the folder of --db, when this file
-exists (check_rules). The record of an accepted step holds the result file and the counts.
+the file triage_rules.json in the folder of --db, when this file exists, and then from kb/triage_rules.json
+(kb/triage.py RULES_FILE; check_rules). The record of an accepted step holds the result file and the counts.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
@@ -469,13 +469,10 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
 
 
 def check_rules(db):
-    """The triage rules of the checks on the database file db: the rules of kb/triage_rules.json (triage.RULES_FILE),
-    then the rules of the file triage_rules.json in the folder of db, when this file exists and is another file."""
-    rules = list(triage.read_rules(triage.rules_path())['rules'])
-    kb_rules = Path(db).resolve().parent / 'triage_rules.json'
-    if kb_rules.is_file() and kb_rules != Path(triage.rules_path()).resolve():
-        rules += triage.read_rules(kb_rules)['rules']
-    return rules
+    """The triage rules of the checks on the database file db (triage.read_rule_set): the rules of the file
+    triage_rules.json in the folder of db, when this file exists, then the rules of kb/triage_rules.json
+    (triage.RULES_FILE)."""
+    return triage.read_rule_set(db)['rules']
 
 
 def check_lists(db, step):

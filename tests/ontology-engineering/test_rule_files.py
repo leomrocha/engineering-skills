@@ -1,4 +1,5 @@
-"""Checks file of the ontology KB: kb/ontology-engineering/checks.json over the generic file kb/checks.json."""
+"""Rule files of the ontology KB: kb/ontology-engineering/checks.json over the generic file kb/checks.json, and the
+triage rules of kb/ontology-engineering/triage_rules.json with the generic rules of kb/triage_rules.json."""
 import json
 import sys
 import tempfile
@@ -8,8 +9,40 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "kb"))
 import ontology  # noqa: E402
+import triage  # noqa: E402
 
 FOLDER = ROOT / "kb"
+
+
+def candidate(normalized, noise=None):
+    return dict(document_id="D", normalized=normalized, language="en", method="statistical", occurrences=1,
+                passage_id=None, noise=noise)
+
+
+class TriageRulesTest(unittest.TestCase):
+    """The rules of kb/ontology-engineering/triage_rules.json come before the generic rules of kb/triage_rules.json.
+    The database file of the KB folder stays closed: triage.read_rule_set takes only its folder."""
+
+    def setUp(self):
+        self.kb_file = FOLDER / "ontology-engineering" / "triage_rules.json"
+        self.rules = triage.read_rule_set(FOLDER / "ontology-engineering" / "ontology.sqlite3")
+
+    def test_the_rule_files(self):
+        self.assertEqual(self.rules["file"], str(self.kb_file.resolve()))
+        self.assertEqual(self.rules["generic_file"], str((FOLDER / "triage_rules.json").resolve()))
+        self.assertEqual([r["triage_rule_id"] for r in self.rules["rules"]],
+                         ["tr-oe-url", "tr-oe-ident-2", "url", "ident", "prefix", "name"])
+
+    def test_each_rule_acts_only_on_the_candidates_that_it_decides(self):
+        rows = [candidate("example.org", noise="url"), candidate("rdf", noise="identifier_part"),
+                candidate("prefix declaration"), candidate("creator name"), candidate("ontology")]
+        decided = {row["normalized"]: (triage.first_rule(self.rules["rules"], row) or {}).get("triage_rule_id")
+                   for row in rows}
+        self.assertEqual(decided, {"example.org": "tr-oe-url", "rdf": "tr-oe-ident-2", "prefix declaration": "prefix",
+                                   "creator name": "name", "ontology": None})
+        self.assertEqual(triage.rule_strings(self.rules["rules"], rows),
+                         {"tr-oe-url": {"example.org"}, "tr-oe-ident-2": {"rdf"}, "url": set(), "ident": set(),
+                          "prefix": {"prefix declaration"}, "name": {"creator name"}})
 
 
 class ChecksTest(unittest.TestCase):

@@ -142,6 +142,9 @@ class ExtractionAndTriageTests(unittest.TestCase):
             out = run('--as-of', AS_OF, 'closure', '--defects', str(Path(tmp) / 'defects.json'))
             self.assertEqual(out['triage_rule_unchecked']['count'], 1)
             self.assertEqual(out['triage_rules']['file'], str((Path(tmp) / 'triage_rules.json').resolve()))
+            # The generic rules of kb/triage_rules.json apply too. Rule tr:noise of the knowledge base comes first and
+            # decides the candidate, so the generic rule url has no string and no generic rule is unchecked.
+            self.assertEqual(out['triage_rules']['generic_file'], str(triage.RULES_FILE))
             rule['sample'] = dict(seed='s', size=1, terms=0, checked_on=AS_OF)
             (Path(tmp) / 'triage_rules.json').write_text(json.dumps(dict(rules=[rule])))
             self.assertEqual(run('triage'), dict(inserted={'tr:noise': 1}, skipped=[]))

@@ -2,14 +2,17 @@ import json
 import re
 import sqlite3
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "kb"))
+sys.path.insert(0, str(ROOT / "tests"))
 import ontology  # noqa: E402
 import skillcheck  # noqa: E402
 import triage  # noqa: E402
+from test_ontology import AS_OF, new_db  # noqa: E402
 
 FOLDER = ROOT / "kb"
 
@@ -42,6 +45,86 @@ class TriageRulesTest(unittest.TestCase):
         self.assertEqual(self.decide(candidate("creator name")), "name")
         self.assertIsNone(self.decide(candidate("editor note")))
         self.assertIsNone(self.decide(candidate("class expression")))
+
+
+class RuleSetTest(unittest.TestCase):
+    """Generic rules alone and generic rules with the rules of a knowledge base folder, with fixture rule files and a
+    fixture database (triage.read_rule_set)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.folder = Path(self.tmp.name)
+        self.generic = [dict(triage_rule_id="g-url", test=dict(noise=["url"]), decision="not_a_term", reason="URL part."),
+                        dict(triage_rule_id="g-prefix", test=dict(prefix=["prefix "]), decision="not_a_term",
+                             reason="Part of a prefix declaration.")]
+        (self.folder / "generic.json").write_text(json.dumps(dict(rules=self.generic)))
+        self.patch = triage.RULES_FILE
+        triage.RULES_FILE = (self.folder / "generic.json").resolve()
+        self.addCleanup(setattr, triage, "RULES_FILE", self.patch)
+        self.db_path = self.folder / "kb.sqlite3"
+
+    def candidates(self, db):
+        document = db.execute("SELECT document_id FROM source_document ORDER BY 1").fetchone()[0]
+        ontology.load(db, dict(candidates=[dict(document_id=document, term="www example", language="en",
+                                                method="statistical", noise="url"),
+                                           dict(document_id=document, term="prefix ex", language="en",
+                                                method="statistical", noise=None),
+                                           dict(document_id=document, term="pump", language="en",
+                                                method="statistical", noise=None)]))
+
+    def test_generic_rules_alone(self):
+        rules = triage.read_rule_set(self.db_path)
+        self.assertEqual((rules["file"], rules["sha256"]), (None, None))
+        self.assertEqual(rules["generic_file"], str(triage.RULES_FILE))
+        self.assertEqual(rules["rules"], self.generic)
+        self.assertEqual(triage.first_rule(rules["rules"], candidate("example.org", noise="url"))["triage_rule_id"],
+                         "g-url")
+        self.assertEqual(triage.first_rule(rules["rules"], candidate("prefix ex"))["triage_rule_id"], "g-prefix")
+        self.assertIsNone(triage.first_rule(rules["rules"], candidate("pump")))
+        db = new_db()
+        self.candidates(db)
+        self.assertEqual(triage.rule_strings(rules["rules"], triage.candidates(db)),
+                         {"g-url": {"www example"}, "g-prefix": {"prefix ex"}})
+        self.assertEqual(triage.apply(db, rules["rules"]), dict(inserted={}, skipped=["g-url", "g-prefix"]))
+
+    def test_rules_of_the_knowledge_base_come_before_the_generic_rules(self):
+        kb_rule = dict(triage_rule_id="kb-url", test=dict(noise=["url"]), decision="not_a_term", reason="URL part.",
+                       sample=dict(seed="s", size=1, terms=0, checked_on=AS_OF))
+        (self.folder / "triage_rules.json").write_text(json.dumps(dict(rules=[kb_rule])))
+        rules = triage.read_rule_set(self.db_path)
+        self.assertEqual(rules["file"], str((self.folder / "triage_rules.json").resolve()))
+        self.assertEqual([r["triage_rule_id"] for r in rules["rules"]], ["kb-url", "g-url", "g-prefix"])
+        db = new_db()
+        self.candidates(db)
+        # Each rule acts only on the candidates that it decides: rule kb-url takes the URL candidate, the generic rule
+        # g-url gets no string, and the generic rule g-prefix keeps its candidate.
+        self.assertEqual(triage.rule_strings(rules["rules"], triage.candidates(db)),
+                         {"kb-url": {"www example"}, "g-url": set(), "g-prefix": {"prefix ex"}})
+        self.assertEqual(triage.unchecked(db, rules["rules"]), [["g-prefix", None, None, 1]])
+        self.assertEqual(triage.sample(db, rules["rules"], "kb-url", 5, "s")["sample"], ["www example"])
+        self.assertEqual(triage.apply(db, rules["rules"]), dict(inserted={"kb-url": 1}, skipped=["g-prefix"]))
+        self.assertEqual(db.execute("SELECT normalized FROM tmp_build_form_decision").fetchall(), [("www example",)])
+        # The command closure applies the same rules: the rule decision needs no review.
+        report = ontology.closure(db, rules["rules"])
+        self.assertEqual(report["decision_without_review"]["count"], 0)
+        self.assertEqual(report["triage_rule_unchecked"]["items"], [["g-prefix", None, None, 1]])
+
+    def test_a_rule_id_occurs_once_in_the_two_files(self):
+        same = dict(self.generic[0], test=dict(prefix=["http"]))
+        (self.folder / "triage_rules.json").write_text(json.dumps(dict(rules=[same])))
+        with self.assertRaisesRegex(ValueError, "g-url occurs twice"):
+            triage.read_rule_set(self.db_path)
+
+    def test_the_option_rules_gives_another_file_of_the_knowledge_base(self):
+        other = self.folder / "other.json"
+        other.write_text(json.dumps(dict(rules=[dict(triage_rule_id="kb-x", test=dict(prefix=["x "]),
+                                                     decision="not_a_term", reason="x")])))
+        rules = triage.read_rule_set(self.db_path, other)
+        self.assertEqual(rules["file"], str(other.resolve()))
+        self.assertEqual([r["triage_rule_id"] for r in rules["rules"]], ["kb-x", "g-url", "g-prefix"])
+        # The generic rule file given as the file of the knowledge base gives the generic rules once.
+        self.assertEqual(triage.read_rule_set(self.db_path, triage.RULES_FILE)["rules"], self.generic)
 
 
 class ChecksTest(unittest.TestCase):
