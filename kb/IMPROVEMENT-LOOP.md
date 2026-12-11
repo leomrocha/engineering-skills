@@ -50,6 +50,8 @@
 
 An iteration starts from the current knowledge base, the current build folder and the current code. No iteration rebuilds a knowledge base from scratch. No iteration deletes a knowledge base to start again.
 
+An iteration runs on the database and the build folder of the build: the key `db` of the iteration file names the database of the key `db` of the build state, and the key `build_out` names the folder of the key `out` of the build state. No code of the loop prepares a copy of a build folder. A copy of a build folder keeps the paths of the original folder in its build state. `kb/improve.py` refuses a build state whose key `db` or key `out` names another database or another folder: step `content-change` fails and runs no `kb/build.py`. Each run of `kb/build.py --out FOLDER` writes `FOLDER` into the key `out`, and the keys `reruns`, `step_checks`, `step_checks_before_rerun` and `records` keep the paths of the original folder. `kb/improve.py` also refuses a build state when one of these 4 keys names another build folder: a value of a key `out`, of an option `--out` or of a prefix `out=`, or a path outside the build folder whose last 2 or more parts name a file of the build folder.
+
 An iteration adds content and improves the existing records. Where the iteration needs a change, the iteration also improves the code, the skills, the scripts, the instructions and the commands.
 
 ## Iteration file and command
