@@ -157,3 +157,50 @@ The OWL 2 RL reasoner of the build (`kb/build.py` step `reason`) derives these a
 |---|---|---|---|---|
 | CQ-OC-81 | L2 | Which super-properties of skos:broadMatch does the OWL 2 RL reasoner derive that SKOS does not state directly? | http://www.w3.org/2004/02/skos/core#broaderTransitive; http://www.w3.org/2004/02/skos/core#semanticRelation. SKOS states skos:broader and skos:mappingRelation directly. Rule scm-spo derives the other two. | S013, lines 400, 402, 275, 319, 389; S009, section 4.3, table 9, rule scm-spo |
 | CQ-OC-82 | L2 | Which BFO classes does the OWL 2 RL reasoner derive as a domain of is about (IAO_0000136)? | http://purl.obolibrary.org/obo/BFO_0000031; http://purl.obolibrary.org/obo/BFO_0000002; http://purl.obolibrary.org/obo/BFO_0000001. IAO states the domain information content entity (IAO_0000030). Rule scm-dom1 derives each superclass of that domain as a domain. | S031, lines 1337, 4167; S029, lines 1315, 926; S009, section 4.3, table 9, rule scm-dom1 |
+
+## Questions from the passages of the knowledge base
+
+Agents of workflow plan-continue wrote these questions from the spans of the DoclingDocument files of the knowledge base. Each expected answer comes from the span text.
+
+| ID | Level | Question | Expected answer | Source |
+|---|---|---|---|---|
+| CQ-OC-83 | L1 | Which node expression types does the SHACL Advanced Features document define? | Focus Node Expression; Constant Term Expression; Function Expression; Path Expression; Filter Shape Expression; Intersection Expression; Union Expression. | OC-S017, span #/texts/792 |
+| CQ-OC-84 | L1 | Which rule types does the SHACL Advanced Features document define? | Triple rules; SPARQL rules. | OC-S017, span #/texts/1228 |
+| CQ-OC-85 | L1 | Which execution order does a SHACL rule or shape have when sh:order is unspecified, according to the SHACL Advanced Features document? | 0. | OC-S017, span #/texts/1393 |
+| CQ-OC-86 | L1 | For which properties must each triple rule of the SHACL Advanced Features document have exactly one value? | sh:subject; sh:predicate; sh:object. | OC-S017, span #/texts/1586 |
+| CQ-OC-87 | L1 | Into which categories does the PROV-O ontology description group its terms? | Starting Point Terms; Expanded Terms; Qualified Terms. | OC-S021, span #/texts/377 |
+| CQ-OC-88 | L1 | Which PROV-O expanded classes are subclasses of prov:Agent? | http://www.w3.org/ns/prov#Person; http://www.w3.org/ns/prov#SoftwareAgent; http://www.w3.org/ns/prov#Organization. | OC-S021, span #/texts/1450; OC-S021, span #/texts/1467; OC-S021, span #/texts/1484 |
+| CQ-OC-89 | L1 | How many terms does the Dublin Core Metadata Element Set contain, according to the DCMI Metadata Terms specification? | 15. | OC-S023, span #/texts/252 |
+| CQ-OC-90 | L1 | Which terms does the DCMI Type Vocabulary contain? | Collection; Dataset; Event; Image; InteractiveResource; MovingImage; PhysicalObject; Service; Software; Sound; StillImage; Text. | OC-S023, span #/texts/234 |
+| CQ-OC-91 | L1 | Which OWL reasoners does Owlready2 include? | HermiT; Pellet. | OC-S037, span #/texts/34 |
+| CQ-OC-92 | L1 | How many profiles of OWL 2 does the OWL 2 Profiles document describe? | 3. | OC-S009, span #/texts/173 |
+| CQ-OC-93 | L1 | Which kinds of RDF term can be the subject of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax? | IRI; blank node. | OC-S001, span #/texts/558 |
+| CQ-OC-94 | L1 | Which kinds of RDF term can be the object of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax? | IRI; literal; blank node. | OC-S001, span #/texts/558 |
+| CQ-OC-95 | L1 | How many default graphs does an RDF dataset comprise, according to RDF 1.1 Concepts and Abstract Syntax? | 1. | OC-S001, span #/texts/893 |
+| CQ-OC-96 | L1 | How many items does the parser state of Turtle contain, according to RDF 1.1 Turtle? | 5. | OC-S004, span #/texts/1505 |
+| CQ-OC-97 | L1 | Which media type does RDF 1.1 Turtle give to Turtle content? | text/turtle. | OC-S004, span #/texts/674 |
+| CQ-OC-98 | L1 | Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview? | RDF/XML. | OC-S006-owl2-overview, span #/texts/69 |
+| CQ-OC-99 | L1 | Which profiles does the OWL 2 Document Overview name as sub-languages of OWL 2? | OWL 2 EL; OWL 2 QL; OWL 2 RL. | OC-S006-owl2-overview, span #/texts/82 |
+| CQ-OC-100 | L1 | How many core specification documents define the OWL 2 ontology language normatively, according to the OWL 2 Document Overview? | 5. | OC-S006-owl2-overview, span #/texts/102 |
+| CQ-OC-101 | L1 | Which kinds of entities does the OWL 2 Structural Specification name? | classes; datatypes; object properties; data properties; annotation properties; named individuals. | OC-S008-owl2-syntax, span #/texts/410 |
+| CQ-OC-102 | L1 | Which inference problems does the OWL 2 Direct Semantics list? | Ontology Consistency; Ontology Entailment; Ontology Equivalence; Ontology Equisatisfiability; Class Expression Satisfiability; Class Expression Subsumption; Instance Checking; Boolean Conjunctive Query Answering. | OC-S010-owl2-direct-semantics, span #/texts/198 |
+| CQ-OC-103 | L1 | Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview? | RDF/XML. | OC-S006, span #/texts/132 |
+| CQ-OC-104 | L1 | How many core specification documents normatively define the OWL 2 ontology language, according to the documentation roadmap of the OWL 2 Document Overview? | 5. | OC-S006, span #/texts/234 |
+| CQ-OC-105 | L1 | Which two semantics give meaning to OWL 2 ontologies, according to the OWL 2 Document Overview? | Direct Semantics; RDF-Based Semantics. | OC-S006, span #/texts/158 |
+| CQ-OC-106 | L1 | Which two parts make up a SWRL rule axiom? | antecedent; consequent. | OC-S020, span #/texts/155 |
+| CQ-OC-107 | L1 | Which forms can an atom of a SWRL rule have? | C(x); P(x,y); sameAs(x,y); differentFrom(x,y); builtIn(r,x,...). | OC-S020, span #/texts/155 |
+| CQ-OC-108 | L1 | Does SWRL treat an empty consequent of a rule as trivially not holding (false)? | yes. | OC-S020, span #/texts/155 |
+| CQ-OC-109 | L1 | Which items does the table of each SPARQL 1.1 entailment regime describe? | Name; IRI; Legal Graphs; Legal Queries; Illegal Handling; Entailment; Inconsistency; Query Answers. | OC-S019, span #/texts/552 |
+| CQ-OC-110 | L1 | Which compliance levels can the Jena RDFSRuleReasoner work at? | Full; Default; Simple. | OC-S039, span #/texts/481 |
+| CQ-OC-111 | L1 | Which values does the Jena GenericRuleReasoner parameter PROPruleMode accept? | forward; forwardRETE; backward; hybrid. | OC-S039, span #/texts/1036 |
+| CQ-OC-112 | L1 | Into which two parts does ROBOT divide its code? | robot-core; robot-command. | OC-S033, span #/texts/173 |
+| CQ-OC-113 | L1 | Which groups of relations does BFO 2.0 distinguish? | Instance-level relations; Type-level relations; Instance-type relations. | OC-S030, span #/texts/75; OC-S030, span #/texts/77; OC-S030, span #/texts/80; OC-S030, span #/texts/83 |
+| CQ-OC-114 | L1 | How many asserted is_a parents can each node of an asserted taxonomy of universals have at most, under the BFO 2.0 monohierarchy principle? | 1. | OC-S030, span #/texts/133 |
+| CQ-OC-115 | L1 | Which kinds of regions does BFO 2.0 classify as occurrents? | temporal regions; spatiotemporal regions. | OC-S030, span #/texts/203 |
+| CQ-OC-116 | L1 | Which Docker images provide the Ontology Development Kit (ODK)? | obolibrary/odklite; obolibrary/odkfull. | OC-S034, span #/texts/88 |
+| CQ-OC-117 | L1 | For which formats does the OWL API include read and write support? | RDF/XML; OWL/XML; Functional syntax; Manchester syntax; Turtle; OBO. | OC-S036, span #/texts/2 |
+| CQ-OC-118 | L1 | For which formats does the OWL API include write support only? | KRSS; DL syntax; LaTeX. | OC-S036, span #/texts/2 |
+| CQ-OC-119 | L1 | Which SKOS class and which SKOS property define an ordered collection of concepts, according to the SKOS Primer? | skos:OrderedCollection; skos:memberList. | OC-S014, span #/texts/855 |
+| CQ-OC-120 | L1 | Which terms make up the RDF collection vocabulary in RDF 1.1 Semantics? | rdf:List; rdf:first; rdf:rest; rdf:nil. | OC-S003, span #/texts/1313 |
+| CQ-OC-121 | L1 | Which classes of containers does the RDF container vocabulary describe in RDF 1.1 Semantics? | rdf:Seq; rdf:Bag; rdf:Alt. | OC-S003, span #/texts/1273 |
+| CQ-OC-122 | L1 | Which kinds of informal competency questions does the Grüninger and Fox paper give for the activity ontology? | Temporal projection; Planning and scheduling; Execution monitoring and external events; Time-based competition. | OC-S026, span #/texts/24 |

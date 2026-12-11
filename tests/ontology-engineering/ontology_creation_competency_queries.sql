@@ -4333,3 +4333,329 @@ SELECT DISTINCT e.iri FROM current_fact f JOIN anchor a ON f.subject = a.entity_
 JOIN kb_entity e ON e.entity_id = f.object
 WHERE f.predicate = 'rdfs:domain' AND f.origin = 'derived' AND instr(e.iri, 'BFO') > 0
 ORDER BY 1;
+
+-- CQ: CQ-OC-83
+-- question: Which node expression types does the SHACL Advanced Features document define?
+-- expect: [["Constant Term Expression"], ["Filter Shape Expression"], ["Focus Node Expression"], ["Function Expression"], ["Intersection Expression"], ["Path Expression"], ["Union Expression"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate IN ('rdfs:subClassOf', 'rdf:type')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'node expression')
+ORDER BY 1;
+
+-- CQ: CQ-OC-84
+-- question: Which rule types does the SHACL Advanced Features document define?
+-- expect: [["SPARQL rules"], ["Triple rules"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate = 'rdfs:subClassOf'
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'rule' AND entity_id LIKE 'sh:%')
+ORDER BY 1;
+
+-- CQ: CQ-OC-85
+-- question: Which execution order does a SHACL rule or shape have when sh:order is unspecified, according to the SHACL Advanced Features document?
+-- expect: [[0]]
+SELECT CAST(f.object AS INTEGER)
+FROM current_fact f
+WHERE f.subject = 'sh:order'
+  AND f.predicate = 'sh:defaultValue';
+
+-- CQ: CQ-OC-86
+-- question: For which properties must each triple rule of the SHACL Advanced Features document have exactly one value?
+-- expect: [["sh:object"], ["sh:predicate"], ["sh:subject"]]
+SELECT DISTINCT f.subject
+FROM current_fact f
+WHERE f.predicate = 'rdfs:domain'
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'triple rule')
+ORDER BY 1;
+
+-- CQ: CQ-OC-87
+-- question: Into which categories does the PROV-O ontology description group its terms?
+-- expect: [["Expanded Terms"], ["Qualified Terms"], ["Starting Point Terms"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'PROV-O')
+ORDER BY 1;
+
+-- CQ: CQ-OC-88
+-- question: Which PROV-O expanded classes are subclasses of prov:Agent?
+-- expect: [["http://www.w3.org/ns/prov#Organization"], ["http://www.w3.org/ns/prov#Person"], ["http://www.w3.org/ns/prov#SoftwareAgent"]]
+SELECT DISTINCT e.iri
+FROM current_fact f
+JOIN kb_entity e ON e.entity_id = f.subject
+WHERE f.predicate = 'rdfs:subClassOf'
+  AND f.object = 'prov:Agent'
+ORDER BY 1;
+
+-- CQ: CQ-OC-89
+-- question: How many terms does the Dublin Core Metadata Element Set contain, according to the DCMI Metadata Terms specification?
+-- expect: [[15]]
+SELECT count(DISTINCT e.entity_id)
+FROM current_entity e
+JOIN kb_namespace n ON substr(e.iri, 1, length(n.iri)) = n.iri
+JOIN entity_definition d ON d.entity_id = e.entity_id
+JOIN kb_meaning m ON m.meaning_id = d.meaning_id
+JOIN passage_citation p ON p.passage_id = m.passage_id
+WHERE n.iri LIKE '%element%'
+  AND p.title = 'DCMI Metadata Terms';
+
+-- CQ: CQ-OC-90
+-- question: Which terms does the DCMI Type Vocabulary contain?
+-- expect: [["Collection"], ["Dataset"], ["Event"], ["Image"], ["InteractiveResource"], ["MovingImage"], ["PhysicalObject"], ["Service"], ["Software"], ["Sound"], ["StillImage"], ["Text"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050', 'rdfs:isDefinedBy')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'DCMI Type Vocabulary')
+ORDER BY 1;
+
+-- CQ: CQ-OC-91
+-- question: Which OWL reasoners does Owlready2 include?
+-- expect: [["HermiT"], ["Pellet"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+JOIN entity_definition d ON d.entity_id = f.subject
+JOIN kb_meaning m ON m.meaning_id = d.meaning_id
+JOIN passage_citation p ON p.passage_id = m.passage_id
+WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl reasoners')
+  AND p.title LIKE '%Owlready2%'
+ORDER BY 1;
+
+-- CQ: CQ-OC-92
+-- question: How many profiles of OWL 2 does the OWL 2 Profiles document describe?
+-- expect: [[3]]
+SELECT count(DISTINCT f.subject)
+FROM current_fact f
+JOIN entity_definition d ON d.entity_id = f.subject
+JOIN kb_meaning m ON m.meaning_id = d.meaning_id
+JOIN passage_citation p ON p.passage_id = m.passage_id
+WHERE f.predicate = 'rdf:type'
+  AND f.object = 'oc:OWL2Profile'
+  AND p.title = 'OWL 2 Profiles';
+
+-- CQ: CQ-OC-93
+-- question: Which kinds of RDF term can be the subject of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax?
+-- expect: [["IRI"], ["blank node"]]
+WITH d AS (
+  SELECT e.definition AS t FROM entity_definition e JOIN entity_label n ON n.entity_id = e.entity_id
+  WHERE n.label = 'RDF triple'),
+seg AS (SELECT substr(substr(t, instr(t, 'subject')), 1, instr(substr(substr(t, instr(t, 'subject')), 2), 'the ')) AS s FROM d)
+SELECT DISTINCT CASE WHEN instr(l.label, 'RDF ') = 1 THEN substr(l.label, length('RDF ') + 1) ELSE l.label END
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND c.label = 'RDF term'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.language = 'en'
+JOIN seg
+WHERE f.predicate = 'rdfs:subClassOf'
+  AND p.title = 'RDF 1.1 Concepts and Abstract Syntax'
+  AND instr(seg.s, CASE WHEN instr(l.label, 'RDF ') = 1 THEN substr(l.label, length('RDF ') + 1) ELSE l.label END) > 0
+ORDER BY 1;
+
+-- CQ: CQ-OC-94
+-- question: Which kinds of RDF term can be the object of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax?
+-- expect: [["IRI"], ["blank node"], ["literal"]]
+WITH d AS (
+  SELECT e.definition AS t FROM entity_definition e JOIN entity_label n ON n.entity_id = e.entity_id
+  WHERE n.label = 'RDF triple'),
+seg AS (SELECT substr(t, instr(t, 'object')) AS s FROM d)
+SELECT DISTINCT CASE WHEN instr(l.label, 'RDF ') = 1 THEN substr(l.label, length('RDF ') + 1) ELSE l.label END
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND c.label = 'RDF term'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.language = 'en'
+JOIN seg
+WHERE f.predicate = 'rdfs:subClassOf'
+  AND p.title = 'RDF 1.1 Concepts and Abstract Syntax'
+  AND instr(seg.s, CASE WHEN instr(l.label, 'RDF ') = 1 THEN substr(l.label, length('RDF ') + 1) ELSE l.label END) > 0
+ORDER BY 1;
+
+-- CQ: CQ-OC-95
+-- question: How many default graphs does an RDF dataset comprise, according to RDF 1.1 Concepts and Abstract Syntax?
+-- expect: [[1]]
+SELECT count(DISTINCT g.entity_id)
+FROM entity_label g
+JOIN current_fact f ON f.subject = g.entity_id
+JOIN entity_label d ON d.entity_id = f.object
+JOIN passage_citation p ON p.passage_id = f.passage_id
+WHERE g.label = 'default graph' AND d.label = 'RDF dataset'
+  AND p.title = 'RDF 1.1 Concepts and Abstract Syntax';
+
+-- CQ: CQ-OC-96
+-- question: How many items does the parser state of Turtle contain, according to RDF 1.1 Turtle?
+-- expect: [[5]]
+SELECT count(DISTINCT f.object)
+FROM entity_label s
+JOIN current_fact f ON f.subject = s.entity_id
+WHERE lower(s.label) = 'parser state'
+  AND f.predicate IN ('dct:hasPart', 'obo:BFO_0000051');
+
+-- CQ: CQ-OC-97
+-- question: Which media type does RDF 1.1 Turtle give to Turtle content?
+-- expect: [["text/turtle"]]
+SELECT DISTINCT f.object
+FROM entity_label t
+JOIN current_fact f ON f.subject = t.entity_id
+JOIN entity_label m ON m.entity_id = f.predicate
+JOIN passage_citation p ON p.passage_id = f.passage_id
+WHERE t.label = 'Turtle' AND lower(m.label) = 'media type'
+  AND p.title = 'RDF 1.1 Turtle'
+ORDER BY 1;
+
+-- CQ: CQ-OC-98
+-- question: Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?
+-- expect: [["RDF/XML"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND c.label = 'concrete syntax'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate = 'rdf:type' AND p.title LIKE '%OWL 2%Document Overview%'
+ORDER BY 1;
+
+-- CQ: CQ-OC-99
+-- question: Which profiles does the OWL 2 Document Overview name as sub-languages of OWL 2?
+-- expect: [["OWL 2 EL"], ["OWL 2 QL"], ["OWL 2 RL"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND c.label = 'OWL 2' || ' profile'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate = 'rdf:type' AND p.title LIKE '%OWL 2%Document Overview%'
+ORDER BY 1;
+
+-- CQ: CQ-OC-100
+-- question: How many core specification documents define the OWL 2 ontology language normatively, according to the OWL 2 Document Overview?
+-- expect: [[5]]
+SELECT count(DISTINCT f.subject)
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) LIKE '%core specification%'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2%Document Overview%';
+
+-- CQ: CQ-OC-101
+-- question: Which kinds of entities does the OWL 2 Structural Specification name?
+-- expect: [["annotation properties"], ["classes"], ["data properties"], ["datatypes"], ["named individuals"], ["object properties"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) IN ('entity', 'entities')
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2%Structural Specification%'
+ORDER BY 1;
+
+-- CQ: CQ-OC-102
+-- question: Which inference problems does the OWL 2 Direct Semantics list?
+-- expect: [["Boolean Conjunctive Query Answering"], ["Class Expression Satisfiability"], ["Class Expression Subsumption"], ["Instance Checking"], ["Ontology Consistency"], ["Ontology Entailment"], ["Ontology Equisatisfiability"], ["Ontology Equivalence"]]
+SELECT DISTINCT l.label
+FROM current_fact f
+JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) LIKE '%inference problem%'
+JOIN passage_citation p ON p.passage_id = f.passage_id
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2 Direct Semantics%'
+ORDER BY 1;
+
+-- CQ: CQ-OC-103
+-- question: Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?
+-- expect: [["RDF/XML"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate = 'rdf:type' AND f.object = 'oc:ConcreteSyntax' AND p.title LIKE '%OWL 2%Document Overview%' ORDER BY 1;
+
+-- CQ: CQ-OC-104
+-- question: How many core specification documents normatively define the OWL 2 ontology language, according to the documentation roadmap of the OWL 2 Document Overview?
+-- expect: [[5]]
+SELECT count(DISTINCT f.subject) FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id WHERE p.title LIKE '%OWL 2%Document Overview%' AND p.summary LIKE '%Documentation Roadmap%' AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) LIKE '%core specification%');
+
+-- CQ: CQ-OC-105
+-- question: Which two semantics give meaning to OWL 2 ontologies, according to the OWL 2 Document Overview?
+-- expect: [["Direct Semantics"], ["RDF-Based Semantics"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id JOIN entity_label l ON l.form_type = 'canonical' AND l.language = 'en' AND l.entity_id IN (f.subject, f.object) WHERE p.title LIKE '%OWL 2%Document Overview%' AND lower(l.label) LIKE '%semantics%' ORDER BY 1;
+
+-- CQ: CQ-OC-106
+-- question: Which two parts make up a SWRL rule axiom?
+-- expect: [["antecedent"], ["consequent"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'rule axiom') ORDER BY 1;
+
+-- CQ: CQ-OC-107
+-- question: Which forms can an atom of a SWRL rule have?
+-- expect: [["C(x)"], ["P(x,y)"], ["builtIn(r,x,...)"], ["differentFrom(x,y)"], ["sameAs(x,y)"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'atom') ORDER BY 1;
+
+-- CQ: CQ-OC-108
+-- question: Does SWRL treat an empty consequent of a rule as trivially not holding (false)?
+-- expect: [["yes"]]
+SELECT 'yes' AS answer WHERE EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = 'oc:SemanticWebRuleLanguage' AND lower(d.definition) LIKE '%empty consequent%') UNION ALL SELECT 'no' WHERE EXISTS (SELECT 1 FROM current_entity WHERE entity_id = 'oc:SemanticWebRuleLanguage') AND NOT EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = 'oc:SemanticWebRuleLanguage' AND lower(d.definition) LIKE '%empty consequent%');
+
+-- CQ: CQ-OC-109
+-- question: Which items does the table of each SPARQL 1.1 entailment regime describe?
+-- expect: [["Entailment"], ["IRI"], ["Illegal Handling"], ["Inconsistency"], ["Legal Graphs"], ["Legal Queries"], ["Name"], ["Query Answers"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object = 'oc:EntailmentRegime' ORDER BY 1;
+
+-- CQ: CQ-OC-110
+-- question: Which compliance levels can the Jena RDFSRuleReasoner work at?
+-- expect: [["Default"], ["Full"], ["Simple"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate = 'rdf:type' AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) LIKE '%compliance level%') ORDER BY 1;
+
+-- CQ: CQ-OC-111
+-- question: Which values does the Jena GenericRuleReasoner parameter PROPruleMode accept?
+-- expect: [["backward"], ["forward"], ["forwardRETE"], ["hybrid"]]
+SELECT DISTINCT f.object FROM current_fact f WHERE f.subject IN (SELECT entity_id FROM current_entity WHERE entity_id LIKE '%PROPruleMode') AND f.object_kind <> 'entity' ORDER BY 1;
+
+-- CQ: CQ-OC-112
+-- question: Into which two parts does ROBOT divide its code?
+-- expect: [["robot-command"], ["robot-core"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'ROBOT') ORDER BY 1;
+
+-- CQ: CQ-OC-113
+-- question: Which groups of relations does BFO 2.0 distinguish?
+-- expect: [["Instance-level relations"], ["Instance-type relations"], ["Type-level relations"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id JOIN entity_label l ON l.entity_id = f.subject WHERE p.title LIKE '%BFO 2.0%' AND l.form_type = 'canonical' AND l.language = 'en' AND lower(l.label) LIKE '%relations%' ORDER BY 1;
+
+-- CQ: CQ-OC-114
+-- question: How many asserted is_a parents can each node of an asserted taxonomy of universals have at most, under the BFO 2.0 monohierarchy principle?
+-- expect: [[1]]
+SELECT max(n) FROM (SELECT f.subject, count(DISTINCT f.object) AS n FROM current_fact f WHERE f.predicate = 'rdfs:subClassOf' AND f.object_kind = 'entity' AND f.subject LIKE 'obo:BFO%' AND f.object LIKE 'obo:BFO%' GROUP BY f.subject);
+
+-- CQ: CQ-OC-115
+-- question: Which kinds of regions does BFO 2.0 classify as occurrents?
+-- expect: [["spatiotemporal regions"], ["temporal regions"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate = 'rdfs:subClassOf' AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'occurrent') AND l.language = 'en' AND l.label LIKE '%regions' ORDER BY 1;
+
+-- CQ: CQ-OC-116
+-- question: Which Docker images provide the Ontology Development Kit (ODK)?
+-- expect: [["obolibrary/odkfull"], ["obolibrary/odklite"]]
+SELECT DISTINCT l.label FROM entity_definition d JOIN entity_label l ON l.entity_id = d.entity_id WHERE lower(d.definition) LIKE '%docker%' AND lower(d.definition) LIKE '%ontology development kit%' AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
+
+-- CQ: CQ-OC-117
+-- question: For which formats does the OWL API include read and write support?
+-- expect: [["Functional syntax"], ["Manchester syntax"], ["OBO"], ["OWL/XML"], ["RDF/XML"], ["Turtle"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate IN ('rdfs:seeAlso', 'rdf:type') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl api') AND l.form_type = 'canonical' AND l.language = 'en' AND EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = f.subject AND lower(d.definition) LIKE '%read%' AND lower(d.definition) LIKE '%write%') ORDER BY 1;
+
+-- CQ: CQ-OC-118
+-- question: For which formats does the OWL API include write support only?
+-- expect: [["DL syntax"], ["KRSS"], ["LaTeX"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate IN ('rdfs:seeAlso', 'rdf:type') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl api') AND l.form_type = 'canonical' AND l.language = 'en' AND EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = f.subject AND lower(d.definition) LIKE '%write%') ORDER BY 1;
+
+-- CQ: CQ-OC-119
+-- question: Which SKOS class and which SKOS property define an ordered collection of concepts, according to the SKOS Primer?
+-- expect: [["skos:OrderedCollection"], ["skos:memberList"]]
+SELECT DISTINCT d.entity_id FROM entity_definition d WHERE lower(d.definition) LIKE '%ordered collection of concepts%' UNION SELECT f.subject FROM current_fact f JOIN entity_definition d ON d.entity_id = f.object WHERE f.predicate = 'rdfs:domain' AND lower(d.definition) LIKE '%ordered collection of concepts%' ORDER BY 1;
+
+-- CQ: CQ-OC-120
+-- question: Which terms make up the RDF collection vocabulary in RDF 1.1 Semantics?
+-- expect: [["rdf:List"], ["rdf:first"], ["rdf:nil"], ["rdf:rest"]]
+WITH coll AS (SELECT f.object AS e FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE lower(l.label) = 'rdf collection' AND f.predicate = 'rdfs:seeAlso' AND f.object LIKE 'rdf:%') SELECT DISTINCT e FROM coll UNION SELECT f.subject FROM current_fact f JOIN coll ON f.object = coll.e WHERE f.predicate IN ('rdfs:domain', 'rdfs:range') AND f.subject LIKE 'rdf:%' ORDER BY 1;
+
+-- CQ: CQ-OC-121
+-- question: Which classes of containers does the RDF container vocabulary describe in RDF 1.1 Semantics?
+-- expect: [["rdf:Alt"], ["rdf:Bag"], ["rdf:Seq"]]
+SELECT DISTINCT f.subject FROM current_fact f WHERE f.predicate = 'rdfs:subClassOf' AND f.object IN (SELECT s.object FROM current_fact s JOIN entity_label l ON l.entity_id = s.subject WHERE lower(l.label) = 'rdf container' AND s.predicate = 'rdfs:seeAlso') ORDER BY 1;
+
+-- CQ: CQ-OC-122
+-- question: Which kinds of informal competency questions does the Grüninger and Fox paper give for the activity ontology?
+-- expect: [["Execution monitoring and external events"], ["Planning and scheduling"], ["Temporal projection"], ["Time-based competition"]]
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate = 'rdfs:subClassOf' AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'informal competency question') AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
