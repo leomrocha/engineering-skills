@@ -25,8 +25,10 @@ OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
-  extract       Code. kb/extract.py extract: DoclingDocument files of HTML and Markdown, manifest.json with the
-                PDF metadata (key pdf).
+  extract       Code. kb/extract.py extract: DoclingDocument files of HTML, Markdown and database sources (SQLite
+                files, kb/EXTRACT.md section "Database sources"), manifest.json with the PDF metadata (key pdf). The
+                record of the step holds database_gaps: the key database_gaps of manifest.json for each database
+                source with a truncated table or a table without a row key (database_gaps).
   plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
   seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
   pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
@@ -108,8 +110,9 @@ Term documents (term_documents). The step terms gets one entry for each file of 
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
 and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
 reason (null, or the cause of a null text). A file of class docling has text OUT/docling/ID.json, format docling and
-map OUT/spans/maps/ID.json. A file of class structured has the text file of rdf_text (the RDF/XML source
-file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
+map OUT/spans/maps/ID.json. A database source is a file of class docling: the steps after step extract read its
+DoclingDocument file and never open the database file. A file of class structured has the text file of rdf_text
+(the RDF/XML source file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
 OUT/terms-input/ID.map.json maps the IRI of each span of the text file (the span locator) to a passage of section
 sec:ID. The passage of a span is the passage of the line of its IRI in the source file (locator FILE:LINE, as step
 rdfimport writes it), or the passage with the IRI as locator when the source file gives no line for the IRI. In an RDF/XML source file, the line of an IRI is the line of the
@@ -357,6 +360,14 @@ def import_structured(db, source_list, out, domain):
     return {'files': [entry['id'] for entry in entries]}
 
 
+def database_gaps(out):
+    """The record of step extract (module text): the key database_gaps of each entry of OUT/manifest.json that holds
+    a truncated table or a table without a row key (kb/extract.py database_document). Result: {ID: GAPS}."""
+    return {entry['id']: entry['database_gaps'] for entry in extract.read_manifest(out)['files']
+            if any((entry.get('database_gaps') or {}).get(key) for key in ('truncated_tables',
+                                                                           'tables_without_row_key'))}
+
+
 def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pages=extract.SHORT_PDF_PAGES,
              extractions=None):
     """Run one code step. Returns a small record of what it did. extractions: the folder of the Docling
@@ -369,6 +380,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     if step == 'extract':
         folder = ['--extractions', extractions] if extractions is not None else []
         run_program('extract.py', 'extract', '--source-list', source_list, '--out', out, *folder)
+        return {'database_gaps': database_gaps(out)}
     elif step == 'plan':
         return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
     elif step == 'pdf-stitch':
