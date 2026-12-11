@@ -1,6 +1,7 @@
 """Improvement loop of a knowledge base (kb/IMPROVEMENT-LOOP.md): iteration file, run configuration, state and resume.
 
 Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR [--apply-changes]
+Command: uv run python -B kb/improve.py apply --proposal FILE
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
@@ -96,6 +97,39 @@ the content-change.json of the earlier call. When that file names the same first
 an entry of reruns at the index reruns_before with this step, kb/build.py --rerun ran already: with the exit code 0
 in content-change.json, the command runs no build and returns the stored summary; else the command runs kb/build.py
 with the same options without --rerun, and kb/build.py resumes from its build state (key resumed true).
+
+Step builder-change (step_builder_change): for each selected finding of selection.json with the cause builder, in the
+order of selection.json (number K from 1), the command writes the brief DIR/iteration-N/builder-change/briefs/K.json:
+the finding, the paths of the targets of kind files, apply_changes, the change file changes/K.json, the patch file
+changes/K.patch, the keys of the change file (CHANGE_KEYS) and the rules of the agents. The workflow script of the
+iteration gives the brief to one writer agent, one reviewer agent and one fixer agent. The agents change no tracked
+file: they write the patch (a unified diff relative to the repository root) and, last, the change file with the keys
+finding, patch (the path of the patch, or null for no change), tests (the test identifiers that the change adds or
+changes), reason (first line: the change) and evidence. While a change file is absent, the step waits: the command
+writes the briefs, records the missing files in the key stopped_at of DIR/state.json and stops with the exit code 3
+(AgentsPending); a later call resumes at the step. With each change file present, the command takes each change: it
+copies the tracked files of the working tree into DIR/iteration-N/builder-change/trials/K/tree (a Git repository of its
+own), checks the patch there with git apply --check, applies it, runs the tests of the change (the identifiers of the
+key tests and the test module of each changed file, change_tests) and removes the copy; the test output stays in
+trials/K/tests.txt. A patch that fails the check fails the change (to-review.md). The command applies the change to the
+working tree and commits it (apply_to_repo) only when apply_changes is true, each file of the patch lies inside a target
+of kind files, the patch removes or renames no table and no column (schema_reasons), the tests pass and the files of
+the patch hold no uncommitted change. Else the command writes the proposal DIR/iteration-N/proposals/P-K.json with the
+patch P-K.patch beside it (keys PROPOSAL_KEYS) and records the reasons in the key kept_as_proposal. The commit stages
+only the files of the patch (explicit path list, git commit --only) under the commit lock of the process
+(COMMIT_LOCK), with the message fix(SCOPE): iteration N, CHANGE (SCOPE: the first part of the path of the first file;
+CHANGE: the first line of the reason). The command writes the result of each change into changes/K.result.json and
+the summary into DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a
+result with the status applying (an interruption during the apply) gives the status applied when the last commit
+holds the message of the change.
+
+Command apply (apply_proposal): the command reads the proposal file FILE under a folder that Git ignores, checks its
+keys (PROPOSAL_KEYS) and refuses a proposal without test identifiers or with files other than the files of its patch
+(exit code 2). The command checks the patch with git apply --check on the working tree, then applies it on a copy of
+the tracked files in the folder P-K.apply beside the proposal and runs the tests of the key tests and of the changed
+modules there. When the check and the tests pass, the command applies the patch to the working tree and commits it
+(apply_to_repo, commit lock) with exit code 0. When the check or a test fails, the command applies nothing (exit code
+1). The command writes the result into P-K.apply.json beside the proposal.
 """
 import argparse
 import contextlib
@@ -109,6 +143,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 
 import build
 import ontology
@@ -167,6 +202,15 @@ class Refusal(Exception):
         super().__init__('; '.join(self.messages))
 
 
+class AgentsPending(Exception):
+    """A step that waits for the files of its agents. files: the paths of the missing files. The run stops with the
+    exit code 3, and a later call resumes at the step."""
+
+    def __init__(self, files):
+        self.files = [str(path) for path in files]
+        super().__init__(', '.join(self.files))
+
+
 def now():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -218,15 +262,11 @@ def out_dir(root, value):
 
 def apply_changes_value(option, env):
     """apply_changes: true with the option --apply-changes, else the key APPLY_CHANGES of env (true or false), else
-    false. Refusal for another value of the key."""
-    if option:
-        return True
-    text = (env.get('APPLY_CHANGES') or '').strip().lower()
-    if text in ('', 'false'):
-        return False
-    if text == 'true':
-        return True
-    raise Refusal([f'.env APPLY_CHANGES={env.get("APPLY_CHANGES")}: the value is neither true nor false'])
+    false (settings.flag). Refusal for another value of the key."""
+    try:
+        return settings.flag(settings.APPLY_CHANGES, option, env)
+    except ValueError as error:
+        raise Refusal([str(error)]) from None
 
 
 def positive_int(value):
@@ -592,7 +632,8 @@ def step_context(root, out, state, entry, config, iteration, step, done):
 
 def run(root, out, state, entries, config, steps=None):
     """Run the steps of each iteration from the first unfinished step. Write DIR/state.json after each step. Return 0
-    when each step of each iteration is finished, else 3 (a step without code)."""
+    when each step of each iteration is finished, else 3 (a step without code, or a step that waits for the files of
+    its agents: AgentsPending)."""
     steps = STEP_FUNCTIONS if steps is None else steps
     out = Path(out)
     state['run_iterations'] = len(entries)
@@ -621,6 +662,12 @@ def run(root, out, state, entries, config, steps=None):
                 try:
                     outputs = steps[step](context) or {}
                     record = dict(iteration=iteration, step=step, status='done', outputs=outputs, at=now())
+                except AgentsPending as pending:  # the step waits for the files of its agents
+                    state['stopped_at'] = dict(iteration=iteration, step=step, waiting=pending.files)
+                    write_json(out / 'state.json', state)
+                    print(f'iteration {iteration}: step {step} waits for the files of its agents; the run stops before '
+                          f'the end of the step: {", ".join(pending.files)}', file=sys.stderr)
+                    return 3
                 except Exception as error:  # a failure of one step stops no other step
                     append_review(review, f'Step {step}: failure',
                                   f'Iteration {iteration}, step `{step}`: {type(error).__name__}: {error}')
@@ -1426,11 +1473,554 @@ def step_content_change(context):
                 files=summary['files'], build_status=summary['build_status'], next_step=summary['next_step'])
 
 
+BUILDER_CHANGE_FILE = 'builder-change.json'
+# Keys of a change file of the agents of step builder-change; patch is the path of a unified diff or null (no change).
+CHANGE_KEYS = ('finding', 'patch', 'tests', 'reason', 'evidence')
+PROPOSAL_KEYS = ('proposal_id', 'iteration', 'finding', 'files', 'patch', 'tests', 'test_result', 'reason',
+                 'evidence')
+# The commit lock of the process: one apply and one commit at a time (kb/IMPROVEMENT-LOOP.md, section "Git").
+COMMIT_LOCK = threading.RLock()
+HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
+GIT_HEADER = re.compile(r'^diff --git a/(\S+) b/(\S+)$')
+# An added line that removes or renames a table, a column, a view, an index or a trigger.
+SCHEMA_REMOVAL = re.compile(r'\b(DROP\s+(TABLE|COLUMN|VIEW|INDEX|TRIGGER)|RENAME\s+(TO|COLUMN))\b', re.I)
+# A line of a table definition in any file: a CREATE TABLE text or a column definition NAME TYPE.
+TABLE_LINE = re.compile(r'\bCREATE\s+TABLE\b|^\s*\w+\s+(TEXT|INTEGER|REAL|BLOB|NUMERIC)\b', re.I)
+# A stored key in a line of a .json or .jsonl file.
+JSON_KEY = re.compile(r'"(\w+)"\s*:')
+# A stored key in a line of a .py file: a quoted key of a dict text, a quoted subscript, a keyword of dict(...).
+PY_KEYS = (re.compile(r'[\'"](\w+)[\'"]\s*:'), re.compile(r'\[[\'"](\w+)[\'"]\]'))
+PY_DICT_KEYWORD = re.compile(r'\b(\w+)=(?!=)')
+
+
+def parse_patch(text):
+    """The files, the removed lines and the added lines of the unified diff text: dict(files, removed, added), with
+    removed and added as dicts from file to the list of lines. A file is a path relative to the repository root
+    (prefix a/ or b/ removed); a rename gives both paths."""
+    files, removed, added = [], {}, {}
+    old = new = 0
+    source = current = None
+    for line in text.splitlines():
+        if old > 0 or new > 0:
+            tag = line[:1]
+            if tag == '-':
+                removed.setdefault(current, []).append(line[1:])
+                old -= 1
+            elif tag == '+':
+                added.setdefault(current, []).append(line[1:])
+                new -= 1
+            elif tag != '\\':
+                old, new = old - 1, new - 1
+            continue
+        hunk = HUNK.match(line)
+        if hunk:
+            old = int(hunk.group(1)) if hunk.group(1) is not None else 1
+            new = int(hunk.group(2)) if hunk.group(2) is not None else 1
+            continue
+        header = GIT_HEADER.match(line)
+        names = []
+        if header:
+            names = list(header.groups())
+            source = current = header.group(2)
+        elif line.startswith(('--- ', '+++ ')):
+            name = line[4:].split('\t')[0].strip()
+            if name != '/dev/null':
+                name = name[2:] if name.startswith(('a/', 'b/')) else name
+                names = [name]
+                if line.startswith('--- '):
+                    source = current = name
+                else:
+                    current = name
+            elif line.startswith('+++ '):
+                current = source
+        for name in names:
+            if name not in files:
+                files.append(name)
+    return dict(files=files, removed=removed, added=added)
+
+
+def stored_keys(file, line):
+    """The stored keys of a line of the file: the keys of JSON_KEY in a .json or .jsonl file, the keys of PY_KEYS and,
+    in a line with dict(, the keywords of PY_DICT_KEYWORD in a .py file."""
+    name = str(file)
+    if name.endswith(('.json', '.jsonl')):
+        return JSON_KEY.findall(line)
+    if not name.endswith('.py'):
+        return []
+    keys = [key for pattern in PY_KEYS for key in pattern.findall(line)]
+    if 'dict(' in line:
+        keys += PY_DICT_KEYWORD.findall(line)
+    return keys
+
+
+def schema_reasons(parsed):
+    """The reasons that keep a change a proposal also with apply_changes true (kb/IMPROVEMENT-LOOP.md: a change that
+    renames or removes a table, a column or a stored key):
+    a removed or changed line of a .sql file, and a removed or changed line of a table definition (TABLE_LINE) of
+    another file (a change that only adds a table or a column removes no line; a trailing comma counts as no change);
+    a removed stored key (stored_keys) of a .json, .jsonl or .py file that no added line of the same file holds;
+    an added line with DROP or RENAME of a table, a column, a view, an index or a trigger."""
+    reasons = []
+    for file, lines in parsed['removed'].items():
+        added = parsed['added'].get(file, [])
+        kept = {line.strip().rstrip(',') for line in added}
+        sql = str(file).endswith('.sql')
+        gone = [line.strip() for line in lines
+                if line.strip() and line.strip().rstrip(',') not in kept
+                and (sql and not line.strip().startswith('--') or not sql and TABLE_LINE.search(line))]
+        if gone:
+            reasons.append(f'{file}: the change removes or changes the line {gone[0]!r} (a table or a column)')
+        added_text = '\n'.join(added)
+        keys = []
+        for line in lines:
+            for key in stored_keys(file, line):
+                if key not in keys and not re.search(rf'\b{re.escape(key)}\b', added_text):
+                    keys.append(key)
+        if keys:
+            reasons.append(f'{file}: the change removes or renames the stored keys {", ".join(keys)}')
+    for file, lines in parsed['added'].items():
+        for line in lines:
+            if SCHEMA_REMOVAL.search(line):
+                reasons.append(f'{file}: the change adds the line {line.strip()!r} (removal or rename)')
+    return reasons
+
+
+def path_errors(files):
+    """The refusal texts of the files of a patch: an absolute path, a path with .., a path under tmp/ or _local/."""
+    errors = []
+    for name in files:
+        path = Path(name)
+        if path.is_absolute() or '..' in path.parts or not path.parts:
+            errors.append(f'{name}: no path relative to the repository root')
+        elif path.parts[0] in OUT_FOLDERS:
+            errors.append(f'{name}: a path under {path.parts[0]}/ is no tracked file of a change')
+    return errors
+
+
+def change_tests(tree, files, tests):
+    """The test identifiers of a change: the identifiers tests, then the test module of each changed file: a file
+    tests/.../test_X.py gives the module of its path below tests/; a file .../X.py gives test_X when tree/tests/test_X.py
+    exists."""
+    ids = [name for name in tests]
+    for name in files:
+        path = Path(name)
+        if path.suffix != '.py':
+            continue
+        if path.parts[0] == 'tests' and path.name.startswith('test_'):
+            module = '.'.join(path.with_suffix('').parts[1:])
+        elif (Path(tree) / 'tests' / f'test_{path.stem}.py').is_file():
+            module = f'test_{path.stem}'
+        else:
+            continue
+        if module not in ids:
+            ids.append(module)
+    return ids
+
+
+def copy_tracked(root, tree):
+    """Write each tracked file of the commit HEAD of the repository root into the folder tree, and make tree a Git
+    repository of its own (git apply in tree then reads the paths from tree). The copy holds no uncommitted change of
+    the working tree: the tests of a trial see the tree of the commit of the change (HEAD and the patch). The command
+    reads HEAD into a temporary index file beside tree; the index of root stays unchanged."""
+    tree = Path(tree).resolve()
+    tree.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=str(tree.parent / 'trial.index'))
+    try:
+        for args in (['read-tree', 'HEAD'], ['checkout-index', '-a', '-f', f'--prefix={tree}/']):
+            done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
+            if done.returncode != 0:
+                raise ValueError(f'git {" ".join(args)}: {done.stderr.strip()}')
+    finally:
+        Path(env['GIT_INDEX_FILE']).unlink(missing_ok=True)
+    made = subprocess.run(['git', 'init', '-q', str(tree)], capture_output=True, text=True)
+    if made.returncode != 0:
+        raise ValueError(f'git init {tree}: {made.stderr.strip()}')
+
+
+def run_tests(tree, ids, output):
+    """Run the tests ids in the folder tree (python -B -m unittest; tree/tests is on the module path, so the
+    identifiers of unittest discover -s tests resolve). Result: ids, returncode, ran, passed, output."""
+    if not ids:
+        return dict(ids=[], returncode=None, ran=0, passed=False, output=None, reason='the change names no test')
+    env = dict(os.environ)
+    env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(Path(tree) / 'tests'), env.get('PYTHONPATH')]))
+    result = subprocess.run([sys.executable, '-B', '-m', 'unittest', *ids], cwd=tree, env=env, capture_output=True,
+                            text=True)
+    Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
+    ran = RAN_TESTS.search(result.stderr)
+    count = int(ran.group(1)) if ran else 0
+    return dict(ids=ids, returncode=result.returncode, ran=count, passed=result.returncode == 0 and count > 0,
+                output=str(output))
+
+
+def trial(root, patch, files, tests, folder):
+    """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
+    (copy_tracked), then run the tests of the change (change_tests) there. The copy leaves the working tree of root unchanged; the command removes the copy
+    after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    folder = Path(folder)
+    tree = folder / 'tree'
+    if tree.exists():
+        shutil.rmtree(tree)
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        copy_tracked(root, tree)
+        check = git(tree, 'apply', '--check', str(Path(patch).resolve()))
+        if check.returncode != 0:
+            return dict(check=False, check_output=check.stderr.strip(), test_result=None)
+        made = git(tree, 'apply', str(Path(patch).resolve()))
+        if made.returncode != 0:
+            return dict(check=False, check_output=made.stderr.strip(), test_result=None)
+        return dict(check=True, check_output='',
+                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt'))
+    finally:
+        if tree.exists():
+            shutil.rmtree(tree)
+
+
+def commit_change(root, files, message):
+    """Stage the explicit paths files and commit only these paths (git commit --only) with the message, under
+    COMMIT_LOCK. Result: the commit. ValueError for a path of path_errors or a failed git command."""
+    errors = path_errors(files)
+    if errors:
+        raise ValueError('; '.join(errors))
+    with COMMIT_LOCK:
+        added = git(root, 'add', '--', *files)
+        if added.returncode != 0:
+            raise ValueError(f'git add: {added.stderr.strip()}')
+        made = git(root, 'commit', '-q', '--only', '-m', message, '--', *files)
+        if made.returncode != 0:
+            raise ValueError(f'git commit: {made.stderr.strip() or made.stdout.strip()}')
+        return git(root, 'rev-parse', 'HEAD').stdout.strip()
+
+
+def dirty_error(root, files):
+    """The refusal text when the working tree or the index of root holds uncommitted changes of the files, else
+    None."""
+    dirty = git(root, 'status', '--porcelain', '--', *files)
+    if dirty.returncode != 0 or dirty.stdout.strip():
+        return (f'the working tree holds uncommitted changes of the files of the change: '
+                f'{dirty.stdout.strip() or dirty.stderr.strip()}')
+    return None
+
+
+def revert_patch(root, patch, files):
+    """Unstage the files (git reset) and reverse the patch on the working tree of root (git apply --reverse). Result:
+    the error text of a failed git command, or None."""
+    errors = []
+    reset = git(root, 'reset', '-q', '--', *files)
+    if reset.returncode != 0:
+        errors.append(f'git reset: {reset.stderr.strip()}')
+    reverse = git(root, 'apply', '--reverse', str(Path(patch).resolve()))
+    if reverse.returncode != 0:
+        errors.append(f'git apply --reverse: {reverse.stderr.strip()}')
+    return '; '.join(errors) or None
+
+
+def apply_to_repo(root, patch, files, message):
+    """Under COMMIT_LOCK: refuse a file of the patch with uncommitted changes (dirty_error), check the patch with git
+    apply --check, apply it to the working tree of root and commit the files (commit_change). Result: the commit.
+    ValueError with the cause; a failed check applies nothing; a failed commit reverses the patch (revert_patch)."""
+    with COMMIT_LOCK:
+        error = dirty_error(root, files)
+        if error:
+            raise ValueError(error)
+        check = git(root, 'apply', '--check', str(Path(patch).resolve()))
+        if check.returncode != 0:
+            raise ValueError(f'git apply --check: {check.stderr.strip()}')
+        made = git(root, 'apply', str(Path(patch).resolve()))
+        if made.returncode != 0:
+            raise ValueError(f'git apply: {made.stderr.strip()}')
+        try:
+            return commit_change(root, files, message)
+        except ValueError as error:
+            reverted = revert_patch(root, patch, files)
+            if reverted:
+                raise ValueError(f'{error}; the reverse of the patch failed: {reverted}') from error
+            raise ValueError(f'{error}; the command reversed the patch') from error
+
+
+def undo_interrupted_apply(root, patch, files):
+    """Resume of a change with the status applying whose commit is missing: when the files hold uncommitted changes
+    and git apply --reverse --check of the patch passes, unstage the files and reverse the patch, so that the change
+    starts again from the state before the apply. Result: true when the command reversed the patch."""
+    with COMMIT_LOCK:
+        if not dirty_error(root, files):
+            return False
+        if git(root, 'apply', '--reverse', '--check', str(Path(patch).resolve())).returncode != 0:
+            return False
+        error = revert_patch(root, patch, files)
+        if error:
+            raise ValueError(f'resume of an interrupted apply: {error}')
+        return True
+
+
+def commit_message(iteration, files, reason):
+    """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope of the first part of the first file,
+    the iteration and the first line of the reason."""
+    scope = Path(files[0]).parts[0].split('.')[0] if files else 'kb'
+    title = (reason.strip().splitlines() or [''])[0].strip().rstrip('.')
+    return f'fix({scope}): iteration {iteration}, {title}'
+
+
+def last_subject(root):
+    result = git(root, 'log', '-1', '--format=%s')
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def change_errors(change):
+    """The refusal texts of a change file of the agents (CHANGE_KEYS)."""
+    if not isinstance(change, dict):
+        return ['the change file holds no JSON object']
+    errors = [f'key {key} missing' for key in CHANGE_KEYS if key not in change]
+    if errors:
+        return errors
+    if change['patch'] is not None and (not isinstance(change['patch'], str) or not change['patch']):
+        errors.append('patch is no path text and no null')
+    if not isinstance(change['tests'], list) or not all(isinstance(item, str) and item for item in change['tests']):
+        errors.append('tests is no list of test identifiers')
+    if not isinstance(change['reason'], str) or not change['reason'].strip():
+        errors.append('reason is no text')
+    if not isinstance(change['evidence'], list):
+        errors.append('evidence is no list')
+    if not isinstance(change['finding'], list):
+        errors.append('finding is no list of finding keys')
+    return errors
+
+
+def write_proposal(folder, number, iteration, change, files, patch_text, test_result):
+    """Write DIR/iteration-N/proposals/P-K.json and P-K.patch. Result: the path of P-K.json."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    patch = folder / f'P-{number}.patch'
+    patch.write_text(patch_text, encoding='utf-8')
+    proposal = dict(proposal_id=f'P-{number}', iteration=iteration, finding=change['finding'], files=files,
+                    patch=str(patch), tests=change['tests'], test_result=test_result, reason=change['reason'],
+                    evidence=change['evidence'])
+    write_json(folder / f'P-{number}.json', proposal)
+    return folder / f'P-{number}.json'
+
+
+def process_change(context, number, finding, target_files):
+    """The result of the change file K.json of the agents of finding number K (module text, step builder-change):
+    status applied, proposal, no change or failed. The command writes the result into changes/K.result.json; a resume
+    returns a result with another status than applying."""
+    root, folder, iteration = context['root'], context['folder'], context['iteration']
+    change_file = folder / 'changes' / f'{number}.json'
+    result_file = folder / 'changes' / f'{number}.result.json'
+    earlier = json.loads(result_file.read_text(encoding='utf-8')) if result_file.is_file() else None
+    if earlier and earlier.get('status') != 'applying':
+        return earlier
+    result = dict(number=number, finding=dict(check=finding['check'], item=finding['item']), change=str(change_file),
+                  status=None, files=[], commit=None, proposal=None, test_result=None, kept_as_proposal=[])
+
+    def failed(cause):
+        result.update(status='failed', cause=cause)
+        append_review(review_file(context), f'Step builder-change: change {number} failed',
+                      f'Iteration {iteration}, finding `{finding["check"]}` `{json.dumps(finding["item"])}`: {cause}. '
+                      f'File: `{change_file}`.')
+        write_json(result_file, result)
+        return result
+
+    try:
+        change = json.loads(change_file.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        return failed(f'the change file holds no JSON ({error})')
+    errors = change_errors(change)
+    if errors:
+        return failed('; '.join(errors))
+    result['reason'] = change['reason']
+    if change['patch'] is None:
+        result['status'] = 'no change'
+        write_json(result_file, result)
+        return result
+    patch = Path(change['patch'])
+    patch = patch if patch.is_absolute() else change_file.parent / patch
+    try:
+        patch_text = patch.read_text(encoding='utf-8')
+    except OSError as error:
+        return failed(f'no patch file {patch} ({error})')
+    parsed = parse_patch(patch_text)
+    files = parsed['files']
+    result['files'] = files
+    if not files:
+        return failed(f'the patch {patch} names no file')
+    errors = path_errors(files)
+    if errors:
+        return failed('; '.join(errors))
+    message = commit_message(iteration, files, change['reason'])
+    if earlier and earlier.get('status') == 'applying':
+        if last_subject(root) == message:
+            result.update(earlier, status='applied', commit=git(root, 'rev-parse', 'HEAD').stdout.strip())
+            write_json(result_file, result)
+            return result
+        if undo_interrupted_apply(root, patch, files):
+            result['resumed'] = 'the command reversed the patch of an interrupted apply'
+    keep = []
+    if not context['apply_changes']:
+        keep.append('apply_changes is false')
+    outside = [name for name in files if not any(covers(path, name) for path in target_files)]
+    if outside:
+        keep.append(f'the files {", ".join(outside)} lie outside the targets of kind files')
+    keep += schema_reasons(parsed)
+    if not keep:
+        dirty = dirty_error(root, files)
+        if dirty:
+            keep.append(dirty)
+    tried = trial(root, patch, files, change['tests'], folder / 'trials' / str(number))
+    if not tried['check']:
+        return failed(f'git apply --check of {patch} failed on a copy of the tracked files: {tried["check_output"]}')
+    result['test_result'] = tried['test_result']
+    if not tried['test_result']['passed']:
+        cause = tried['test_result'].get('reason') or (
+            f'the tests of the change failed (exit code {tried["test_result"]["returncode"]}, output '
+            f'{tried["test_result"]["output"]})')
+        keep.append(cause)
+        append_review(review_file(context), f'Step builder-change: tests of change {number}',
+                      f'Iteration {iteration}, finding `{finding["check"]}`: {cause}. The change stays a proposal. '
+                      f'File: `{patch}`.')
+    if not keep:
+        write_json(result_file, dict(result, status='applying', message=message))
+        try:
+            result.update(status='applied', commit=apply_to_repo(root, patch, files, message), message=message)
+        except ValueError as error:
+            keep.append(str(error))
+            append_review(review_file(context), f'Step builder-change: apply of change {number}',
+                          f'Iteration {iteration}: {error}. The change stays a proposal. File: `{patch}`.')
+    if keep:
+        proposal = write_proposal(Path(context['out']) / f'iteration-{iteration}' / 'proposals', number, iteration,
+                                  change, files, patch_text, tried['test_result'])
+        result.update(status='proposal', proposal=str(proposal), kept_as_proposal=keep)
+    write_json(result_file, result)
+    return result
+
+
+def step_builder_change(context):
+    """Step builder-change (module text): the brief file of each selected finding with the cause builder, then the
+    change files of the agents as applied changes or proposals."""
+    folder, entry, iteration = context['folder'], context['entry'], context['iteration']
+    selection = json.loads(Path(context['outputs']['select']['selection']).read_text(encoding='utf-8'))
+    findings = [record for record in selection['selected'] if record['cause'] == 'builder']
+    target_files = [path for target in entry['target'] if target['kind'] == 'files' for path in target['paths']]
+    summary = dict(iteration=iteration, kb=entry['kb'], apply_changes=context['apply_changes'],
+                   target_files=target_files, changes=[])
+    if not findings:
+        summary['reason'] = 'no selected finding with the cause builder: the step writes no brief'
+        write_json(folder / BUILDER_CHANGE_FILE, summary)
+        return dict(builder_change=str(folder / BUILDER_CHANGE_FILE), applied=[], proposals=[], commits=[],
+                    failed=0)
+    missing = []
+    (folder / 'changes').mkdir(parents=True, exist_ok=True)
+    for number, finding in enumerate(findings, 1):
+        change = folder / 'changes' / f'{number}.json'
+        write_json(folder / 'briefs' / f'{number}.json', dict(
+            iteration=iteration, kb=entry['kb'], number=number, finding=finding, target_files=target_files,
+            apply_changes=context['apply_changes'],
+            mode='apply' if context['apply_changes'] and target_files else 'proposal', rounds=ROUNDS,
+            change_file=str(change), patch_file=str(folder / 'changes' / f'{number}.patch'), change_keys=CHANGE_KEYS,
+            rules=['The writer agent writes the change as a unified diff relative to the repository root into '
+                   'patch_file, the reviewer agent reviews it and the fixer agent fixes the review findings.',
+                   'The agents change no tracked file: kb/improve.py tests the patch on a copy of the tracked files, '
+                   'applies it and commits it, or writes a proposal.',
+                   'The fixer agent writes change_file last, with the keys change_keys: finding (the finding keys), '
+                   'patch (the path of the patch, or null for no change), tests (the test identifiers that the '
+                   'change adds or changes), reason (first line: the change, for the commit message) and evidence '
+                   '(the files and keys that support the reason).']))
+        if not change.is_file():
+            missing.append(change)
+    if missing:
+        raise AgentsPending(missing)
+    for number, finding in enumerate(findings, 1):
+        try:
+            summary['changes'].append(process_change(context, number, finding, target_files))
+        except Exception as error:  # a failure of one change stops no other change
+            append_review(review_file(context), f'Step builder-change: change {number} failed',
+                          f'Iteration {iteration}: {type(error).__name__}: {error}.')
+            summary['changes'].append(dict(number=number, finding=dict(check=finding['check'], item=finding['item']),
+                                           status='failed', cause=f'{type(error).__name__}: {error}'))
+    write_json(folder / BUILDER_CHANGE_FILE, summary)
+    changes = summary['changes']
+    return dict(builder_change=str(folder / BUILDER_CHANGE_FILE),
+                applied=[change['number'] for change in changes if change['status'] == 'applied'],
+                proposals=[change['proposal'] for change in changes if change['status'] == 'proposal'],
+                commits=[change['commit'] for change in changes if change.get('commit')],
+                failed=sum(1 for change in changes if change['status'] == 'failed'))
+
+
+def apply_proposal(root, path):
+    """Command apply (module text): result (exit code, result dict). The command writes the result into P-K.apply.json
+    beside the proposal file."""
+    path = Path(path).resolve()
+    proposal = read_json(path, 'proposal file')
+    out_dir(root, path.parent)
+    if not isinstance(proposal, dict):
+        raise Refusal([f'proposal file {path}: no JSON object'])
+    missing = [key for key in PROPOSAL_KEYS if key not in proposal]
+    if missing:
+        raise Refusal([f'proposal file {path}: key {key} missing' for key in missing])
+    if not isinstance(proposal['tests'], list) or not proposal['tests']:
+        raise Refusal([f'proposal file {path}: the key tests names no test'])
+    patch = Path(proposal['patch'])
+    patch = patch if patch.is_absolute() else path.parent / patch
+    if not patch.is_file():
+        raise Refusal([f'proposal file {path}: no patch file {patch}'])
+    files = parse_patch(patch.read_text(encoding='utf-8'))['files']
+    errors = path_errors(files) or ([] if files else [f'the patch {patch} names no file'])
+    if sorted(files) != sorted(proposal['files']):
+        errors.append(f'the files of the patch {files} differ from the key files {proposal["files"]}')
+    if errors:
+        raise Refusal([f'proposal file {path}: {error}' for error in errors])
+    folder = path.parent / f'{path.stem}.apply'
+    result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now())
+    check = git(root, 'apply', '--check', str(patch))
+    dirty = dirty_error(root, files)
+    if check.returncode != 0:
+        result.update(status='refused', cause=f'git apply --check: {check.stderr.strip()}')
+    elif dirty:
+        result.update(status='refused', cause=dirty)
+    else:
+        tried = trial(root, patch, files, proposal['tests'], folder)
+        result['test_result'] = tried['test_result']
+        if not tried['check']:
+            result.update(status='refused', cause=f'git apply --check on a copy: {tried["check_output"]}')
+        elif not tried['test_result']['passed']:
+            result.update(status='refused', cause=tried['test_result'].get('reason') or (
+                f'a test failed (exit code {tried["test_result"]["returncode"]}, output '
+                f'{tried["test_result"]["output"]})'))
+        else:
+            try:
+                result.update(status='applied', commit=apply_to_repo(
+                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'])))
+            except ValueError as error:
+                result.update(status='refused', cause=str(error))
+    write_json(path.parent / f'{path.stem}.apply.json', result)
+    return (0 if result['status'] == 'applied' else 1), result
+
+
+def main_apply(argv, root):
+    parser = argparse.ArgumentParser(prog='improve.py apply', description='Check, apply, test and commit a proposal.')
+    parser.add_argument('--proposal', type=Path, required=True, metavar='FILE', help='proposal file P-K.json')
+    a = parser.parse_args(argv)
+    try:
+        code, result = apply_proposal(root, a.proposal)
+    except Refusal as refusal:
+        print('\n'.join(refusal.messages), file=sys.stderr)
+        return 2
+    if code == 0:
+        print(f'{result["proposal"]}: applied, commit {result["commit"]}')
+    else:
+        print(f'{result["proposal"]}: nothing applied: {result["cause"]}', file=sys.stderr)
+    return code
+
+
 STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,
-                       'select': step_select, 'content-change': step_content_change})
+                       'select': step_select, 'builder-change': step_builder_change,
+                       'content-change': step_content_change})
 
 
 def main(argv=None, root=ROOT, steps=None, env=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ['apply']:
+        return main_apply(argv[1:], root)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--iteration', type=Path, required=True, metavar='FILE', help='iteration file')
     parser.add_argument('--run-config', type=Path, required=True, metavar='FILE', help='run configuration')
