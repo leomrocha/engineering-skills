@@ -414,6 +414,8 @@ def upgrade(db):
     """Bring an existing ontology layer to the current schema. Each step runs once.
 
     1. kb_meaning.definition_status leaves the layer, and kb_meaning gets definition_mark (a foreign key to kb_entity).
+       The step runs also on a layer without definition_mark or with a definition_mark without the foreign key
+       (marks_upgrade_needed).
        create then runs marks.apply: each meaning with an empty textual definition gets the mark of the case
        definition_missing (kb/marks.py), or a kb_vocabulary_gap row. No step deletes a meaning.
     2. fact identity with datatype and language: the table is rebuilt with the new unique key, and the ID of
@@ -464,21 +466,36 @@ def upgrade(db):
     return upgrade_decisions(db, script)
 
 
+def marks_upgrade_needed(db):
+    """True when the table kb_meaning exists and is in one of 3 states: it holds the column definition_status, it
+    holds no column definition_mark, or its column definition_mark has no foreign key to kb_entity. upgrade_marks and
+    update_kbs._upgrade_marks use this condition."""
+    columns = [r[1] for r in db.execute('PRAGMA main.table_info(kb_meaning)')]
+    if not columns:
+        return False
+    if 'definition_status' in columns or 'definition_mark' not in columns:
+        return True
+    return not any(r[2] == 'kb_entity' and r[3] == 'definition_mark'
+                   for r in db.execute('PRAGMA main.foreign_key_list(kb_meaning)'))
+
+
 def upgrade_marks(db):
-    """Step 1 of upgrade. A layer with kb_meaning.definition_status: drop the view pointer_meaning and the column
-    definition_status, and add the column definition_mark with its foreign key to kb_entity. A definition_mark column
-    without the foreign key (update-kbs adds a package column without it) goes and comes back with the key; its values
-    come back from marks.apply. Return True when the step ran."""
-    if 'definition_status' not in _columns(db, 'kb_meaning'):
+    """Step 1 of upgrade, for a layer in a state of marks_upgrade_needed. The step drops the view pointer_meaning and
+    the column definition_status, and adds the column definition_mark with its foreign key to kb_entity. A
+    definition_mark column without the foreign key (update-kbs adds a package column without it) goes and comes back
+    with the key; marks.apply writes its values again. Return True when the step ran."""
+    if not marks_upgrade_needed(db):
         return False
     db.commit()
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('DROP VIEW IF EXISTS main.pointer_meaning')
-        if 'definition_mark' in _columns(db, 'kb_meaning'):
+        columns = _columns(db, 'kb_meaning')
+        if 'definition_mark' in columns:
             db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_mark')
         db.execute('ALTER TABLE kb_meaning ADD COLUMN definition_mark TEXT REFERENCES kb_entity')
-        db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_status')
+        if 'definition_status' in columns:
+            db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_status')
     return True
 
 

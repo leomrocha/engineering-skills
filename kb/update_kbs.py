@@ -22,15 +22,20 @@ primary key:
      result lists it.
   5. A user row with a null _last_updated_at and another content than the package row: update-kbs cannot tell a
      user change from a package change. update-kbs keeps the user row, and the result lists it as a conflict.
-update-kbs deletes no row. A package table that the user database does not hold: update-kbs creates it. A package
+The merge deletes no row. A package table that the user database does not hold: update-kbs creates it. A package
 column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
 hold: update-kbs creates it after the tables and the columns.
 
-Ontology layer of an earlier package: a user table kb_meaning with the column definition_status gets the current layer
-after the merge (ontology.create): the column definition_status goes, the column definition_mark gets its foreign key
-to kb_entity, and each meaning with the definition '' gets the mark of the case definition_missing or a
-kb_vocabulary_gap row (kb/marks.py). The step deletes no meaning. The result key marks_upgrade is true when the step
-ran.
+Ontology layer of an earlier package: a user table kb_meaning with the column definition_status, without the column
+definition_mark, or with a column definition_mark without a foreign key (ontology.marks_upgrade_needed) gets the
+current layer after the merge (ontology.create): the column definition_status goes, the column definition_mark gets
+its foreign key to kb_entity, and each meaning with the definition '' gets the mark of the case definition_missing or
+a kb_vocabulary_gap row (kb/marks.py). The step deletes no meaning. The result key marks_upgrade is true when the step
+ran. ontology.create runs every step of ontology.upgrade. Two of these steps can delete rows of an earlier layer:
+drop_removed_tables drops the tables that left the layer. upgrade_decisions moves the form decisions to their new key.
+It deletes each lexical form of a decision that no meaning uses, and each occurrence without a meaning of such a form.
+hist_record_withdrawal keeps each row of a dropped table and each deleted occurrence. A deleted lexical form gets no
+copy: the form decision keeps its written form, its normalized form and its language.
 
 Next install time (next_installed_at): the result gives the next whole UTC second after the merge. update-kbs sets
 _last_updated_at of each user row that the user changed since the install to this time. The caller writes it as
@@ -189,11 +194,11 @@ def _rebuild_indexes(db):
 
 
 def _upgrade_marks(db):
-    """Run ontology.create on a user database whose table kb_meaning holds the column definition_status (see the
-    module text). Return True when the step ran."""
-    if 'definition_status' not in [r[1] for r in db.execute('PRAGMA main.table_info(kb_meaning)')]:
-        return False
+    """Run ontology.create on a user database in a state of ontology.marks_upgrade_needed (see the module text).
+    Return True when the step ran."""
     import ontology
+    if not ontology.marks_upgrade_needed(db):
+        return False
     ontology.create(db)
     return True
 

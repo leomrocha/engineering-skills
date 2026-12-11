@@ -237,6 +237,38 @@ class UpdateKbsTests(unittest.TestCase):
         self.assertEqual((result['tables']['source_document']['updated'],
                           result['tables']['source_document']['kept']), (1, 2))
 
+    def test_upgrades_the_marks_of_an_earlier_ontology_layer(self):
+        """A user layer with kb_meaning.definition_status: one meaning 'pointer' with the definition '', one meaning
+        'defined'. The merge gives the column definition_mark with its foreign key and the mark of the case
+        definition_missing."""
+        script = (ROOT / 'kb' / 'ontology.sql').read_text()
+        with sqlite3.connect(self.user) as db:
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('general','General')")
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:Term','class'),('obo:IAO_0000123','individual')")
+            for meaning_id, definition in (('mP', ''), ('mD', 'A defined term.')):
+                db.execute('INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,reference_title,'
+                           "reference_uri,reference_edition,reference_locator) VALUES(?,'ex:Term','general',?,"
+                           "'general_reference','t','http://example.org/t','1','S1')", (meaning_id, definition))
+            for name in ontology.VIEW_NAME.findall(script):
+                db.execute(f'DROP VIEW IF EXISTS {name}')
+            db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_mark')
+            db.execute("ALTER TABLE kb_meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
+                       "CHECK(definition_status IN ('defined','pointer'))")
+            db.execute("UPDATE kb_meaning SET definition_status='pointer' WHERE definition=''")
+            db.execute("CREATE VIEW pointer_meaning AS SELECT * FROM kb_meaning WHERE definition_status='pointer'")
+        result = self.merge()
+        self.assertTrue(result.get('marks_upgrade'))
+        with sqlite3.connect(self.output) as db:
+            self.assertNotIn('definition_status', [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')])
+            self.assertIn(('kb_entity', 'definition_mark'),
+                          [(r[2], r[3]) for r in db.execute('PRAGMA foreign_key_list(kb_meaning)')])
+            self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='pointer_meaning'").fetchone())
+            self.assertEqual(dict(db.execute('SELECT meaning_id,definition_mark FROM kb_meaning')),
+                             {'mP': 'obo:IAO_0000123', 'mD': None})
+        again = update_kbs.update(self.output, self.package, result['next_installed_at'], self.dir / 'second.sqlite3',
+                                  now='2026-09-01T00:00:00Z')
+        self.assertNotIn('marks_upgrade', again)
+
     def test_command_needs_db_and_writes_the_merge(self):
         out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--package-db', str(self.package), '--installed-at',
                               INSTALLED_AT], capture_output=True, text=True)
