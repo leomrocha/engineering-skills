@@ -1592,9 +1592,11 @@ BATCH_KINDS = ('content-change',)
 PROMPT_TASK_LINE = re.compile(r'^Initial task difficulty level: ([1-4])\. Initial task size: ([1-3])\.$', re.M)
 # Check lists whose items an agent settles by a fixed rule (task difficulty level 2): a check of a triage rule against
 # its listed sample, and a run of a listed command on a document. Each other list gives the task difficulty level 3.
+# kb/IMPROVEMENT-LOOP.md, section "Initial values", lists this value and the owner decision on it.
 LEVEL_2_LISTS = ('triage_rule_unchecked', 'document_without_term_run', 'document_without_recognition')
 # The task of step builder-change has no prompt file: its brief (briefs/K.json) holds its rules. Initial task
 # difficulty level 3 (a code change) and initial task size 1 until the patch gives its changed lines.
+# kb/IMPROVEMENT-LOOP.md, section "Initial values", lists this value and the owner decision on it.
 BUILDER_CHANGE_INITIAL = dict(level=3, size=1)
 # The task difficulty level of a task that a run with the task difficulty level 3 did not solve on the same input.
 ESCALATED_LEVEL = 4

@@ -4,6 +4,7 @@ import copy
 import difflib
 import io
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -2082,6 +2083,41 @@ class TaskLevelAndSizeTest(unittest.TestCase):
         self.assertGreater(finished['content-change.facts']['seconds'], 0)
         self.assertEqual((finished['content-change.checks']['result'], finished['content-change.checks']['seconds']),
                          ('no output', None))
+
+
+class InitialValuesRecordTest(unittest.TestCase):
+    """kb/IMPROVEMENT-LOOP.md, section "Initial values": the record of the initial values and of the owner decision on
+    them. The section lists the same values as kb/improve.py and the prompt files."""
+
+    def setUp(self):
+        text = (ROOT / 'kb' / 'IMPROVEMENT-LOOP.md').read_text(encoding='utf-8')
+        start = text.index('\n### Initial values\n')
+        end = text.find('\n## ', start + 1)
+        self.section = text[start:end if end >= 0 else len(text)]
+
+    def test_section_holds_an_owner_decision_line(self):
+        lines = [line for line in self.section.splitlines() if line.startswith('Owner decision: ')]
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0][len('Owner decision: '):], r'^(none\.|\d{4}-\d{2}-\d{2}: .+\.)$')
+
+    def test_section_lists_the_values_of_the_code(self):
+        lists = re.search(r'^- `LEVEL_2_LISTS`: (.+?)\. ', self.section, re.M)
+        self.assertIsNotNone(lists)
+        self.assertEqual(tuple(re.findall(r'`([^`]+)`', lists.group(1))), improve.LEVEL_2_LISTS)
+        builder = re.search(r'^- `BUILDER_CHANGE_INITIAL`: initial task difficulty level ([1-4]), initial task size '
+                            r'([1-3])\.$', self.section, re.M)
+        self.assertIsNotNone(builder)
+        self.assertEqual(dict(level=int(builder.group(1)), size=int(builder.group(2))),
+                         improve.BUILDER_CHANGE_INITIAL)
+
+    def test_section_lists_the_values_of_each_prompt_file(self):
+        listed = {match.group(1): dict(level=int(match.group(2)), size=int(match.group(3)))
+                  for match in re.finditer(r'^- `([^`]+\.md)`: initial task difficulty level ([1-4]), initial task '
+                                           r'size ([1-3])\.$', self.section, re.M)}
+        prompts = {prompt.name: improve.prompt_task_values(prompt)
+                   for prompt in sorted(AGENT_PROMPT_FOLDER.glob('*.md'))}
+        self.assertTrue(prompts)
+        self.assertEqual(listed, prompts)
 
 
 class ContentChangeTasksTest(MeasureRepoTestCase):
