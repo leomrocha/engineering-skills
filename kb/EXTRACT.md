@@ -26,13 +26,28 @@ The command writes `OUT/manifest.json`.
 
 The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for each entry with a file that code cannot read, and leaves the entry out of `OUT/manifest.json`. The line holds the keys `time`, `id`, `path`, `"status": "invalid-source"` and `reason`. Causes: the entry holds the invalid source mark of `kb/acquire.py` (the line copies its `reason`), the local path holds no file (`file missing`), the file holds no byte (`empty file`), or a read of the file fails (`read failed: ...`). The command writes the mark into no other file and into no database row. After a mark, the command continues with the next entry.
 
-3. **Planning the PDF sequences**
+3. **Running the extraction again**
+
+The command `kb/extract.py extract` reads `OUT/manifest.json` of the earlier run when the file exists. It keeps the finished extraction of each source whose file did not change (function `kept_entry`). The command `kb/build.py --rerun extract` therefore converts only the new and the changed sources. Rules:
+
+1. Kept entry: the earlier manifest holds an entry with the same `id`, the same `source_sha256` as the SHA-256 of the file now, the same `file` and the same `class`. The command copies the earlier entry and runs no metadata read of the file. Each non-empty value of `title`, `publisher`, `edition`, `url`, `licence` and `download_url` of the source list entry replaces the value of `metadata`.
+2. Kept entry of an HTML, Markdown or database file: the keys `docling` and `docling_sha256` stay when the file `OUT/<docling>` exists and its SHA-256 equals `docling_sha256`. The command runs no conversion. When the file does not exist or has another SHA-256, the command converts the source again, as for a new entry.
+3. Kept PDF entry: the key `pdf` stays, with `path` set to the absolute path of the file now. The keys `docling`, `docling_sha256` and `pdf_gaps` stay when the DoclingDocument file exists with that SHA-256. Else the command sets `docling` to null and removes `docling_sha256` and `pdf_gaps`. The assembly of the build then writes the file again from the agent outputs.
+4. An entry with another `source_sha256`, another `file` or another `class`, and an entry that the earlier manifest does not hold, goes through the extraction of item "Converting the sources". A changed file under an existing id is another edition: register it with a new id.
+5. The manifest holds the keys `extracted` and `kept` beside `run_date` and `files`. `extracted` lists the ids that the run read and converted or listed anew. `kept` lists the ids of the kept entries with no conversion in this run. Both lists follow the order of the source list. Each id of `files` is in one of them.
+6. With `--extractions` or the key `extractions` of `kb.json`, the command copies each DoclingDocument file that the run writes. It also copies each kept DoclingDocument file whose source list entry holds no `extraction` value or names a copy that does not exist. A kept entry with an existing copy gets no copy and no write of its source list entry.
+
+An entry with the invalid source mark gets its log line and no manifest entry, also when the earlier manifest holds it. The command prints `N entries listed, K kept`.
+
+New conversion of one source: move its DoclingDocument file `OUT/docling/<id>.json` aside, then run the command again. For an HTML, Markdown or database source, the command then converts that source again and lists its id under `extracted`. For a PDF, the command sets `docling` to null, and the assembly of the build writes the file again from the agent outputs.
+
+4. **Planning the PDF sequences**
 
 `uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]`
 
 The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `source_id`, `pdf` (path of the PDF file), `pages`, `short_pdf_pages` and `sequences` (`sequence`, `start_page`, `end_page`). `N` defaults to 4. `plan.json` is code state. It is no task file for an agent.
 
-4. **Building the span maps**
+5. **Building the span maps**
 
 `uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE spans`
 
