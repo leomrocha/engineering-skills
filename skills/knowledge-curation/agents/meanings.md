@@ -47,7 +47,7 @@ Keep one form record and attach it to each meaning. Run `closure --defects OUT/w
 
 4. **Vocabulary**
 
-Attach the forms to the meaning: one canonical form per language (the singular of a noun), synonyms, abbreviations, acronyms, inflections, variants, misspellings.
+Attach the forms to the meaning: one canonical form per language (the singular of a noun), synonyms, abbreviations, acronyms, inflections, variants, misspellings. A form of another language attaches to the meaning of the same entity, with its language tag. The agent writes no second entity and no second meaning for a translation of a term.
 
 
 5. **Missing definitions**
