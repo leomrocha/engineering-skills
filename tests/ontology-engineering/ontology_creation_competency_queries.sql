@@ -5,7 +5,8 @@
 -- one row for each value, in the order of the SQL text `ORDER BY 1`.
 -- Each query starts from the terms of the question: a form of an entity (view `entity_label`), the local name of an
 -- IRI that the question names, or a prefixed name that the question names. Each query reads the current records
--- (views `current_fact`, `current_meaning`, `entity_label`, `entity_definition`, `passage_citation`).
+-- (views `current_entity`, `current_fact`, `current_meaning`, `entity_label`, `entity_definition`,
+-- `passage_citation`) and the prefixes of table `kb_namespace`.
 -- Records of the knowledge base that the queries read:
 -- 1. A part of a method, a document or a list: a fact `dct:isPartOf` (or BFO `part of`, `obo:BFO_0000050`) to the
 --    whole, or a fact `dct:hasPart` (or BFO `has part`, `obo:BFO_0000051`) from the whole.
@@ -22,6 +23,12 @@
 --    by a phrase of its source definition find the term through that phrase.
 -- 7. An OOPS! pitfall: a concept with a meaning from a document whose title holds `OOPS!`. The code of the pitfall
 --    (for example `P01`) is the end of its entity ID.
+-- 8. A group of classes of a vocabulary: an annotation of the vocabulary (for example `prov:category`) gives
+--    one value to each class of the group.
+-- 9. A section of a source document: a fact or a meaning cites a passage of the section (view
+--    `passage_citation`). The section locator or the passage summary holds the section number.
+-- 10. A rule about a kind of element: the kind (`kb_entity.kind`) of the current entities that hold the
+--    relation of the rule, for example the objects of `rdfs:subClassOf` and `rdf:type` facts.
 
 -- CQ: CQ-OC-01a
 -- question: Which activities does the METHONTOLOGY paper list in its conclusion as the activities of the ontology development process?
@@ -1797,8 +1804,12 @@ ORDER BY 1;
 -- question: Which kind of element must Bourgogne region be in order to have subclasses or instances, in the example of Ontology Development 101?
 -- expect: [["class"]]
 WITH subject(entity_id) AS (
-  SELECT DISTINCT entity_id FROM entity_label WHERE lower(label) IN ('bourgogne region', 'bourgogne'))
-SELECT DISTINCT e.kind FROM subject s JOIN kb_entity e USING(entity_id)
+  SELECT DISTINCT l.entity_id FROM entity_label l JOIN current_entity e USING(entity_id)
+  WHERE lower(l.label) IN ('bourgogne region', 'bourgogne')),
+holder(entity_id) AS (
+  SELECT DISTINCT f.object FROM current_fact f WHERE f.predicate IN ('rdfs:subClassOf', 'rdf:type'))
+SELECT DISTINCT e.kind FROM holder h JOIN current_entity e USING(entity_id)
+WHERE EXISTS(SELECT 1 FROM subject)
 ORDER BY 1;
 
 -- CQ: CQ-OC-20a
@@ -3547,18 +3558,17 @@ SELECT 'no' AS answer WHERE EXISTS(
 -- CQ: CQ-OC-40a
 -- question: Which three classes provide the basis for the rest of PROV-O?
 -- expect: [["http://www.w3.org/ns/prov#Activity"], ["http://www.w3.org/ns/prov#Agent"], ["http://www.w3.org/ns/prov#Entity"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('prov-o')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('prov-o')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('basis')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('basis')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH ns(iri) AS (
+  SELECT iri FROM kb_namespace WHERE lower(prefix) IN ('prov')),
+class(entity_id, iri) AS (
+  SELECT e.entity_id, e.iri FROM current_entity e JOIN ns ON substr(e.iri, 1, length(ns.iri)) = ns.iri
+  WHERE e.kind = 'class'),
+category(entity_id, value) AS (
+  SELECT f.subject, f.object FROM current_fact f JOIN class c ON f.subject = c.entity_id
+  WHERE f.predicate = 'prov:category'),
+basis(value) AS (
+  SELECT value FROM category GROUP BY value HAVING count(DISTINCT entity_id) = 3)
+SELECT DISTINCT c.iri FROM class c JOIN category k USING(entity_id) JOIN basis b ON k.value = b.value
 ORDER BY 1;
 
 -- CQ: CQ-OC-40b
@@ -3633,18 +3643,17 @@ ORDER BY 1;
 -- CQ: CQ-OC-40j
 -- question: Which DCAT properties describe the version history in section 11.1.1 of DCAT 3?
 -- expect: [["http://www.w3.org/ns/dcat#hasCurrentVersion"], ["http://www.w3.org/ns/dcat#hasVersion"], ["http://www.w3.org/ns/dcat#previousVersion"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('version history')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('version history')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('describe')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('describe')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH ns(iri) AS (
+  SELECT iri FROM kb_namespace WHERE lower(prefix) IN ('dcat')),
+passage(passage_id) AS (
+  SELECT passage_id FROM passage_citation WHERE instr(title, 'DCAT') > 0
+    AND (instr(section_locator, '11.1.1') > 0 OR instr(summary, '11.1.1') > 0)),
+cited(entity_id) AS (
+  SELECT f.subject FROM current_fact f JOIN passage USING(passage_id)
+  UNION SELECT m.entity_id FROM current_meaning m JOIN passage USING(passage_id))
+SELECT DISTINCT e.iri FROM cited c JOIN current_entity e USING(entity_id)
+JOIN ns ON substr(e.iri, 1, length(ns.iri)) = ns.iri
+WHERE e.kind IN ('object_property', 'datatype_property', 'annotation_property')
 ORDER BY 1;
 
 -- CQ: CQ-OC-40k
@@ -3970,9 +3979,7 @@ property(entity_id) AS (
 value(entity_id, literal) AS (
   SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
   FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT CAST(literal AS INTEGER) FROM value WHERE literal IS NOT NULL
 ORDER BY 1;
 
 -- CQ: CQ-OC-55
