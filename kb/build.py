@@ -28,7 +28,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   extract       Code. kb/extract.py extract: DoclingDocument files of HTML, Markdown and database sources (SQLite
                 files, kb/EXTRACT.md section "Database sources"), manifest.json with the PDF metadata (key pdf). The
                 record of the step holds database_gaps: the key database_gaps of manifest.json for each database
-                source with a truncated table or a table without a row key (database_gaps).
+                source with a truncated table or a table without a row key (database_gaps), and the keys extracted
+                and kept of manifest.json (the ids that the run extracted anew and the ids of the kept entries).
   plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
   seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
   pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
@@ -40,14 +41,19 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 page of the window file, from the manifest), besides the keys of kb/extract.py next_windows.
                 Each window goes to one extraction agent, which reads the window file and writes the output file of
                 the window.
-  pdf-stitch    Code. For each PDF: the text of the failed pages and the code stitch (kb/extract.py stitch).
+  pdf-stitch    Code. For each PDF of pdf_work: the text of the failed pages and the code stitch (kb/extract.py
+                stitch). When the named step of the newest rerun lies before step pdf (init, extract, plan, seed;
+                rerun_step), the step works only on each PDF whose manifest entry holds no docling value; else on
+                each PDF. The record of the step holds the stitched PDFs.
   pdf-recovery  Agent. For each PDF that needs a recovery (recovery_input): the command checks the recovery output
                 once when it exists (check_recovery) and records the result. It stops while a PDF needs a recovery
                 and its recovery output does not exist: next.inputs holds the recovery input of each such PDF, with
                 the window files around each gap and the copies of the outputs on both sides, with the page numbers
                 of the window file (open_recovery).
-  pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
-                into manifest.json. The record of the step holds pdf_gaps of each PDF.
+  pdf-assemble  Code. For each PDF of pdf_work (the rule of step pdf-stitch): kb/extract.py assemble writes
+                OUT/docling/<id>.json, its SHA-256 and pdf_gaps into manifest.json. The record of the step holds
+                pdf_gaps of each PDF: the result of assemble for an assembled PDF, and the manifest key pdf_gaps for
+                a kept PDF.
   spans         Code. kb/load_sources.py spans: the span files, the map files OUT/spans/maps/ID.json and the map
                 index OUT/spans/maps/_index.json in the format that kb/ontology.py gate reads.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
@@ -57,7 +63,12 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 `cut --format docling` or `cut --format rdf`, text_sha256 of the text file), then kb/ontology.py verify_extraction, which sets
                 span_count and verified_on (verify_extractions).
   rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
-                manifest.json.
+                manifest.json that the step imports (import_structured). The key imported of the build state holds
+                {source id: source_sha256 of the manifest entry}, outside the key records, so that rerun_from keeps
+                it. The step imports a source when imported holds no equal digest for its id, or when the named step
+                of the newest rerun is rdfimport. After each import the step sets the digest. The record of the step
+                is {"files": [imported ids], "kept": [ids without a new import]}. A build state of an earlier
+                version has no key imported: the step imports each source one time and writes the key.
   clear-derived Code. kb/reasoning.py clear_derived: deletes the derived facts, the traces and the reasoning runs of an
                 earlier step reason (section Reasoning steps below).
   terms, decision-review, meanings, facts, checks
@@ -109,7 +120,9 @@ the check of every edition and stays unfinished; the records of the other editio
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
 and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
-reason (null, or the cause of a null text). A file of class docling has text OUT/docling/ID.json, format docling and
+reason (null, or the cause of a null text), term_run (false when view document_without_term_run holds the
+document, else true) and recognition (false when view document_without_recognition holds the document, else true). A
+document without a passage has term_run true and recognition true, and its reason as before. A file of class docling has text OUT/docling/ID.json, format docling and
 map OUT/spans/maps/ID.json. A database source is a file of class docling: the steps after step extract read its
 DoclingDocument file and never open the database file. A file of class structured has the text file of rdf_text
 (the RDF/XML source file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
@@ -190,10 +203,30 @@ steps. The open_work entries of the steps go. A rerun of an agent step also runs
 agents read asserted facts only. The command stops with exit code 2 when a target path of a move exists, and moves
 nothing then. The command moves files and deletes none.
 
+Addition of a source. A person adds a source to a built knowledge base in 2 commands. First, kb/acquire.py writes a
+new line of the source into the same --source-list file. Second, the person runs the same command of kb/build.py with
+--rerun extract. The run keeps this work:
+  1. The DoclingDocument file of each unchanged source (kb/extract.py keep rule; record of step extract: extracted
+     and kept).
+  2. The PDF windows and the agent outputs of each PDF: step pdf opens no window of a finished PDF.
+  3. The assembly of each assembled PDF: steps pdf-stitch and pdf-assemble work only on each PDF without a docling
+     value.
+  4. Each record of the database.
+  5. The import of each structured source with an unchanged digest (key imported).
+The steps plan, seed, spans, load and verify-extraction run again on each source. They are code steps that keep each
+existing row and each existing file content. Step seed accepts a kb_domain row of a sub-domain of --domain
+(kb/load_sources.py sub_domains). rerun_from moves the marker file and the check results of each agent step aside, and
+each agent step waits one time. The check lists of the agent steps come from the database, so an item that a record
+closed stays closed. The entry of each document of step terms holds term_run and recognition (section Term
+documents). An entry with term_run true and recognition true needs no new term run, unless the items of the brief
+name its document. The prompt file skills/knowledge-curation/agents/terms.md holds this rule (open work of lane
+instructions). A move of OUT/docling/ID.json aside gives a new conversion or assembly of the source ID.
+--rerun pdf-assemble assembles each PDF again.
+
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
-accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun)
-and the options of the run
+accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
+imported (step rdfimport) and the options of the run
 (db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
 Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
@@ -343,21 +376,60 @@ def structured_sources(out, entries):
     return [entry for entry in entries if entry['id'] in ids]
 
 
-def import_structured(db, source_list, out, domain):
-    """Step rdfimport. Add the section row of each structured source, then run kb/rdfimport.py write."""
+def rerun_step(state):
+    """The named step of the newest rerun: the key step of the newest entry of the key reruns of the build state, or
+    None without an entry (module text, Addition of a source)."""
+    reruns = (state or {}).get('reruns') or []
+    return reruns[-1].get('step') if reruns else None
+
+
+def keeps_assembled_pdfs(state):
+    """True when the named step of the newest rerun (rerun_step) lies before step pdf in FIRST_STEPS. Steps pdf-stitch
+    and pdf-assemble then work only on each PDF whose manifest entry holds no docling value."""
+    return rerun_step(state) in FIRST_STEPS[:FIRST_STEPS.index('pdf')]
+
+
+def pdf_work(out, state):
+    """Steps pdf-stitch and pdf-assemble: the ids of the PDFs that the steps work on, and the manifest entry of each
+    PDF. Result: (ids, {id: entry}). Without keeps_assembled_pdfs, each PDF of the manifest; else each PDF whose
+    manifest entry holds no docling value."""
+    entries = {entry['id']: entry for entry in extract.read_manifest(out)['files'] if entry.get('pdf')}
+    keep = keeps_assembled_pdfs(state)
+    return [source_id for source_id, entry in entries.items() if not (keep and entry.get('docling'))], entries
+
+
+def import_structured(db, source_list, out, domain, state=None):
+    """Step rdfimport (module text). Add the section row of each structured source to import, then run
+    kb/rdfimport.py write. state: the build state, or None for a state without imports. The key imported of state
+    ({source id: source_sha256 of the manifest entry}) names the imported files. The step imports a structured source
+    when imported holds no equal digest for its id, or when the named step of the newest rerun is rdfimport
+    (rerun_step). After each import the step sets the digest and writes the build state (with out). Result:
+    {"files": [imported ids], "kept": [ids without a new import]}."""
+    manifest = {item['id']: item for item in extract.read_manifest(out)['files'] if item['class'] == 'structured'}
     entries = structured_sources(out, acquire.read_source_list(source_list))
+    write = state is not None
+    state = state if state is not None else {}
+    imported = state.setdefault('imported', {})
+    again = rerun_step(state) == 'rdfimport'
+    todo = [entry for entry in entries
+            if again or imported.get(entry['id']) != manifest[entry['id']].get('source_sha256')]
     connection = ontology.open_db(db, 'load')
     try:
         with connection:
-            for entry in entries:
+            for entry in todo:
                 row_write.write(connection, 'document_section', ('sec:' + entry['id'], 'ed:' + entry['id'], 'whole document'),
                                 conflict='IGNORE')
     finally:
         connection.close()
-    for entry in entries:
+    for entry in todo:
         run_program('rdfimport.py', 'write', '--db', db, '--domain', domain,
                     acquire.entry_path(source_list, entry), 'sec:' + entry['id'])
-    return {'files': [entry['id'] for entry in entries]}
+        imported[entry['id']] = manifest[entry['id']].get('source_sha256')
+        if write:
+            write_state(out, state)
+    names = {entry['id'] for entry in todo}
+    return {'files': [entry['id'] for entry in todo], 'kept': [entry['id'] for entry in entries
+                                                              if entry['id'] not in names]}
 
 
 def database_gaps(out):
@@ -369,9 +441,10 @@ def database_gaps(out):
 
 
 def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pages=extract.SHORT_PDF_PAGES,
-             extractions=None):
+             extractions=None, state=None):
     """Run one code step. Returns a small record of what it did. extractions: the folder of the Docling
-    extractions (--extractions), or None."""
+    extractions (--extractions), or None. state: the build state, or None. Steps pdf-stitch, pdf-assemble and
+    rdfimport read it (pdf_work, import_structured); step rdfimport writes the key imported into it."""
     if step == 'init':
         if not Path(db).exists():
             ontology.open_db(db, 'init').close()
@@ -380,16 +453,19 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     if step == 'extract':
         folder = ['--extractions', extractions] if extractions is not None else []
         run_program('extract.py', 'extract', '--source-list', source_list, '--out', out, *folder)
-        return {'database_gaps': database_gaps(out)}
+        manifest = extract.read_manifest(out)
+        return {'database_gaps': database_gaps(out), 'extracted': manifest.get('extracted', []),
+                'kept': manifest.get('kept', [])}
     elif step == 'plan':
         return json.loads(run_program('extract.py', 'plan', '--out', out, '--short-pdf-pages', short_pdf_pages))
     elif step == 'pdf-stitch':
         return {source_id: {key: len(value) for key, value in extract.stitch(out, source_id).items()
                             if key in ('outputs', 'overlaps', 'failed_pages')}
-                for source_id in extract.pdf_ids(out)}
+                for source_id in pdf_work(out, state)[0]}
     elif step == 'pdf-assemble':
-        return {source_id: extract.assemble(out, source_id, source_list, extractions)
-                for source_id in extract.pdf_ids(out)}
+        ids, entries = pdf_work(out, state)
+        return {source_id: extract.assemble(out, source_id, source_list, extractions) if source_id in ids
+                else entries[source_id].get('pdf_gaps') for source_id in entries}
     elif step == 'seed':
         label = ['--domain-label', domain_label] if domain_label else []
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
@@ -399,7 +475,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
     elif step == 'verify-extraction':
         return verify_extractions(db, out, source_list)
     elif step == 'rdfimport':
-        return import_structured(db, source_list, out, domain)
+        return import_structured(db, source_list, out, domain, state)
     elif step == 'clear-derived':
         return clear_derived_facts(db)
     elif step == 'load-owl2rl':
@@ -532,16 +608,21 @@ def verify_extractions(db, out, source_list, on=None):
 
 
 def term_documents(out, source_list, db):
-    """The documents of step terms: one entry for each file of manifest.json (module text, Term documents)."""
+    """The documents of step terms: one entry for each file of manifest.json (module text, Term documents), with the
+    keys term_run and recognition from the views document_without_term_run and document_without_recognition."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
     documents = []
     with closing(ontology.open_db(db, 'load')) as connection:
+        without_run = {d for d, in connection.execute('SELECT document_id FROM document_without_term_run')}
+        without_recognition = {d for d, in connection.execute('SELECT document_id FROM document_without_recognition')}
         for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
             source = acquire.entry_path(source_list, entries[item['id']]) if item['id'] in entries else None
-            document = dict(id=item['id'], document_id='doc:' + item['id'], edition_id='ed:' + item['id'],
+            document_id = 'doc:' + item['id']
+            document = dict(id=item['id'], document_id=document_id, edition_id='ed:' + item['id'],
                             source=str(source) if source else None, text=None, format=None, map=None, reason=None,
-                            **{'class': item['class']})
+                            term_run=document_id not in without_run,
+                            recognition=document_id not in without_recognition, **{'class': item['class']})
             if item.get('docling'):
                 document.update(text=str(out / item['docling']), format='docling',
                                 map=str(out / 'spans' / 'maps' / f"{item['id']}.json"))
@@ -1080,7 +1161,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         elif step == 'pdf-recovery':
             waiting = recovery_stop(out)
         else:
-            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions))
+            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions,
+                                  state))
             continue
         if waiting:
             return stop(waiting)
