@@ -88,8 +88,12 @@ class BuiltDatabaseTests(unittest.TestCase):
         cls.db.close()
 
     def test_each_query_returns_the_expected_answer(self):
+        """The questions of DERIVED ask for derived facts. The knowledge base of the repository holds asserted facts
+        only, so DerivedFactQueryTests tests these questions on a copy after the reasoning steps."""
         results = {result['id']: result for result in ontology.competency(self.db, QUERIES)}
         for entry in self.expect:
+            if entry['id'] in DERIVED:
+                continue
             with self.subTest(question=entry['id']):
                 self.assertEqual(results[entry['id']]['rows'], expected_rows(entry))
 

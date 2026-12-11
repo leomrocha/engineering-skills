@@ -188,9 +188,10 @@ class ChecksTest(unittest.TestCase):
         for name in ("schema.sql", "ontology.sql"):
             db.executescript((ROOT / "kb" / name).read_text())
         ontology.use_as_of(db, "2026-12-09")
-        db.execute("INSERT INTO source_document VALUES('D1','test','Sample')")
-        db.execute("INSERT INTO document_edition VALUES('E1','D1','1','file','file:sample')")
-        db.execute("INSERT INTO document_section VALUES('S1','E1','file')")
+        db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D1','test','Sample')")
+        db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                   "VALUES('E1','D1','1','file','file:sample')")
+        db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('S1','E1','file')")
         db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator) VALUES('P1','S1','sample:1')")
         for entity, kind in (("ex:A", "class"), ("ex:B", "class"), ("ex:p", "object_property"),
                              ("ex:q", "object_property"), ("ex:s", "object_property"), ("ex:CamelCase", "class"),
