@@ -2018,6 +2018,67 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                                 if line['kind'] == 'content-change'), sorted(line['task_id'] for line in lines))
 
 
+def waiting_measure_after(content_done):
+    """improve.STEP_FUNCTIONS with a step builder-change that returns no output and a step measure-after that waits
+    (improve.AgentsPending) in each iteration above content_done: the stop of the workflow script of one iteration
+    between step content-change and step measure-after, while the agents of the build steps run."""
+    steps = dict(improve.STEP_FUNCTIONS)
+    steps['builder-change'] = lambda context: {}
+    measure_after = improve.STEP_FUNCTIONS['measure-after']
+
+    def waiting(context):
+        if context['iteration'] > content_done:
+            raise improve.AgentsPending([context['out'] / f'iteration-{context["iteration"]}' / 'content-change'
+                                         / improve.CONTENT_CHANGE_FILE])
+        return measure_after(context)
+
+    steps['measure-after'] = waiting
+    return steps
+
+
+class IterationWorkflowTest(MeasureRepoTestCase):
+    """Behavior of kb/improve.py that the workflow script of one iteration uses (item 9 of the implementation plan)."""
+
+    def test_measure_after_waits_after_content_change_and_resume_ends_with_report(self):
+        build_out = write_build_state(self.repo)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=waiting_measure_after(0))
+        self.assertEqual(code, 3, err)
+        state = self.repo.read('tmp/loop/state.json')
+        self.assertEqual((state['stopped_at']['iteration'], state['stopped_at']['step']), (1, 'measure-after'))
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'measure-after'), self.status())
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/measure-after/measures.json').exists())
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/report.md').exists())
+        build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual((build_state['status'], build_state['next']['step']), ('waiting', 'facts'))
+        pending = [line['task_id'] for line in self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+                   if line['kind'] == 'content-change' and line.get('step') == 'facts' and line['result'] is None]
+        self.assertEqual(pending, ['content-change.facts'])
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=waiting_measure_after(1))
+        self.assertEqual(code, 0, err)
+        state = self.repo.read('tmp/loop/state.json')
+        self.assertTrue(state['complete'])
+        self.assertEqual(self.status()[(1, 'measure-after')], 'done')
+        self.assertTrue((self.repo.root / 'tmp/loop/iteration-1/report.md').is_file())
+
+    def test_waiting_tasks_with_the_context_of_the_workflow_records_the_batches(self):
+        out = self.repo.root / 'tmp' / 'loop'
+        batch = out / 'work' / 'batch-1.json'
+        batch.parent.mkdir(parents=True)
+        batch.write_text(json.dumps(dict(decisions=[dict(reason='r')] * 3)), encoding='utf-8')
+        next_step = dict(step='decision-review', inputs=dict(batches=[dict(input=str(batch),
+                                                                           output=str(out / 'work' / 'out-1.json'))]))
+        context = dict(run_config=fixture('run-config.json'), out=out, iteration=1, step='content-change')
+        with mock.patch.object(improve, 'rule_reasons', return_value=set()):
+            tasks = improve.waiting_tasks(context, next_step, self.repo.db)
+        self.assertEqual([task['task_id'] for task in tasks], ['content-change.decision-review.batch-1'])
+        lines = self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+        self.assertEqual([(line['task_id'], line['step'], line['difficulty_level'], line['actual_size'],
+                           line['done_file']) for line in lines],
+                         [('content-change.decision-review.batch-1', 'decision-review', 3, {'decisions': 3},
+                           str(out / 'work' / 'out-1.json'))])
+
+
 
 GENERALIZATION = {'targets': ['kb/demo/sources.jsonl'], 'out': 'generalization'}
 REVERT_SUBJECT = 'revert(tests): iteration 1, the generalization check failed, demo test checks a positive number'
