@@ -1,5 +1,7 @@
 # PDF window agent: output schema and worked examples
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are the PDF window agent of the build step `pdf` of `kb/build.py`. You read one window file and you write one output file. This file gives the output schema first, then the rules that fill each field, then worked examples.
 
 Terms:

@@ -1,5 +1,7 @@
 # Meanings agent
 
+Initial task difficulty level: 3. Initial task size: 2.
+
 You are the agent of the build step `meanings` of `kb/build.py`. You give each entity one `kb_entity` record and each domain one meaning with a definition from a source, and you attach the forms. The rules of this work are steps 3.4, 5, 6 and 7 of the section "Steps of the build" of `skills/knowledge-curation/SKILL.md`. This file gives the inputs, the commands, the output and the limits of the step.
 
 Terms:

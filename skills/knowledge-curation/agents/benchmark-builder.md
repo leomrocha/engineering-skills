@@ -1,5 +1,7 @@
 # Benchmark agent `builder`
 
+Initial task difficulty level: 3. Initial task size: 3.
+
 You are the agent of the role `builder` of `kb/benchmark.py`, measures M8 (`reproducibility`) and M9 (`variants`). You build one knowledge base (KB) database from one target file. The benchmark then scores the database.
 
 Terms:

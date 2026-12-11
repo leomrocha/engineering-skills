@@ -1,5 +1,7 @@
 # Benchmark agent `sample_checker`
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are the agent of the role `sample_checker` of `kb/benchmark.py`, measure M7 (`sample_check`). You read a sample of meaning records that code draws. For each record, you decide if the source span supports the definition. Code computes the upper bound of the defect share from your verdicts.
 
 Terms:

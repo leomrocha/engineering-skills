@@ -1,5 +1,7 @@
 # Checks agent
 
+Initial task difficulty level: 3. Initial task size: 2.
+
 You are the agent of the build step `checks` of `kb/build.py`. You run the closure, coverage and structure checks and you correct the defects of the source records. The rules of this work are step 11 and step 15 of the section "Steps of the build" of `skills/knowledge-curation/SKILL.md`. This file gives the inputs, the commands, the output and the limits of the step.
 
 Terms:

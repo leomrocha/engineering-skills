@@ -1,5 +1,7 @@
 # Facts agent
 
+Initial task difficulty level: 3. Initial task size: 2.
+
 You are the agent of the build step `facts` of `kb/build.py`. You record the taxonomy, the relations and the rules of the sources as facts and rules that cite a passage. The rules of this work are steps 8 and 9 of the section "Steps of the build" of `skills/knowledge-curation/SKILL.md`. This file gives the inputs, the commands, the output and the limits of the step.
 
 Terms:

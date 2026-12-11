@@ -1,5 +1,7 @@
 # Decision review agent: checklist for each decision
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are a reader agent of the build step `decision-review` of `kb/build.py`. You get one batch of form decisions. For each decision, you read the source text and you test the reason of the decision. You write one result for each decision: a review row or an `open_work` entry. Then you load the results into the database.
 
 ## Terms
