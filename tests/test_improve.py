@@ -1717,6 +1717,23 @@ class MatchingTest(unittest.TestCase):
         self.assertEqual(improve.in_target(finding, [{'kind': 'checks', 'names': ['derived.check_owl']}], {}), [0])
 
 
+    def test_one_key_form_for_a_finding_of_a_list_item(self):
+        item = ['gamma', 'en', 'doc:S-2']
+        key = improve.pair_key('source.lexicon.term_without_entry', item)
+        self.assertEqual(key, ('source.lexicon.term_without_entry', '["gamma", "en", "doc:S-2"]'))
+        self.assertEqual(improve.pair_key('source.lexicon.term_without_entry', json.loads(json.dumps(item))), key)
+        self.assertEqual(improve.finding_key('demo', 'source.lexicon.term_without_entry', item), ('demo', *key))
+        with tempfile.TemporaryDirectory() as temp:
+            defects = Path(temp) / 'source.lexicon.json'
+            defects.write_text(json.dumps(dict(check='source.lexicon', lists={'term_without_entry': [item]})),
+                               encoding='utf-8')
+            checks = dict(checks={'source.lexicon': dict(status='failed', defects_file=str(defects))})
+            found, _ = improve.collect_defects(Path(temp), dict(gate=checks))
+        self.assertEqual(len(found), 1)
+        for found_key, defect in found.items():
+            self.assertEqual(found_key, improve.pair_key(defect['check'], defect['item']))
+
+
 AGENT_PROMPT_FOLDER = ROOT / 'skills' / 'knowledge-curation' / 'agents'
 
 
@@ -1874,6 +1891,23 @@ class TaskLevelAndSizeTest(unittest.TestCase):
         split = improve.content_tasks('checks', rows('source.closure.entity_without_definition', 260),
                                       improve.build.AGENT_PROMPTS['checks'], self.config, files)
         self.assertEqual([len(task['findings']) for task in split], [100, 100, 60])
+
+    def test_content_change_task_with_list_items_of_a_gate_defect_list(self):
+        # A gate defect list gives an item as a list of cells (build.item_key): the check run of one iteration on a
+        # real knowledge base selected 3 findings of derived.structure.type_from_domain_only with such items.
+        out = self.temp / 'loop'
+        prompt = improve.build.AGENT_PROMPTS['facts']
+        items = [dict(check='derived.structure.type_from_domain_only', item=[f'ex:C{number}', 'rdfs:Class'])
+                 for number in range(3)]
+        files = dict(file='facts.json', done_file=None)
+        first = improve.content_tasks('facts', items, prompt, self.config, files)
+        self.assertEqual(first[0]['findings'], [[item['check'], item['item']] for item in items])
+        self.assertEqual(first[0]['difficulty_level'], 3)
+        improve.write_jsonl(out / 'iteration-1' / improve.TASKS_FILE, [dict(task, result='done') for task in first])
+        unsolved = improve.unsolved_items(out, 2, 'facts')
+        self.assertIn(improve.pair_key(items[0]['check'], list(items[0]['item'])), unsolved)
+        task = improve.content_tasks('facts', items, prompt, self.config, files, unsolved)[0]
+        self.assertEqual(task['difficulty_level'], improve.ESCALATED_LEVEL)
 
     def test_code_task_of_a_code_step(self):
         task = improve.code_task('findings', dict(findings='f.json', count=7, inside_target=3, opened=[1, 2],
