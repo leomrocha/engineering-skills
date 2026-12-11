@@ -94,13 +94,13 @@ class BuildTest(unittest.TestCase):
     def test_verify_extraction_step_checks_each_edition(self):
         state = self.build()
         today = date.today().isoformat()
-        index = json.loads((self.out / 'spans' / '_index.json').read_text())
+        index = json.loads((self.out / 'spans' / 'maps' / '_index.json').read_text())
         records = self.extraction_records()
         self.assertEqual(sorted(records), ['ed:a', 'ed:b', 'ed:c'])
         for source in ('a', 'b'):
             digest = acquire.sha256_file(self.out / 'docling' / f'{source}.json')
             self.assertEqual(records[f'ed:{source}'], ('kb/passages.py', 'cut --format docling', digest,
-                                                       index[f'{source}.json']['span_count'], today))
+                                                       index[source]['span_count'], today))
         copy = self.out / 'terms-input' / 'c.rdf'
         spans = len(passages.spans(copy, 'rdf')[1])
         self.assertGreater(spans, 0)
@@ -142,7 +142,7 @@ class BuildTest(unittest.TestCase):
         for source in ('a', 'b'):
             self.assertEqual((documents[source]['format'], documents[source]['text'], documents[source]['map']),
                              ('docling', str(self.out / 'docling' / f'{source}.json'),
-                              str(self.out / 'spans' / 'maps' / f'{source}.json.map.json')))
+                              str(self.out / 'spans' / 'maps' / f'{source}.json')))
             self.assertTrue(Path(documents[source]['map']).is_file())
         turtle = documents['c']
         self.assertEqual((turtle['class'], turtle['format'], turtle['document_id'], turtle['reason']),
@@ -284,30 +284,43 @@ class BuildTest(unittest.TestCase):
             return {t: db.execute(f'SELECT count(*) FROM {t}').fetchone()[0]
                     for t in ('kb_entity', 'kb_meaning', 'kb_fact', 'src_source_passage')}
 
-    def test_build_rejects_a_marker_with_unresolved_items(self):
+    def open_work(self, state, step):
+        """The count of the open_work entries of step in state, by check."""
+        counts = {}
+        for entry in state.get('open_work', []):
+            if entry['step'] == step:
+                counts[entry['check']] = counts.get(entry['check'], 0) + 1
+        return counts
+
+    def test_build_records_the_remaining_items_as_open_work_and_runs_the_next_step(self):
         self.build()
         before = self.counts()
         self.write_marker('terms', [])
         state = self.build()
         self.assertEqual(state['status'], 'waiting')
-        self.assertEqual(state['next']['step'], 'terms')
-        self.assertNotIn('terms', state['finished'])
-        self.assertFalse((self.out / 'agent-done' / 'terms.json').exists())
-        rejected = self.out / 'agent-done' / 'terms.rejected-1.json'
-        self.assertEqual(json.loads(rejected.read_text())['step'], 'terms')
-        remaining = state['next']['inputs']['remaining']
-        self.assertEqual(remaining['counts'], {'coverage.document_without_recognition': 3,
-                                               'coverage.document_without_term_run': 3})
-        self.assertEqual(remaining['rejected_marker'], str(rejected))
-        result = json.loads(Path(remaining['file']).read_text())
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(state['finished'][-2:], ['terms', 'decision-review'])
+        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
+        self.assertEqual(list((self.out / 'agent-done').glob('*rejected*')), [])
+        [check] = state['step_checks']['terms']
+        self.assertFalse(check['accepted'])
+        self.assertEqual(check['remaining_counts'], {'coverage.document_without_recognition': 3,
+                                                     'coverage.document_without_term_run': 3})
+        result = json.loads(Path(check['file']).read_text())
         self.assertFalse(result['accepted'])
-        self.assertEqual(sorted(r[0] for r in result['remaining']['coverage.document_without_term_run']),
-                         ['doc:a', 'doc:b', 'doc:c'])
         self.assertEqual(sorted(result['remaining_items']['coverage.document_without_term_run']),
                          [['doc:a'], ['doc:b'], ['doc:c']])
+        self.assertEqual(self.open_work(state, 'terms'), {'coverage.document_without_recognition': 3,
+                                                          'coverage.document_without_term_run': 3})
+        entries = [e for e in state['open_work'] if e['check'] == 'coverage.document_without_term_run']
+        self.assertEqual(sorted(e['item'] for e in entries), [['doc:a'], ['doc:b'], ['doc:c']])
+        self.assertEqual({e['file'] for e in entries}, {check['file']})
+        self.assertEqual(state['records']['terms']['open_work'], 6)
+        self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['open_work'], state['open_work'])
         self.assertEqual(self.counts(), before)
+        # A second run starts no step again: the agent of terms ran once.
         state = self.build()
-        self.assertEqual(state['next']['inputs']['remaining']['file'], remaining['file'])
+        self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(len(state['step_checks']['terms']), 1)
 
     def test_entry_without_reason_or_passages_covers_no_item(self):
@@ -316,21 +329,19 @@ class BuildTest(unittest.TestCase):
                                     for name in ('document_without_recognition', 'document_without_term_run')
                                     for document in ('doc:a', 'doc:b', 'doc:c')])
         state = self.build()
-        self.assertEqual(state['next']['step'], 'terms')
-        self.assertEqual(state['next']['inputs']['remaining']['counts'],
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(self.open_work(state, 'terms'),
                          {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
 
     def test_entry_for_one_document_leaves_the_other_documents(self):
         self.build()
         self.write_marker('terms', [{'check': 'coverage', 'item': 'doc:a', 'reason': 'no text'}])
         state = self.build()
-        self.assertEqual(state['next']['inputs']['remaining']['counts'],
+        self.assertEqual(self.open_work(state, 'terms'),
                          {'coverage.document_without_recognition': 2, 'coverage.document_without_term_run': 2})
 
-    def test_restart_then_entries_with_passages_read_accept_the_step(self):
+    def test_entries_with_passages_read_accept_the_step(self):
         self.build()
-        self.write_marker('terms', [])
-        self.assertEqual(self.build()['next']['step'], 'terms')
         self.write_marker('terms', [{'check': name, 'item': document, 'passages': ['psg-1']}
                                     for name in ('document_without_recognition', 'document_without_term_run')
                                     for document in ('doc:a', 'doc:b', 'doc:c')])
@@ -338,20 +349,34 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertNotIn('remaining', state['next']['inputs'])
         self.assertEqual(state['finished'][-2:], ['terms', 'decision-review'])
-        [first, second] = state['step_checks']['terms']
-        self.assertEqual((first['accepted'], second['accepted'], second['attempt']), (False, True, 2))
-        self.assertEqual(state['records']['terms']['checks'], second['file'])
+        [check] = state['step_checks']['terms']
+        self.assertEqual((check['accepted'], check['attempt']), (True, 1))
+        self.assertEqual(state['records']['terms']['checks'], check['file'])
         self.assertEqual(state['records']['terms']['counts']['coverage.document_without_term_run'], 3)
-        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
-        self.assertTrue((self.out / 'agent-done' / 'terms.rejected-1.json').is_file())
+        self.assertEqual(self.open_work(state, 'terms'), {})
 
-    def test_build_rejects_a_marker_that_is_no_json(self):
+    def test_marker_that_is_no_json_gives_open_work_for_each_item(self):
         self.build()
         (self.out / 'agent-done').mkdir()
         (self.out / 'agent-done' / 'terms.json').write_text('not json')
         state = self.build()
-        self.assertEqual(state['next']['step'], 'terms')
-        self.assertEqual((self.out / 'agent-done' / 'terms.rejected-1.json').read_text(), 'not json')
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual((self.out / 'agent-done' / 'terms.json').read_text(), 'not json')
+        self.assertEqual(self.open_work(state, 'terms'),
+                         {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
+
+    def test_state_of_an_earlier_version_with_a_rejected_check_finishes_the_step(self):
+        self.build()
+        self.write_marker('terms', [])
+        check = build.check_agent_step(self.out, 'terms', self.db, 1)
+        (self.out / 'agent-done' / 'terms.json').replace(self.out / 'agent-done' / 'terms.rejected-1.json')
+        saved = json.loads((self.out / 'build-state.json').read_text())
+        saved.setdefault('step_checks', {})['terms'] = [check]
+        (self.out / 'build-state.json').write_text(json.dumps(saved))
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(len(state['step_checks']['terms']), 1)
+        self.assertEqual(sum(self.open_work(state, 'terms').values()), 6)
 
     def test_item_of_a_list_with_a_key_of_two_cells(self):
         checked = {'lists': {'closure.untriaged_candidate': [['doc:a', 'pump', 'pattern', 4, None],
@@ -364,10 +389,12 @@ class BuildTest(unittest.TestCase):
     def test_entries_that_copy_the_list_name_and_item_keys_of_the_result_file_accept_the_step(self):
         self.build()
         self.write_marker('terms', [])
-        result = json.loads(Path(self.build()['next']['inputs']['remaining']['file']).read_text())
+        result = json.loads(Path(build.check_agent_step(self.out, 'terms', self.db, 1)['file']).read_text())
         self.write_marker('terms', [{'check': qualified, 'item': key, 'reason': 'no source passage names a term'}
                                     for qualified, keys in result['remaining_items'].items() for key in keys])
-        self.assertEqual(self.build()['next']['step'], 'meanings')
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertTrue(state['step_checks']['terms'][-1]['accepted'])
 
     def test_entry_with_the_full_row_covers_the_row(self):
         checked = {'lists': {'closure.untriaged_candidate': [['doc:a', 'pump', 'pattern', 4, None]]}}
@@ -410,7 +437,7 @@ class BuildTest(unittest.TestCase):
         # The statement records of the 5 OWL 2 RL rule tables: 1 document, 1 edition, 5 sections, 5 statements.
         state = self.complete_build()
         self.assertEqual(state['status'], 'complete')
-        self.assertEqual(state['finished'][-3:], ['checks', 'load-owl2rl', 'reason'])
+        self.assertEqual(state['finished'][-4:], ['checks', 'load-owl2rl', 'reason', 'gate'])
         as_of = date.today().isoformat()
         rules = state['records']['load-owl2rl']
         self.assertEqual((rules['as_of'], rules['statements'], len(rules['added'])), (as_of, 12, rules['rules']))
@@ -515,7 +542,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((check['accepted'], check['counts']), (True, {'closure.decision_without_review': 0}))
         self.assertNotIn('batches', check)
 
-    def test_review_step_gives_batches_and_restarts_until_each_decision_has_a_review_or_open_work(self):
+    def test_review_step_gives_batches_once_and_records_each_remaining_decision_as_open_work(self):
         self.build()
         self.add_decisions()
         self.write_marker('terms')
@@ -546,24 +573,20 @@ class BuildTest(unittest.TestCase):
         self.review_output(first, reviewed=('head', 'pump'))
         state = self.build()
         self.assertEqual(state['next']['inputs']['batches'], [second])
-        # The reader of the second batch writes no review row and no open_work entry: the build starts the step again.
+        # The reader of the second batch writes no review row and no open_work entry: the build records the decision
+        # valve as open work and runs the next step. It writes no batch of a second attempt.
         self.review_output(second)
-        state = self.build()
-        self.assertEqual(state['next']['step'], 'decision-review')
-        [again] = state['next']['inputs']['batches']
-        self.assertEqual(Path(again['input']).parent.name, '2')
-        self.assertEqual([d['written_form'] for d in json.loads(Path(again['input']).read_text())['decisions']],
-                         ['valve'])
-        self.assertEqual(state['next']['inputs']['remaining']['counts'], {'closure.decision_without_review': 1})
-        self.review_output(again, open_work=[{'check': 'decision_without_review',
-                                              'item': ['doc:a', 'valve', 'en', 'valve'],
-                                              'reason': 'the text contradicts the reason', 'passages': ['psg:a:1']}])
         state = self.build()
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(state['finished'][-1], 'decision-review')
+        self.assertFalse((self.out / 'work' / 'decision-review' / '2').exists())
         checks = state['step_checks']['decision-review']
-        self.assertEqual([c['accepted'] for c in checks], [False, False, True])
+        self.assertEqual([c['accepted'] for c in checks], [False, False])
+        self.assertEqual(checks[-1]['remaining_counts'], {'closure.decision_without_review': 1})
         self.assertEqual(state['records']['decision-review']['checks'], checks[-1]['file'])
+        [entry] = [e for e in state['open_work'] if e['step'] == 'decision-review']
+        self.assertEqual((entry['check'], entry['item']),
+                         ('closure.decision_without_review', ['doc:a', 'valve', 'en', 'valve']))
         with closing(ontology.open_db(self.db, 'read')) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM tmp_build_form_decision').fetchone()[0], 4)
             self.assertEqual(sorted(r for r, in db.execute('SELECT written_form FROM tmp_build_decision_review')),
@@ -590,7 +613,8 @@ class BuildTest(unittest.TestCase):
         self.review_output(batch, open_work=[{'check': 'decision_without_review', 'item': ['doc:a', form, 'en', form]}
                                              for form in ('head', 'pump', 'valve')])
         state = self.build()
-        self.assertEqual(state['next']['inputs']['remaining']['counts'], {'closure.decision_without_review': 3})
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(self.open_work(state, 'decision-review'), {'closure.decision_without_review': 3})
 
     def test_review_output_that_is_no_json_covers_no_decision(self):
         self.build()
@@ -599,8 +623,8 @@ class BuildTest(unittest.TestCase):
         [batch] = self.build()['next']['inputs']['batches']
         Path(batch['output']).write_text('not json')
         state = self.build()
-        self.assertEqual(state['next']['step'], 'decision-review')
-        self.assertEqual(state['next']['inputs']['batches'][0]['count'], 3)
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(self.open_work(state, 'decision-review'), {'closure.decision_without_review': 3})
 
     def pdf_sources(self):
         """A source list with one PDF of two pages."""
@@ -702,6 +726,39 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(db.execute('SELECT domain_id,label FROM kb_domain').fetchall(),
                              [('ontology-engineering', 'Ontology work')])
 
+    def test_build_of_a_complete_state_runs_each_step_that_the_state_does_not_list_as_finished(self):
+        # A state of an earlier version: status complete, the agent steps terms, meanings, facts and checks finished,
+        # steps verify-extraction, clear-derived, decision-review, load-owl2rl, reason and gate not finished, and span
+        # files without the map index of the gate.
+        self.complete_build()
+        self.add_decisions()
+        saved = json.loads((self.out / 'build-state.json').read_text())
+        earlier = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans',
+                   'load', 'rdfimport', 'terms', 'meanings', 'facts', 'checks']
+        saved.update(status='complete', finished=earlier)
+        saved['step_checks'].pop('decision-review')
+        (self.out / 'build-state.json').write_text(json.dumps(saved))
+        (self.out / 'spans' / 'maps' / '_index.json').unlink()
+        checks = {step: len(saved['step_checks'][step]) for step in ('terms', 'meanings', 'facts', 'checks')}
+        state = self.build()
+        self.assertEqual(state['status'], 'waiting')
+        self.assertEqual(state['next']['step'], 'decision-review')
+        self.assertEqual(state['finished'], [step for step in earlier if step != 'spans']
+                         + ['spans', 'verify-extraction', 'clear-derived'])
+        self.assertTrue((self.out / 'spans' / 'maps' / '_index.json').is_file())
+        [batch] = state['next']['inputs']['batches']
+        self.review_output(batch, reviewed=('head', 'pump'))
+        state = self.build()
+        self.assertEqual(state['status'], 'complete')
+        self.assertNotIn('next', state)
+        self.assertEqual(state['finished'][len(earlier) + 2:], ['decision-review', 'load-owl2rl', 'reason', 'gate'])
+        self.assertEqual({step: len(state['step_checks'][step]) for step in checks}, checks)
+        self.assertEqual(self.open_work(state, 'decision-review'), {'closure.decision_without_review': 1})
+        self.assertGreater(state['records']['reason']['derived'], 0)
+        gate = json.loads((self.out / 'gate.json').read_text())
+        self.assertEqual(gate['derived']['reasoning_run']['run_id'], state['records']['reason']['run_id'])
+        self.assertEqual(sorted(gate['source']['quote_check']['documents']), ['a', 'b'])
+
     def test_command_without_db_fails(self):
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), '--source-list',
                                  str(self.listing), '--out', str(self.out), '--max-ocr-agents', '2'],
@@ -710,6 +767,73 @@ class BuildTest(unittest.TestCase):
         self.assertIn('--db', result.stderr)
         self.assertFalse(self.out.exists())
 
+
+class GateStepTest(unittest.TestCase):
+    """Step spans and step gate of kb/build.py on one Markdown source with one meaning."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        (self.tmp / 'src').mkdir()
+        (self.tmp / 'src' / 'b.md').write_text('# Pump\n\nA pump is a machine that moves a fluid through a pipe.\n',
+                                               encoding='utf-8')
+        self.listing = self.tmp / 'sources.jsonl'
+        acquire.write_source_list(self.listing, [dict(id='b', path='src/b.md')])
+        (self.tmp / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
+        (self.tmp / 'questions.md').write_text('| ID | Level | Question |\n|---|---|---|\n'
+                                               '| CQ-B-01 | L1 | Passages? |\n| CQ-B-02 | L2 | Derived facts? |\n')
+        self.cq = self.tmp / 'cq.sql'
+        self.cq.write_text("-- CQ: CQ-B-01\n-- expect: [[1]]\n"
+                           "SELECT count(*) FROM src_source_passage WHERE passage_id='psg:b:0001'\n\n"
+                           "-- CQ: CQ-B-02\n-- expect: [[0]]\nSELECT count(*) FROM kb_fact WHERE origin='derived'\n")
+        (self.tmp / 'checks.json').write_text(json.dumps({'as_of': date.today().isoformat(),
+                                                          'cq': {'questions': str(self.tmp / 'questions.md')},
+                                                          'support': {'min_words': 3, 'min_share': 0.3}}))
+        self.db, self.out = self.tmp / 'kb.sqlite3', self.tmp / 'out'
+
+    def test_span_step_writes_the_map_index_that_the_gate_reads(self):
+        state = build.build(self.db, self.listing, self.out, 1)
+        self.assertEqual(state['next']['step'], 'terms')
+        maps = self.out / 'spans' / 'maps'
+        index = json.loads((maps / '_index.json').read_text())
+        self.assertEqual(sorted(index), ['b'])
+        self.assertEqual((index['b']['root'], index['b']['file'], index['b']['format']),
+                         ('out', 'docling/b.json', 'docling'))
+        self.assertEqual(json.loads((maps / 'b.json').read_text()), {'#/texts/0': 'psg:b:0001'})
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='ex:Pump', kind='class')],
+                                   meanings=[dict(meaning_id='mPump', entity_id='ex:Pump',
+                                                  domain_id='ontology-engineering', authority='domain_passage',
+                                                  definition='A pump is a machine that moves a fluid through a pipe.',
+                                                  passage_id='psg:b:0001')]))
+            db.commit()
+        record = build.run_gate(self.db, self.out, self.cq)
+        self.assertEqual(record['file'], str(self.out / 'gate.json'))
+        for check in ('source.quote_check', 'source.support'):
+            self.assertEqual(record['status'][check], 'ALL_CHECKED')
+        self.assertEqual((record['status']['source.cq'], record['status']['derived.cq']), ('PASS', 'PASS'))
+        gate = json.loads((self.out / 'gate.json').read_text())
+        quote = gate['source']['quote_check']
+        self.assertEqual((quote['definitions'], quote['checked'], quote['errors'], quote['findings']['count']),
+                         (1, 1, 0, 0))
+        self.assertEqual(quote['documents']['b']['documents'], ['doc:b'])
+        self.assertEqual(quote['map_index'], str(maps / '_index.json'))
+
+    def test_gate_is_the_last_step_of_the_build(self):
+        build.build(self.db, self.listing, self.out, 1)
+        for step in ('terms', 'meanings', 'facts', 'checks'):
+            (self.out / 'agent-done').mkdir(exist_ok=True)
+            (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': []}))
+            state = build.build(self.db, self.listing, self.out, 1, cq_file=self.cq)
+        self.assertEqual(state['status'], 'complete')
+        self.assertEqual(state['finished'][-4:], ['checks', 'load-owl2rl', 'reason', 'gate'])
+        record = state['records']['gate']
+        self.assertEqual(record['inputs'][record['inputs'].index('--cq-file') + 1], str(self.cq))
+        self.assertEqual(record['status']['source.cq'], 'PASS')
+        self.assertTrue((self.out / 'gate.json').is_file())
+        with mock.patch.object(build, 'run_gate', side_effect=AssertionError('the gate ran again')):
+            self.assertEqual(build.build(self.db, self.listing, self.out, 1)['status'], 'complete')
 
 if __name__ == '__main__':
     unittest.main()

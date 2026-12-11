@@ -10,10 +10,14 @@ Each entry of the source list becomes a source document and an edition, also an 
 Steps (all run by default, in this order):
   spans       Cut each DoclingDocument file of OUT/docling into spans with kb/passages.py (format docling).
               Write, for each file, a span map (OUT/spans/NAME.spans.json: locator, anchor, key, offsets, normalized
-              line range, page, SHA-256 per span) and a passage map (OUT/spans/maps/NAME.map.json: span key ->
-              passage ID). The locator of a span is the document item reference of its section header plus the page
-              (for example `#/texts/12 p.3`); the anchor is the reference. Write OUT/spans/_index.json. The files
-              hold offsets and digests, no text.
+              line range, page, SHA-256 per span) and a passage map (OUT/spans/maps/ID.json: span key -> passage ID;
+              ID: the id of the entry of the source list). The locator of a span is the document item reference of
+              its section header plus the page (for example `#/texts/12 p.3`); the anchor is the reference. Write the
+              map index OUT/spans/maps/_index.json: ID -> root, file, format, heading, text, text_sha256 and
+              span_count. root is MAP_ROOT (`out`), the name of the --out folder; file is the DoclingDocument file
+              relative to that folder (docling/NAME). kb/ontology.py gate reads this index with the parameters
+              --maps-index OUT/spans/maps/_index.json and --map-root out=OUT. The files hold offsets and digests, no
+              text.
   seed        Write the kb_domain row of --domain (label from --domain-label, no parent) and kb_namespace rows
               from the prefixes that the .ttl, .owl and .rdf files of the source list declare. The step stops when table kb_domain holds another domain than --domain; --add-domain lets
               it add the row. Without --domain, the step takes the keys domain and domain_label of the file
@@ -51,6 +55,9 @@ import passages  # noqa: E402
 from ontology import insert, insert_or_fill  # noqa: E402
 
 KB_FILE = 'kb.json'
+# Name of the root of the map index (step spans): the --out folder. kb/ontology.py gate takes --map-root out=OUT.
+MAP_ROOT = 'out'
+MAP_INDEX = 'spans/maps/_index.json'
 UNKNOWN = 'unknown'
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
 
@@ -91,7 +98,8 @@ def cut_text(path):
 
 
 def write_spans(out):
-    """Step spans. Returns the index (DoclingDocument file name -> summary)."""
+    """Step spans. Returns the map index (source ID -> summary), which the step writes to OUT/spans/maps/_index.json
+    (MAP_INDEX) in the format of kb/ontology.py gate."""
     out = Path(out)
     spans_dir, maps_dir = out / 'spans', out / 'spans' / 'maps'
     maps_dir.mkdir(parents=True, exist_ok=True)
@@ -106,10 +114,10 @@ def write_spans(out):
                       text_sha256=digest, span_count=len(cut), spans=cut)
         (spans_dir / f"{entry['text']}.spans.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + '\n')
         mapping = {item['key']: item['passage_id'] for item in cut}
-        (maps_dir / f"{entry['text']}.map.json").write_text(json.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
-        index[entry['text']] = dict(source=entry['source'], file=f"docling/{entry['text']}", format=fmt,
-                                    heading=heading, text_sha256=digest, span_count=len(cut))
-    (spans_dir / '_index.json').write_text(json.dumps(index, indent=1, sort_keys=True) + '\n')
+        (maps_dir / f"{entry['source']}.json").write_text(json.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
+        index[entry['source']] = dict(root=MAP_ROOT, file=f"docling/{entry['text']}", format=fmt, heading=heading,
+                                      text=entry['text'], text_sha256=digest, span_count=len(cut))
+    (out / MAP_INDEX).write_text(json.dumps(index, indent=1, sort_keys=True) + '\n')
     return index
 
 
