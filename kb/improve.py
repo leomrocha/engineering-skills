@@ -71,6 +71,31 @@ finding whose records name a document of a source of the entry (RecordIndex.sour
 pages reaches a finding whose records name a passage psg:ID:* with a locator page p.N inside a page or a range of the
 entry (RecordIndex.page_passages); a passage without a page in its locator lies on no page. The command writes
 DIR/iteration-N/select/selection.json.
+
+Step content-change (step_content_change): the command names the build step of each selected finding with the cause
+content or unclassified (build_step_of): the agent step of kb/build.py whose check lists (build.STEP_CHECKS) name the
+list COMMAND.LIST of the check name (the last 2 parts), else the last agent step checks. A finding with the cause
+builder names no build step. The first build step is the first of these steps in the order of build.AGENT_STEPS. For
+each agent step from the first build step on, the command writes DIR/iteration-N/content-change/STEP.json: the
+iteration, the knowledge base, the step, its prompt file (build.AGENT_PROMPTS), the database, the build folder, the
+input and the target of the iteration, and the key items. The key items holds the items of the input inside the
+target: each open or reopened finding of DIR/iteration-N/findings/findings.json (findings inside the target) that the
+input reaches (reached_by) and whose build step is STEP, with its check name, item key, cause, count of affected
+records, status, records (refs), target and input indexes and the key selected (true for a finding of
+selection.json). The workflow script of the iteration gives each agent of the step this file. Then the command runs
+python -B kb/build.py --rerun STEP from the first build step with the existing options of kb/build.py only: --db,
+--source-list, --max-ocr-agents, --short-pdf-pages, --domain, --domain-label and --extractions take the values of
+BUILD_OUT/build-state.json, --out is BUILD_OUT. The database of the build state equals the key db of the iteration
+file, else the step fails. The command writes the output of kb/build.py into
+DIR/iteration-N/content-change/build-rerun.txt and DIR/iteration-N/content-change/content-change.json, and writes no
+file into the build folder and no key into the build state: kb/build.py writes its own state. A failure of kb/build.py
+fails the step after the files STEP.json exist. Without a selected finding with a build step, the command runs no
+build and writes no file STEP.json. Resume: before the run of kb/build.py, the command writes the count of entries of
+the key reruns of the build state into content-change.json (key reruns_before). A call after an interruption reads
+the content-change.json of the earlier call. When that file names the same first build step and the build state holds
+an entry of reruns at the index reruns_before with this step, kb/build.py --rerun ran already: with the exit code 0
+in content-change.json, the command runs no build and returns the stored summary; else the command runs kb/build.py
+with the same options without --rerun, and kb/build.py resumes from its build state (key resumed true).
 """
 import argparse
 import contextlib
@@ -1222,6 +1247,22 @@ def step_findings(context):
                 opened=opened, reopened=reopened)
 
 
+def input_scope(db, inputs):
+    """The scope of reached_by for the input entries inputs on the database db: for each entry of kind sources, the
+    documents of its sources; for each entry of kind pages, the passages of its pages."""
+    index = RecordIndex(db)
+    try:
+        scope = {}
+        for number, item in enumerate(inputs):
+            if item['kind'] == 'sources':
+                scope[number] = set().union(*(index.source_documents(source) for source in item['ids']))
+            elif item['kind'] == 'pages':
+                scope[number] = index.page_passages(item['id'], item['pages'])
+        return scope
+    finally:
+        index.close()
+
+
 def step_select(context):
     """Step select (module text): the open findings of the target that the input reaches, in the order of the count
     of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
@@ -1230,16 +1271,7 @@ def step_select(context):
     status = {finding_key(line['kb'], line['check'], line['item']): line['status']
               for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
     inputs = entry['input']
-    index = RecordIndex(repo_path(root, entry['db']))
-    try:
-        scope = {}
-        for number, item in enumerate(inputs):
-            if item['kind'] == 'sources':
-                scope[number] = set().union(*(index.source_documents(source) for source in item['ids']))
-            elif item['kind'] == 'pages':
-                scope[number] = index.page_passages(item['id'], item['pages'])
-    finally:
-        index.close()
+    scope = input_scope(repo_path(root, entry['db']), inputs)
     candidates, reached = [], []
     for record in data['records']:
         if status.get(finding_key(entry['kb'], record['check'], record['item'])) not in OPEN_STATUSES:
@@ -1259,8 +1291,143 @@ def step_select(context):
     return dict(selection=str(folder / 'selection.json'), selected=len(selected), reached=len(reached))
 
 
+# The commands of kb/ontology.py whose lists name the check lists of the agent steps (build.STEP_CHECKS).
+CHECK_COMMANDS = ('closure', 'coverage', 'structure')
+# Options of kb/build.py that the step content-change takes from the build state (build.RUN_OPTIONS), with the name of
+# the option. extractions is optional: the value null gives no option.
+BUILD_OPTIONS = (('db', '--db'), ('source_list', '--source-list'), ('max_ocr_agents', '--max-ocr-agents'),
+                 ('short_pdf_pages', '--short-pdf-pages'), ('domain', '--domain'), ('domain_label', '--domain-label'))
+BUILD_RERUN_OUTPUT = 'build-rerun.txt'
+CONTENT_CHANGE_FILE = 'content-change.json'
+# Keys of content-change.json that the run of kb/build.py gives.
+BUILD_RUN_KEYS = ('command', 'returncode', 'build_status', 'next_step', 'reruns_before', 'resumed')
+
+
+def build_step_of(finding):
+    """The agent step of kb/build.py of a finding (module text, step content-change): None for the cause builder; the
+    first agent step of build.STEP_CHECKS whose lists name the list COMMAND.LIST of the last 2 parts of the check
+    name; else the last agent step."""
+    if finding['cause'] == 'builder':
+        return None
+    parts = finding['check'].split('.')
+    if len(parts) >= 2 and parts[-2] in CHECK_COMMANDS:
+        for step in build.AGENT_STEPS:
+            names = build.STEP_CHECKS.get(step, {}).get(parts[-2], ())
+            if names is not None and parts[-1] in names:
+                return step
+    return list(build.AGENT_STEPS)[-1]
+
+
+def first_build_step(findings):
+    """The first build step of the findings in the order of build.AGENT_STEPS, or None."""
+    order = list(build.AGENT_STEPS)
+    steps = {build_step_of(finding) for finding in findings} - {None}
+    return min(steps, key=order.index) if steps else None
+
+
+def build_rerun_command(build_state, build_out, db, step):
+    """The command kb/build.py --rerun STEP with the options of the build state build_state (BUILD_OPTIONS); step None
+    gives no option --rerun. ValueError for a missing option or for a database other than db."""
+    missing = [key for key, _ in BUILD_OPTIONS if build_state.get(key) in (None, '')]
+    if missing:
+        raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds no value of {", ".join(missing)}; kb/build.py '
+                         f'--rerun needs the options of the build')
+    if Path(build_state['db']).resolve() != Path(db).resolve():
+        raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds the database {build_state["db"]}; the iteration '
+                         f'file names the database {db}')
+    command = [sys.executable, '-B', str(Path(build.__file__).resolve())]
+    for key, option in BUILD_OPTIONS:
+        command += [option, str(build_state[key])]
+    if build_state.get('extractions') is not None:
+        command += ['--extractions', str(build_state['extractions'])]
+    command += ['--out', str(build_out)]
+    return command if step is None else command + ['--rerun', step]
+
+
+def rerun_done(previous, build_state, step):
+    """True when the earlier call of the step content-change (previous: its content-change.json) ran kb/build.py
+    --rerun step: previous names step as first build step and the build state holds an entry of reruns with step at
+    the index reruns_before of previous."""
+    before = previous.get('reruns_before')
+    reruns = build_state.get('reruns') or []
+    return (previous.get('build_step') == step and isinstance(before, int) and not isinstance(before, bool)
+            and 0 <= before < len(reruns) and isinstance(reruns[before], dict) and reruns[before].get('step') == step)
+
+
+def step_content_change(context):
+    """Step content-change (module text): the files DIR/iteration-N/content-change/STEP.json of the agent steps with
+    the items of the input inside the target, then kb/build.py --rerun from the first build step."""
+    root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
+    db, build_out = repo_path(root, entry['db']), repo_path(root, entry['build_out'])
+    selection = json.loads(Path(context['outputs']['select']['selection']).read_text(encoding='utf-8'))
+    data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
+    status = {finding_key(line['kb'], line['check'], line['item']): line['status']
+              for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
+    selected = {finding_key(entry['kb'], record['check'], record['item']) for record in selection['selected']}
+    first = first_build_step([record for record in selection['selected'] if record['cause'] != 'builder'])
+    summary = dict(iteration=iteration, kb=entry['kb'], build_step=first, agent_steps=[], files={}, items={},
+                   command=None, returncode=None, build_status=None, next_step=None)
+    if first is None:
+        summary['reason'] = 'no selected finding names a build step: the step runs no build'
+        write_json(folder / CONTENT_CHANGE_FILE, summary)
+        return dict(content_change=str(folder / CONTENT_CHANGE_FILE), build_step=None, agent_steps=[], files={})
+    summary_file = folder / CONTENT_CHANGE_FILE
+    previous = json.loads(summary_file.read_text(encoding='utf-8')) if summary_file.is_file() else {}
+    order = list(build.AGENT_STEPS)
+    agent_steps = order[order.index(first):]
+    scope = input_scope(db, entry['input'])
+    items = {step: [] for step in agent_steps}
+    for record in data['records']:
+        key = finding_key(entry['kb'], record['check'], record['item'])
+        step = build_step_of(record)
+        if status.get(key) not in OPEN_STATUSES or step not in items:
+            continue
+        reached = reached_by(record, entry['input'], scope)
+        if not reached:
+            continue
+        items[step].append(dict({name: record[name] for name in ('check', 'item', 'cause', 'affected', 'refs',
+                                                                 'target')},
+                                status=status[key], input=reached, selected=key in selected))
+    for step in agent_steps:
+        path = folder / f'{step}.json'
+        write_json(path, dict(iteration=iteration, kb=entry['kb'], step=step, prompt=build.AGENT_PROMPTS[step],
+                              db=str(db), build_out=str(build_out), input=entry['input'], target=entry['target'],
+                              items=items[step]))
+        summary['files'][step] = str(path)
+        summary['items'][step] = len(items[step])
+    summary['agent_steps'] = agent_steps
+    # The keys of the build run of an earlier call stay in content-change.json until the decision of the resume.
+    write_json(folder / CONTENT_CHANGE_FILE, dict(summary, **{key: previous[key] for key in BUILD_RUN_KEYS
+                                                            if key in previous}))
+    state_file = build_out / build.STATE_FILE
+    build_state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}
+    resumed = rerun_done(previous, build_state, first)
+    if resumed and previous.get('returncode') == 0:
+        # kb/build.py --rerun ran in the earlier call with the exit code 0: no second run.
+        return dict(content_change=str(summary_file), build_step=first, agent_steps=agent_steps,
+                    files=summary['files'], build_status=previous.get('build_status'),
+                    next_step=previous.get('next_step'))
+    command = build_rerun_command(build_state, build_out, db, None if resumed else first)
+    summary.update(command=command, resumed=resumed,
+                   reruns_before=previous['reruns_before'] if resumed else len(build_state.get('reruns') or []))
+    write_json(folder / CONTENT_CHANGE_FILE, summary)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    (folder / BUILD_RERUN_OUTPUT).write_text(result.stdout + result.stderr, encoding='utf-8')
+    summary['returncode'] = result.returncode
+    if result.returncode == 0:
+        state = json.loads(result.stdout)
+        summary['build_status'] = state.get('status')
+        summary['next_step'] = (state.get('next') or {}).get('step')
+    write_json(folder / CONTENT_CHANGE_FILE, summary)
+    if result.returncode != 0:
+        raise ValueError(f'kb/build.py --rerun {first} gave the exit code {result.returncode}: '
+                         f'{result.stderr.strip()[-500:]} (output {folder / BUILD_RERUN_OUTPUT})')
+    return dict(content_change=str(folder / CONTENT_CHANGE_FILE), build_step=first, agent_steps=agent_steps,
+                files=summary['files'], build_status=summary['build_status'], next_step=summary['next_step'])
+
+
 STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,
-                       'select': step_select})
+                       'select': step_select, 'content-change': step_content_change})
 
 
 def main(argv=None, root=ROOT, steps=None, env=None):
