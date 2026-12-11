@@ -881,10 +881,24 @@ class KnownUnknownMarkTests(unittest.TestCase):
         self.assertEqual(ontology.closure(self.db)['marked_meaning']['items'], [['mP', 'ex:Term', IAO_METADATA_INCOMPLETE]])
 
     def test_a_more_specific_term_replaces_the_mark(self):
-        self.load_default_term()
-        ontology.load(self.db, dict(entities=[dict(entity_id='ex:DefinitionMissing', kind='concept')],
-                                    facts=facts(('ex:DefinitionMissing', 'skos:broader', IAO_METADATA_INCOMPLETE))))
-        self.assertEqual((self.mark(), self.gaps()), ('ex:DefinitionMissing', []))
+        """Each predicate of marks.NARROWER gives the more specific term. Two more specific terms keep the term."""
+        for name, triples, expected in (
+                ('rdfs:subClassOf', [('ex:DefinitionMissing', 'rdfs:subClassOf', IAO_METADATA_INCOMPLETE)],
+                 'ex:DefinitionMissing'),
+                ('skos:broader', [('ex:DefinitionMissing', 'skos:broader', IAO_METADATA_INCOMPLETE)],
+                 'ex:DefinitionMissing'),
+                ('skos:narrower', [(IAO_METADATA_INCOMPLETE, 'skos:narrower', 'ex:DefinitionMissing')],
+                 'ex:DefinitionMissing'),
+                ('two more specific terms', [('ex:DefinitionMissing', 'skos:broader', IAO_METADATA_INCOMPLETE),
+                                             ('ex:LabelOnly', 'rdfs:subClassOf', IAO_METADATA_INCOMPLETE)],
+                 IAO_METADATA_INCOMPLETE)):
+            with self.subTest(name):
+                self.setUp()
+                self.load_default_term()
+                ontology.load(self.db, dict(entities=[dict(entity_id='ex:DefinitionMissing', kind='concept'),
+                                                      dict(entity_id='ex:LabelOnly', kind='concept')],
+                                            facts=facts(*triples)))
+                self.assertEqual((self.mark(), self.gaps()), (expected, []))
 
     def test_an_absent_term_gives_a_gap_row(self):
         self.assertEqual((self.mark(), self.gaps()), (None, [('definition_missing', 'kb_meaning', 'mP')]))
@@ -901,6 +915,50 @@ class KnownUnknownMarkTests(unittest.TestCase):
         self.assertEqual((self.mark(), self.gaps()), ('ex:Incomplete', []))
         self.load_default_term()
         self.assertEqual((self.mark(), self.gaps()), (IAO_METADATA_INCOMPLETE, []))
+
+    def test_create_upgrades_an_earlier_layer(self):
+        """A fixture layer in each state of ontology.marks_upgrade_needed, with one meaning with the definition ''
+        (definition_status 'pointer' when the state holds the column) and one meaning with a definition."""
+        for state in ('definition_status', 'no definition_mark', 'definition_mark without foreign key'):
+            with self.subTest(state):
+                self.setUp()
+                self.load_default_term()
+                ontology.load(self.db, dict(meanings=[dict(
+                    meaning_id='mD', entity_id='ex:Term', domain_id='general', authority='domain_passage',
+                    definition='A defined term.', passage_id=P3)]))
+                count = self.db.execute('SELECT count(*) FROM kb_meaning').fetchone()[0]
+                earlier_mark_layer(self.db, state)
+                self.assertTrue(ontology.marks_upgrade_needed(self.db))
+                ontology.create(self.db)
+                columns = [r[1] for r in self.db.execute('PRAGMA table_info(kb_meaning)')]
+                self.assertNotIn('definition_status', columns)
+                self.assertIn(('kb_entity', 'definition_mark'),
+                              [(r[2], r[3]) for r in self.db.execute('PRAGMA foreign_key_list(kb_meaning)')])
+                self.assertIsNone(self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='pointer_meaning'").fetchone())
+                self.assertFalse(ontology.marks_upgrade_needed(self.db))
+                self.assertEqual(self.db.execute('SELECT count(*) FROM kb_meaning').fetchone()[0], count)
+                self.assertEqual(dict(self.db.execute("SELECT meaning_id,definition_mark FROM kb_meaning "
+                                                      "WHERE meaning_id IN ('mP','mD')")),
+                                 {'mP': IAO_METADATA_INCOMPLETE, 'mD': None})
+                self.assertEqual(self.gaps(), [])
+                self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+
+def earlier_mark_layer(db, state):
+    """Turn a current layer into an earlier layer of ontology.marks_upgrade_needed. States: 'definition_status' (the
+    column definition_status with 'pointer' for each meaning with the definition '', the view pointer_meaning, no
+    column definition_mark), 'no definition_mark', 'definition_mark without foreign key'."""
+    for name in ontology.VIEW_NAME.findall((ROOT / 'kb' / 'ontology.sql').read_text()):
+        db.execute(f'DROP VIEW IF EXISTS {name}')
+    db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_mark')
+    if state == 'definition_status':
+        db.execute("ALTER TABLE kb_meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
+                   "CHECK(definition_status IN ('defined','pointer'))")
+        db.execute("UPDATE kb_meaning SET definition_status='pointer' WHERE definition=''")
+        db.execute("CREATE VIEW pointer_meaning AS SELECT * FROM kb_meaning WHERE definition_status='pointer'")
+    elif state == 'definition_mark without foreign key':
+        db.execute('ALTER TABLE kb_meaning ADD COLUMN definition_mark TEXT')
+    db.commit()
 
 
 class DefinitionListCoverageTests(unittest.TestCase):
