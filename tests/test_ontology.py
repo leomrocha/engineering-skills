@@ -411,10 +411,7 @@ class ExportTests(unittest.TestCase):
         self.assertIn('@prefix ex: <https://example.org/onto#> .', text)
         self.assertIn('ex:A owl:disjointWith ex:B .', text)
         self.assertIn('ex:x rdfs:label "x \\"one\\"" .', text)
-        try:
-            import owlrl  # noqa: F401
-        except ImportError:
-            self.skipTest('owlrl is not installed (kb/requirements-reasoning.txt)')
+        import owlrl  # noqa: F401  # pyproject.toml declares owlrl; the OWL 2 RL check needs it.
         with tempfile.TemporaryDirectory() as tmp:
             good = Path(tmp) / 'good.ttl'
             good.write_text(text)

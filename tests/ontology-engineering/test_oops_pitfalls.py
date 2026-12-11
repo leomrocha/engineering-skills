@@ -76,13 +76,17 @@ class PitfallRecordsScriptTests(unittest.TestCase):
     def test_script_writes_the_records_and_the_definition_list_of_fixture_pitfalls(self):
         """P01: the section of the extraction holds the definition, and a passage of the page names the section
         header; the meaning cites the passage. P02: the section text differs from the definition; the meaning cites
-        the catalogue page as a reference with the line of the description. P03: no section and no passage. The
+        the catalogue page as a reference with the line of the description. P03: no section and no passage. P04: no
+        section and no line of the description; the reference locator names the page and the pitfall ID. The
         script reads only the passages of the page: a passage of another document with the locator of P01 gets no
-        citation."""
+        citation. A catalogue path that does not exist gives exit code 2 and a JSON error on stderr."""
         catalogue = {'pitfalls': [
             fixture_pitfall('P01', 'Fixture title one', 'Fixture title one: the first fixture definition.', 11),
             fixture_pitfall('P02', 'Fixture title two', 'Fixture title two: the second fixture definition.', 22),
-            fixture_pitfall('P03', 'Fixture title three', 'Fixture title three: the third fixture definition.', 33)]}
+            fixture_pitfall('P03', 'Fixture title three', 'Fixture title three: the third fixture definition.', 33),
+            {'id': 'P04', 'title': 'Fixture title four', 'description': 'Fixture title four: the fourth definition.',
+             'texts': {'OC-S035.html': {'title': 'Fixture title four',
+                                        'description': 'Fixture title four: the fourth definition.'}}}]}
         extraction = {'schema_name': 'DoclingDocument', 'texts': [
             fixture_header(0, 'P01. Fixture title one'),
             fixture_text(1, 'Fixture  title one: the FIRST fixture'),
@@ -121,9 +125,15 @@ class PitfallRecordsScriptTests(unittest.TestCase):
             self.assertEqual((work / 'passages.sqlite3').read_bytes(), before)
             missing = subprocess.run([sys.executable, '-B', str(SCRIPT), '--catalogue', str(work / 'catalogue.json')],
                                      capture_output=True, text=True)
-        self.assertEqual((summary['pitfalls'], summary['without_passage']), (3, ['P02', 'P03']))
+            absent = subprocess.run(
+                [sys.executable, '-B', str(SCRIPT), '--catalogue', str(work / 'absent.json'),
+                 '--extraction', str(work / 'extraction.json'), '--db', str(work / 'passages.sqlite3'),
+                 '--out', str(work / 'absent-records.json'), '--list-out', str(work / 'absent-list.json')],
+                capture_output=True, text=True)
+            absent_outputs = [(work / name).exists() for name in ('absent-records.json', 'absent-list.json')]
+        self.assertEqual((summary['pitfalls'], summary['without_passage']), (4, ['P02', 'P03', 'P04']))
         self.assertEqual(records['entities'], [{'entity_id': f'oc:OOPSPitfall{pid}', 'kind': 'concept'}
-                                               for pid in ('P01', 'P02', 'P03')])
+                                               for pid in ('P01', 'P02', 'P03', 'P04')])
         meanings = {m['entity_id']: m for m in records['meanings']}
         self.assertEqual(meanings['oc:OOPSPitfallP01'],
                          {'meaning_id': 'm-oc-oops-pitfall-p01-1', 'entity_id': 'oc:OOPSPitfallP01',
@@ -132,12 +142,12 @@ class PitfallRecordsScriptTests(unittest.TestCase):
                           'authority': 'domain_passage', 'passage_id': 'psg:OC-S035:0002'})
         reference = {'authority': 'domain_reference', 'reference_title': 'OOPS! pitfall catalogue',
                      'reference_uri': 'https://oops.linkeddata.es/catalogue.jsp', 'reference_edition': 'ed:OC-S035'}
-        for pid, line in (('P02', 22), ('P03', 33)):
+        for pid, locator in (('P02', 'OC-S035.html:22'), ('P03', 'OC-S035.html:33'), ('P04', 'OC-S035.html P04')):
             with self.subTest(pitfall=pid):
                 meaning = meanings[f'oc:OOPSPitfall{pid}']
                 self.assertNotIn('passage_id', meaning)
                 self.assertEqual({k: meaning[k] for k in reference}, reference)
-                self.assertEqual(meaning['reference_locator'], f'OC-S035.html:{line}')
+                self.assertEqual(meaning['reference_locator'], locator)
         forms = {f['meaning_id']: f for f in records['forms']}
         self.assertEqual(forms['m-oc-oops-pitfall-p01-1'],
                          {'meaning_id': 'm-oc-oops-pitfall-p01-1', 'written_form': 'Fixture title one',
@@ -145,10 +155,14 @@ class PitfallRecordsScriptTests(unittest.TestCase):
         self.assertNotIn('passage_id', forms['m-oc-oops-pitfall-p02-1'])
         self.assertEqual(definition_list, {'source': 'doc:OC-S035', 'items': [
             {'item_id': pid, 'entity_id': f'oc:OOPSPitfall{pid}', 'term': f'Fixture title {word}'}
-            for pid, word in (('P01', 'one'), ('P02', 'two'), ('P03', 'three'))]})
+            for pid, word in (('P01', 'one'), ('P02', 'two'), ('P03', 'three'), ('P04', 'four'))]})
         # Each option is required: the script has no default path.
         self.assertEqual(missing.returncode, 2)
         self.assertIn('--extraction', missing.stderr)
+        # A missing input file: exit code 2, one JSON object with the key error on stderr, and no output file.
+        self.assertEqual(absent.returncode, 2, absent.stderr)
+        self.assertIn('absent.json', json.loads(absent.stderr)['error'])
+        self.assertEqual(absent_outputs, [False, False])
 
 
 if __name__ == '__main__':
