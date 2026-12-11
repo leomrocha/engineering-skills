@@ -1,6 +1,7 @@
 """Command kb/improve.py: iteration file, run configuration, output folder, state and resume (kb/IMPROVEMENT-LOOP.md)."""
 import contextlib
 import copy
+import difflib
 import io
 import json
 import shutil
@@ -8,12 +9,14 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
 import improve  # noqa: E402
+import settings  # noqa: E402
 
 FIXTURES = ROOT / 'tests' / 'fixtures' / 'improve'
 
@@ -536,14 +539,15 @@ class MeasureRepo:
         path.write_text(json.dumps(dict(iterations=[entry])), encoding='utf-8')
         return path
 
-    def run(self, target, inputs=None, config=None, out='tmp/loop', steps=None, **extra):
-        """Run the steps of steps, default the steps start, measure, findings and select of improve.STEP_FUNCTIONS.
+    def run(self, target, inputs=None, config=None, out='tmp/loop', steps=None, options=(), **extra):
+        """Run the steps of steps, default the steps of improve.STEP_FUNCTIONS, with the command options options.
         Result: the exit code, the output and the error output of main (exit code 3: the run stops before a step
-        without code)."""
+        without code or before the end of a step that waits for the files of its agents)."""
         iteration = self.iteration(target, inputs, **extra)
         run_config = self.root / 'tmp' / 'run-config.json'
         run_config.write_text(json.dumps(config or fixture('run-config.json')), encoding='utf-8')
-        argv = ['--iteration', str(iteration), '--run-config', str(run_config), '--out', str(self.root / out)]
+        argv = ['--iteration', str(iteration), '--run-config', str(run_config), '--out', str(self.root / out),
+                *options]
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = improve.main(argv, root=self.root, steps=dict(improve.STEP_FUNCTIONS) if steps is None else steps,
@@ -965,6 +969,411 @@ class ContentChangeTest(MeasureRepoTestCase):
                          (0, 0, True, 'facts'))
         self.assertNotIn('--rerun', summary['command'])
         self.assertEqual(summary['command'][-2:], ['--out', str(build_out)])
+
+
+DEMO_FILE = 'tests/test_demo.py'
+FILES_TARGET = [{'kind': 'files', 'paths': [DEMO_FILE]}]
+SOURCE_INPUT = [{'kind': 'sources', 'ids': ['S-1']}]
+FIX_REASON = 'demo test checks a positive number\n\nThe test compared each number with 0.'
+
+
+def demo_patch(new_line):
+    """A unified diff of tests/test_demo.py that replaces the failing assertion with new_line."""
+    old = DEMO_TESTS.splitlines(keepends=True)
+    new = DEMO_TESTS.replace('self.assertEqual(number, 0)', new_line).splitlines(keepends=True)
+    return ''.join(difflib.unified_diff(old, new, f'a/{DEMO_FILE}', f'b/{DEMO_FILE}'))
+
+
+def builder_steps():
+    """improve.STEP_FUNCTIONS up to step content-change: the run stops before step measure-after (exit code 3)."""
+    return {step: improve.STEP_FUNCTIONS[step] for step in ('start', 'measure', 'findings', 'select',
+                                                            'builder-change', 'content-change')}
+
+
+class BuilderChangeTest(MeasureRepoTestCase):
+    def setUp(self):
+        super().setUp()
+        for key, value in (('user.name', 'test'), ('user.email', 'test@example.org')):
+            subprocess.run(['git', '-C', str(self.repo.root), 'config', key, value], check=True)
+        self.folder = self.repo.root / 'tmp/loop/iteration-1/builder-change'
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo.root), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def deliver(self, patch, tests=(TEST_FAILURE,), reason=FIX_REASON):
+        """Write the patch and the change file of finding 1 at the paths of the brief, as the fixer agent does."""
+        brief = json.loads((self.folder / 'briefs' / '1.json').read_text(encoding='utf-8'))
+        if patch is not None:
+            Path(brief['patch_file']).write_text(patch, encoding='utf-8')
+        Path(brief['change_file']).write_text(json.dumps(dict(
+            finding=[[brief['finding']['check'], brief['finding']['item']]],
+            patch=None if patch is None else brief['patch_file'], tests=list(tests), reason=reason,
+            evidence=['tmp/loop/iteration-1/measure/tests.txt'])), encoding='utf-8')
+
+    def run_change(self, patch, target=FILES_TARGET, options=(), tests=(TEST_FAILURE,), prepare=None):
+        """Run the steps up to step builder-change, deliver the change of finding 1, call prepare (no argument), run
+        again. Result: the changes of builder-change.json."""
+        code, _, err = self.repo.run(target, SOURCE_INPUT, steps=builder_steps(), options=options)
+        self.assertEqual(code, 3, err)
+        self.deliver(patch, tests)
+        if prepare is not None:
+            prepare()
+        code, _, err = self.repo.run(target, SOURCE_INPUT, steps=builder_steps(), options=options)
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'builder-change')], 'done')
+        return self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']
+
+    def test_step_writes_briefs_and_waits_for_the_change_files(self):
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=builder_steps())
+        self.assertEqual(code, 3, err)
+        self.assertIn('step builder-change waits for the files of its agents', err)
+        self.assertNotIn((1, 'builder-change'), self.status())
+        state = self.repo.read('tmp/loop/state.json')
+        self.assertEqual(state['stopped_at'], dict(iteration=1, step='builder-change',
+                                                   waiting=[str(self.folder / 'changes' / '1.json')]))
+        brief = self.repo.read('tmp/loop/iteration-1/builder-change/briefs/1.json')
+        self.assertEqual((brief['finding']['check'], brief['finding']['item'], brief['target_files'], brief['mode'],
+                          brief['rounds'], brief['change_keys']),
+                         ('tests.failure', TEST_FAILURE, [DEMO_FILE], 'proposal', 3, list(improve.CHANGE_KEYS)))
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ['briefs', 'changes'])
+        self.assertEqual(list((self.folder / 'changes').iterdir()), [])
+
+    def test_apply_changes_false_writes_proposal_and_changes_no_tracked_file(self):
+        patch = demo_patch('self.assertTrue(number)')
+        changes = self.run_change(patch)
+        self.assertEqual([(change['status'], change['kept_as_proposal']) for change in changes],
+                         [('proposal', ['apply_changes is false'])])
+        proposal = self.repo.read('tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(list(proposal), list(improve.PROPOSAL_KEYS))
+        self.assertEqual((proposal['proposal_id'], proposal['files'], proposal['tests'], proposal['reason']),
+                         ('P-1', [DEMO_FILE], [TEST_FAILURE], FIX_REASON))
+        self.assertEqual(proposal['finding'], [['tests.failure', TEST_FAILURE]])
+        self.assertEqual(Path(proposal['patch']).read_text(encoding='utf-8'), patch)
+        self.assertEqual((proposal['test_result']['passed'], proposal['test_result']['ids']),
+                         (True, [TEST_FAILURE, 'test_demo']))
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
+        self.assertFalse((self.folder / 'trials' / '1' / 'tree').exists())
+
+    def test_apply_changes_true_applies_and_commits_the_change(self):
+        (self.repo.root / 'other.txt').write_text('other\n', encoding='utf-8')
+        self.git('add', 'other.txt')
+        changes = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',))
+        self.assertEqual([change['status'] for change in changes], ['applied'])
+        head = self.git('rev-parse', 'HEAD')
+        self.assertNotEqual(head, self.repo.head)
+        self.assertEqual(changes[0]['commit'], head)
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
+                                                               'number')
+        self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
+        self.assertEqual(self.git('status', '--porcelain'), 'A  other.txt')
+        self.assertIn('self.assertTrue(number)', (self.repo.root / DEMO_FILE).read_text(encoding='utf-8'))
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals').exists())
+        outputs = {record['step']: record['outputs'] for record in self.repo.read('tmp/loop/state.json')['finished']}
+        self.assertEqual((outputs['builder-change']['applied'], outputs['builder-change']['commits']), ([1], [head]))
+
+    def test_apply_changes_true_keeps_a_change_outside_the_files_target_as_proposal(self):
+        target = [{'kind': 'checks', 'names': ['tests.failure']}]
+        changes = self.run_change(demo_patch('self.assertTrue(number)'), target=target, options=('--apply-changes',))
+        self.assertEqual(changes[0]['status'], 'proposal')
+        self.assertEqual(changes[0]['kept_as_proposal'],
+                         [f'the files {DEMO_FILE} lie outside the targets of kind files'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+    def test_apply_changes_true_keeps_a_change_with_a_failing_test_as_proposal(self):
+        changes = self.run_change(demo_patch('self.assertEqual(number, -1)'), options=('--apply-changes',))
+        self.assertEqual(changes[0]['status'], 'proposal')
+        self.assertFalse(changes[0]['test_result']['passed'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step builder-change: tests of change 1', review)
+
+    def test_change_without_patch_and_patch_failing_the_check(self):
+        changes = self.run_change(None)
+        self.assertEqual(changes[0]['status'], 'no change')
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals').exists())
+        repo = MeasureRepo()
+        self.addCleanup(repo.close)
+        self.repo, self.folder = repo, repo.root / 'tmp/loop/iteration-1/builder-change'
+        changes = self.run_change(demo_patch('self.assertTrue(number)').replace('number, 0', 'number, 9'))
+        self.assertEqual(changes[0]['status'], 'failed')
+        self.assertIn('git apply --check', changes[0]['cause'])
+        review = (repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step builder-change: change 1 failed', review)
+
+    def failing_hook(self):
+        """A pre-commit hook that exits 1: each commit of the repository fails."""
+        hook = self.repo.root / '.git' / 'hooks' / 'pre-commit'
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')
+        hook.chmod(0o755)
+
+    def test_failed_commit_of_the_step_reverses_the_patch(self):
+        changes = self.run_change(demo_patch('self.assertTrue(number)'), options=('--apply-changes',),
+                                  prepare=self.failing_hook)
+        self.assertEqual(changes[0]['status'], 'proposal')
+        self.assertIn('git commit', changes[0]['kept_as_proposal'][0])
+        self.assertIn('the command reversed the patch', changes[0]['kept_as_proposal'][0])
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
+
+    def test_resume_of_an_interrupted_apply_reverses_the_patch_and_applies_it(self):
+        patch = demo_patch('self.assertTrue(number)')
+
+        def interrupted():
+            result = dict(number=1, status='applying')
+            (self.folder / 'changes' / '1.result.json').write_text(json.dumps(result), encoding='utf-8')
+            self.git('apply', str(self.folder / 'changes' / '1.patch'))
+            self.git('add', DEMO_FILE)
+
+        changes = self.run_change(patch, options=('--apply-changes',), prepare=interrupted)
+        self.assertEqual(changes[0]['status'], 'applied', changes[0])
+        self.assertEqual(changes[0]['resumed'], 'the command reversed the patch of an interrupted apply')
+        self.assertEqual(self.git('rev-parse', 'HEAD~1'), self.repo.head)
+        self.assertEqual(changes[0]['commit'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertIn('self.assertTrue(number)', (self.repo.root / DEMO_FILE).read_text(encoding='utf-8'))
+
+    def test_trial_tests_the_commit_head_without_uncommitted_changes_of_other_files(self):
+        value = self.repo.root / 'tests' / 'demo_value.py'
+        value.write_text('VALUE = 0\n', encoding='utf-8')
+        self.git('add', 'tests/demo_value.py')
+        self.git('commit', '-q', '-m', 'demo value')
+        head = self.git('rev-parse', 'HEAD')
+        changes = self.run_change(demo_patch("self.assertTrue(__import__('demo_value').VALUE)"),
+                                  options=('--apply-changes',),
+                                  prepare=lambda: value.write_text('VALUE = 1\n', encoding='utf-8'))
+        self.assertEqual(changes[0]['status'], 'proposal')
+        self.assertFalse(changes[0]['test_result']['passed'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual(self.git('status', '--porcelain'), 'M tests/demo_value.py')
+
+    def test_apply_changes_true_keeps_a_change_with_a_removed_stored_key_as_proposal(self):
+        checks = 'kb/demo/checks.json'
+        old = (self.repo.root / checks).read_text(encoding='utf-8').rstrip('\n') + '\n'
+        (self.repo.root / checks).write_text(old, encoding='utf-8')
+        self.git('commit', '-q', '-am', 'checks file with a final newline')
+        head = self.git('rev-parse', 'HEAD')
+        new = old.replace('"as_of"', '"as_at"')
+        patch = demo_patch('self.assertTrue(number)') + ''.join(difflib.unified_diff(
+            old.splitlines(keepends=True), new.splitlines(keepends=True), f'a/{checks}', f'b/{checks}'))
+        target = [{'kind': 'files', 'paths': [DEMO_FILE, checks]}]
+        changes = self.run_change(patch, target=target, options=('--apply-changes',))
+        self.assertEqual(changes[0]['status'], 'proposal', changes[0])
+        self.assertTrue(changes[0]['test_result']['passed'])
+        self.assertEqual(changes[0]['kept_as_proposal'],
+                         [f'{checks}: the change removes or renames the stored keys as_of'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+    def apply(self, proposal):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = improve.main(['apply', '--proposal', str(proposal)], root=self.repo.root)
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_apply_command_applies_the_proposal_and_commits_it(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        proposal = self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json'
+        code, out, err = self.apply(proposal)
+        self.assertEqual(code, 0, err)
+        head = self.git('rev-parse', 'HEAD')
+        self.assertIn(f'applied, commit {head}', out)
+        self.assertEqual(self.git('log', '-1', '--format=%s'), 'fix(tests): iteration 1, demo test checks a positive '
+                                                               'number')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        result = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')
+        self.assertEqual((result['status'], result['commit'], result['test_result']['passed']), ('applied', head, True))
+
+    def test_apply_command_refuses_a_patch_that_fails_git_apply_check(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        (self.repo.root / DEMO_FILE).write_text(DEMO_TESTS.replace('number, 0', 'number, 5'), encoding='utf-8')
+        self.git('commit', '-q', '-am', 'other change')
+        head = self.git('rev-parse', 'HEAD')
+        code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 1)
+        self.assertIn('nothing applied: git apply --check', err)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')['status'], 'refused')
+
+    def test_apply_command_refuses_a_patch_whose_test_fails(self):
+        self.run_change(demo_patch('self.assertEqual(number, -1)'))
+        code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 1)
+        self.assertIn('nothing applied: a test failed', err)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply/tree').exists())
+
+    def test_apply_command_reverses_the_patch_after_a_failed_commit(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        self.failing_hook()
+        code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 1)
+        self.assertIn('nothing applied: git commit', err)
+        self.assertIn('the command reversed the patch', err)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual(self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')['status'], 'refused')
+
+    def test_apply_command_refuses_uncommitted_changes_before_the_tests(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        (self.repo.root / DEMO_FILE).write_text(DEMO_TESTS.replace('import unittest', 'import unittest  # local'),
+                                             encoding='utf-8')
+        code, _, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 1)
+        self.assertIn('nothing applied: the working tree holds uncommitted changes', err)
+        result = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')
+        self.assertEqual(result['status'], 'refused')
+        self.assertNotIn('test_result', result)
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply').exists())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+
+    def test_apply_command_refuses_a_proposal_without_test(self):
+        self.run_change(demo_patch('self.assertTrue(number)'))
+        path = self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json'
+        proposal = json.loads(path.read_text(encoding='utf-8'))
+        proposal['tests'] = []
+        path.write_text(json.dumps(proposal), encoding='utf-8')
+        code, _, err = self.apply(path)
+        self.assertEqual(code, 2)
+        self.assertIn('the key tests names no test', err)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+
+
+SCHEMA_PATCH = """diff --git a/kb/demo.sql b/kb/demo.sql
+--- a/kb/demo.sql
++++ b/kb/demo.sql
+@@ -1,4 +1,4 @@
+ CREATE TABLE a(
+-  x TEXT
++  x TEXT,
++  y TEXT
+ );
+--- old comment
+@@ -9,2 +10,2 @@
+-CREATE TABLE b(z TEXT);
++CREATE TABLE b(w TEXT);
+ -- end
+diff --git a/kb/m.py b/kb/m.py
+--- a/kb/m.py
++++ b/kb/m.py
+@@ -1 +1 @@
+-x = 1
++SQL = 'ALTER TABLE a DROP COLUMN y'
+"""
+
+
+STORED_KEY_PATCH = """--- a/kb/resource_private.py
++++ b/kb/resource_private.py
+@@ -1,5 +1,4 @@
+ SCHEMA = '''
+ CREATE TABLE private_record(
+-  note TEXT,
+   record_id TEXT PRIMARY KEY
+ );
+--- a/kb/demo/checks.json
++++ b/kb/demo/checks.json
+@@ -1 +1 @@
+-{"as_of": "2026-12-01", "declaration": []}
++{"as_at": "2026-12-01", "declaration": []}
+--- a/kb/demo/sources.jsonl
++++ b/kb/demo/sources.jsonl
+@@ -1 +1 @@
+-{"id": "S-1", "path": "s1.html"}
++{"id": "S-1", "file": "s1.html"}
+--- a/kb/n.py
++++ b/kb/n.py
+@@ -1,3 +1,3 @@
+-value = row['old_key']
+-record = {'status': 1}
+-entry = dict(kind='a', count=2)
++value = row['new_key']
++record = {'state': 1}
++entry = dict(type='a', count=2)
+"""
+KEPT_KEY_PATCH = """--- a/kb/n.py
++++ b/kb/n.py
+@@ -1,4 +1,4 @@
+-record = {'status': 1}
+-entry = dict(kind='a', count=2)
+-  x TEXT
+-value = row["name"]
++record = {'status': 2}
++entry = dict(kind='b', count=3)
++  x TEXT,
++value = row["name"].strip()
+"""
+
+
+class BuilderChangeUnitTest(unittest.TestCase):
+    def test_patch_files_and_schema_reasons(self):
+        parsed = improve.parse_patch(SCHEMA_PATCH)
+        self.assertEqual(parsed['files'], ['kb/demo.sql', 'kb/m.py'])
+        self.assertEqual(parsed['removed']['kb/demo.sql'], ['  x TEXT', '-- old comment', 'CREATE TABLE b(z TEXT);'])
+        self.assertEqual(improve.schema_reasons(parsed), [
+            "kb/demo.sql: the change removes or changes the line 'CREATE TABLE b(z TEXT);' (a table or a column)",
+            "kb/m.py: the change adds the line \"SQL = 'ALTER TABLE a DROP COLUMN y'\" (removal or rename)"])
+        added_column = improve.parse_patch(SCHEMA_PATCH.split('--- old comment')[0])
+        self.assertEqual(improve.schema_reasons(added_column), [])
+        self.assertEqual(improve.schema_reasons(improve.parse_patch(STORED_KEY_PATCH)), [
+            "kb/resource_private.py: the change removes or changes the line 'note TEXT,' (a table or a column)",
+            'kb/demo/checks.json: the change removes or renames the stored keys as_of',
+            'kb/demo/sources.jsonl: the change removes or renames the stored keys path',
+            'kb/n.py: the change removes or renames the stored keys old_key, status, kind'])
+        self.assertEqual(improve.schema_reasons(improve.parse_patch(KEPT_KEY_PATCH)), [])
+        self.assertEqual(improve.path_errors(['kb/x.py', 'tmp/a.json', '../b', '/c']), [
+            'tmp/a.json: a path under tmp/ is no tracked file of a change', '../b: no path relative to the repository '
+            'root', '/c: no path relative to the repository root'])
+        self.assertEqual(improve.commit_message(2, ['kb/build.py'], 'review batches with source locations.\nMore.'),
+                         'fix(kb): iteration 2, review batches with source locations')
+
+    def test_commit_lock_and_explicit_path_list(self):
+        repo = MeasureRepo()
+        self.addCleanup(repo.close)
+        git = ['git', '-C', str(repo.root)]
+        for key, value in (('user.name', 'test'), ('user.email', 'test@example.org')):
+            subprocess.run(git + ['config', key, value], check=True)
+        (repo.root / 'a.txt').write_text('a\n', encoding='utf-8')
+        (repo.root / 'b.txt').write_text('b\n', encoding='utf-8')
+        subprocess.run(git + ['add', 'b.txt'], check=True)
+        with self.assertRaises(ValueError):
+            improve.commit_change(repo.root, ['tmp/x.json'], 'fix(kb): iteration 1, refused')
+        done = []
+        with improve.COMMIT_LOCK:
+            thread = threading.Thread(target=lambda: done.append(
+                improve.commit_change(repo.root, ['a.txt'], 'fix(a): iteration 1, file a')))
+            thread.start()
+            thread.join(timeout=0.5)
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(done, [])
+        thread.join(timeout=30)
+        self.assertEqual(len(done), 1)
+        show = subprocess.run(git + ['show', '--name-only', '--format=%s', 'HEAD'], check=True, capture_output=True,
+                              text=True).stdout.split()
+        self.assertEqual(show[-1], 'a.txt')
+        self.assertNotIn('b.txt', show)
+        status = subprocess.run(git + ['status', '--porcelain'], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(status.strip(), 'A  b.txt')
+
+    def test_settings_flag_of_apply_changes(self):
+        self.assertEqual(settings.APPLY_CHANGES, 'APPLY_CHANGES')
+        self.assertTrue(settings.flag('APPLY_CHANGES', True, {'APPLY_CHANGES': 'false'}))
+        self.assertTrue(settings.flag('APPLY_CHANGES', False, {'APPLY_CHANGES': ' True '}))
+        self.assertFalse(settings.flag('APPLY_CHANGES', False, {'APPLY_CHANGES': ''}))
+        self.assertFalse(settings.flag('APPLY_CHANGES', False, {}))
+        with self.assertRaises(ValueError):
+            settings.flag('APPLY_CHANGES', False, {'APPLY_CHANGES': '1'})
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / '.env'
+            env.write_text('APPLY_CHANGES=true\n', encoding='utf-8')
+            self.assertTrue(settings.flag('APPLY_CHANGES', False, settings.read_env(env)))
 
 
 class MatchingTest(unittest.TestCase):
