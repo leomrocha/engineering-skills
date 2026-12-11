@@ -14,7 +14,17 @@ The command checks the iteration file and the run configuration before it writes
 identifier gives the exit code 2. When DIR is valid, the command writes the refusals into DIR/refusals.json (key
 refusals, a list of texts) for the report. A call that passes the checks writes DIR/refusals.json with an empty list.
 A file of the knowledge base folder, DIR/state.json or .env that the command cannot read gives a refusal with the path
-and the line of the file. A path of the iteration file is absolute or starts at the repository root.
+and the line of the file. A path of the iteration file is absolute or starts at the repository root. The command
+refuses a held_out file that Git does not ignore (held_out_errors, git check-ignore); a repository without Git gets no
+refusal. Each target keeps its own held-out file, and the iteration measures only the file of its own entry. No file
+that the command writes for an agent (STEP.json, briefs/K.json, tasks.jsonl, findings.json, selection.json) names the
+held-out file or a block of it. The measures and the report keep the held-out counts.
+
+Several targets in one database (section "Several targets in one database" of kb/IMPROVEMENT-LOOP.md): the measures
+cover the whole database. Steps findings and close read each finding line of the knowledge base, inside and outside
+the target. A closed line of another target that the measures report again gets the status reopened and counts
+against the changes: step findings lists the commits since the iteration that closed it (suspects), step close lists
+the changes of the iteration (against). Code reverts no change for a reopened line.
 
 Target name (target_name_of): the optional entry key target_name (pattern TARGET_NAME), else the folder name of the
 knowledge base, ':' and the first 12 characters of the SHA-256 of the canonical JSON of the key target. The step
@@ -97,15 +107,24 @@ database and writes into neither.
 
 Step findings (step_findings): each row of a defect list of the gate (defect_lists), each failing test and each
 open_work entry of the build state gives a defect. A finding groups the defects with the same check name and the same
-item key (build.item_key). The check name of a gate defect is SECTION.NAME.LIST (for example
+item key (build.item_key). collect_defects reads no held-out result: no finding comes from a block of the held-out
+file. The check name of a gate defect is SECTION.NAME.LIST (for example
 source.closure.decision_without_review), of a failing test tests.failure or tests.error, of an open_work entry
 build.COMMAND.LIST. The cause is content for a gate defect and an open_work entry, unclassified for a competency
 question, builder for a failing test. Each message of the list errors of the check derived.check_owl with consistent
 false gives a defect with the check name derived.check_owl.errors, the message as item key and the cause content. The
 command keeps the findings inside the target (in_target), writes a line of
 DIR/findings.jsonl for each and updates the line of a finding that an earlier iteration recorded: last iteration,
-count of affected records, and the status reopened for a closed finding. DIR/iteration-N/findings/findings.json
-holds the findings of the iteration inside the target with the records that they reach (record_refs).
+count of affected records, and the target name of the iteration in the key targets. A finding line holds the keys
+targets (the sorted target names), reopened_by (null, or iteration, step and target_name of the last reopening) and
+reopen_count; read_findings reads a line without them as [], null and 0. A closed line of the knowledge base that the
+measures report again gets the status reopened (reopen: reopened_by with the step findings, reopen_count plus 1),
+inside and outside the target. DIR/iteration-N/findings/findings.json holds the findings of the iteration inside the
+target with the records that they reach (record_refs) and the key reopened_other_target: each reopened line outside
+the target with check, item, targets, closed_by and suspects (suspect_commits: at most MAX_SUSPECTS commits, hash and
+subject, of git log C..S; C is the commit of the line of DIR/iterations.jsonl of the iteration closed_by, S is the
+commit of step start; an empty list when a commit is absent). The outputs of the step hold the count
+reopened_other_target.
 
 Step select (step_select): the command keeps the open and reopened findings of DIR/iteration-N/findings/findings.json
 that the input reaches (reached_by), orders them by the count of affected records (descending), then by the check
@@ -214,7 +233,13 @@ unavailable).
 
 Step close (step_close): the command sets the status of each line of DIR/findings.jsonl of the knowledge base from the
 measures of step measure-after (collect_defects). A line whose finding the measures report again gets the count of
-affected records and the last iteration; a closed line gets the status reopened. An open or reopened line whose
+affected records and the last iteration; a closed line gets the status reopened (reopen: reopened_by with the step
+close, reopen_count plus 1), and the key reopened of close.json gives it the keys in_target (true when in_target on
+the record with its references finds a target entry), targets and closed_by. The key reopened_other_target of
+close.json lists the reopened lines with in_target false; the key against names the changes of the iteration that
+they count against (against_of): content_change (true when content-change.json holds a command of kb/build.py) and
+commits (the commits of the applied changes of step builder-change). Code reverts no change for a reopened line. No
+finding comes from a block of the held-out file. An open or reopened line whose
 finding the measures no longer report gets the status closed and closed_by N, when a measure with a value covers its
 check name (measured_by). A measure with the value unavailable closes nothing: the line stays open (key unmeasured of
 close.json). Closure check (closure_records): a line with the cause content closes only when each record of its item
@@ -232,8 +257,9 @@ iteration added or changed no record of the item, the line stays open (key no_it
 section failed checks of the report); a step start output without records-start.json keeps each such line open and
 writes the cause into to-review.md. A line with the cause builder or
 unclassified closes by the measure alone. A finding of the measures after the change inside the target without a
-line gets a new line with the status open (key opened of close.json). The command writes
-DIR/iteration-N/close/close.json. Only a measure closes a finding.
+line gets a new line with the status open and the target name in targets (key opened of close.json). The command
+writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
+closes a finding.
 
 Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
 commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
@@ -243,7 +269,10 @@ REPORT_SECTIONS in this order: identity (knowledge base, iteration, tag, commit 
 commit), input and target, measures before and after, findings opened, closed and reopened, changes and proposals,
 failed checks, missing inputs (refusals, unavailable measures, steps failed or not done), tasks (lines of
 DIR/iteration-N/tasks.jsonl), cost (agent calls: the tasks of agents; seconds of the tasks and of the
-iteration). The step needs no other step: a section of a step without output holds empty values.
+iteration). The section findings holds the key reopened_other_target: findings (the list of findings.json, with
+suspects) and close (the list of close.json, each with the key against). The section changes and proposals holds the
+count reopened_against (the reopened lines of another target of step close). The step needs no other step: a section
+of a step without output holds empty values.
 
 Tasks (section "Task difficulty and task size" of kb/IMPROVEMENT-LOOP.md): the command writes each task into
 DIR/iteration-N/tasks.jsonl (record_tasks): task_id, kind, difficulty_level, task_size, actual_size (values with
@@ -707,6 +736,19 @@ def check_round_key(value, root):
     return errors
 
 
+def held_out_errors(at, value, root):
+    """The refusal text of a held-out file that Git does not ignore (git check-ignore). A repository without Git, or a
+    root outside a Git repository, gets no refusal."""
+    try:
+        result = git(root, 'check-ignore', '-q', '--', str(repo_path(root, value)))
+    except OSError:
+        return []
+    if result.returncode == 1:
+        return [f'{at}: held_out {value}: Git does not ignore the file; a held-out file lies in a folder that Git '
+                f'ignores']
+    return []
+
+
 def check_iteration_file(data, root):
     """The refusal texts of the iteration file: the key iterations, a list of 1 to MAX_ITERATIONS entries, each with
     the keys of ENTRY_REQUIRED and ENTRY_OPTIONAL only, and the identifiers of each input and target in the knowledge
@@ -750,9 +792,11 @@ def check_iteration_file(data, root):
             continue
         if not db.is_file():
             errors.append(f'{at}: db {entry["db"]} is no file')
-        if isinstance(entry.get('held_out'), str) and entry['held_out'] and not repo_path(
-                root, entry['held_out']).is_file():
-            errors.append(f'{at}: held_out {entry["held_out"]} is no file')
+        if isinstance(entry.get('held_out'), str) and entry['held_out']:
+            if not repo_path(root, entry['held_out']).is_file():
+                errors.append(f'{at}: held_out {entry["held_out"]} is no file')
+            else:
+                errors += held_out_errors(at, entry['held_out'], root)
         if 'generalization' in entry:
             errors += check_generalization(f'{at}.generalization', entry['generalization'], root)
         if 'input' in entry:
@@ -1266,6 +1310,52 @@ def finding_key(kb, check, item):
     return (kb, *pair_key(check, item))
 
 
+# Keys of a finding line that an older line lacks, with the value of a line without the key (read_findings).
+FINDING_LINE_DEFAULTS = (('targets', list), ('reopened_by', lambda: None), ('reopen_count', lambda: 0))
+# The highest count of commits of the key suspects of a reopened finding of another target (suspect_commits).
+MAX_SUSPECTS = 20
+
+
+def read_findings(path):
+    """The lines of DIR/findings.jsonl. A line without a key of FINDING_LINE_DEFAULTS gets its default value: targets
+    [], reopened_by null, reopen_count 0."""
+    lines = read_jsonl(path)
+    for line in lines:
+        for key, default in FINDING_LINE_DEFAULTS:
+            line.setdefault(key, default())
+    return lines
+
+
+def add_target(line, name):
+    """Add the target name name to the sorted list targets of the finding line line."""
+    line['targets'] = sorted(set(line.get('targets') or []) | {name})
+
+
+def reopen(line, iteration, step, name):
+    """Give the closed finding line line the status reopened, the key reopened_by (iteration, step and target name of
+    the iteration that reports the finding again) and the count reopen_count plus 1."""
+    line.update(status='reopened', reopened_by=dict(iteration=iteration, step=step, target_name=name),
+                reopen_count=(line.get('reopen_count') or 0) + 1)
+
+
+def suspect_commits(root, out, closed_by, commit):
+    """The commits of git log C..S (hash and subject, at most MAX_SUSPECTS, newest first): C is the key commit of the
+    line of DIR/iterations.jsonl of the iteration closed_by, S is commit. An empty list when a commit is absent or
+    git log fails."""
+    start = next((line.get('commit') for line in read_jsonl(Path(out) / 'iterations.jsonl')
+                  if line.get('iteration') == closed_by), None)
+    if not start or not commit:
+        return []
+    try:
+        result = git(root, 'log', f'--max-count={MAX_SUSPECTS}', '--format=%H%x09%s', f'{start}..{commit}')
+    except OSError:
+        return []
+    if result.returncode != 0:
+        return []
+    return [dict(commit=hash_, subject=subject) for hash_, _, subject in
+            (text.partition('\t') for text in result.stdout.splitlines() if text.strip())]
+
+
 def collect_defects(folder, measures):
     """The findings of the measures of measures.json of folder: a dict from (check, item JSON) to dict(check, item,
     cause, measure, rows). Result: (findings, measured): measured lists the measures with a value."""
@@ -1597,24 +1687,25 @@ def step_findings(context):
     measure_out = context['outputs']['measure']
     measures = json.loads(Path(measure_out['measures']).read_text(encoding='utf-8'))
     found, measured = collect_defects(Path(measure_out['measures']).parent, measures)
+    name = context.get('target_name') or target_name_of(entry)
     index = RecordIndex(repo_path(root, entry['db']))
     try:
         domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
                    if target['kind'] == 'domain'}
-        inside = []
+        inside, outside = [], []
         for finding in found.values():
             refs = index.row_refs(finding['rows'])
             record = dict(check=finding['check'], item=finding['item'], cause=finding['cause'],
                           measure=finding['measure'], affected=len(finding['rows']),
                           refs={key: sorted(value) for key, value in refs.items()})
             record['target'] = in_target(record, entry['target'], domains)
-            if record['target']:
-                inside.append(record)
+            (inside if record['target'] else outside).append(record)
     finally:
         index.close()
     inside.sort(key=sort_key)
+    outside.sort(key=sort_key)
     path = Path(context['out']) / 'findings.jsonl'
-    lines = read_jsonl(path)
+    lines = read_findings(path)
     by_key = {finding_key(line['kb'], line['check'], line['item']): line for line in lines}
     opened, reopened = 0, 0
     for record in inside:
@@ -1623,22 +1714,37 @@ def step_findings(context):
         if line is None:
             line = dict(check=record['check'], item=record['item'], kb=entry['kb'], cause=record['cause'],
                         affected=record['affected'], first_iteration=iteration, last_iteration=iteration,
-                        status='open', closed_by=None)
+                        status='open', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
             lines.append(line)
             by_key[key] = line
             opened += 1
         else:
             if line['status'] == 'closed':
-                line['status'] = 'reopened'
+                reopen(line, iteration, 'findings', name)
                 reopened += 1
             line.update(cause=record['cause'], affected=record['affected'], last_iteration=iteration)
+            add_target(line, name)
         record['status'] = line['status']
+    # A closed line of another target that the measures before the change report again: the status reopened, and
+    # the commits since the iteration that closed it as suspects (section "Several targets in one database").
+    other = []
+    commit = (context['outputs'].get('start') or {}).get('commit')
+    for record in outside:
+        line = by_key.get(finding_key(entry['kb'], record['check'], record['item']))
+        if line is None or line['status'] != 'closed':
+            continue
+        reopen(line, iteration, 'findings', name)
+        line.update(affected=record['affected'], last_iteration=iteration)
+        other.append(dict(check=line['check'], item=line['item'], targets=line['targets'],
+                          closed_by=line['closed_by'],
+                          suspects=suspect_commits(root, context['out'], line['closed_by'], commit)))
     write_jsonl(path, lines)
     write_json(folder / 'findings.json', dict(iteration=iteration, kb=entry['kb'], measured=measured,
                                               defects=sum(len(f['rows']) for f in found.values()),
-                                              findings=len(found), inside_target=len(inside), records=inside))
+                                              findings=len(found), inside_target=len(inside), records=inside,
+                                              reopened_other_target=other))
     return dict(findings=str(folder / 'findings.json'), file=str(path), count=len(found), inside_target=len(inside),
-                opened=opened, reopened=reopened)
+                opened=opened, reopened=reopened, reopened_other_target=len(other))
 
 
 def input_scope(db, inputs):
@@ -3162,6 +3268,20 @@ def finding_brief(line):
     return {key: line[key] for key in ('check', 'item', 'cause', 'affected', 'status')}
 
 
+def against_of(context):
+    """The changes of the iteration that a finding of another target, reopened by step close, counts against:
+    content_change (true when step content-change ran kb/build.py: key command of content-change.json) and commits
+    (the commits of the changes of builder-change.json with the status applied: a change that step measure-after
+    reverted has the status proposal and counts not)."""
+    outputs = context['outputs']
+    content = read_json_file((outputs.get('content-change') or {}).get('content_change'))
+    builder = read_json_file((outputs.get('builder-change') or {}).get('builder_change'))
+    changes = builder.get('changes', []) if isinstance(builder, dict) else []
+    return dict(content_change=bool(isinstance(content, dict) and content.get('command')),
+                commits=[change['commit'] for change in changes
+                         if change.get('status') == 'applied' and change.get('commit')])
+
+
 def step_close(context):
     """Step close (module text): the status of each finding of the knowledge base of DIR/findings.jsonl from the
     measures of step measure-after, the closure check of each finding with the cause content, and the findings that
@@ -3170,14 +3290,18 @@ def step_close(context):
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
     measures = json.loads(Path(context['outputs']['measure-after']['measures']).read_text(encoding='utf-8'))
     found, measured = collect_defects(folder, measures)
+    name = context.get('target_name') or target_name_of(entry)
     path = Path(context['out']) / 'findings.jsonl'
-    lines = read_jsonl(path)
+    lines = read_findings(path)
     result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
-                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[])
+                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[],
+                  reopened_other_target=[], against=against_of(context))
     start = read_json_file((context['outputs'].get('start') or {}).get('records'))
     start = start.get('digests') if isinstance(start, dict) else None
     index = RecordIndex(repo_path(root, entry['db']))
     try:
+        domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
+                   if target['kind'] == 'domain'}
         known = set()
         for line in lines:
             if line['kb'] != entry['kb']:
@@ -3188,8 +3312,14 @@ def step_close(context):
             if defect is not None:
                 line.update(affected=len(defect['rows']), last_iteration=iteration)
                 if line['status'] == 'closed':
-                    line['status'] = 'reopened'
-                    result['reopened'].append(finding_brief(line))
+                    reopen(line, iteration, 'close', name)
+                    record = dict(check=defect['check'], item=defect['item'], cause=defect['cause'],
+                                  refs={part: sorted(value) for part, value in index.row_refs(defect['rows']).items()})
+                    brief = dict(finding_brief(line), in_target=bool(in_target(record, entry['target'], domains)),
+                                 targets=line['targets'], closed_by=line['closed_by'])
+                    result['reopened'].append(brief)
+                    if not brief['in_target']:
+                        result['reopened_other_target'].append(brief)
                 continue
             if line['status'] not in OPEN_STATUSES:
                 continue
@@ -3217,8 +3347,6 @@ def step_close(context):
                 extracted = sorted({passage for record in records for passage in record['extracted']})
             line.update(status='closed', closed_by=iteration)
             result['closed'].append(dict(finding_brief(line), passages=extracted))
-        domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
-                   if target['kind'] == 'domain'}
         for key, defect in sorted(found.items()):
             if key in known:
                 continue
@@ -3229,7 +3357,7 @@ def step_close(context):
                 continue
             line = dict(check=defect['check'], item=defect['item'], kb=entry['kb'], cause=defect['cause'],
                         affected=len(defect['rows']), first_iteration=iteration, last_iteration=iteration,
-                        status='open', closed_by=None)
+                        status='open', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
             lines.append(line)
             result['opened'].append(finding_brief(line))
     finally:
@@ -3243,7 +3371,8 @@ def step_close(context):
     write_json(folder / CLOSE_FILE, result)
     return dict(close=str(folder / CLOSE_FILE), file=str(path),
                 **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
-                                                     'no_record', 'no_iteration_record', 'unmeasured')})
+                                                     'no_record', 'no_iteration_record', 'unmeasured',
+                                                     'reopened_other_target')})
 
 
 def commit_database(root, db, iteration):
@@ -3423,12 +3552,17 @@ def step_report(context):
                       open_without_passage=(close or {}).get('open_without_passage', []),
                       no_record=(close or {}).get('no_record', []),
                       no_iteration_record=(close or {}).get('no_iteration_record', []),
-                      unmeasured=(close or {}).get('unmeasured', [])),
+                      unmeasured=(close or {}).get('unmeasured', []),
+                      reopened_other_target=dict(
+                          findings=(findings or {}).get('reopened_other_target', []),
+                          close=[dict(item, against=(close or {}).get('against'))
+                                 for item in (close or {}).get('reopened_other_target', [])])),
         changes_and_proposals=dict(
             builder_changes=[{key: change.get(key) for key in ('number', 'finding', 'status', 'commit', 'proposal',
                                                                'kept_as_proposal', 'cause')}
                              for change in (builder or {}).get('changes', [])],
             proposals=proposals,
+            reopened_against=len((close or {}).get('reopened_other_target', [])),
             content_change={key: (content or {}).get(key) for key in ('build_step', 'agent_steps', 'items',
                                                                       'returncode', 'build_status', 'next_step')},
             generalization=None if generalization is None else {

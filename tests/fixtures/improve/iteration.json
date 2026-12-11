@@ -16,7 +16,7 @@
     {"kind": "checks", "names": ["source.closure"]},
     {"kind": "questions", "ids": ["CQ-DM-02"]}
    ],
-   "held_out": "kb/questions.md",
+   "held_out": "kb/held-out.sql",
    "generalization": {"targets": ["kb/sources.jsonl"], "out": "generalization"}
   }
  ]

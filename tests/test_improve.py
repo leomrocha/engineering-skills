@@ -33,13 +33,13 @@ def fixture(name):
 
 class Repo:
     """A temporary Git repository with the knowledge base folder of the fixture, the database with the kb_domain row
-    demo-sub, and a .gitignore that ignores /tmp/ only."""
+    demo-sub, and a .gitignore that ignores /tmp/ and the held-out file /kb/held-out.sql."""
 
     def __init__(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        (self.root / '.gitignore').write_text('/tmp/\n', encoding='utf-8')
+        (self.root / '.gitignore').write_text('/tmp/\n/kb/held-out.sql\n', encoding='utf-8')
         shutil.copytree(FIXTURES / 'kb', self.root / 'kb')
         with contextlib.closing(sqlite3.connect(self.root / 'kb' / 'demo.sqlite3')) as con:
             con.execute('CREATE TABLE kb_domain(domain_id TEXT PRIMARY KEY, label TEXT NOT NULL)')
@@ -457,7 +457,8 @@ class MeasureRepo:
     """A temporary Git repository with one commit: kb/checks.json (copy of the generic file of the repository), the
     knowledge base folder kb/demo (checks.json, sources.jsonl, questions, competency queries, held-out questions and
     the database demo.sqlite3 with known defects), a test module tests/test_demo.py with one failing test, and the
-    build folder _local/build with build-state.json and one open_work entry. Git ignores /tmp/ and /_local/.
+    build folder _local/build with build-state.json and one open_work entry. Git ignores /tmp/, /_local/ and the
+    held-out file /kb/demo/held-out.sql.
 
     Records: domains demo, demo-sub (below demo) and other; documents doc:S-1 and doc:S-2 with one passage each;
     entity ex:Alpha (meaning in demo-sub, passage of S-1, form alpha), ex:Beta (meaning in other, passage of S-2, form
@@ -473,7 +474,7 @@ class MeasureRepo:
         self.kb = self.root / 'kb' / 'demo'
         self.db = self.kb / 'demo.sqlite3'
         subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        (self.root / '.gitignore').write_text('/tmp/\n/_local/\n', encoding='utf-8')
+        (self.root / '.gitignore').write_text('/tmp/\n/_local/\n/kb/demo/held-out.sql\n', encoding='utf-8')
         self.kb.mkdir(parents=True)
         shutil.copyfile(ROOT / 'kb' / 'checks.json', self.root / 'kb' / 'checks.json')
         (self.kb / 'questions.md').write_text(DEMO_QUESTIONS, encoding='utf-8')
@@ -2156,7 +2157,8 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                           'opened': findings['opened'] if isinstance(findings['opened'], int)
                           else len(findings['opened']),
                           'reopened': findings['reopened'] if isinstance(findings['reopened'], int)
-                          else len(findings['reopened'])})
+                          else len(findings['reopened']),
+                          'reopened_other_target': findings['reopened_other_target']})
         self.assertIsNone(lines[3]['actual_size'])
         for line in lines:
             self.assertIsInstance(line['seconds'], int)

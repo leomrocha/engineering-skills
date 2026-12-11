@@ -155,7 +155,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 3. **`findings`**
 
-   Code writes a line of `DIR/findings.jsonl` for each defect of the measures inside the target. Code updates the line of a finding that an earlier iteration recorded.
+   Code writes a line of `DIR/findings.jsonl` for each defect of the measures inside the target. Code updates the line of a finding that an earlier iteration recorded and adds the target name of the iteration to its key `targets`. A closed line of the knowledge base that the measures report again gets the status `reopened`, inside and outside the target: the key `reopened_by` names the iteration, the step `findings` and the target name, and `reopen_count` grows by 1. The key `reopened_other_target` of `DIR/iteration-N/findings/findings.json` lists each reopened line outside the target with its targets, the iteration that closed it and its suspects. The suspects are at most 20 commits (hash and subject) of `git log C..S`: C is the commit of the iteration that closed the line (`DIR/iterations.jsonl`), and S is the commit of step `start`. An absent commit gives an empty list.
 
 
 4. **`select`**
@@ -184,12 +184,12 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 8. **`close`**
 
-   Code sets the status of each finding from the measures after the change. A finding that the measures no longer report gets the status `closed` and the identifier of the iteration. A closed finding that the measures report again gets the status `reopened`. Only a measure closes a finding. A statement of an agent, a marker file or a commit closes nothing.
+   Code sets the status of each finding of the knowledge base from the measures after the change, inside and outside the target. A finding that the measures no longer report gets the status `closed` and the identifier of the iteration. A closed finding that the measures report again gets the status `reopened`, the key `reopened_by` with the step `close`, and `reopen_count` plus 1. The key `reopened` of `DIR/iteration-N/close/close.json` gives each such finding the keys `in_target` (true when the finding lies inside the target of the iteration), `targets` and `closed_by`. The key `reopened_other_target` lists the reopened findings with `in_target` false. The key `against` names the changes of the iteration that these findings count against: `content_change` (true when step `content-change` ran `kb/build.py`) and `commits` (the commits of the changes of `builder-change.json` with the status `applied`; step `measure-after` gives a reverted change the status `proposal`, and its commit counts not). A finding that step `close` opens gets the target name of the iteration in `targets`. Only a measure closes a finding. A statement of an agent, a marker file or a commit closes nothing.
 
 
 9. **`report`**
 
-   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). Code commits the database file. The database holds only the records of the build.
+   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). The section of the findings lists the key `reopened_other_target`: the findings of another target that step `findings` reopened, with their suspects, and the findings of another target that step `close` reopened, with the key `against`. The section of the changes and proposals holds the count `reopened_against`: the findings of another target that step `close` reopened. Code commits the database file. The database holds only the records of the build.
 
 ## Iteration input
 
@@ -224,7 +224,15 @@ Steps `findings` and `select` keep only the defects inside the target. Step `bui
 
 ## Findings
 
-The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding.
+The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding (`closed_by`).
+
+Each line also holds these keys:
+
+- `targets`: the sorted target names of the iterations that hold the finding inside their target. Steps `findings` and `close` write the target name of the iteration.
+- `reopened_by`: `null`, or the last reopening of the finding: an object with `iteration`, `step` (`findings` or `close`) and `target_name`.
+- `reopen_count`: the count of reopenings of the finding.
+
+Code reads a line without these keys as `targets` `[]`, `reopened_by` `null` and `reopen_count` 0.
 
 The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text, the target name, and the round and the position of an iteration of a round (`null` outside a round).
 
@@ -338,7 +346,19 @@ No step retries a failed task inside the iteration. A failed task becomes an ope
 
 ## Held-out competency questions
 
-The key `held_out` of the iteration file names a file of competency questions with expected answers. Steps `measure` and `measure-after` run them. No agent of the run reads the file. Without the key, the measures hold no held-out result.
+The key `held_out` of the iteration file names a file of competency questions with expected answers. Each target keeps its own file in the key `held_out` of its iteration entry. The iteration measures only the file of its own target. Steps `measure` and `measure-after` run the questions of the file. The measures and the report keep the held-out counts. Without the key, the measures hold no held-out result.
+
+The file lies in a folder that Git ignores. Code refuses a `held_out` file that Git does not ignore (`git check-ignore`). A repository without Git gets no refusal. A file that Git ignores never reaches a copy of the tracked files or a commit.
+
+No agent of the run reads the file. No finding comes from a held-out block: step `findings` and step `close` read the defect lists of the gate, the tests and the build state, and `held-out.json` is none of them. No file that `kb/improve.py` writes for an agent (`STEP.json`, `briefs/K.json`, `tasks.jsonl`, `findings.json`, `selection.json`) names the file or a block of it.
+
+## Several targets in one database
+
+Several targets can share one database file. The measures after each iteration cover the whole database, not the target only. Steps `findings` and `close` therefore read each line of `DIR/findings.jsonl` of the knowledge base, inside and outside the target.
+
+A closed finding of another target that the measures report again gets the status `reopened`. Step `findings` reopens a finding that came back before the change of the iteration: the finding counts against the commits since the iteration that closed it, and the report lists these commits (key `suspects`). Step `close` reopens a finding that came back after the change of the iteration: the finding counts against the changes of the iteration, and `close.json` and the report list it under `reopened_other_target` with the key `against`.
+
+Code reverts no change for a reopened finding. The user or the manager of the round decides.
 
 ## Web research
 
