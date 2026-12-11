@@ -593,6 +593,22 @@ class BuildTest(unittest.TestCase):
             build.build(self.db, self.listing, self.out, 3, short_pdf_pages=2)
         self.assertFalse((self.tmp / 'other.sqlite3').exists())
 
+    def test_extractions_option_writes_each_extraction_and_its_location_and_a_second_run_with_another_folder_stops(self):
+        folder = self.tmp / 'sources' / 'kb-a'
+        build.build(self.db, self.listing, self.out, 3, extractions=folder)
+        entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+        self.assertEqual({k: v['extraction'] for k, v in entries.items()},
+                         {'a': 'sources/kb-a/a.json', 'b': 'sources/kb-a/b.json', 'c': None})
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['a.json', 'b.json'])
+        for source_id in ('a', 'b'):
+            self.assertEqual((folder / f'{source_id}.json').read_bytes(),
+                             (self.out / 'docling' / f'{source_id}.json').read_bytes())
+        stored = json.loads((self.out / 'build-state.json').read_text())
+        self.assertEqual(stored['extractions'], str(folder.absolute()))
+        with self.assertRaisesRegex(ValueError, 'extractions'):
+            build.build(self.db, self.listing, self.out, 3, extractions=self.tmp / 'other')
+        self.assertFalse((self.tmp / 'other').exists())
+
     def test_domain_option_reaches_seed_and_rdfimport(self):
         build.build(self.db, self.listing, self.out, 3, 'process-engineering', 'Process engineering')
         import sqlite3

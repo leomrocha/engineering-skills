@@ -20,10 +20,20 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 8. Each mode except `init` stops with an error when the file does not exist.
 9. `load_sources.py` takes the write modes as `--mode init`, `--mode load` (default), `--mode update` and `--mode overwrite` with `--archive DIR`.
 
+## Folders of a knowledge base
+
+`<kb>` is the folder name of one knowledge base, for example `ontology-engineering`.
+
+1. `sources/<kb>/` holds only the Docling extractions of the knowledge base, one file `<id>.json` per source. Git ignores `sources/`. The key `extraction` of each entry of `kb/<kb>/sources.jsonl` holds the location of the extraction, or null.
+2. `src/<kb>/` holds the code that serves only this knowledge base, for example `src/ontology-engineering/oops/`.
+3. `kb/<kb>/` holds the database and the index files of the knowledge base.
+4. `tests/<kb>/` holds the tests of the knowledge base. `tests/` holds the general tests. A general test uses fixtures and tests no particular knowledge base.
+5. A fix for one knowledge base goes into the folders of that knowledge base.
+
 ## Build from a source list
 
 1. `acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID` downloads the file only when no file exists at `--path`, then adds or updates one entry of the JSON Lines source list.
-2. `extract.py --source-list FILE --out DIR` reads the source list and writes one DoclingDocument JSON file per `.html`, `.htm` and `.md` source, and the metadata of each `.pdf` source into `manifest.json`. It never downloads a file and never writes the source list.
+2. `extract.py --source-list FILE --out DIR [--extractions DIR]` reads the source list and writes one DoclingDocument JSON file per `.html`, `.htm` and `.md` source, and the metadata of each `.pdf` source into `manifest.json`. It never downloads a file. Without `--extractions`, it never writes the source list. With `--extractions DIR`, it copies each DoclingDocument file to `DIR/<id>.json` and writes the location of the copy into the key `extraction` of the entry.
 3. Agents read the window files of each PDF, each with the pages of one window of at most `--short-pdf-pages N` pages, and write DoclingDocument items. The coordinator agent chooses the count of PDF agents that run at the same time, up to the value of `build.py --max-ocr-agents N`. `extract.py plan` writes the sequences of each PDF. The build checks each agent output, retries a failed window once, runs one recovery agent per PDF with failed pages or unresolved overlaps, and assembles the DoclingDocument file of each PDF.
 4. `build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N [--short-pdf-pages N] [--extractions DIR]` runs the code steps `init`, `extract`, `plan`, `seed`, `pdf-stitch`, `pdf-assemble`, `spans`, `load`, `verify-extraction` and `rdfimport`. It stops before each agent step (`pdf`, `pdf-recovery`, `terms`, `decision-review`, `meanings`, `facts`, `checks`) and writes the state file `build-state.json` of the `--out` folder. A later run repeats no finished step.
 5. `EXTRACT.md` gives the commands and the file formats of the extraction. The skill `skills/knowledge-curation/SKILL.md`, section "Building an ontology", gives the work of the coordinator agent.

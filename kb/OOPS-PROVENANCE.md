@@ -25,7 +25,7 @@
 
 1. **Scripts and date**
 
-   Date: 2026-12-09. Scripts: `src/ontology-engineering/oops/`. Each script takes its input and output paths as parameters.
+   Date: 2026-12-09. Scripts: `src/ontology-engineering/oops/`. Each script takes its input and output paths as parameters. On 2026-12-09, the scripts were in `tools/oops/`. On 2026-12-11, a change moved the scripts to `src/ontology-engineering/oops/`. A run of the moved scripts then wrote the catalogue again with the same pitfall content and the new SHA-256 of `extract_oops.py`. The key `extraction_date` keeps 2026-12-09, the date of the content.
 
    - `src/ontology-engineering/oops/extract_oops.py` reads the Java and JSP files of the folder `--sources` and writes `pitfalls.json` to the path `--out` (8 unimplemented pitfalls, 19 categories, importance labels).
    - `src/ontology-engineering/oops/catalogue.py` reads `OC-S035.html` (`--html`) and `pitfalls.json` (`--pitfalls`) and writes `catalogue.json` to the path `--out` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
