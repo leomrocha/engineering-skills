@@ -26,7 +26,7 @@ Revision 2. Preserves the previous rework plan and adds the source priority and 
 
 5. **Remaining sources after the first usable foundation.** Reuse the existing records. In each domain, use general handbooks and governing standards before specialized procedures, then worked cases and investigations. Priority does not change source authority or applicability.
 
-6. **Parallel research preparation.** Proposed GPT-6 Luna source work: one NASA inventory, one ESA inventory, then an architecture inventory. Each report records edition, contents, access limits, and direct links. This document does not launch agents.
+6. **Parallel research preparation.** Proposed source work (complex task): one NASA inventory, one ESA inventory, then an architecture inventory. Each report records edition, contents, access limits, and direct links. This document does not launch agents.
 
 7. **Source queue.** Use [Engineering Knowledge Base Source Priority](engineering-kb-source-priority.md) for all 49 linked sources and two research slots. The queue is separate from the record of actual progress.
 
