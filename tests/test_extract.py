@@ -1,6 +1,8 @@
 """Tests of kb/extract.py on a temporary folder: HTML, Markdown, the PDF metadata step, the plan, the windows,
 the window files, the page conversion, the output check, the retry, the stitch, the recovery check and the
 assembly."""
+import contextlib
+import io
 import json
 import shutil
 import socket
@@ -201,6 +203,38 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual([(r["id"], r["status"], r["reason"]) for r in lines],
                          [("e", "invalid-source", "empty file"), ("f", "invalid-source", "empty file")])
         self.assertEqual(lines[0]["path"], str(empty))
+
+    def test_404_response_gives_exit_code_2_and_the_same_mark_in_the_extraction_log(self):
+        # Command kb/acquire.py: an HTTP status 404 gives the entry the invalid source mark and exit code 2.
+        # Command kb/extract.py: the entry gets one log line with the same mark and reason, and no manifest entry.
+        listing, out = make_sources(self.tmp, with_pdf=False)
+        missing = self.tmp / "src" / "g.html"
+        url = "https://publisher.example/g.html"
+
+        class MissingPage:
+            def open(self, address, timeout):
+                raise acquire.urllib.error.HTTPError(address, 404, "Not Found", None, None)
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(acquire.urllib.request, "build_opener", return_value=MissingPage()), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                self.assertRaises(SystemExit) as stop:
+            acquire.main([url, "--path", str(missing), "--source-list", str(listing), "--id", "g"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertEqual(json.loads(stderr.getvalue()), {"error": "invalid-source: HTTP status 404"})
+        self.assertEqual(json.loads(stdout.getvalue())["entry"]["status"], "invalid-source")
+        self.assertFalse(missing.exists())
+        marked = {e["id"]: e for e in acquire.read_source_list(listing)}["g"]
+        self.assertEqual((marked["status"], marked["reason"], marked["sha256"]),
+                         ("invalid-source", "HTTP status 404", None))
+        before = listing.read_bytes()
+        with mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network call")):
+            manifest = extract.main(listing, out)
+        self.assertEqual(listing.read_bytes(), before)
+        self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "b", "c"])
+        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        self.assertEqual([(r["id"], r["status"], r["reason"], r["path"]) for r in lines],
+                         [("g", "invalid-source", "HTTP status 404", str(missing))])
 
     def test_extraction_run_adds_the_location_of_each_extraction_to_its_entry(self):
         listing, out = make_sources(self.tmp, with_pdf=False)
