@@ -1,7 +1,10 @@
-"""Bulk triage rules of the ontology layer: a rule engine and the rule file triage_rules.json.
+"""Bulk triage rules of the ontology layer: a rule engine and the rule files triage_rules.json.
 
-The rule file is kb/triage_rules.json, next to kb/checks.json. Git keeps its versions. The file holds
-one JSON object with the key 'rules': a list of rule records. A rule record has these keys:
+Two rule files give the rules of a command on a database file (read_rule_set). The generic rule file
+kb/triage_rules.json (RULES_FILE), next to kb/checks.json, holds the generic rules of all knowledge bases. The rule
+file of the knowledge base, triage_rules.json in the folder of the database file (kb_rules_path), holds the rules of
+that knowledge base. A rule of the knowledge base comes before the generic rules. Git keeps the versions of both
+files. A rule file holds one JSON object with the key 'rules': a list of rule records. A rule record has these keys:
   triage_rule_id  text; a changed test or a changed reason needs a new ID
   test            JSON object with one or more conditions (TEST_KEYS); a candidate matches when each condition holds
   decision        'not_a_term'
@@ -13,10 +16,12 @@ The conditions of a test:
   prefix: list of texts; the normalized string starts with one of them
   passage_prefix: list of texts; the passage_id of the candidate starts with one of them
   max_occurrences: integer 1 or more; the occurrences of the candidate are at most this value
-The strings of a rule: the distinct normalized strings of the candidates (tmp_build_term_candidate) that match the test and
-whose normalized string has no meaning. A form decision of a rule: one row of tmp_build_form_decision with the document of the
-candidate, the normalized string as written form, the decision and the reason of the rule. The database holds no
-rule record. The code of this module computes the strings and the decisions of each rule from the rule file.
+The candidates of a rule: the candidates (tmp_build_term_candidate) whose normalized string has no meaning, that match
+the test of the rule and that match the test of no earlier rule of the rule list. The first rule of the rule list that
+matches a candidate decides the candidate, and a rule acts only on its candidates. The strings of a rule: the distinct
+normalized strings of its candidates. A form decision of a rule: one row of tmp_build_form_decision with the document
+of the candidate, the normalized string as written form, the decision and the reason of the rule. The database holds
+no rule record. The code of this module computes the strings and the decisions of each rule from the rule files.
 """
 from datetime import date
 import hashlib
@@ -27,6 +32,7 @@ import settings
 from row_write import write
 
 RULES_FILE = settings.path('RULES_FILE', 'kb/triage_rules.json')
+KB_RULES_NAME = 'triage_rules.json'
 DECISIONS = ('not_a_term',)
 LIST_KEYS = ('noise', 'method', 'language', 'document_id', 'prefix', 'passage_prefix')
 TEST_KEYS = LIST_KEYS + ('max_occurrences',)
@@ -39,9 +45,10 @@ CANDIDATES = ('SELECT c.document_id,c.normalized,c.language,c.method,c.occurrenc
 CANDIDATE_COLUMNS = ('document_id', 'normalized', 'language', 'method', 'occurrences', 'passage_id', 'noise')
 
 
-def rules_path(path=None):
-    """The rule file: path, else kb/triage_rules.json."""
-    return RULES_FILE if path is None else Path(path).resolve()
+def kb_rules_path(db_path, path=None):
+    """The rule file of the knowledge base: path, else triage_rules.json (KB_RULES_NAME) in the folder of the database
+    file db_path."""
+    return Path(path).resolve() if path is not None else Path(db_path).resolve().parent / KB_RULES_NAME
 
 
 def _check_rule(path, rule, seen):
@@ -110,6 +117,20 @@ def read_rules(path):
                 rules=check_rules(data['rules'], path))
 
 
+def read_rule_set(db_path, path=None):
+    """The rules of a command on the database file db_path: the rules of the rule file of the knowledge base
+    (kb_rules_path(db_path, path)), then the generic rules of RULES_FILE. When the rule file of the knowledge base is
+    RULES_FILE, the result holds the generic rules once. ValueError for a triage_rule_id in both files.
+    Result: dict(file, sha256, generic_file, generic_sha256, rules). file and sha256 name the rule file of the
+    knowledge base (None for an absent file); generic_file and generic_sha256 name RULES_FILE."""
+    generic = read_rules(RULES_FILE)
+    kb_file = kb_rules_path(db_path, path)
+    kb = dict(file=None, sha256=None, rules=[]) if kb_file == Path(RULES_FILE).resolve() else read_rules(kb_file)
+    rules = check_rules(kb['rules'] + generic['rules'], f'{kb_file} and {RULES_FILE}')
+    return dict(file=kb['file'], sha256=kb['sha256'], generic_file=generic['file'], generic_sha256=generic['sha256'],
+                rules=rules)
+
+
 def matches(test, candidate):
     """True when the candidate (a dict of CANDIDATE_COLUMNS) meets each condition of the test."""
     for key, value in test.items():
@@ -136,10 +157,28 @@ def reason_of(rule):
     return f"triage rule {rule['triage_rule_id']}: {rule['reason']}"
 
 
-def strings(db, rule, rows=None):
-    """The sorted distinct normalized strings of the candidates that match the test of the rule."""
+def first_rule(rules, candidate):
+    """The first rule of rules whose test the candidate matches, else None."""
+    return next((rule for rule in rules if matches(rule['test'], candidate)), None)
+
+
+def rule_strings(rules, rows):
+    """Rule ID to the set of the strings of the rule: the normalized strings of the candidates (rows) whose first
+    matching rule of rules is the rule."""
+    out = {rule['triage_rule_id']: set() for rule in rules}
+    for c in rows:
+        rule = first_rule(rules, c)
+        if rule is not None:
+            out[rule['triage_rule_id']].add(c['normalized'])
+    return out
+
+
+def strings(db, rule, rows=None, rules=None):
+    """The sorted strings of the rule: the distinct normalized strings of the candidates whose first matching rule of
+    rules is the rule. rules: the rule list (default: the rule alone)."""
     rows = candidates(db) if rows is None else rows
-    return sorted({c['normalized'] for c in rows if matches(rule['test'], c)})
+    rules = [rule] if rules is None else rules
+    return sorted(rule_strings(rules, rows)[rule['triage_rule_id']])
 
 
 def sample_is_valid(rule, decided):
@@ -150,10 +189,10 @@ def sample_is_valid(rule, decided):
 
 def unchecked(db, rules):
     """Each rule with strings and without a valid sample: [triage_rule_id, sample size, sample terms, strings]."""
-    rows = candidates(db)
+    found = rule_strings(rules, candidates(db))
     out = []
     for rule in rules:
-        decided = len(strings(db, rule, rows))
+        decided = len(found[rule['triage_rule_id']])
         if decided and not sample_is_valid(rule, decided):
             sample = rule.get('sample') or {}
             out.append([rule['triage_rule_id'], sample.get('size'), sample.get('terms'), decided])
@@ -165,40 +204,40 @@ def decisions(db, rules):
     (decision, reason, triage_rule_id). The first rule of the file that matches a candidate gives its decision."""
     out = {}
     for c in candidates(db):
-        for rule in rules:
-            if matches(rule['test'], c):
-                key = (c['document_id'], c['normalized'], c['language'], c['normalized'])
-                out.setdefault(key, (rule['decision'], reason_of(rule), rule['triage_rule_id']))
-                break
+        rule = first_rule(rules, c)
+        if rule is not None:
+            key = (c['document_id'], c['normalized'], c['language'], c['normalized'])
+            out.setdefault(key, (rule['decision'], reason_of(rule), rule['triage_rule_id']))
     return out
 
 
 def sample(db, rules, rule_id, size, seed):
     """A reproducible sample of the strings of one rule: the first `size` strings in the order of
-    SHA-256(seed + string). Read each string and write seed, size, terms and checked_on into the sample record of
-    the rule in the rule file."""
+    SHA-256(seed + string). The strings of the rule come from the rule list rules (rule_strings). Read each string
+    and write seed, size, terms and checked_on into the sample record of the rule in its rule file."""
     rule = next((r for r in rules if r['triage_rule_id'] == rule_id), None)
     if rule is None:
-        raise ValueError(f'no triage rule {rule_id} in the rule file')
-    found = strings(db, rule)
+        raise ValueError(f'no triage rule {rule_id} in the rule files')
+    found = strings(db, rule, rules=rules)
     found.sort(key=lambda n: hashlib.sha256((seed + n).encode()).hexdigest())
     return dict(triage_rule_id=rule_id, seed=seed, decided=len(found), sample=found[:size])
 
 
 def apply(db, rules):
     """Insert the form decisions of each rule with a valid sample for the candidates without meaning and without
-    form decision (view untriaged_candidate). A rule without a valid sample writes nothing.
-    Result: inserted (rule ID to the count of new decisions) and skipped (the IDs of the rules without a valid
-    sample)."""
-    rows = candidates(db)
-    checked = [r for r in rules if sample_is_valid(r, len(strings(db, r, rows)))]
-    skipped = [r['triage_rule_id'] for r in rules if r not in checked]
+    form decision (view untriaged_candidate). The first rule of rules that matches a candidate decides the
+    candidate. A rule without a valid sample writes nothing, also for a candidate that a later rule matches.
+    Result: inserted (rule ID to the count of new decisions) and skipped (the IDs of the rules with strings and
+    without a valid sample)."""
+    found = rule_strings(rules, candidates(db))
+    checked = {r['triage_rule_id'] for r in rules if sample_is_valid(r, len(found[r['triage_rule_id']]))}
+    skipped = [r['triage_rule_id'] for r in rules if found[r['triage_rule_id']] and r['triage_rule_id'] not in checked]
     open_keys = {tuple(row) for row in db.execute('SELECT document_id,normalized,language FROM untriaged_candidate')}
     inserted = {}
     with db:
         db.execute('BEGIN IMMEDIATE')
-        for key, (decision, reason, rule_id) in sorted(decisions(db, checked).items()):
-            if key[:3] not in open_keys:
+        for key, (decision, reason, rule_id) in sorted(decisions(db, rules).items()):
+            if rule_id not in checked or key[:3] not in open_keys:
                 continue
             write(db, 'tmp_build_form_decision', key + (decision, reason))
             inserted[rule_id] = inserted.get(rule_id, 0) + 1

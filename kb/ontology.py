@@ -13,7 +13,8 @@ Commands (JSON output):
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
   closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
                              triage rules without valid sample, form decisions without review, shared reason texts.
-                             The triage rules come from kb/triage_rules.json (--rules gives another file; kb/triage.py)
+                             The triage rules come from the rule file of the KB folder (triage_rules.json in the
+                             folder of --db; --rules gives another file), then from kb/triage_rules.json (kb/triage.py)
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
                              without extraction record; two shares per document (document_shares)
   verify-extraction FILE [--edition ID] [--format F] [--on DATE]
@@ -33,10 +34,11 @@ Commands (JSON output):
                              Without --upper: the key upper of that file
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
-  triage-sample RULE --seed S [--size N]  reproducible sample of the strings of a triage rule of
-                             kb/triage_rules.json
-  triage                     write the form decisions of each triage rule of triage_rules.json with a valid sample
-                             for the untriaged candidates (kb/triage.py)
+  triage-sample RULE --seed S [--size N]  reproducible sample of the strings of a triage rule of the rule file
+                             of the KB folder or of kb/triage_rules.json
+  triage                     write the form decisions of each triage rule with a valid sample for the untriaged
+                             candidates: the rules of the rule file of the KB folder, then the rules of
+                             kb/triage_rules.json (kb/triage.py)
   compare-editions OLD NEW   passage and record changes between two editions
   export-owl FILE            write the entities and facts as Turtle
   check-owl FILE             OWL 2 RL consistency check of a Turtle file (needs owlrl)
@@ -663,8 +665,8 @@ def load(db, data):
                                              x['text_sha256'], x['extracted_on'], x.get('verified_on'),
                                              x.get('span_count')))
         if 'triage_rules' in data:
-            raise ValueError('load takes no list triage_rules: write the triage rules into kb/triage_rules.json '
-                             'and run triage')
+            raise ValueError('load takes no list triage_rules: write the triage rules into triage_rules.json in '
+                             'the folder of the database and run triage')
         for d in data.get('decisions', []):
             key = decision_key(d)
             if key[0] and not db.execute('SELECT 1 FROM source_document WHERE document_id=?', key[:1]).fetchone():
@@ -1252,8 +1254,9 @@ def closure(db, rules=()):
     and summaries do not cover yet. The check reads the entities, meanings and facts that are current at the as-of
     date of the connection (use_as_of). On a database with views other than ontology.sql, the check reads the views
     of ontology.sql (schema_views) and the key 'schema_views' reports them; the key does not change the status.
-    rules: the triage rules of the rule file (kb/triage.py; default: no rule). A rule decision: a form decision
-    with the key, the decision and the reason that a rule gives (triage.decisions).
+    rules: the triage rules, in order (kb/triage.py read_rule_set: the rules of the KB folder, then the generic
+    rules; default: no rule). A rule decision: a form decision with the key, the decision and the reason that the
+    first matching rule gives (triage.decisions).
     triage_rule_unchecked: each rule with strings and without a valid sample (triage.unchecked): rule ID, sample
     size, sample terms and the count of strings of the rule.
     decision_without_review: each form decision with no tmp_build_decision_review row, other than a rule decision.
@@ -1939,7 +1942,9 @@ def gate(db_path, folder, inputs=None):
     option value from the checks and takes no option value of the command line. Keys: as_of, declaration, upper,
     support.min_words, support.min_share (passages.checks_option), cq.questions (a path in the repository). A relative path starts at the repository root
     (checks_path). inputs: the input paths of the run, a dict with the keys cq_file, cq_expect (optional), maps_index,
-    map_roots (a dict from root name to folder) and rules (the triage rule file; default kb/triage_rules.json). A check whose input is missing gets the status ERROR.
+    map_roots (a dict from root name to folder) and rules (the triage rule file of the knowledge base; default
+    triage_rules.json in the folder of db_path; closure also applies the generic rules of kb/triage_rules.json). A
+    check whose input is missing gets the status ERROR.
 
     Section source: the checks on a copy of the database in memory with no derived fact (reasoning.clear_derived):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
@@ -1952,7 +1957,7 @@ def gate(db_path, folder, inputs=None):
     of the output holds the path and the SHA-256 of the KB file (file, sha256) and of the generic file (generic_file,
     generic_sha256), the content of the checks after the override, and the record options: checks_file, generic_file,
     rules_file, nonstandard and status. status is NONSTANDARD when the KB file differs from the checks.json in the
-    folder of db_path or the triage rule file differs from kb/triage_rules.json (triage.RULES_FILE); nonstandard
+    folder of db_path or the triage rule file differs from triage_rules.json in the folder of db_path; nonstandard
     then holds the file of the run and the standard file. Else status is STANDARD. The database file stays unchanged.
     Result: the content of gate.json."""
     inputs = dict(inputs or {})
@@ -1966,12 +1971,13 @@ def gate(db_path, folder, inputs=None):
     values = {name: passages.checks_option(checks_file, checks, name)
               for name in ('declaration', 'upper', 'min_words', 'min_share')}
     generic_file = passages.CHECKS_FILE if passages.CHECKS_FILE.exists() else None
-    rules_file = triage.rules_path(inputs.get('rules'))
+    rules_file = triage.kb_rules_path(db_file, inputs.get('rules'))
+    standard_rules = triage.kb_rules_path(db_file)
     nonstandard = {}
     if checks_file != standard_file:
         nonstandard['checks_file'] = dict(value=str(checks_file), standard=str(standard_file))
-    if rules_file != triage.RULES_FILE:
-        nonstandard['rules_file'] = dict(value=str(rules_file), standard=str(triage.RULES_FILE))
+    if rules_file != standard_rules:
+        nonstandard['rules_file'] = dict(value=str(rules_file), standard=str(standard_rules))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     out = dict(checks=dict(file=str(checks_file), sha256=hashlib.sha256(checks_file.read_bytes()).hexdigest(),
@@ -2005,8 +2011,8 @@ def gate(db_path, folder, inputs=None):
                                                      note='src_extraction_record has no column verified_on; run init')
             return result
         def closure_record():
-            rules = triage.read_rules(triage.rules_path(inputs.get('rules')))
-            return dict(closure(source, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
+            rules = triage.read_rule_set(db_file, inputs.get('rules'))
+            return dict(closure(source, rules.pop('rules')), triage_rules=rules)
         structure_source = lambda: structure_sets(structure(source, values['declaration'], values['upper']),  # noqa: E731
                                                   SOURCE_STRUCTURE)
         out['source'] = dict(
@@ -2046,7 +2052,8 @@ def main():
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
                                                      'of --db. The code reads kb/checks.json first')
-    parser.add_argument('--rules', type=Path, help='triage rule file; default: kb/triage_rules.json')
+    parser.add_argument('--rules', type=Path, help='triage rule file of the KB folder; default: triage_rules.json in '
+                                                    'the folder of --db. The code also applies kb/triage_rules.json')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--update', action='store_true', help='a write command changes existing rows; default: it '
                                                             'inserts new rows and reports the skipped rows')
@@ -2211,8 +2218,8 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'cq':
             result = competency(db, a.file)
         elif a.action == 'closure':
-            rules = triage.read_rules(triage.rules_path(a.rules))
-            result = dict(closure(db, rules['rules']), triage_rules=dict(file=rules['file'], sha256=rules['sha256']))
+            rules = triage.read_rule_set(a.db, a.rules)
+            result = dict(closure(db, rules.pop('rules')), triage_rules=rules)
         elif a.action == 'coverage':
             result = coverage(db)
         elif a.action == 'structure':
@@ -2228,9 +2235,9 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'counts':
             result = counts_report(db)
         elif a.action == 'triage-sample':
-            result = triage.sample(db, triage.read_rules(triage.rules_path(a.rules))['rules'], a.rule, a.size, a.seed)
+            result = triage.sample(db, triage.read_rule_set(a.db, a.rules)['rules'], a.rule, a.size, a.seed)
         elif a.action == 'triage':
-            rules = triage.read_rules(triage.rules_path(a.rules))['rules']
+            rules = triage.read_rule_set(a.db, a.rules)['rules']
             create(db)
             result = triage.apply(db, rules)
         elif a.action == 'compare-editions':

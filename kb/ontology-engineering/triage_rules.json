@@ -1,0 +1,36 @@
+{
+ "rules": [
+  {
+   "triage_rule_id": "tr-oe-url",
+   "test": {
+    "noise": [
+     "url"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the terms command marks a word of the candidate as a URL part (noise url).",
+   "sample": {
+    "seed": "oe-2026-12-10-tr-oe-url",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-10"
+   }
+  },
+  {
+   "triage_rule_id": "tr-oe-ident-2",
+   "test": {
+    "noise": [
+     "identifier_part"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the terms command marks a word of the candidate as a part of an identifier, a prefixed name or a prefix declaration (noise identifier_part); the strings of this test were read one by one before the sample.",
+   "sample": {
+    "seed": "oe-2026-12-10-tr-oe-ident-2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-10"
+   }
+  }
+ ]
+}
