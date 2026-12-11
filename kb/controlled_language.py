@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import json
 import os
@@ -585,11 +584,7 @@ def dispatch(root, req, op):
     if op in ("lookup", "inspect-candidate"):
         return lookup(root, req, candidate=(op == "inspect-candidate"))
     require(op in ("build", "promote", "rollback"), "unknown_operation")
-    fd = os.open(root / ".issue9-lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "a") as lock:
-        trusted(root / ".issue9-lock")
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return build(root, req) if op == "build" else select(root, req, op)
+    return build(root, req) if op == "build" else select(root, req, op)
 
 
 def main():
