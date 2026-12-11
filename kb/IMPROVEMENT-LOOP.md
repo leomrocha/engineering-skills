@@ -226,7 +226,7 @@ Code writes each task into `DIR/iteration-N/tasks.jsonl`: the task identifier, t
 
 ## Retry
 
-No step retries a failed task inside the iteration. A failed task becomes an open finding. A later iteration retries it with a changed input: a smaller batch, a higher difficulty number or added sources.
+No step retries a failed task inside the iteration. A failed task becomes an open finding. A later iteration retries it with a changed input: a smaller batch, a higher task difficulty level or added sources.
 
 ## Resume
 
