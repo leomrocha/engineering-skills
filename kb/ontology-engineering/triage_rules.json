@@ -31,6 +31,47 @@
     "terms": 0,
     "checked_on": "2026-12-10"
    }
+  },
+  {
+   "triage_rule_id": "kb-oe-prefix-phrase",
+   "test": {
+    "prefix": [
+     "prefix declaration mechanism",
+     "prefix declarations contains",
+     "prefix declarations for sparql",
+     "prefix handling",
+     "prefix label",
+     "prefix manager",
+     "prefix name pn"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the candidate starts with one of 7 word sequences that begin with the word prefix; each string of the test was read one by one in its source passage, and none names a term",
+   "sample": {
+    "seed": "oe-2026-12-11-kb-oe-prefix-phrase",
+    "size": 9,
+    "terms": 0,
+    "checked_on": "2026-12-11"
+   }
+  },
+  {
+   "triage_rule_id": "kb-oe-dcat3-statistical-2",
+   "test": {
+    "document_id": [
+     "doc:OC-S022-dcat3"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the RDF file of DCAT 3 (doc:OC-S022-dcat3); the sequences come from the comments, definitions and change notes of the file in English and 8 other languages; the written forms of KB meanings among them got their meaning before the sample",
+   "sample": {
+    "seed": "oe-2026-12-11-kb-oe-dcat3-statistical-2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-11"
+   }
   }
  ]
 }
