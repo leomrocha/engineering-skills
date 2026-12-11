@@ -9,8 +9,9 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 Each knowledge base (KB) has one folder under `kb/` of the bound runtime. Select the KB folder from the subject of the question before the first command that opens a database. Give `--db` the database file of that folder.
 
-1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its database file is `kb/engineering/engineering.sqlite3`.
+1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its database file is `kb/engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the engineering KB as unavailable.
 2. **Ontology question.** Send a question about ontology engineering to the ontology KB in `kb/ontology-engineering/`. Its database file is `kb/ontology-engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the ontology KB as unavailable.
+3. **Database of the resource schema.** `kb/resources.py` reads the tables of `kb/resources.sql`. A database that `kb/build.py` builds holds none of them. Run `kb/resources.py` only on a database of the resource schema, and give that database through `--db`. The sections below this section run `kb/resources.py` and `kb/catalog.py` on the database that each command line names.
 
 ## Follow an encoded procedure
 

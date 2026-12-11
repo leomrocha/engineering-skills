@@ -107,7 +107,7 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 ## Exclusions
 
-- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except the file of `db`.
 - Run no `reason` command. Run no `gate` command. Change no `checks.json` and no check code. Make no git commit.
 - Place no class under an upper class or `owl:Thing` without a source passage that states the placement.
 - Record no classification link as `rdfs:subClassOf`.

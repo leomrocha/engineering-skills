@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / 'skills' / 'knowledge-curation' / 'SKILL.md'
 AGENTS = ROOT / 'skills' / 'knowledge-curation' / 'agents'
+SEARCH_SKILL = ROOT / 'skills' / 'knowledge-search' / 'SKILL.md'
 DESCRIPTION = ('description: Acquire approved publisher material, build the ontology layer of a knowledge base '
                'from sources, and test a proposed local knowledge snapshot.')
 
@@ -121,6 +122,60 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         import docling_schemas
         stored = json.loads((AGENTS / docling_schemas.ITEMS_FILE).read_text(encoding='utf-8'))
         self.assertEqual(stored, docling_schemas.items_schema())
+
+    def test_selection_section_names_the_build_database_of_each_kb(self):
+        # Item D4-1: the selection section of each skill names the database files that kb/build.py builds, and no
+        # obsolete database file. The curation skill selects a folder through kb.json.
+        for path in (SKILL, SEARCH_SKILL):
+            section = section_text(path, '## Select the knowledge base of a question')
+            self.assertIn('`kb/engineering/ontology.sqlite3`', section, path)
+            self.assertIn('`kb/ontology-engineering/ontology.sqlite3`', section, path)
+            self.assertNotIn('kb/engineering/engineering.sqlite3', section, path)
+            self.assertIn('Database of the resource schema', section, path)
+        section = section_text(SKILL, '## Select the knowledge base of a question')
+        self.assertIn('kb.json', section)
+        self.assertNotIn('kb/resources.py evaluate', section)
+
+    def test_build_text_holds_no_rule_of_the_resource_seal(self):
+        text = SKILL.read_text(encoding='utf-8')
+        start = text.index('\n## Building an ontology\n')
+        end = text.index('\n## Measuring a built knowledge base with the benchmark\n')
+        build = text[start:end]
+        for word in ('--source-seed', 'shipped database', 'sealed'):
+            self.assertNotIn(word, build)
+
+    def test_agent_prompts_name_no_database_of_one_kb(self):
+        for path in AGENTS.glob('*.md'):
+            self.assertNotIn('engineering.sqlite3', path.read_text(encoding='utf-8'), path.name)
+        for name in ('benchmark-builder.md', 'checks.md', 'cq-writer.md', 'decision-review.md', 'facts.md',
+                     'meanings.md', 'terms.md'):
+            self.assertIn('Open no database except', (AGENTS / name).read_text(encoding='utf-8'), name)
+
+    def test_build_database_holds_no_table_of_the_resource_seal(self):
+        sys.path.insert(0, str(ROOT / 'kb'))
+        import ontology
+        with tempfile.TemporaryDirectory() as tmp:
+            db = ontology.open_db(Path(tmp) / 'build.sqlite3', 'init')
+            try:
+                names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            finally:
+                db.close()
+        self.assertTrue(names)
+        self.assertNotIn('snapshot_export_seal', names)
+
+    def test_skillcheck_gives_no_finding_for_the_two_skills(self):
+        sys.path.insert(0, str(ROOT / 'kb'))
+        import skillcheck
+        for path in (SKILL, SEARCH_SKILL):
+            self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8')), [], path)
+
+
+def section_text(path, heading):
+    """The text of the section of PATH from the line HEADING to the next heading of level 2."""
+    text = path.read_text(encoding='utf-8')
+    start = text.index('\n' + heading + '\n') + 1
+    end = text.find('\n## ', start + len(heading))
+    return text[start:] if end < 0 else text[start:end]
 
 
 if __name__ == '__main__':
