@@ -1,7 +1,8 @@
 """Improvement loop of a knowledge base (kb/IMPROVEMENT-LOOP.md): iteration file, run configuration, state and resume.
 
 Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR [--apply-changes]
-Command: uv run python -B kb/improve.py apply --proposal FILE
+Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE]...
+Command: uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...
 Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
@@ -117,7 +118,8 @@ command keeps the findings inside the target (in_target), writes a line of
 DIR/findings.jsonl for each and updates the line of a finding that an earlier iteration recorded: last iteration,
 count of affected records, and the target name of the iteration in the key targets. A finding line holds the keys
 targets (the sorted target names), reopened_by (null, or iteration, step and target_name of the last reopening) and
-reopen_count; read_findings reads a line without them as [], null and 0. A closed line of the knowledge base that the
+reopen_count; read_findings reads a line without them as [], null and 0. Step builder-change adds the key cause_text
+(the key cause of the change file of the finding). A closed line of the knowledge base that the
 measures report again gets the status reopened (reopen: reopened_by with the step findings, reopen_count plus 1),
 inside and outside the target. DIR/iteration-N/findings/findings.json holds the findings of the iteration inside the
 target with the records that they reach (record_refs) and the key reopened_other_target: each reopened line outside
@@ -175,7 +177,9 @@ changes/K.patch, the keys of the change file (CHANGE_KEYS) and the rules of the 
 iteration gives the brief to one writer agent, one reviewer agent and one fixer agent. The agents change no tracked
 file: they write the patch (a unified diff relative to the repository root) and, last, the change file with the keys
 finding, patch (the path of the patch, or null for no change), tests (the test identifiers that the change adds or
-changes), reason (first line: the change) and evidence. While a change file is absent, the step waits: the command
+changes), reason (first line: the change), evidence and cause (one sentence with the file and the behavior that cause
+the finding). When the command reads a valid change file, it writes the text of cause into the key cause_text of the
+line of the finding in DIR/findings.jsonl (set_cause_text). While a change file is absent, the step waits: the command
 writes the briefs, records the missing files in the key stopped_at of DIR/state.json and stops with the exit code 3
 (AgentsPending); a later call resumes at the step. With each change file present, the command takes each change: it
 copies the tracked files of the working tree into DIR/iteration-N/builder-change/trials/K/tree (a Git repository of its
@@ -183,23 +187,46 @@ own), checks the patch there with git apply --check, applies it, runs the tests 
 key tests and the test module of each changed file, change_tests) and removes the copy; the test output stays in
 trials/K/tests.txt. A patch that fails the check fails the change (to-review.md). The command applies the change to the
 working tree and commits it (apply_to_repo) only when apply_changes is true, each file of the patch lies inside a target
-of kind files, the patch removes or renames no table and no column (schema_reasons), the tests pass and the files of
-the patch hold no uncommitted change. Else the command writes the proposal DIR/iteration-N/proposals/P-K.json with the
-patch P-K.patch beside it (keys PROPOSAL_KEYS) and records the reasons in the key kept_as_proposal. The commit stages
-only the files of the patch (explicit path list, git commit --only) under the commit lock of the process
-(COMMIT_LOCK), with the message fix(SCOPE): iteration N, CHANGE (SCOPE: the first part of the path of the first file;
-CHANGE: the first line of the reason). The command writes the result of each change into changes/K.result.json and
-the summary into DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a
-result with the status applying (an interruption during the apply) gives the status applied when the last commit
-holds the message of the change.
+of kind files, the scope of the patch passes scope_errors with DIR/findings.jsonl, the patch removes or renames no table
+and no column (schema_reasons), the tests pass and the files of the patch hold no uncommitted change. Else the command
+writes the proposal DIR/iteration-N/proposals/P-K.json with the patch P-K.patch beside it (keys PROPOSAL_KEYS) and
+records the reasons in the key kept_as_proposal. Code writes the keys scope and kb of the proposal from the files of the
+patch (patch_scope), target_name, finding_keys (kb, check, item and cause of the finding of the brief, finding_keys_of)
+and cause (the key cause of the change file). The commit stages only the files of the patch (explicit path list, git
+commit --only) under the commit lock of the process (COMMIT_LOCK), with the message fix(SCOPE): iteration N, CHANGE
+(SCOPE: the first part of the path of the first file; CHANGE: the first line of the reason). The command writes the
+result of each change into changes/K.result.json and the summary into
+DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a result with the
+status applying (an interruption during the apply) gives the status applied when the last commit holds the message of
+the change.
+
+Scope of a change (scope_check): kb_folders gives the folders of the files kb.json that Git tracks or does not ignore
+(git ls-files -co --exclude-standard). path_scope gives the folder name NAME of a knowledge base for a file in its
+folder or in tests/NAME/, src/NAME/ or sources/NAME/, else None. patch_scope gives ('kb', NAME) when each file of the
+patch gives the same NAME, else ('generic', None). Code derives the scope from the files of the patch and never takes a
+stored key. generic_evidence gives the lines of the findings files with the status open or reopened, and the lines of
+the finding keys with each status, that have the same cause as a finding key (same_cause: the same check name for the
+cause content or unclassified, the same check name and item for the cause builder), and the sorted union of their
+targets. scope_errors gives an error for the scope generic when no finding key exists or when the evidence holds fewer
+than MIN_GENERIC_TARGETS targets; the text names the targets that code found and the rule GENERIC_RULE. For the scope
+kb, scope_errors gives an error when a finding key names another knowledge base than NAME.
 
 Command apply (apply_proposal): the command reads the proposal file FILE under a folder that Git ignores, checks its
-keys (PROPOSAL_KEYS) and refuses a proposal without test identifiers or with files other than the files of its patch
-(exit code 2). The command checks the patch with git apply --check on the working tree, then applies it on a copy of
-the tracked files in the folder P-K.apply beside the proposal and runs the tests of the key tests and of the changed
-modules there. When the check and the tests pass, the command applies the patch to the working tree and commits it
-(apply_to_repo, commit lock) with exit code 0. When the check or a test fails, the command applies nothing (exit code
-1). The command writes the result into P-K.apply.json beside the proposal.
+keys (PROPOSAL_KEYS) and refuses a proposal without test identifiers, with files other than the files of its patch or
+with a findings file of the option --findings that does not exist (exit code 2). The command reads the findings files of
+the option --findings (any count) and DIR/findings.jsonl of the folder of the proposal (the third parent folder of FILE)
+when the file exists. Before the trial, the command runs scope_check with the key finding_keys. With an error, the
+command applies nothing (status refused, exit code 1). The command checks the patch with git apply --check on the
+working tree, then applies it on a copy of the tracked files in the folder P-K.apply beside the proposal and runs the
+tests of the key tests and of the changed modules there. When the check and the tests pass, the command applies the
+patch to the working tree and commits it (apply_to_repo, commit lock) with exit code 0. When the check or a test fails,
+the command applies nothing (exit code 1). The command writes the result into P-K.apply.json beside the proposal, with
+the keys scope, kb, targets, findings (the findings files) and evidence (the lines of generic_evidence).
+
+Command evidence (main_evidence): the command reads the findings files of the option --findings and prints one JSON
+line with check, item, targets (the targets of generic_evidence), lines (the count of lines) and generic_allowed (true
+for at least MIN_GENERIC_TARGETS targets). Without --item, the command compares the check name (cause content); with
+--item, the check name and the item (cause builder). A findings file that does not exist gives the exit code 2.
 
 Step measure-after (step_measure_after): the measures of step measure again (function measure), with the same frozen
 checks of step start, in the folder DIR/iteration-N/measure-after/.
@@ -2315,9 +2342,17 @@ def step_content_change(context):
 
 BUILDER_CHANGE_FILE = 'builder-change.json'
 # Keys of a change file of the agents of step builder-change; patch is the path of a unified diff or null (no change).
-CHANGE_KEYS = ('finding', 'patch', 'tests', 'reason', 'evidence')
+CHANGE_KEYS = ('finding', 'patch', 'tests', 'reason', 'evidence', 'cause')
 PROPOSAL_KEYS = ('proposal_id', 'iteration', 'finding', 'files', 'patch', 'tests', 'test_result', 'reason',
-                 'evidence')
+                 'evidence', 'scope', 'kb', 'target_name', 'finding_keys', 'cause')
+# Scope of a change (kb/IMPROVEMENT-LOOP.md, section "Changes to code, skills, scripts, instructions and commands"):
+# the folders of a knowledge base NAME besides its own folder, and the count of targets that a generic change needs.
+KB_SCOPE_FOLDERS = ('tests', 'src', 'sources')
+MIN_GENERIC_TARGETS = 2
+GENERIC_RULE = ('a change of generic code, of a prompt file or of a generic rule file needs a finding with the same '
+                f'cause in at least {MIN_GENERIC_TARGETS} targets')
+# Causes of a finding whose check name alone gives the same cause; each other cause needs the same check and item.
+CHECK_CAUSES = ('content', 'unclassified')
 # The commit lock of the process: one apply and one commit at a time (kb/IMPROVEMENT-LOOP.md, section "Git").
 COMMIT_LOCK = threading.RLock()
 HUNK = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
@@ -2631,18 +2666,143 @@ def change_errors(change):
         errors.append('evidence is no list')
     if not isinstance(change['finding'], list):
         errors.append('finding is no list of finding keys')
+    if not isinstance(change['cause'], str) or not change['cause'].strip():
+        errors.append('cause is no text')
     return errors
 
 
-def write_proposal(folder, number, iteration, change, files, patch_text, test_result):
-    """Write DIR/iteration-N/proposals/P-K.json and P-K.patch. Result: the path of P-K.json."""
+def kb_folders(root):
+    """The folders of the files kb.json that Git tracks or does not ignore (git ls-files -co --exclude-standard), as
+    paths relative to root, sorted. Code skips a file kb.json under a folder of KB_SCOPE_FOLDERS (tests/, src/,
+    sources/): these folders hold the files of a knowledge base, never its folder. An empty list when git ls-files
+    fails."""
+    listed = git(root, 'ls-files', '-co', '--exclude-standard')
+    if listed.returncode != 0:
+        return []
+    return sorted({str(Path(name).parent.as_posix()) for name in listed.stdout.splitlines()
+                   if Path(name).name == 'kb.json' and Path(name).parent.name
+                   and Path(name).parts[0] not in KB_SCOPE_FOLDERS})
+
+
+def path_scope(root, file, folders=None):
+    """The folder name NAME of a knowledge base when the file lies in its folder (kb_folders) or in tests/NAME/,
+    src/NAME/ or sources/NAME/; else None. folders: the result of kb_folders, else code reads it."""
+    folders = kb_folders(root) if folders is None else folders
+    parts = Path(file).parts
+    found = None
+    for folder in folders:
+        own = Path(folder).parts
+        name = own[-1]
+        if (parts[:len(own)] == own and len(parts) > len(own)) or (
+                len(parts) > 2 and parts[0] in KB_SCOPE_FOLDERS and parts[1] == name):
+            if found is None or len(own) > len(Path(found[0]).parts):
+                found = (folder, name)
+    return found[1] if found else None
+
+
+def patch_scope(root, files):
+    """The scope of a change with the files files: ('kb', NAME) when path_scope gives the same NAME for each file,
+    else ('generic', None)."""
+    folders = kb_folders(root)
+    names = {path_scope(root, name, folders) for name in files}
+    if files and len(names) == 1 and None not in names:
+        return 'kb', names.pop()
+    return 'generic', None
+
+
+def same_cause(line, key):
+    """True when the finding line line has the same cause as the finding key key: the same check name for a key with
+    a cause of CHECK_CAUSES, else the same check name and the same item."""
+    if line.get('check') != key.get('check'):
+        return False
+    return key.get('cause') in CHECK_CAUSES or pair_key(line.get('check'), line.get('item')) == pair_key(
+        key.get('check'), key.get('item'))
+
+
+def generic_evidence(finding_keys, findings_files):
+    """The evidence of a generic change: the lines of the files findings_files with the status open or reopened, and
+    the lines of the finding keys with each status, that have the same cause as a finding key (same_cause). Result:
+    (the lines, the sorted union of their targets)."""
+    own = {finding_key(key.get('kb'), key.get('check'), key.get('item')) for key in finding_keys}
+    lines = []
+    for path in findings_files:
+        for line in read_findings(path):
+            if line.get('status') not in OPEN_STATUSES and finding_key(
+                    line.get('kb'), line.get('check'), line.get('item')) not in own:
+                continue
+            if any(same_cause(line, key) for key in finding_keys) and line not in lines:
+                lines.append(line)
+    targets = sorted({name for line in lines for name in line.get('targets') or []})
+    return lines, targets
+
+
+def scope_check(root, files, finding_keys, findings_files):
+    """The scope of the change with the files files (patch_scope; code never takes a stored scope) and its errors.
+    Scope generic: an error when no finding key exists or when the evidence (generic_evidence) holds fewer than
+    MIN_GENERIC_TARGETS targets. Scope kb: an error when a finding key names another knowledge base than NAME. Result:
+    dict(scope, kb, targets, lines, errors)."""
+    scope, name = patch_scope(root, files)
+    lines, targets = generic_evidence(finding_keys, findings_files) if finding_keys else ([], [])
+    errors = []
+    if scope == 'generic':
+        found = ', '.join(targets) or 'no target'
+        if not finding_keys:
+            errors.append(f'scope generic: the change names no finding key (targets found: {found}); {GENERIC_RULE}')
+        elif len(targets) < MIN_GENERIC_TARGETS:
+            errors.append(f'scope generic: code found the targets {found}; {GENERIC_RULE}')
+    else:
+        other = sorted({str(key.get('kb')) for key in finding_keys
+                        if not key.get('kb') or Path(str(key['kb'])).name != name})
+        if other:
+            errors.append(f'scope kb {name}: the finding keys name another knowledge base: {", ".join(other)}; a '
+                          f'change in the folders of a knowledge base serves only the findings of that knowledge base')
+    return dict(scope=scope, kb=name, targets=targets, lines=lines, errors=errors)
+
+
+def scope_errors(root, files, finding_keys, findings_files):
+    """The error texts of scope_check."""
+    return scope_check(root, files, finding_keys, findings_files)['errors']
+
+
+def finding_keys_of(context, check, item, cause=None):
+    """The finding keys of the finding of a brief: one object with kb (the key kb of the iteration entry), check, item
+    and cause. Without cause, code takes the cause of the line of DIR/findings.jsonl."""
+    kb = (context.get('entry') or {}).get('kb')
+    if cause is None:
+        line = next((line for line in read_findings(Path(context['out']) / 'findings.jsonl')
+                     if finding_key(line['kb'], line['check'], line['item']) == finding_key(kb, check, item)), None)
+        cause = line['cause'] if line else None
+    return [dict(kb=kb, check=check, item=item, cause=cause)]
+
+
+def set_cause_text(out, kb, check, item, text):
+    """Write the cause text of a change file into the key cause_text of the line of the finding in
+    DIR/findings.jsonl. Result: true when the line exists."""
+    path = Path(out) / 'findings.jsonl'
+    lines = read_findings(path)
+    line = next((line for line in lines
+                 if finding_key(line['kb'], line['check'], line['item']) == finding_key(kb, check, item)), None)
+    if line is None:
+        return False
+    line['cause_text'] = text
+    write_jsonl(path, lines)
+    return True
+
+
+def write_proposal(folder, number, iteration, change, files, patch_text, test_result, root, target_name,
+                   finding_keys):
+    """Write DIR/iteration-N/proposals/P-K.json and P-K.patch. Code writes the keys scope and kb from the files of the
+    patch (patch_scope), target_name, finding_keys and cause (the key cause of the change file). Result: the path of
+    P-K.json."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     patch = folder / f'P-{number}.patch'
     patch.write_text(patch_text, encoding='utf-8')
+    scope, name = patch_scope(root, files)
     proposal = dict(proposal_id=f'P-{number}', iteration=iteration, finding=change['finding'], files=files,
                     patch=str(patch), tests=change['tests'], test_result=test_result, reason=change['reason'],
-                    evidence=change['evidence'])
+                    evidence=change['evidence'], scope=scope, kb=name, target_name=target_name,
+                    finding_keys=finding_keys, cause=change.get('cause'))
     write_json(folder / f'P-{number}.json', proposal)
     return folder / f'P-{number}.json'
 
@@ -2676,6 +2836,7 @@ def process_change(context, number, finding, target_files):
     if errors:
         return failed('; '.join(errors))
     result['reason'] = change['reason']
+    set_cause_text(context['out'], context['entry']['kb'], finding['check'], finding['item'], change['cause'])
     if change['patch'] is None:
         result['status'] = 'no change'
         write_json(result_file, result)
@@ -2709,6 +2870,9 @@ def process_change(context, number, finding, target_files):
     outside = [name for name in files if not any(covers(path, name) for path in target_files)]
     if outside:
         keep.append(f'the files {", ".join(outside)} lie outside the targets of kind files')
+    keys = finding_keys_of(context, finding['check'], finding['item'], finding.get('cause'))
+    if context['apply_changes']:
+        keep += scope_errors(root, files, keys, [Path(context['out']) / 'findings.jsonl'])
     keep += schema_reasons(parsed)
     if not keep:
         dirty = dirty_error(root, files)
@@ -2736,7 +2900,8 @@ def process_change(context, number, finding, target_files):
                           f'Iteration {iteration}: {error}. The change stays a proposal. File: `{patch}`.')
     if keep:
         proposal = write_proposal(Path(context['out']) / f'iteration-{iteration}' / 'proposals', number, iteration,
-                                  change, files, patch_text, tried['test_result'])
+                                  change, files, patch_text, tried['test_result'], root,
+                                  context.get('target_name') or target_name_of(context['entry']), keys)
         result.update(status='proposal', proposal=str(proposal), kept_as_proposal=keep)
     write_json(result_file, result)
     return result
@@ -2805,8 +2970,12 @@ def step_builder_change(context):
                    'applies it and commits it, or writes a proposal.',
                    'The fixer agent writes change_file last, with the keys change_keys: finding (the finding keys), '
                    'patch (the path of the patch, or null for no change), tests (the test identifiers that the '
-                   'change adds or changes), reason (first line: the change, for the commit message) and evidence '
-                   '(the files and keys that support the reason).']))
+                   'change adds or changes), reason (first line: the change, for the commit message), evidence '
+                   '(the files and keys that support the reason) and cause (one sentence with the file and the '
+                   'behavior that cause the finding).',
+                   f'A change outside the folders of one knowledge base (kb/NAME/, tests/NAME/, src/NAME/, '
+                   f'sources/NAME/) has the scope generic: {GENERIC_RULE}. A finding of 1 target leads only to a '
+                   f'change in the folders of its knowledge base.']))
         if not change.is_file():
             missing.append(change)
     if missing:
@@ -2830,9 +2999,9 @@ def step_builder_change(context):
                 failed=sum(1 for change in changes if change['status'] == 'failed'))
 
 
-def apply_proposal(root, path):
-    """Command apply (module text): result (exit code, result dict). The command writes the result into P-K.apply.json
-    beside the proposal file."""
+def apply_proposal(root, path, findings=()):
+    """Command apply (module text): result (exit code, result dict). findings: the findings files of the option
+    --findings. The command writes the result into P-K.apply.json beside the proposal file."""
     path = Path(path).resolve()
     proposal = read_json(path, 'proposal file')
     out_dir(root, path.parent)
@@ -2851,13 +3020,28 @@ def apply_proposal(root, path):
     errors = path_errors(files) or ([] if files else [f'the patch {patch} names no file'])
     if sorted(files) != sorted(proposal['files']):
         errors.append(f'the files of the patch {files} differ from the key files {proposal["files"]}')
+    keys = proposal['finding_keys']
+    if not isinstance(keys, list) or not all(isinstance(key, dict) for key in keys):
+        errors.append('the key finding_keys holds no list of objects')
+    elif not all(isinstance(key.get('check'), str) and key['check'].strip() for key in keys):
+        errors.append('the key finding_keys holds an object without check')
+    findings_files = [Path(name).resolve() for name in findings]
+    errors += [f'no findings file {name}' for name in findings_files if not name.is_file()]
     if errors:
         raise Refusal([f'proposal file {path}: {error}' for error in errors])
+    own = path.parents[2] / 'findings.jsonl'
+    if own.is_file() and own not in findings_files:
+        findings_files.append(own)
+    scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
-    result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now())
+    result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
+                  scope=scope['scope'], kb=scope['kb'], targets=scope['targets'],
+                  findings=[str(name) for name in findings_files], evidence=scope['lines'])
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
-    if check.returncode != 0:
+    if scope['errors']:
+        result.update(status='refused', cause='; '.join(scope['errors']))
+    elif check.returncode != 0:
         result.update(status='refused', cause=f'git apply --check: {check.stderr.strip()}')
     elif dirty:
         result.update(status='refused', cause=dirty)
@@ -2883,9 +3067,11 @@ def apply_proposal(root, path):
 def main_apply(argv, root):
     parser = argparse.ArgumentParser(prog='improve.py apply', description='Check, apply, test and commit a proposal.')
     parser.add_argument('--proposal', type=Path, required=True, metavar='FILE', help='proposal file P-K.json')
+    parser.add_argument('--findings', type=Path, action='append', default=[], metavar='FILE',
+                        help='findings file findings.jsonl of another output folder, any count')
     a = parser.parse_args(argv)
     try:
-        code, result = apply_proposal(root, a.proposal)
+        code, result = apply_proposal(root, a.proposal, a.findings)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -2894,6 +3080,32 @@ def main_apply(argv, root):
     else:
         print(f'{result["proposal"]}: nothing applied: {result["cause"]}', file=sys.stderr)
     return code
+
+
+def main_evidence(argv, root):
+    """Command evidence (module text): one JSON line with check, item, targets, lines (the count of lines) and
+    generic_allowed."""
+    parser = argparse.ArgumentParser(prog='improve.py evidence',
+                                     description='Print the targets that hold a finding with the same cause.')
+    parser.add_argument('--check', required=True, metavar='NAME', help='check name of the finding')
+    parser.add_argument('--item', metavar='JSON', help='item key of the finding as JSON text (cause builder)')
+    parser.add_argument('--findings', type=Path, nargs='+', required=True, metavar='FILE', help='findings files')
+    a = parser.parse_args(argv)
+    errors = [f'no findings file {name}' for name in a.findings if not Path(name).is_file()]
+    item = None
+    if a.item is not None:
+        try:
+            item = json.loads(a.item)
+        except ValueError as error:
+            errors.append(f'--item holds no JSON text ({error})')
+    if errors:
+        print('\n'.join(errors), file=sys.stderr)
+        return 2
+    key = dict(kb=None, check=a.check, item=item, cause='content' if a.item is None else 'builder')
+    lines, targets = generic_evidence([key], a.findings)
+    print(json.dumps(dict(check=a.check, item=item, targets=targets, lines=len(lines),
+                          generic_allowed=len(targets) >= MIN_GENERIC_TARGETS), ensure_ascii=False))
+    return 0
 
 
 CLOSE_FILE = 'close.json'
@@ -3051,8 +3263,12 @@ def revert_change(context, change, folder):
     record = json.loads(Path(change['change']).read_text(encoding='utf-8'))
     patch_file = Path(record['patch'])
     patch_file = patch_file if patch_file.is_absolute() else Path(change['change']).parent / patch_file
+    finding = change.get('finding') or {}
     proposal = write_proposal(Path(context['out']) / f'iteration-{iteration}' / 'proposals', number, iteration, record,
-                              files, patch_file.read_text(encoding='utf-8'), change.get('test_result'))
+                              files, patch_file.read_text(encoding='utf-8'), change.get('test_result'), root,
+                              context.get('target_name') or (target_name_of(context['entry'])
+                                                             if context.get('entry') else None),
+                              finding_keys_of(context, finding.get('check'), finding.get('item')))
     change.update(status='proposal', proposal=str(proposal), revert_commit=revert, revert_message=message,
                   kept_as_proposal=list(change.get('kept_as_proposal') or []) + [GENERALIZATION_REASON])
     return change
@@ -3899,6 +4115,8 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         return main_apply(argv[1:], root)
     if argv[:1] == ['round']:
         return main_round(argv[1:], root)
+    if argv[:1] == ['evidence']:
+        return main_evidence(argv[1:], root)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--iteration', type=Path, required=True, metavar='FILE', help='iteration file')
     parser.add_argument('--run-config', type=Path, required=True, metavar='FILE', help='run configuration')

@@ -200,7 +200,7 @@ class HeldOutGuardTest(TargetsRepoTestCase):
         brief = json.loads(brief_file.read_text(encoding='utf-8'))
         Path(brief['change_file']).write_text(json.dumps(dict(
             finding=[[brief['finding']['check'], brief['finding']['item']]], patch=None, tests=[],
-            reason='no change', evidence=[])), encoding='utf-8')
+            reason='no change', evidence=[], cause='no file causes the finding.')), encoding='utf-8')
         code, _, err = self.repo.run(target, inputs, config=settings, steps=steps, held_out=HELD_OUT)
         self.assertEqual(code, 3, err)
         step_files = [path for path in sorted((folder / 'content-change').glob('*.json'))
