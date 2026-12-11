@@ -157,8 +157,44 @@ DIR/iterations.jsonl and writes DIR/iteration-N/report.json and DIR/iteration-N/
 REPORT_SECTIONS in this order: identity (knowledge base, iteration, tag, commit at the start and at the end, database
 commit), input and target, measures before and after, findings opened, closed and reopened, changes and proposals,
 failed checks, missing inputs (refusals, unavailable measures, steps failed or not done), tasks (lines of
-DIR/iteration-N/tasks.jsonl), cost (agent calls: the tasks with an agent configuration; seconds of the tasks and of the
+DIR/iteration-N/tasks.jsonl), cost (agent calls: the tasks of agents; seconds of the tasks and of the
 iteration). The step needs no other step: a section of a step without output holds empty values.
+
+Tasks (section "Task difficulty and task size" of kb/IMPROVEMENT-LOOP.md): the command writes each task into
+DIR/iteration-N/tasks.jsonl (record_tasks): task_id, kind, difficulty_level, task_size, actual_size (values with
+units), agent (the agent configuration of the key difficulty_levels of the run configuration for the level), origin
+(runtime: a runtime fact gives the level or the size; prompt: the prompt file gives both; initial: the constant
+BUILDER_CHANGE_INITIAL gives both; code: a step of code), result, seconds, started, the work file (file) and the
+output file of the task (done_file). A task of an agent without an agent configuration gets the key error, and the
+command writes it into to-review.md. Task size (task_size): 1 for 1 to 100 items, 2 for 101 to 250 items, 3 for more
+items. The command sets the level and the size from runtime facts:
+- each code step of CODE_STEPS (run, code_task): one task with the task_id and the kind STEP, level 1, size 1, the
+  actual size from the counts of the outputs of the step (CODE_STEP_UNITS renames a key to its unit), the agent of
+  the entry 1 of difficulty_levels (or null, without error), the result done or failed and the seconds of the step.
+  A step with the status not done gets no task.
+- step content-change, one task per agent step (content_tasks): the items of STEP.json give the size (unit rows), and
+  the check lists of the items give the level (list_level: 2 for LEVEL_2_LISTS, else 3). The task holds the key
+  findings ([check, item] of each item). A task of level 3 whose items each belong to an unsolved task of the same
+  step of an earlier iteration (unsolved_tasks) gets ESCALATED_LEVEL 4. A step without items gets the initial values of
+  its prompt file. A task of task size 3 of a kind of BATCH_KINDS splits into tasks of SPLIT_ITEMS items, task size 1,
+  with the key items [first, last] (indexes of the items of STEP.json) (split_task). A new call of the step replaces
+  only the tasks of the agent steps (CONTENT_STEP_TASK: content-change.STEP and content-change.STEP.K).
+- the waiting step of kb/build.py after the build run (next_tasks): one task per review batch of step decision-review,
+  size from its decisions, level from the reasons of its decisions (review_batch_level: 2 when each reason is the reason
+  of a listed triage rule, else 3); one task per window, size from its pages, level from the prompt file; one task per
+  recovery of step pdf-recovery (key recoveries), size from the pages of its window files, level from the prompt file.
+  These tasks replace the task of the step.
+- step builder-change, one task per selected finding (builder_task) with the key rounds (writer, reviewer, fixer): the
+  initial values of BUILDER_CHANGE_INITIAL (level 3, size 1; the task has no prompt file), or ESCALATED_LEVEL 4 when an
+  unsolved task of an earlier iteration of level 3 or higher worked on the same finding; size 1 until the patch exists,
+  then from the changed lines of the patch (patch_size, finish_builder_tasks). Each commit of an applied change gets
+  one task builder-change.K.commit of the kind commit, level 1, size 1.
+An unsolved task (unsolved_tasks) is a task of an earlier iteration of level 3 or higher with a result of
+UNSOLVED_RESULTS. A task with the result proposal gives no escalation: no code applied its change.
+Each prompt file of skills/knowledge-curation/agents/ holds the line "Initial task difficulty level: N. Initial task
+size: M." (prompt_task_values). Step report sets the result of each task without result from its output file
+(finish_tasks: done, or no output without output file) and counts the agent calls as the rounds of each task with an
+agent configuration and an origin other than code.
 """
 import argparse
 import contextlib
@@ -178,6 +214,7 @@ import build
 import ontology
 import passages
 import settings
+import triage
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -688,6 +725,7 @@ def run(root, out, state, entries, config, steps=None):
             else:
                 context = step_context(root, out, state, entry, config, iteration, step, done)
                 context['folder'].mkdir(parents=True, exist_ok=True)
+                started = now()
                 try:
                     outputs = steps[step](context) or {}
                     record = dict(iteration=iteration, step=step, status='done', outputs=outputs, at=now())
@@ -702,6 +740,8 @@ def run(root, out, state, entries, config, steps=None):
                                   f'Iteration {iteration}, step `{step}`: {type(error).__name__}: {error}')
                     record = dict(iteration=iteration, step=step, status='failed', outputs={},
                                   reason=f'{type(error).__name__}: {error}', at=now())
+                if step in CODE_STEPS:
+                    write_code_task(out, iteration, step, record, started, config, review)
             state['finished'].append(record)
             state.pop('stopped_at', None)
             done[step] = record
@@ -713,8 +753,15 @@ def run(root, out, state, entries, config, steps=None):
 
 # Task difficulty levels of each task kind of the run (kb/IMPROVEMENT-LOOP.md, section "Task difficulty and task
 # size"): the levels of the agents of a step of agents_per_step. builder-change: a code change, its review and its fix
-# (3), a commit (1). content-change: a triage by a listed rule (2), a review of a decision against a source text (3).
-TASK_KIND_LEVELS = {'builder-change': ('1', '3'), 'content-change': ('2', '3')}
+# (3), a commit (1), a code change that a task of the level 3 of an earlier iteration did not solve (4). content-change:
+# a triage by a listed rule (2), a review of a decision against a source text (3), items that a task of the level 3 of
+# an earlier iteration did not solve (4).
+TASK_KIND_LEVELS = {'builder-change': ('1', '3', '4'), 'content-change': ('2', '3', '4')}
+# The steps of code: each writes one task of the level 1 (code_task). The steps of TASK_KIND_LEVELS write the tasks of
+# their agents.
+CODE_STEPS = tuple(step for step in STEPS if step not in TASK_KIND_LEVELS)
+# The unit of an output key of a code step, when the key names no unit (code_task).
+CODE_STEP_UNITS = {'findings': {'count': 'findings'}}
 GENERIC_CHECKS = 'generic-checks.json'
 KB_CHECKS = 'kb-checks.json'
 UNAVAILABLE = 'unavailable'
@@ -749,6 +796,35 @@ def write_jsonl(path, records):
     part.write_text(''.join(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n' for record in records),
                     encoding='utf-8')
     os.replace(part, path)
+
+
+def code_task(step, outputs, status, started, end, config):
+    """The task of the code step step (CODE_STEPS): level 1, size 1, the actual size from the counts of outputs (each
+    integer value and the length of each list value, with the unit of CODE_STEP_UNITS), the agent of the entry 1 of
+    difficulty_levels (null without entry; code runs the step), origin code, the result status (done or failed), the
+    seconds from started to end."""
+    units = CODE_STEP_UNITS.get(step, {})
+    counts = {}
+    for key, value in (outputs if isinstance(outputs, dict) else {}).items():
+        if isinstance(value, list):
+            counts[units.get(key, key)] = len(value)
+        elif isinstance(value, int) and not isinstance(value, bool):
+            counts[units.get(key, key)] = value
+    return dict(task_id=step, kind=step, difficulty_level=1, task_size=1, actual_size=counts or None,
+                agent=config['difficulty_levels'].get('1'), origin='code', result=status,
+                seconds=seconds_between(started, end), started=started)
+
+
+def write_code_task(out, iteration, step, record, started, config, review):
+    """Write the task of the code step step (code_task) into DIR/iteration-N/tasks.jsonl. A failure writes into
+    to-review.md and stops nothing."""
+    path = Path(out) / f'iteration-{iteration}' / TASKS_FILE
+    try:
+        task = code_task(step, record['outputs'], record['status'], started, record['at'], config)
+        record_tasks(path, [task], keep_started=False)
+    except Exception as error:  # the task line is a record; the step stays finished
+        append_review(review, f'Step {step}: task of the code step',
+                      f'Iteration {iteration}, step `{step}`: {type(error).__name__}: {error}. File: `{path}`.')
 
 
 def task_kind_errors(config):
@@ -1394,6 +1470,265 @@ def step_select(context):
     return dict(selection=str(folder / 'selection.json'), selected=len(selected), reached=len(reached))
 
 
+# Task difficulty level and task size (kb/IMPROVEMENT-LOOP.md, section "Task difficulty and task size").
+TASKS_FILE = 'tasks.jsonl'
+# The highest item count of the task sizes 1 and 2; a task with more items has the task size 3.
+TASK_SIZE_LIMITS = ((100, 1), (250, 2))
+# The item count of one task of task size 1 after the split of a task of task size 3.
+SPLIT_ITEMS = 100
+# Task kinds that accept batches: code splits a task of these kinds of task size 3 into tasks of task size 1.
+BATCH_KINDS = ('content-change',)
+# The line of a prompt file of skills/knowledge-curation/agents/ with the initial task difficulty level and the initial
+# task size.
+PROMPT_TASK_LINE = re.compile(r'^Initial task difficulty level: ([1-4])\. Initial task size: ([1-3])\.$', re.M)
+# Check lists whose items an agent settles by a fixed rule (task difficulty level 2): a check of a triage rule against
+# its listed sample, and a run of a listed command on a document. Each other list gives the task difficulty level 3.
+LEVEL_2_LISTS = ('triage_rule_unchecked', 'document_without_term_run', 'document_without_recognition')
+# The task of step builder-change has no prompt file: its brief (briefs/K.json) holds its rules. Initial task
+# difficulty level 3 (a code change) and initial task size 1 until the patch gives its changed lines.
+BUILDER_CHANGE_INITIAL = dict(level=3, size=1)
+# The task difficulty level of a task that a run with the task difficulty level 3 did not solve on the same input.
+ESCALATED_LEVEL = 4
+# The results of a task of an earlier iteration that leave its finding or its items unsolved when they are open again:
+# an applied change, no change, a failure, no output file, an output file (content-change). The result proposal gives
+# no proof: no code applied the change.
+UNSOLVED_RESULTS = ('applied', 'no change', 'failed', 'no output', 'done')
+# The task identifiers of the agent steps of step content-change: content-change.STEP and content-change.STEP.K (K a
+# number, split_task). A new call of the step replaces these lines only; the lines of the review batches, the windows
+# and the recoveries of the waiting build step stay for waiting_tasks.
+CONTENT_STEP_TASK = re.compile(r'content-change\.(%s)(\.\d+)?' % '|'.join(re.escape(step) for step in build.AGENT_STEPS))
+
+
+def task_size(count):
+    """The task size of a task of count items: 1 for 0 to 100 items, 2 for 101 to 250 items, 3 for more than 250
+    items."""
+    for limit, size in TASK_SIZE_LIMITS:
+        if count <= limit:
+            return size
+    return 3
+
+
+def prompt_task_values(prompt):
+    """The initial task difficulty level and the initial task size of the prompt file prompt (a path relative to the
+    repository of the code, ROOT, or absolute): dict(level, size). ValueError when the file holds no line
+    PROMPT_TASK_LINE."""
+    path = repo_path(ROOT, prompt)
+    match = PROMPT_TASK_LINE.search(path.read_text(encoding='utf-8'))
+    if match is None:
+        raise ValueError(f'prompt file {path} holds no line "Initial task difficulty level: N. Initial task size: M."')
+    return dict(level=int(match.group(1)), size=int(match.group(2)))
+
+
+def list_level(check):
+    """The task difficulty level of the item of a finding with the check name check: 2 for a list of LEVEL_2_LISTS (the
+    last part of the check name), else 3."""
+    return 2 if check.split('.')[-1] in LEVEL_2_LISTS else 3
+
+
+def items_level(items):
+    """The task difficulty level of the items of a task (each with the key check): the highest level of list_level, or
+    None without items."""
+    return max((list_level(item['check']) for item in items), default=None)
+
+
+def rule_reasons(db):
+    """The reason texts of the triage rules of the database file db (triage.read_rule_set, triage.reason_of): the
+    reasons of the listed rules. An empty set when the rule files cannot be read."""
+    try:
+        return {triage.reason_of(rule) for rule in triage.read_rule_set(db)['rules']}
+    except (OSError, ValueError):
+        return set()
+
+
+def review_batch_level(decisions, reasons):
+    """The task difficulty level of a review batch from the reasons of its decisions: 2 (a check against a listed
+    rule) when the reason of each decision is a reason of reasons (the listed triage rules), 3 (a review of a decision
+    against a source text) when a decision has another reason, None without decisions."""
+    if not decisions:
+        return None
+    return 2 if all(decision.get('reason') in reasons for decision in decisions) else 3
+
+
+def patch_size(parsed):
+    """The actual size of a code change from the parsed patch (parse_patch): the files and the changed lines (removed
+    and added lines)."""
+    lines = sum(len(lines) for lines in parsed['removed'].values()) + sum(
+        len(lines) for lines in parsed['added'].values())
+    return {'files': len(parsed['files']), 'changed lines': lines}
+
+
+def agent_of(config, level):
+    """The agent configuration of the task difficulty level level of the run configuration config (key
+    difficulty_levels), or None when the run configuration holds no entry for the level."""
+    return config['difficulty_levels'].get(str(level))
+
+
+def make_task(task_id, kind, level, size, actual_size, config, origin, **extra):
+    """One line of DIR/iteration-N/tasks.jsonl: task_id, kind, difficulty_level, task_size, actual_size (values with
+    units, or None), agent (the agent configuration of the level), origin (runtime: the level or the size comes from a
+    runtime fact; prompt: from the prompt file; initial: from BUILDER_CHANGE_INITIAL), result and seconds (None until
+    the task ends), and the keys of extra."""
+    task = dict(task_id=task_id, kind=kind, difficulty_level=level, task_size=size, actual_size=actual_size,
+                agent=agent_of(config, level), origin=origin, result=None, seconds=None)
+    if task['agent'] is None:
+        task['error'] = f'the run configuration holds no entry {level} of difficulty_levels'
+    task.update(extra)
+    return task
+
+
+def split_task(task, items, unit):
+    """The tasks of task for its items (a list): task itself when its task size is less than 3 or its kind accepts no
+    batches (BATCH_KINDS), else one task of task size 1 for each batch of SPLIT_ITEMS items, with the task identifier
+    TASK_ID.K (K from 1), the key items [first, last] (indexes of items, from 0), the actual size {unit: count} and the
+    part of the key findings of task for these items."""
+    if task['task_size'] < 3 or task['kind'] not in BATCH_KINDS:
+        return [task]
+    parts = []
+    for number, first in enumerate(range(0, len(items), SPLIT_ITEMS), 1):
+        part = items[first:first + SPLIT_ITEMS]
+        parts.append(dict(task, task_id=f'{task["task_id"]}.{number}', task_size=task_size(len(part)),
+                          actual_size={unit: len(part)}, items=[first, first + len(part) - 1], split_of=task['task_id']))
+        if 'findings' in task:
+            parts[-1]['findings'] = task['findings'][first:first + SPLIT_ITEMS]
+    return parts
+
+
+def content_tasks(step, items, prompt, config, files, unsolved=frozenset()):
+    """The tasks of the agent step step of step content-change: items, the items of DIR/iteration-N/content-change/STEP.json
+    (runtime fact: the check lists of the items give the level, their count the size), else the initial values of the
+    prompt file prompt. files: the keys file (STEP.json) and done_file (the marker file of the build). unsolved: the
+    [check, item] pairs of the unsolved tasks of the step of the earlier iterations (unsolved_items): a task of the level
+    3 whose items each belong to unsolved gets ESCALATED_LEVEL."""
+    initial = prompt_task_values(prompt)
+    level = items_level(items) or initial['level']
+    findings = [[item['check'], item['item']] for item in items]
+    if items and level >= 3 and all(tuple(pair) in unsolved for pair in findings):
+        level = ESCALATED_LEVEL
+    task = make_task(f'content-change.{step}', 'content-change', level,
+                     task_size(len(items)) if items else initial['size'], {'rows': len(items)} if items else None,
+                     config, 'runtime' if items else 'prompt', step=step, prompt=prompt, findings=findings, **files)
+    return split_task(task, items, 'rows')
+
+
+def next_tasks(next_step, config, db, prompt=None):
+    """The tasks of the agents of the waiting step next_step of kb/build.py (key next of the build state): for each
+    batch of step decision-review one task (runtime fact: the reasons of its decisions give the level, its count of
+    decisions the size), for each window of the inputs one task (runtime fact: its pages give the size, the prompt file
+    of the window the level), for each recovery of step pdf-recovery (key recoveries) one task (runtime fact: the pages
+    of its window files give the size, else the prompt file; the prompt file gives the level). Other steps give no task
+    here."""
+    inputs = (next_step or {}).get('inputs') or {}
+    step = (next_step or {}).get('step')
+    tasks = []
+    if inputs.get('batches'):
+        reasons = rule_reasons(db)
+        initial = prompt_task_values(prompt or build.AGENT_PROMPTS[build.REVIEW_STEP])
+        for batch in inputs['batches']:
+            decisions = json.loads(Path(batch['input']).read_text(encoding='utf-8')).get('decisions') or []
+            level = review_batch_level(decisions, reasons)
+            tasks.append(make_task(f'content-change.{step}.{Path(batch["input"]).stem}', 'content-change',
+                                   level or initial['level'], task_size(len(decisions)), {'decisions': len(decisions)},
+                                   config, 'runtime', step=step, file=batch['input'], done_file=batch['output']))
+    for window in inputs.get('windows') or []:
+        initial = prompt_task_values(window.get('prompt') or inputs.get('prompt'))
+        pages = window['end_page'] - window['start_page'] + 1
+        tasks.append(make_task(f'content-change.{step}.{Path(window["output"]).stem}', 'content-change',
+                               initial['level'], task_size(pages), {'pages': pages}, config, 'runtime', step=step,
+                               file=window['window_file'], done_file=window['output']))
+    for recovery in inputs.get('recoveries') or []:
+        initial = prompt_task_values(recovery.get('prompt') or inputs.get('prompt'))
+        pages = sum(side['end_page'] - side['start_page'] + 1 for side in recovery.get('outputs') or []
+                    if isinstance(side.get('start_page'), int) and isinstance(side.get('end_page'), int))
+        tasks.append(make_task(f'content-change.{step}.{recovery["source_id"]}', 'content-change', initial['level'],
+                               task_size(pages) if pages else initial['size'], {'pages': pages} if pages else None,
+                               config, 'runtime' if pages else 'prompt', step=step, source_id=recovery['source_id'],
+                               file=None, done_file=recovery['output']))
+    return tasks
+
+
+def unsolved_tasks(out, iteration, kind):
+    """The unsolved tasks of kind kind of the earlier iterations (DIR/iteration-M/tasks.jsonl, M less than iteration):
+    the tasks of the level 3 or higher with a result of UNSOLVED_RESULTS."""
+    return [task for number in range(1, iteration) for task in read_jsonl(Path(out) / f'iteration-{number}' / TASKS_FILE)
+            if task.get('kind') == kind and (task.get('difficulty_level') or 0) >= 3
+            and task.get('result') in UNSOLVED_RESULTS]
+
+
+def unsolved_items(out, iteration, step):
+    """The (check, item) pairs of the key findings of the unsolved tasks of the agent step step of step content-change
+    of the earlier iterations (unsolved_tasks)."""
+    return {tuple(pair) for task in unsolved_tasks(out, iteration, 'content-change') if task.get('step') == step
+            for pair in task.get('findings') or []}
+
+
+def builder_task(context, number, finding):
+    """The task of the agents of finding number of step builder-change: the initial values of BUILDER_CHANGE_INITIAL
+    (level 3, a code change; size 1 until the patch exists; origin initial: the task has no prompt file), or
+    ESCALATED_LEVEL when an unsolved task of an earlier iteration (unsolved_tasks) worked on the same finding (the
+    finding stays open: that task did not solve it)."""
+    level = BUILDER_CHANGE_INITIAL['level']
+    key = dict(check=finding['check'], item=finding['item'])
+    escalated = any(task.get('finding') == key
+                    for task in unsolved_tasks(context['out'], context['iteration'], 'builder-change'))
+    if escalated:
+        level = ESCALATED_LEVEL
+    folder = context['folder']
+    return make_task(f'builder-change.{number}', 'builder-change', level, BUILDER_CHANGE_INITIAL['size'], None,
+                     context['run_config'], 'runtime' if escalated else 'initial', rounds=ROUNDS,
+                     finding=dict(check=finding['check'], item=finding['item']),
+                     file=str(folder / 'briefs' / f'{number}.json'), done_file=str(folder / 'changes' / f'{number}.json'))
+
+
+def tasks_path(context):
+    return Path(context['out']) / f'iteration-{context["iteration"]}' / TASKS_FILE
+
+
+def record_tasks(path, tasks, replace_prefix=None, replace=None, keep_started=True):
+    """Write tasks into the file path (DIR/iteration-N/tasks.jsonl): a task replaces the line with its task_id, and
+    each line whose task_id starts with replace_prefix or matches the pattern replace (fullmatch) leaves the file. With
+    keep_started, a task keeps the key started of its earlier line; a task without started gets the time now."""
+    lines = read_jsonl(path)
+    earlier = {line['task_id']: line for line in lines}
+    new_ids = {task['task_id'] for task in tasks}
+    kept = [line for line in lines if line['task_id'] not in new_ids
+            and not (replace_prefix and line['task_id'].startswith(replace_prefix))
+            and not (replace and replace.fullmatch(line['task_id']))]
+    for task in tasks:
+        before = (earlier.get(task['task_id']) or {}).get('started') if keep_started else None
+        task['started'] = before or task.get('started') or now()
+    write_jsonl(path, kept + list(tasks))
+    return tasks
+
+
+def task_errors(context, tasks):
+    """Write into DIR/iteration-N/to-review.md each task without an agent configuration."""
+    for task in tasks:
+        if task.get('error'):
+            append_review(review_file(context), f'Step {context["step"]}: task {task["task_id"]} without agent',
+                          f'Iteration {context["iteration"]}, task `{task["task_id"]}` (task difficulty level '
+                          f'{task["difficulty_level"]}): {task["error"]}. File: `{tasks_path(context)}`.')
+
+
+def finish_tasks(path):
+    """Set result and seconds of each task of the file path with result None: result done and the seconds from started
+    to the time of the done file when the key done_file names a file that exists, else result no output."""
+    lines = read_jsonl(path)
+    changed = False
+    for task in lines:
+        if task.get('result') is not None:
+            continue
+        done = Path(task['done_file']) if task.get('done_file') else None
+        if done is not None and done.is_file():
+            end = datetime.fromtimestamp(done.stat().st_mtime, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            task.update(result='done', seconds=seconds_between(task.get('started'), end))
+        else:
+            task['result'] = 'no output'
+        changed = True
+    if changed:
+        write_jsonl(path, lines)
+    return lines
+
+
 # The commands of kb/ontology.py whose lists name the check lists of the agent steps (build.STEP_CHECKS).
 CHECK_COMMANDS = ('closure', 'coverage', 'structure')
 # Options of kb/build.py that the step content-change takes from the build state (build.RUN_OPTIONS), with the name of
@@ -1457,6 +1792,22 @@ def rerun_done(previous, build_state, step):
             and 0 <= before < len(reruns) and isinstance(reruns[before], dict) and reruns[before].get('step') == step)
 
 
+def waiting_tasks(context, next_step, db):
+    """Replace the task of the waiting agent step next_step of kb/build.py in DIR/iteration-N/tasks.jsonl with the tasks
+    of its batches or windows (next_tasks). A failure writes into to-review.md and stops nothing."""
+    try:
+        tasks = next_tasks(next_step, context['run_config'], db)
+    except Exception as error:  # the tasks of the step stay; the build run stays valid
+        append_review(review_file(context), 'Step content-change: tasks of the waiting build step',
+                      f'Iteration {context["iteration"]}: {type(error).__name__}: {error}. File: '
+                      f'`{tasks_path(context)}`.')
+        return []
+    if tasks:
+        task_errors(context, record_tasks(tasks_path(context), tasks,
+                                          replace=re.compile(rf'content-change\.{re.escape(next_step["step"])}(\..+)?')))
+    return tasks
+
+
 def step_content_change(context):
     """Step content-change (module text): the files DIR/iteration-N/content-change/STEP.json of the agent steps with
     the items of the input inside the target, then kb/build.py --rerun from the first build step."""
@@ -1499,6 +1850,13 @@ def step_content_change(context):
         summary['files'][step] = str(path)
         summary['items'][step] = len(items[step])
     summary['agent_steps'] = agent_steps
+    tasks = []
+    for step in agent_steps:
+        marker = None if step == build.REVIEW_STEP else str(build_out / 'agent-done' / f'{step}.json')
+        tasks += content_tasks(step, items[step], build.AGENT_PROMPTS[step], context['run_config'],
+                               dict(file=summary['files'][step], done_file=marker),
+                               unsolved_items(context['out'], iteration, step))
+    task_errors(context, record_tasks(tasks_path(context), tasks, replace=CONTENT_STEP_TASK))
     # The keys of the build run of an earlier call stay in content-change.json until the decision of the resume.
     write_json(folder / CONTENT_CHANGE_FILE, dict(summary, **{key: previous[key] for key in BUILD_RUN_KEYS
                                                             if key in previous}))
@@ -1507,6 +1865,7 @@ def step_content_change(context):
     resumed = rerun_done(previous, build_state, first)
     if resumed and previous.get('returncode') == 0:
         # kb/build.py --rerun ran in the earlier call with the exit code 0: no second run.
+        waiting_tasks(context, build_state.get('next'), db)
         return dict(content_change=str(summary_file), build_step=first, agent_steps=agent_steps,
                     files=summary['files'], build_status=previous.get('build_status'),
                     next_step=previous.get('next_step'))
@@ -1521,6 +1880,7 @@ def step_content_change(context):
         state = json.loads(result.stdout)
         summary['build_status'] = state.get('status')
         summary['next_step'] = (state.get('next') or {}).get('step')
+        waiting_tasks(context, state.get('next'), db)
     write_json(folder / CONTENT_CHANGE_FILE, summary)
     if result.returncode != 0:
         raise ValueError(f'kb/build.py --rerun {first} gave the exit code {result.returncode}: '
@@ -1898,6 +2258,7 @@ def process_change(context, number, finding, target_files):
     parsed = parse_patch(patch_text)
     files = parsed['files']
     result['files'] = files
+    result['actual_size'] = patch_size(parsed)
     if not files:
         return failed(f'the patch {patch} names no file')
     errors = path_errors(files)
@@ -1950,6 +2311,37 @@ def process_change(context, number, finding, target_files):
     return result
 
 
+def finish_builder_tasks(path, changes):
+    """Set the result of each task builder-change.K of the file path from the change K of changes (its status), the
+    actual size and the task size from the changed lines of its patch (patch_size), and the seconds from started to the
+    time of the change file."""
+    by_id = {f'builder-change.{change["number"]}': change for change in changes}
+    lines = read_jsonl(path)
+    for task in lines:
+        change = by_id.get(task['task_id'])
+        if change is None:
+            continue
+        task['result'] = change['status']
+        if change.get('actual_size'):
+            task.update(actual_size=change['actual_size'], task_size=task_size(change['actual_size']['changed lines']),
+                        origin='runtime')
+        done = Path(task.get('done_file') or '')
+        if done.is_file():
+            end = datetime.fromtimestamp(done.stat().st_mtime, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            task['seconds'] = seconds_between(task.get('started'), end)
+    write_jsonl(path, lines)
+    return lines
+
+
+def commit_tasks(changes, config):
+    """One task of the level 1 per commit of an applied change of changes: task_id builder-change.K.commit, kind commit,
+    size 1, the actual size from the files of the change, origin code, result done."""
+    return [dict(task_id=f'builder-change.{change["number"]}.commit', kind='commit', difficulty_level=1, task_size=1,
+                 actual_size={'files': len(change.get('files') or [])}, agent=config['difficulty_levels'].get('1'),
+                 origin='code', result='done', seconds=None, commit=change['commit'])
+            for change in changes if change.get('commit')]
+
+
 def step_builder_change(context):
     """Step builder-change (module text): the brief file of each selected finding with the cause builder, then the
     change files of the agents as applied changes or proposals."""
@@ -1966,6 +2358,8 @@ def step_builder_change(context):
                     failed=0)
     missing = []
     (folder / 'changes').mkdir(parents=True, exist_ok=True)
+    tasks = [builder_task(context, number, finding) for number, finding in enumerate(findings, 1)]
+    task_errors(context, record_tasks(tasks_path(context), tasks, replace_prefix='builder-change.'))
     for number, finding in enumerate(findings, 1):
         change = folder / 'changes' / f'{number}.json'
         write_json(folder / 'briefs' / f'{number}.json', dict(
@@ -1995,6 +2389,8 @@ def step_builder_change(context):
                                            status='failed', cause=f'{type(error).__name__}: {error}'))
     write_json(folder / BUILDER_CHANGE_FILE, summary)
     changes = summary['changes']
+    finish_builder_tasks(tasks_path(context), changes)
+    record_tasks(tasks_path(context), commit_tasks(changes, context['run_config']))
     return dict(builder_change=str(folder / BUILDER_CHANGE_FILE),
                 applied=[change['number'] for change in changes if change['status'] == 'applied'],
                 proposals=[change['proposal'] for change in changes if change['status'] == 'proposal'],
@@ -2353,7 +2749,7 @@ def step_report(context):
                    if summary.get(key) == UNAVAILABLE]
     unavailable += [dict(step=name, measure='measures.json', error='no file') for name, summary in
                     (('measure', before), ('measure-after', after)) if summary == UNAVAILABLE]
-    tasks = read_jsonl(out / f'iteration-{iteration}' / 'tasks.jsonl')
+    tasks = finish_tasks(out / f'iteration-{iteration}' / TASKS_FILE)
     report = dict(
         identity=dict(kb=entry['kb'], iteration=iteration, tag=(line or {}).get('tag'),
                       commit_at_start=(line or {}).get('commit'),
@@ -2384,7 +2780,8 @@ def step_report(context):
         tasks=dict(tasks=[{key: task.get(key) for key in ('task_id', 'kind', 'difficulty_level', 'task_size',
                                                           'actual_size', 'result', 'seconds')} for task in tasks],
                    file=str(out / f'iteration-{iteration}' / 'tasks.jsonl')),
-        cost=dict(agent_calls=sum(1 for task in tasks if task.get('agent')),
+        cost=dict(agent_calls=sum(task.get('rounds') or 1 for task in tasks
+                                  if task.get('agent') and task.get('origin') != 'code'),
                   task_seconds=sum(task['seconds'] for task in tasks if isinstance(task.get('seconds'), (int, float))),
                   iteration_seconds=seconds_between((line or {}).get('start'), end)))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]

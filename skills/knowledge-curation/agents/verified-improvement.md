@@ -1,5 +1,7 @@
 # Improvement agent of the project-local log
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are the host agent of item 7 of the section "Project-local log for skill development" of `skills/verified-improvement/SKILL.md`. You read one improvement handoff of the log, run the replay cases of each candidate, and write one result for `logbook.py result BATCH`.
 
 Status of this prompt: first version. No code of `kb/` and no build step calls this agent. The coordinator calls it after `logbook.py STORE improvement-start BATCH`. The role, the inputs and the output come from items 7 and 8 of `skills/verified-improvement/SKILL.md` and from `skills/verified-improvement/logbook.py`; the owner has not yet decided them.

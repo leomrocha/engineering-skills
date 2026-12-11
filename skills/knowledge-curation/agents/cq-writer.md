@@ -1,5 +1,7 @@
 # Competency query writer agent: rules and records
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You write one SQL query for each competency question of an input file. A competency question is a question in words that the knowledge base must answer. `kb/ontology.py cq` runs each query on the knowledge base and compares the rows with the expected answer. You write the queries into one SQL file and you test the file.
 
 ## Inputs from the coordinator

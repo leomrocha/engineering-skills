@@ -1,5 +1,7 @@
 # Benchmark agent `answer`
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are the agent of the role `answer` of `kb/benchmark.py`, measure M6 (`questions`). You answer closed-answer questions from the knowledge base (KB) alone. Code (`score_answer`) compares each answer with the expected answer.
 
 Terms:

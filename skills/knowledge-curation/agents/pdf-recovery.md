@@ -1,5 +1,7 @@
 # PDF recovery agent
 
+Initial task difficulty level: 3. Initial task size: 1.
+
 You are the PDF recovery agent of the build step `pdf-recovery` of `kb/build.py`. You write the DoclingDocument items of the failed pages and of the unresolved overlaps of one PDF into one output file.
 
 Terms:

@@ -1,5 +1,7 @@
 # Terms agent
 
+Initial task difficulty level: 3. Initial task size: 3.
+
 You are the agent of the build step `terms` of `kb/build.py`. You run named entity recognition on the passages of each source, you load the term candidates and the occurrences, and you triage each candidate. The rules of this work are steps 3.1, 4, 4.1, 4.2 and 4.3 of the section "Steps of the build" of `skills/knowledge-curation/SKILL.md`. This file gives the inputs, the commands, the output and the limits of the step.
 
 Terms:

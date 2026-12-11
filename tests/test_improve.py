@@ -1058,6 +1058,27 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
         self.assertFalse((self.folder / 'trials' / '1' / 'tree').exists())
 
+    def test_task_of_the_change_gets_level_size_and_result(self):
+        patch = demo_patch('self.assertTrue(number)')
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=builder_steps())
+        self.assertEqual(code, 3, err)
+        tasks = self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+        self.assertEqual([(task['task_id'], task['kind'], task['difficulty_level'], task['task_size'],
+                           task['actual_size'], task['agent'], task['rounds'], task['result'], task['finding'])
+                          for task in tasks if task['kind'] == 'builder-change'],
+                         [('builder-change.1', 'builder-change', 3, 1, None, {'agent': 'level-3'}, 3, None,
+                           {'check': 'tests.failure', 'item': TEST_FAILURE})])
+        self.deliver(patch)
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=builder_steps())
+        self.assertEqual(code, 3, err)
+        task = next(task for task in self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+                    if task['task_id'] == 'builder-change.1')
+        self.assertEqual((task['difficulty_level'], task['task_size'], task['actual_size'], task['result'],
+                          task['origin']),
+                         (3, 1, {'files': 1, 'changed lines': 2}, 'proposal', 'runtime'))
+        self.assertIsInstance(task['seconds'], int)
+        self.assertGreaterEqual(task['seconds'], 0)
+
     def test_apply_changes_true_applies_and_commits_the_change(self):
         (self.repo.root / 'other.txt').write_text('other\n', encoding='utf-8')
         self.git('add', 'other.txt')
@@ -1625,10 +1646,13 @@ class CloseAndReportTest(MeasureRepoTestCase):
         lines = {(line['check'], line['item']): line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}
         self.assertEqual(lines[DELTA], 'open')
         report = self.repo.read('tmp/loop/iteration-1/report.json')
-        self.assertEqual(report['tasks']['tasks'], [{key: task.get(key) for key in (
+        listed = report['tasks']['tasks']
+        self.assertEqual(listed[:2], [{key: task.get(key) for key in (
             'task_id', 'kind', 'difficulty_level', 'task_size', 'actual_size', 'result', 'seconds')} for task in tasks])
+        self.assertEqual([(task['task_id'], task['difficulty_level'], task['result']) for task in listed[2:]],
+                         [('measure-after', 1, 'done'), ('close', 1, 'done')])
         self.assertEqual({key: report['cost'][key] for key in ('agent_calls', 'task_seconds')},
-                         dict(agent_calls=1, task_seconds=42))
+                         dict(agent_calls=1, task_seconds=42 + sum(task['seconds'] for task in listed[2:])))
 
 
 class MatchingTest(unittest.TestCase):
@@ -1681,6 +1705,317 @@ class MatchingTest(unittest.TestCase):
                                                      measure='gate', rows=[['disjoint classes share ex:Alpha']])])
         finding = dict(list(found.values())[0], refs=dict(domains=[]))
         self.assertEqual(improve.in_target(finding, [{'kind': 'checks', 'names': ['derived.check_owl']}], {}), [0])
+
+
+AGENT_PROMPT_FOLDER = ROOT / 'skills' / 'knowledge-curation' / 'agents'
+
+
+def rows(check, count):
+    return [dict(check=check, item=f'ex:I{number}') for number in range(count)]
+
+
+class TaskLevelAndSizeTest(unittest.TestCase):
+    """Task difficulty level and task size of fixture tasks (kb/IMPROVEMENT-LOOP.md, section "Task difficulty and task
+    size")."""
+
+    def setUp(self):
+        self.config = fixture('run-config.json')
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+
+    def test_task_size_from_item_count(self):
+        self.assertEqual([improve.task_size(count) for count in (0, 1, 100, 101, 250, 251, 1000)],
+                         [1, 1, 1, 2, 2, 3, 3])
+
+    def test_each_prompt_file_states_initial_level_and_size(self):
+        prompts = sorted(AGENT_PROMPT_FOLDER.glob('*.md'))
+        self.assertTrue(prompts)
+        for prompt in prompts:
+            with self.subTest(prompt=prompt.name):
+                values = improve.prompt_task_values(prompt)
+                self.assertIn(values['level'], (1, 2, 3, 4))
+                self.assertIn(values['size'], (1, 2, 3))
+        self.assertEqual(improve.prompt_task_values('skills/knowledge-curation/agents/terms.md'),
+                         dict(level=3, size=3))
+        empty = self.temp / 'prompt.md'
+        empty.write_text('# Prompt\n\nNo task line.\n', encoding='utf-8')
+        with self.assertRaises(ValueError):
+            improve.prompt_task_values(empty)
+
+    def test_levels_and_sizes_of_content_change_tasks(self):
+        files = dict(file='STEP.json', done_file=None)
+        facts = improve.content_tasks('facts', rows('open_work.structure.class_without_superclass', 4),
+                                      improve.build.AGENT_PROMPTS['facts'], self.config, files)
+        terms = improve.content_tasks('terms', rows('source.closure.triage_rule_unchecked', 120),
+                                      improve.build.AGENT_PROMPTS['terms'], self.config, files)
+        meanings = improve.content_tasks('meanings', [], improve.build.AGENT_PROMPTS['meanings'], self.config, files)
+        mixed = improve.content_tasks('terms', rows('source.closure.triage_rule_unchecked', 1)
+                                      + rows('source.closure.untriaged_candidate', 1),
+                                      improve.build.AGENT_PROMPTS['terms'], self.config, files)
+        self.assertEqual([(task['task_id'], task['difficulty_level'], task['task_size'], task['actual_size'],
+                           task['agent'], task['origin']) for task in facts + terms + meanings + mixed],
+                         [('content-change.facts', 3, 1, {'rows': 4}, {'agent': 'level-3'}, 'runtime'),
+                          ('content-change.terms', 2, 2, {'rows': 120}, {'agent': 'level-2'}, 'runtime'),
+                          ('content-change.meanings', 3, 2, None, {'agent': 'level-3'}, 'prompt'),
+                          ('content-change.terms', 3, 1, {'rows': 2}, {'agent': 'level-3'}, 'runtime')])
+
+    def test_task_of_task_size_3_splits_into_tasks_of_task_size_1(self):
+        tasks = improve.content_tasks('checks', rows('source.closure.entity_without_definition', 260),
+                                      improve.build.AGENT_PROMPTS['checks'], self.config,
+                                      dict(file='checks.json', done_file=None))
+        self.assertEqual([(task['task_id'], task['task_size'], task['actual_size'], task['items'], task['split_of'])
+                          for task in tasks],
+                         [('content-change.checks.1', 1, {'rows': 100}, [0, 99], 'content-change.checks'),
+                          ('content-change.checks.2', 1, {'rows': 100}, [100, 199], 'content-change.checks'),
+                          ('content-change.checks.3', 1, {'rows': 60}, [200, 259], 'content-change.checks')])
+        code_change = improve.make_task('builder-change.1', 'builder-change', 3, 3, None, self.config, 'prompt')
+        self.assertEqual(improve.split_task(code_change, list(range(300)), 'rows'), [code_change])
+
+    def test_levels_and_sizes_of_review_batches_and_windows(self):
+        listed = 'triage rule url: URL part.'
+
+        def batch(number, reasons):
+            path = self.temp / f'batch-{number}.json'
+            path.write_text(json.dumps(dict(decisions=[dict(reason=reason) for reason in reasons])), encoding='utf-8')
+            return dict(input=str(path), output=str(self.temp / f'batch-{number}.out.json'), count=len(reasons))
+
+        next_step = dict(step='decision-review', inputs=dict(batches=[
+            batch(1, [listed, listed]), batch(2, [listed] + ['Part of a heading.'] * 149)]))
+        with mock.patch.object(improve, 'rule_reasons', return_value={listed}):
+            tasks = improve.next_tasks(next_step, self.config, self.temp / 'kb.sqlite3')
+        window = dict(source_id='S-1', start_page=3, end_page=6, window_file=str(self.temp / 'w.pdf'),
+                      output=str(self.temp / '1-3-1.json'), prompt='skills/knowledge-curation/agents/pdf.md')
+        tasks += improve.next_tasks(dict(step='pdf', inputs=dict(windows=[window])), self.config, None)
+        recoveries = [dict(source_id='S-1', output=str(self.temp / 'S-1' / 'recovery.json'), outputs=[
+                          dict(window_file=str(self.temp / 'r1.pdf'), start_page=4, end_page=6),
+                          dict(window_file=None, start_page=9, end_page=10)]),
+                      dict(source_id='S-2', output=str(self.temp / 'S-2' / 'recovery.json'), outputs=[])]
+        tasks += improve.next_tasks(dict(step='pdf-recovery', inputs=dict(
+            recoveries=recoveries, prompt='skills/knowledge-curation/agents/pdf-recovery.md')), self.config, None)
+        recovery = improve.prompt_task_values('skills/knowledge-curation/agents/pdf-recovery.md')
+        self.assertEqual([(task['task_id'], task['difficulty_level'], task['task_size'], task['actual_size'],
+                           task['agent'], task['done_file']) for task in tasks],
+                         [('content-change.decision-review.batch-1', 2, 1, {'decisions': 2}, {'agent': 'level-2'},
+                           str(self.temp / 'batch-1.out.json')),
+                          ('content-change.decision-review.batch-2', 3, 2, {'decisions': 150}, {'agent': 'level-3'},
+                           str(self.temp / 'batch-2.out.json')),
+                          ('content-change.pdf.1-3-1', 3, 1, {'pages': 4}, {'agent': 'level-3'},
+                           str(self.temp / '1-3-1.json')),
+                          ('content-change.pdf-recovery.S-1', recovery['level'], 1, {'pages': 5},
+                           self.config['difficulty_levels'][str(recovery['level'])],
+                           str(self.temp / 'S-1' / 'recovery.json')),
+                          ('content-change.pdf-recovery.S-2', recovery['level'], recovery['size'], None,
+                           self.config['difficulty_levels'][str(recovery['level'])],
+                           str(self.temp / 'S-2' / 'recovery.json'))])
+        self.assertEqual([task['origin'] for task in tasks[-2:]], ['runtime', 'prompt'])
+        self.assertIsNone(improve.review_batch_level([], {listed}))
+
+    def test_code_change_escalates_after_an_earlier_iteration_and_level_without_agent(self):
+        finding = dict(check='tests.failure', item='test_demo.DemoTest.test_fails', cause='builder')
+        out = self.temp / 'loop'
+        context = dict(out=out, iteration=1, folder=out / 'iteration-1' / 'builder-change', run_config=self.config)
+        first = improve.builder_task(context, 1, finding)
+        improve.record_tasks(out / 'iteration-1' / improve.TASKS_FILE, [dict(first, result='failed')])
+        second = improve.builder_task(dict(context, iteration=2, folder=out / 'iteration-2' / 'builder-change'), 1,
+                                      finding)
+        other = improve.builder_task(dict(context, iteration=2), 2, dict(finding, item='test_demo.Other.test_x'))
+        self.assertEqual([(task['difficulty_level'], task['task_size'], task['agent'], task['origin'])
+                          for task in (first, second, other)],
+                         [(3, 1, {'agent': 'level-3'}, 'initial'), (4, 1, {'agent': 'level-4'}, 'runtime'),
+                          (3, 1, {'agent': 'level-3'}, 'initial')])
+        for result, level in (('proposal', 3), (None, 3), ('applied', 4), ('no change', 4), ('no output', 4)):
+            with self.subTest(result=result):
+                improve.write_jsonl(out / 'iteration-1' / improve.TASKS_FILE, [dict(first, result=result)])
+                task = improve.builder_task(dict(context, iteration=2), 1, finding)
+                self.assertEqual(task['difficulty_level'], level)
+        improve.write_jsonl(out / 'iteration-1' / improve.TASKS_FILE, [dict(first, result='failed')])
+        config = copy.deepcopy(self.config)
+        del config['difficulty_levels']['4']
+        task = improve.builder_task(dict(context, iteration=2, run_config=config), 1, finding)
+        self.assertEqual((task['agent'], task['error']),
+                         (None, 'the run configuration holds no entry 4 of difficulty_levels'))
+
+    def test_content_change_task_escalates_after_an_unsolved_earlier_task(self):
+        out = self.temp / 'loop'
+        prompt = improve.build.AGENT_PROMPTS['facts']
+        items = rows('open_work.structure.class_without_superclass', 3)
+        files = dict(file='facts.json', done_file=None)
+        first = improve.content_tasks('facts', items, prompt, self.config, files)
+        self.assertEqual(first[0]['findings'], [[item['check'], item['item']] for item in items])
+        triage = improve.content_tasks('terms', rows('source.closure.triage_rule_unchecked', 2),
+                                       improve.build.AGENT_PROMPTS['terms'], self.config, files)
+        cases = (('done', items, 4), ('no output', items[:2], 4), ('proposal', items, 3), (None, items, 3),
+                 ('done', items + rows('open_work.structure.other', 1), 3))
+        for result, current, level in cases:
+            with self.subTest(result=result, items=len(current)):
+                improve.write_jsonl(out / 'iteration-1' / improve.TASKS_FILE,
+                                    [dict(task, result=result) for task in first + triage])
+                unsolved = improve.unsolved_items(out, 2, 'facts')
+                task = improve.content_tasks('facts', current, prompt, self.config, files, unsolved)[0]
+                self.assertEqual((task['difficulty_level'], task['agent']),
+                                 (level, self.config['difficulty_levels'][str(level)]))
+        improve.write_jsonl(out / 'iteration-1' / improve.TASKS_FILE, [dict(task, result='done') for task in triage])
+        again = improve.content_tasks('terms', rows('source.closure.triage_rule_unchecked', 2),
+                                      improve.build.AGENT_PROMPTS['terms'], self.config, files,
+                                      improve.unsolved_items(out, 2, 'terms'))
+        self.assertEqual(again[0]['difficulty_level'], 2)
+        self.assertIn('4', improve.TASK_KIND_LEVELS['content-change'])
+        split = improve.content_tasks('checks', rows('source.closure.entity_without_definition', 260),
+                                      improve.build.AGENT_PROMPTS['checks'], self.config, files)
+        self.assertEqual([len(task['findings']) for task in split], [100, 100, 60])
+
+    def test_code_task_of_a_code_step(self):
+        task = improve.code_task('findings', dict(findings='f.json', count=7, inside_target=3, opened=[1, 2],
+                                                  flag=True), 'done', '2026-01-01T00:00:00Z', '2026-01-01T00:00:05Z',
+                                 self.config)
+        self.assertEqual(task, dict(task_id='findings', kind='findings', difficulty_level=1, task_size=1,
+                                    actual_size={'findings': 7, 'inside_target': 3, 'opened': 2},
+                                    agent={'agent': 'code'}, origin='code', result='done', seconds=5,
+                                    started='2026-01-01T00:00:00Z'))
+        config = copy.deepcopy(self.config)
+        del config['difficulty_levels']['1']
+        failed = improve.code_task('start', {}, 'failed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', config)
+        self.assertEqual((failed['actual_size'], failed['agent'], failed['result'], failed['seconds']),
+                         (None, None, 'failed', 0))
+        self.assertNotIn('error', failed)
+        self.assertEqual(improve.CODE_STEPS, ('start', 'measure', 'findings', 'select', 'measure-after', 'close',
+                                              'report'))
+
+    def test_record_tasks_keeps_started_and_finish_tasks_sets_result(self):
+        path = self.temp / 'loop' / 'iteration-1' / improve.TASKS_FILE
+        done = self.temp / 'done.json'
+        tasks = [improve.make_task('content-change.facts', 'content-change', 3, 1, {'rows': 4}, self.config,
+                                   'runtime', done_file=str(done)),
+                 improve.make_task('content-change.checks', 'content-change', 3, 1, {'rows': 3}, self.config,
+                                   'runtime', done_file=str(self.temp / 'absent.json'))]
+        improve.record_tasks(path, tasks)
+        review = improve.make_task('content-change.decision-review', 'content-change', 3, 1, None, self.config,
+                                   'prompt', done_file=None)
+        lines = improve.read_jsonl(path)
+        for line in lines:
+            line['started'] = '2026-01-01T00:00:00Z'
+        improve.write_jsonl(path, lines)
+        again = improve.make_task('content-change.facts', 'content-change', 2, 1, {'rows': 4}, self.config, 'runtime',
+                                  done_file=str(done))
+        improve.record_tasks(path, [again], replace_prefix='content-change.checks')
+        self.assertEqual([(line['task_id'], line['difficulty_level'], line['started'])
+                          for line in improve.read_jsonl(path)],
+                         [('content-change.facts', 2, '2026-01-01T00:00:00Z')])
+        done.write_text('{}', encoding='utf-8')
+        improve.record_tasks(path, [tasks[1], review])
+        finished = {line['task_id']: line for line in improve.finish_tasks(path)}
+        self.assertEqual((finished['content-change.decision-review']['result'],
+                          finished['content-change.decision-review']['seconds']), ('no output', None))
+        self.assertEqual(finished['content-change.facts']['result'], 'done')
+        self.assertGreater(finished['content-change.facts']['seconds'], 0)
+        self.assertEqual((finished['content-change.checks']['result'], finished['content-change.checks']['seconds']),
+                         ('no output', None))
+
+
+class ContentChangeTasksTest(MeasureRepoTestCase):
+    def test_content_change_writes_the_tasks_of_its_agent_steps(self):
+        write_build_state(self.repo)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        build_out = self.repo.root / '_local' / 'build'
+        folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
+        lines = self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+        self.assertEqual([(task['task_id'], task['kind'], task['difficulty_level'], task['task_size'],
+                           task['actual_size'], task['agent'], task['file'], task['done_file'], task['result'])
+                          for task in lines if task['kind'] == 'content-change'],
+                         [('content-change.facts', 'content-change', 3, 1, {'rows': 4}, {'agent': 'level-3'},
+                           str(folder / 'facts.json'), str(build_out / 'agent-done' / 'facts.json'), None),
+                          ('content-change.checks', 'content-change', 3, 1, {'rows': 3}, {'agent': 'level-3'},
+                           str(folder / 'checks.json'), str(build_out / 'agent-done' / 'checks.json'), None)])
+
+    def test_code_steps_write_one_task_each(self):
+        write_build_state(self.repo)
+        steps = content_change_steps()
+
+        def failed_select(context):
+            raise ValueError('demo failure')
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=dict(steps, select=failed_select))
+        self.assertEqual(code, 3, err)
+        lines = self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+        state = json.loads((self.repo.root / 'tmp/loop/state.json').read_text(encoding='utf-8'))
+        findings = next(record['outputs'] for record in state['finished'] if record['step'] == 'findings')
+        self.assertEqual([(task['task_id'], task['kind'], task['difficulty_level'], task['task_size'], task['agent'],
+                           task['origin'], task['result']) for task in lines],
+                         [(step, step, 1, 1, {'agent': 'code'}, 'code', result) for step, result in
+                          (('start', 'done'), ('measure', 'done'), ('findings', 'done'), ('select', 'failed'))])
+        self.assertEqual(lines[2]['actual_size'],
+                         {'findings': findings['count'], 'inside_target': findings['inside_target'],
+                          'opened': findings['opened'] if isinstance(findings['opened'], int)
+                          else len(findings['opened']),
+                          'reopened': findings['reopened'] if isinstance(findings['reopened'], int)
+                          else len(findings['reopened'])})
+        self.assertIsNone(lines[3]['actual_size'])
+        for line in lines:
+            self.assertIsInstance(line['seconds'], int)
+            self.assertGreaterEqual(line['seconds'], 0)
+
+    def batch_state(self, build_out, batches):
+        """Write into the build state the key next of a waiting step decision-review with the batch files batches
+        (count of decisions of each batch)."""
+        work = self.repo.root / '_local' / 'batches'
+        work.mkdir(exist_ok=True)
+        entries = []
+        for number, count in enumerate(batches, 1):
+            path = work / f'batch-{number}.json'
+            path.write_text(json.dumps(dict(decisions=[dict(reason='Part of a heading.')] * count)), encoding='utf-8')
+            entries.append(dict(input=str(path), output=str(work / f'batch-{number}.out.json'), count=count))
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['next'] = dict(step='decision-review', inputs=dict(batches=entries))
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+
+    def drop_content_change(self):
+        """Remove the record of step content-change from DIR/state.json: the next call runs the step again."""
+        path = self.repo.root / 'tmp/loop/state.json'
+        state = json.loads(path.read_text(encoding='utf-8'))
+        state['finished'] = [record for record in state['finished'] if record['step'] != 'content-change']
+        state.pop('complete', None)
+        path.write_text(json.dumps(state), encoding='utf-8')
+
+    def test_waiting_step_batches_replace_the_step_task_and_resume_keeps_started(self):
+        build_out = ContentChangeTest.interrupted_run(self)
+        self.batch_state(build_out, (2, 150))
+        tasks_file = 'tmp/loop/iteration-1/tasks.jsonl'
+        with mock.patch.object(improve, 'rule_reasons', return_value=set()):
+            code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        lines = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
+        self.assertEqual([(line['task_id'], line['difficulty_level'], line['task_size'], line['actual_size'])
+                          for line in lines],
+                         [('content-change.facts', 3, 1, {'rows': 4}), ('content-change.checks', 3, 1, {'rows': 3}),
+                          ('content-change.decision-review.batch-1', 3, 1, {'decisions': 2}),
+                          ('content-change.decision-review.batch-2', 3, 2, {'decisions': 150})])
+        fixed = '2026-01-01T00:00:00Z'
+        all_lines = self.repo.lines(tasks_file)
+        for line in all_lines:
+            if line['kind'] == 'content-change':
+                line['started'] = fixed
+        improve.write_jsonl(self.repo.root / tasks_file, all_lines)
+        self.drop_content_change()
+        with mock.patch.object(improve, 'rule_reasons', return_value=set()):
+            code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        again = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
+        self.assertEqual([(line['task_id'], line['started']) for line in again],
+                         [(line['task_id'], fixed) for line in lines])
+        self.batch_state(build_out, (2,))
+        Path(json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))['next']['inputs']['batches'][0]
+             ['input']).unlink()
+        self.drop_content_change()
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step content-change: tasks of the waiting build step', review)
+        self.assertIn('FileNotFoundError', review)
+        self.assertEqual(sorted(line['task_id'] for line in self.repo.lines(tasks_file)
+                                if line['kind'] == 'content-change'), sorted(line['task_id'] for line in lines))
 
 
 if __name__ == '__main__':
