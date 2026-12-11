@@ -57,6 +57,21 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 the marker file when the step ends. Step decision-review has no marker file (section below).
                 Step terms also gets next.inputs.documents: one entry for each file of manifest.json
                 (term_documents, section below).
+  load-owl2rl   Code. The OWL 2 RL rules of kb/owl2rl.py (section Reasoning steps below).
+  reason        Code. kb/reasoning.py reason: the derived facts at the as-of date (section Reasoning steps below).
+
+Reasoning steps. The steps load-owl2rl and reason run after the agent steps, so the reasoner reads the asserted facts
+of build step 1 (skills/knowledge-curation/SKILL.md, section "Step order"). The as-of date of both steps is the key
+as_of of the checks.json of the KB folder (passages.checks_as_of). Without this key, the step fails. Step load-owl2rl
+first writes the statement records of the OWL 2 RL rule tables (kb/owl2rl.py source_seed: one document, one edition,
+one section and one statement for each table) when the database lacks them (write_owl2rl_statements). Then it runs
+kb/ontology.py load_owl2rl with the as-of date as valid_from: a rule of the code that the database holds in an
+earlier form gets a new version from the as-of date, and the earlier version ends at that date. The record of the
+step holds the rule count, the added rule versions and the count of written statement records. Step reason runs
+kb/reasoning.py reason at the as-of date: it deletes the derived facts of an earlier run and derives the facts again
+to a fixed point. The record of the step holds the run summary (run_id, as_of, rules, rounds, derived,
+inconsistencies, derived_by_rule). Each kb:violates fact of the run is an inconsistency. View derived_fact_mark of
+kb/ontology.sql lists each derived fact that depends on a record with a mark of a known unknown (kb/marks.py).
 
 Step verify-extraction. The text file of an edition is the DoclingDocument file, or for a file of class structured
 the RDF/XML text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
@@ -148,8 +163,10 @@ import acquire  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
+import owl2rl  # noqa: E402
 import passages  # noqa: E402
 import rdfimport  # noqa: E402
+import reasoning  # noqa: E402
 from relational import identity  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
@@ -161,10 +178,12 @@ RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
-              'rdfimport']
+              'rdfimport', 'load-owl2rl', 'reason']
 # Steps before the agent steps, in this order. pdf and pdf-recovery are agent steps; the others are code steps.
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
                'verify-extraction', 'rdfimport']
+# Code steps after the agent steps, in this order (module text, Reasoning steps).
+REASONING_STEPS = ['load-owl2rl', 'reason']
 TERMS_INPUT_DIR = 'terms-input'
 # Arguments of the extraction record of a DoclingDocument file and of an RDF/XML text file (step verify-extraction).
 DOCLING_CUT = 'cut --format docling'
@@ -293,7 +312,57 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         return verify_extractions(db, out, source_list)
     elif step == 'rdfimport':
         return import_structured(db, source_list, out, domain)
+    elif step == 'load-owl2rl':
+        return load_reasoning_rules(db)
+    elif step == 'reason':
+        return run_reasoner(db)
     return {}
+
+
+def reasoning_as_of(db):
+    """The as-of date of the reasoning steps: the key as_of of the checks.json of the KB folder of db. ValueError
+    (ontology.NO_AS_OF) without this key."""
+    as_of = passages.checks_as_of(passages.kb_checks(db))
+    if as_of is None:
+        raise ValueError(ontology.NO_AS_OF)
+    return as_of
+
+
+def write_owl2rl_statements(connection):
+    """Write the statement records of kb/owl2rl.py source_seed with the IDs of kb/relational.py build: the document,
+    the edition, the section and the statement of each OWL 2 RL rule table. A row with an existing key stays. Result:
+    the count of written rows. The caller holds the transaction."""
+    written = 0
+    for record in owl2rl.source_seed()['evidence']:
+        document = identity('doc', record['issuer'], record['title'])
+        edition = identity('ed', document, record['revision'])
+        section = identity('sec', edition, record['locator'])
+        for table, values in (
+                ('source_document', (document, record['issuer'], record['title'])),
+                ('document_edition', (edition, document, record['revision'], record['type'], record['url'])),
+                ('document_section', (section, edition, record['locator'])),
+                ('source_statement', (record['id'], section, record['statement_kind'], record['claim'],
+                                      record['scope'], record['limits'], record['status'], record['acquisition'],
+                                      record.get('behavior')))):
+            written += row_write.write(connection, table, values, conflict='IGNORE').rowcount
+    return written
+
+
+def load_reasoning_rules(db):
+    """Step load-owl2rl (module text, Reasoning steps). Result: dict(as_of, rules, added, statements)."""
+    as_of = reasoning_as_of(db)
+    with closing(ontology.open_db(db, 'load')) as connection:
+        with connection:
+            statements = write_owl2rl_statements(connection)
+        result = ontology.load_owl2rl(connection, as_of)
+    return dict(as_of=as_of, rules=result['rules'], added=result['added'], statements=statements)
+
+
+def run_reasoner(db):
+    """Step reason (module text, Reasoning steps). Result: the run summary of kb/reasoning.py reason."""
+    as_of = reasoning_as_of(db)
+    with closing(ontology.open_db(db, 'load')) as connection:
+        return reasoning.reason(connection, as_of)
 
 
 def rdf_text(out, source_id, source):
@@ -729,6 +798,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             waiting['inputs']['remaining'] = dict(file=last['file'], counts=last['remaining_counts'],
                                                   rejected_marker=last['marker'])
         return stop(waiting)
+    for step in REASONING_STEPS:
+        if step not in state['finished']:
+            finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions))
     state['status'] = 'complete'
     write_state(out, state)
     return state

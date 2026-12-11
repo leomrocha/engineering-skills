@@ -4314,3 +4314,22 @@ SELECT DISTINCT l.label FROM pitfall t JOIN current_fact i ON i.subject = t.enti
 JOIN entity_label il ON il.entity_id = i.predicate AND lower(il.label) = 'importance'
 JOIN entity_label l ON l.entity_id = i.object AND l.form_type = 'canonical'
 ORDER BY 1;
+
+-- CQ: CQ-OC-81
+-- question: Which super-properties of skos:broadMatch does the OWL 2 RL reasoner derive that SKOS does not state directly?
+-- expect: [["http://www.w3.org/2004/02/skos/core#broaderTransitive"], ["http://www.w3.org/2004/02/skos/core#semanticRelation"]]
+SELECT DISTINCT e.iri FROM current_fact f JOIN kb_entity e ON e.entity_id = f.object
+WHERE f.subject = 'skos:broadMatch' AND f.predicate = 'rdfs:subPropertyOf' AND f.origin = 'derived'
+  AND f.object <> f.subject AND instr(f.object, 'skos:') = 1
+ORDER BY 1;
+
+-- CQ: CQ-OC-82
+-- question: Which BFO classes does the OWL 2 RL reasoner derive as a domain of is about (IAO_0000136)?
+-- expect: [["http://purl.obolibrary.org/obo/BFO_0000001"], ["http://purl.obolibrary.org/obo/BFO_0000002"], ["http://purl.obolibrary.org/obo/BFO_0000031"]]
+WITH anchor(entity_id) AS (
+  SELECT entity_id FROM kb_entity
+  WHERE substr(iri, length(iri) - length('IAO_0000136') + 1) = 'IAO_0000136')
+SELECT DISTINCT e.iri FROM current_fact f JOIN anchor a ON f.subject = a.entity_id
+JOIN kb_entity e ON e.entity_id = f.object
+WHERE f.predicate = 'rdfs:domain' AND f.origin = 'derived' AND instr(e.iri, 'BFO') > 0
+ORDER BY 1;

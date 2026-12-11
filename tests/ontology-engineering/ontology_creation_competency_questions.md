@@ -148,3 +148,12 @@ The source IDs are stable IDs of the local source register of the ontology work.
 | CQ-OC-78 | L2 | Which OOPS! pitfalls cite reference [2], the Ontology Development 101 guide of Noy and McGuinness? | P02; P03; P06; P10; P18; P22. | S035, lines 18, 22, 31, 43, 67, 79, 143 |
 | CQ-OC-79 | L2 | Which OOPS! pitfalls cite reference [7], Rector et al., and carry the importance Critical? | P14; P15; P16; P19. | S035, lines 54, 55, 57, 58, 60, 61, 69, 70, 158 |
 | CQ-OC-80 | L2 | Which OOPS! pitfall covers requirements of the document that the LOT requirements specification produces, and which importance does OOPS! give it? | P09; Minor. | S027, line 34; S035, lines 39, 40 |
+
+## Derived facts
+
+The OWL 2 RL reasoner of the build (`kb/build.py` step `reason`) derives these answers. A query reads the facts with `origin` `derived`. A fact that a source states directly keeps `origin` `asserted`.
+
+| ID | Level | Question | Expected answer | Source |
+|---|---|---|---|---|
+| CQ-OC-81 | L2 | Which super-properties of skos:broadMatch does the OWL 2 RL reasoner derive that SKOS does not state directly? | http://www.w3.org/2004/02/skos/core#broaderTransitive; http://www.w3.org/2004/02/skos/core#semanticRelation. SKOS states skos:broader and skos:mappingRelation directly. Rule scm-spo derives the other two. | S013, lines 400, 402, 275, 319, 389; S009, section 4.3, table 9, rule scm-spo |
+| CQ-OC-82 | L2 | Which BFO classes does the OWL 2 RL reasoner derive as a domain of is about (IAO_0000136)? | http://purl.obolibrary.org/obo/BFO_0000031; http://purl.obolibrary.org/obo/BFO_0000002; http://purl.obolibrary.org/obo/BFO_0000001. IAO states the domain information content entity (IAO_0000030). Rule scm-dom1 derives each superclass of that domain as a domain. | S031, lines 1337, 4167; S029, lines 1315, 926; S009, section 4.3, table 9, rule scm-dom1 |

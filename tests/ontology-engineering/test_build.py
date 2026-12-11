@@ -396,6 +396,49 @@ class BuildTest(unittest.TestCase):
         self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
         self.assertFalse((self.out / 'agent-checks').exists())
 
+    def complete_build(self):
+        """Run the build and write a marker that covers each check row for each agent step with a marker file."""
+        self.build()
+        for step in ('terms', 'meanings', 'facts', 'checks'):
+            self.write_marker(step)
+            state = self.build()
+        return state
+
+    def test_build_loads_the_owl2rl_rules_and_runs_the_reasoner_after_the_agent_steps(self):
+        # The statement records of the 5 OWL 2 RL rule tables: 1 document, 1 edition, 5 sections, 5 statements.
+        state = self.complete_build()
+        self.assertEqual(state['status'], 'complete')
+        self.assertEqual(state['finished'][-3:], ['checks', 'load-owl2rl', 'reason'])
+        as_of = date.today().isoformat()
+        rules = state['records']['load-owl2rl']
+        self.assertEqual((rules['as_of'], rules['statements'], len(rules['added'])), (as_of, 12, rules['rules']))
+        run = state['records']['reason']
+        self.assertEqual(run['as_of'], as_of)
+        self.assertGreater(run['derived'], 0)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute('SELECT run_id,as_of,derived FROM kb_reasoning_run').fetchall(),
+                             [(run['run_id'], as_of, run['derived'])])
+            self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='owl2rl'").fetchone()[0],
+                             rules['rules'])
+
+    def test_load_owl2rl_step_writes_the_statements_and_the_rules_once(self):
+        self.build()
+        build.run_step('load-owl2rl', self.db, self.listing, self.out, None)
+        again = build.run_step('load-owl2rl', self.db, self.listing, self.out, None)
+        self.assertEqual((again['statements'], again['added']), (0, []))
+
+    def test_reasoning_steps_without_the_key_as_of_fail(self):
+        self.build()
+        (self.tmp / 'checks.json').write_text(json.dumps({'declaration': []}))
+        for step in build.REASONING_STEPS:
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no key as_of'):
+                build.run_step(step, self.db, self.listing, self.out, None)
+        (self.tmp / 'checks.json').unlink()
+        for step in build.REASONING_STEPS:
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, 'no as-of date'):
+                build.run_step(step, self.db, self.listing, self.out, None)
+
     def add_decisions(self, kb_rules=False):
         """Four form decisions of doc:a: one rule decision (http) and three other decisions (head, pump, valve). The
         candidate of pump has noise null and method statistical. kb_rules False: rule noise-url (test noise url) of

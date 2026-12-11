@@ -5744,5 +5744,66 @@
         "line": 40
       }
     ]
+  },
+  {
+    "id": "CQ-OC-81",
+    "question": "Which super-properties of skos:broadMatch does the OWL 2 RL reasoner derive that SKOS does not state directly?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2004/02/skos/core#broaderTransitive",
+      "http://www.w3.org/2004/02/skos/core#semanticRelation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/OC-S013-skos.rdf",
+        "line": 400
+      },
+      {
+        "file": "{source_dir}/OC-S013-skos.rdf",
+        "line": 402
+      },
+      {
+        "file": "{source_dir}/OC-S013-skos.rdf",
+        "line": 275
+      },
+      {
+        "file": "{source_dir}/OC-S013-skos.rdf",
+        "line": 319
+      },
+      {
+        "file": "{source_dir}/OC-S013-skos.rdf",
+        "line": 389
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-82",
+    "question": "Which BFO classes does the OWL 2 RL reasoner derive as a domain of is about (IAO_0000136)?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://purl.obolibrary.org/obo/BFO_0000031",
+      "http://purl.obolibrary.org/obo/BFO_0000002",
+      "http://purl.obolibrary.org/obo/BFO_0000001"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/OC-S031.owl",
+        "line": 1337
+      },
+      {
+        "file": "{source_dir}/OC-S031.owl",
+        "line": 4167
+      },
+      {
+        "file": "{source_dir}/OC-S029.owl",
+        "line": 1315
+      },
+      {
+        "file": "{source_dir}/OC-S029.owl",
+        "line": 926
+      }
+    ]
   }
 ]
