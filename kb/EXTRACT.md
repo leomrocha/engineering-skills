@@ -19,7 +19,8 @@ The command reads each file at the `path` of each entry. It never downloads. Wit
 - `.html`, `.htm`, `.md`: Docling converts the file to `OUT/docling/<id>.json`.
 - `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read window files with the pages of the PDF, never the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.
 - `.ttl`, `.owl`, `.rdf`: the manifest lists the file with class `structured` for `kb/rdfimport.py`. No conversion happens.
-- Other suffixes (`.java`, `.jsp`): the manifest lists the file with class `unsupported`.
+- `.sqlite3`, `.sqlite`, `.db`: database sources. A file whose first 16 bytes hold the SQLite header gets class `docling`. The reader (function `database_document`) writes `OUT/docling/<id>.json` and the manifest keys `database` and `database_gaps` (section "Database sources"). A file without the header gets class `unsupported` and the key `class_reason` with the text `no SQLite header`.
+- Other suffixes (for example `.java`, `.jsp`): the manifest lists the file with class `unsupported`. No conversion happens.
 
 The command writes `OUT/manifest.json`.
 
@@ -35,7 +36,7 @@ The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `sourc
 
 `uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE spans`
 
-The step reads the DoclingDocument files. The locator of a span is the document item reference of its section header plus the page, for example `#/texts/12 p.3`.
+The step reads the DoclingDocument files. The locator of a span is the value of the meta key `source__locator` of its section header or title when the header holds it, for example `part {"part_id":7}` for a row of a database source. Else the locator is the document item reference of the header plus the page, for example `#/texts/12 p.3`. The span key and the anchor stay the document item reference.
 
 ## Output format
 
@@ -58,6 +59,65 @@ Before any conversion, `kb/extract.py extract` writes for each PDF the key `pdf`
 - `info`: the document information from `PdfDocument.get_metadata_dict()` of pypdfium2, with the keys `Title`, `Author`, `Subject`, `Keywords`, `Creator`, `Producer`, `CreationDate` and `ModDate`. An absent value is an empty string. The dates keep the PDF form `D:YYYYMMDDHHmmSS`.
 
 The step extracts no text.
+
+## Database sources
+
+`kb/extract.py extract` reads a source with the suffix `.sqlite3`, `.sqlite` or `.db` and the SQLite header with the function `database_document`. The function writes one DoclingDocument file `OUT/docling/<id>.json`. A build never opens the source database after the extraction: the steps and the agents read the DoclingDocument file.
+
+
+1. **Read-only open**
+
+   The reader opens the file through the URI `file:...?mode=ro&immutable=1`, sets `PRAGMA query_only=ON` and `PRAGMA trusted_schema=OFF`, and loads no extension. `immutable=1` makes SQLite read the bytes of the acquired file and create no journal file beside it, also for a file in journal mode WAL. The reader writes no file beside the source file and closes the connection after the read. The reader decodes text as UTF-8 and replaces each invalid byte.
+
+
+2. **Schema from the file**
+
+   The reader takes the objects of `PRAGMA table_list` of the schema `main` (SQLite 3.37 or later). It reads each object of the type `table` whose name does not start with `sqlite_`, in name order. Of each table, it reads the columns of `PRAGMA table_xinfo` with `hidden` 0, in table order. A generated column gives no line. No rule of one database or one domain exists in the reader.
+
+
+3. **Objects that the reader does not read**
+
+   The reader reads no row of these objects: a virtual table (the rows come from a module), a shadow table (index data of a virtual table), a view (the rows repeat rows of tables) and an internal table (a name that starts with `sqlite_`). The title span and the manifest key `database.not_read` list each of them with its name, its type and the reason.
+
+
+4. **Row key and row locator**
+
+   The row key is the declared primary key, in key order. A table without a declared primary key takes the SQLite row number under the first name of `rowid`, `_rowid_`, `oid` that is no column name of the table. A table with no free name gives no row and goes into `database_gaps.tables_without_row_key`. SQLite accepts a NULL value in a declared key column of a rowid table that has no `INTEGER PRIMARY KEY`. When a row of such a table holds a NULL key value, the reader adds the free row number name to the key of the table, for example `lot {"lot_code":null,"rowid":4}`. Each row locator then stays unique. The table goes into `database_gaps.tables_with_null_key`. The reader reads the rows in key order. The row locator is the table name, one space, then the JSON object from each key column name to its value, for example `part {"part_id":7}` or `note {"rowid":3}`. The header item of the row holds the locator in the meta key `source__locator`. `src_source_passage.locator` then names the row, and `kb/ontology.py compare-editions` pairs the rows of 2 editions of a database by their key. The row number of a table without a primary key stays valid for one file: the SHA-256 of the source list entry names that file.
+
+
+5. **Value text**
+
+   An integer and a real number give their Python text (`str`). A text value gives its text. A binary value gives `<binary value: N bytes, SHA-256 HEX>`. A NULL value gives no line. A binary key value takes its value text in the row locator.
+
+
+6. **Row limit**
+
+   The reader reads at most `DATABASE_MAX_ROWS` (10000) rows per table: the first rows in key order. Reason: each read of the DoclingDocument file validates the whole file. A measured database of 47 MB with 282883 rows gave, with the limit, 57639 rows, 115378 document items and 77.3 MB of JSON, with 3.7 s for the validation and 5.5 s for the cut into spans. Without the limit, the file would hold about 566000 items and about 380 MB, and each command of `kb/passages.py` would take about 5 times as long. The table above the limit in the measured file held mass data (identifier pairs). No option changes the limit. A truncated table blocks nothing: it is open work in the manifest.
+
+
+7. **Manifest keys `database` and `database_gaps`**
+
+   `database.tables` holds `{table, rows, read, key}` per table: the row count, the count of rows read and the key column names. `database.not_read` holds `{name, type, reason}` per object that the reader does not read. `database_gaps.truncated_tables` holds `{table, rows, read}` per table with `read` below `rows`. `database_gaps.tables_without_row_key` holds the names of the tables with no row key. `database_gaps.tables_with_null_key` holds the names of the tables whose key takes the row number because of a NULL key value. `tools` holds the SQLite library version and the docling-core version. `docling_sha256` holds the SHA-256 of the DoclingDocument file. Two runs on the same file give the same bytes.
+
+
+8. **One passage for the whole database**
+
+   The title item holds the file name and the locator `(database)`. Its text item holds the line `tables: N`, one line `table NAME: rows R, rows read M` per table and one line `not read: TYPE NAME (REASON)` per object that the reader does not read.
+
+
+9. **One passage per table with its schema text**
+
+   One section header of level 1 per table holds the text `table NAME` and the locator `NAME`. Its text item holds the `CREATE` text of the table from `sqlite_schema`, then the lines `rows: R` and `rows read: M`.
+
+
+10. **One passage per row**
+
+    One section header of level 2 per row holds the row locator as text and as locator. Its text item holds one line `COLUMN: VALUE` per column with a value. A row with only NULL values has no text item.
+
+
+11. **Read failure**
+
+    A `sqlite3` error of the read (a damaged file, an encrypted file) gives one line of `OUT/extract-log.jsonl` with the reason `read failed: ...` and no manifest entry. The run continues with the next entry.
 
 ## Plan and windows
 
