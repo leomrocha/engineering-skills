@@ -2263,6 +2263,39 @@ class IterationWorkflowTest(MeasureRepoTestCase):
         build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
         self.assertEqual([entry['step'] for entry in build_state['reruns']], ['facts'])
 
+    def test_calls_of_main_alone_wait_at_each_agent_step_and_record_its_tasks(self):
+        """A workflow needs no code outside kb/improve.py for the wait: main with the step functions of
+        improve.STEP_FUNCTIONS (measure-after included) waits at each agent step of kb/build.py, records the tasks of
+        the waiting build step in tasks.jsonl and resumes kb/build.py without --rerun."""
+        build_out = write_build_state(self.repo)
+        steps = dict(improve.STEP_FUNCTIONS, **{'builder-change': lambda context: {}})
+        self.assertIs(steps['measure-after'], improve.step_measure_after)
+        marker = build_out / improve.build.AGENT_DONE_DIR
+
+        def pending(step):
+            return [line['done_file'] for line in self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
+                    if line['kind'] == 'content-change' and line.get('step') == step and line['result'] is None]
+
+        for wait in ('facts', 'checks'):
+            code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=steps)
+            self.assertEqual(code, 3, err)
+            self.assertEqual(self.repo.read('tmp/loop/state.json')['stopped_at'],
+                             dict(iteration=1, step='content-change', waiting=[str(marker / f'{wait}.json')]))
+            self.assertNotIn((1, 'measure-after'), self.status())
+            self.assertTrue(pending(wait))
+            self.assertEqual(set(pending(wait)), {str(marker / f'{wait}.json')})
+            write_agent_markers(build_out, (wait,))
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=steps)
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.status()[(1, 'content-change')], self.status()[(1, 'measure-after')]), ('done', 'done'))
+        self.assertTrue((self.repo.root / 'tmp/loop/iteration-1/report.md').is_file())
+        build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual(([entry['step'] for entry in build_state['reruns']], build_state['status']),
+                         (['facts'], 'complete'))
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['build_runs'], summary['resumed']), (3, True))
+        self.assertNotIn('--rerun', summary['command'])
+
     def test_waiting_tasks_with_the_context_of_the_workflow_records_the_batches(self):
         out = self.repo.root / 'tmp' / 'loop'
         batch = out / 'work' / 'batch-1.json'

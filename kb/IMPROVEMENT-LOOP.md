@@ -107,6 +107,8 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
    `kb/build.py` stops with the status `waiting` at each agent step. Step `content-change` then waits for the output files of the agents of that build step: the marker file `BUILD_OUT/agent-done/STEP.json`, or the output file of each batch of step `decision-review`. `kb/improve.py` stops with the exit code 3, before steps `measure-after`, `close` and `report`. The next call of `kb/improve.py` runs no second `kb/build.py --rerun`. While an output file is missing, the call runs no build and waits again. With each output file present, the call runs `kb/build.py` without `--rerun`, and `kb/build.py` continues from its build state. Step `content-change` ends when `kb/build.py` stops at no agent step.
 
+   The workflow script needs no code outside `kb/improve.py` for this wait. The key `stopped_at` of `DIR/state.json` names the step `content-change` and the missing output files (key `waiting`). After each run of `kb/build.py` with the exit code 0, and at each call that waits without a build run, `kb/improve.py` records the tasks of the waiting build step in `DIR/iteration-N/tasks.jsonl`, with the output file of each task in the key `done_file`. The workflow script gives these tasks to the agents and then calls `kb/improve.py` again with the same options. The workflow script runs no `kb/build.py` and replaces no step function.
+
 
 7. **`measure-after`**
 
