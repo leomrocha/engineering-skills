@@ -19,9 +19,11 @@ Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FIL
 import argparse
 import datetime
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
+import ssl
 import sys
 import tempfile
 import urllib.error
@@ -85,6 +87,9 @@ def acquire(url, save=None):
             raise InvalidSource(f'HTTP status {error.code}') from error
         except urllib.error.URLError as error:
             raise InvalidSource(f'download failed: {error.reason}') from error
+        except (TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as error:
+            # A failure of response.read after the headers: timeout, closed connection or incomplete body.
+            raise InvalidSource(f'download failed: {error!r}') from error
         except InvalidSource:
             raise
         except ValueError as error:
@@ -184,11 +189,11 @@ def upsert_entry(list_file, entry):
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
           licence=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
-    Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the values that the call gives; a value that the call omits
-    stays as in the existing entry of the same id. url takes download_url when the call and the existing entry give
-    no url. A failed download (InvalidSource), a file without bytes or a read error (OSError) of the file gives the
-    entry the keys status (INVALID_SOURCE) and reason; sha256 is then null when no readable file exists. A readable
-    file with bytes gives an entry without both keys."""
+    Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
+    values that the call gives; a value that the call omits stays as in the existing entry of the same id. url takes
+    download_url when the call and the existing entry give no url. A failed download (InvalidSource), a file without
+    bytes or a read error (OSError) of the file gives the entry the keys status (INVALID_SOURCE) and reason; sha256 is
+    then null when no readable file exists. A readable file with bytes gives an entry without both keys."""
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
     status = reason = digest = None

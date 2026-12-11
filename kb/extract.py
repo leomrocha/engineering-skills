@@ -304,8 +304,9 @@ def rdf_metadata(path, errors=None):
 
 
 
-def source_metadata(src, entry, errors=None):
-    """Metadata of the entry. A field that the entry leaves empty comes from the file."""
+def source_metadata(src, entry, errors=None, digest=None):
+    """Metadata of the entry. A field that the entry leaves empty comes from the file. digest is the SHA-256 of src
+    when the caller computed it; with None, the function computes it."""
     suffix = src.suffix.lower()
     if suffix == ".pdf":
         meta = pdf_metadata(src, errors)
@@ -320,7 +321,7 @@ def source_metadata(src, entry, errors=None):
     for key in METADATA_FIELDS:
         if entry.get(key):
             meta[key] = entry[key]
-    meta["sha256"] = sha256_file(src)
+    meta["sha256"] = digest if digest is not None else sha256_file(src)
     return meta
 
 
@@ -365,15 +366,14 @@ def log_invalid_source(out_dir, entry_id, path, reason):
 
 
 def read_reason(src):
-    """The reason of the invalid source mark of the file src, or None when the file holds bytes and code can read
-    it."""
+    """Returns (reason, digest) for the file src. reason is the reason of the invalid source mark, or None when the
+    file holds bytes and code can read it. digest is the SHA-256 of the file, or None when reason holds a value."""
     try:
         if src.stat().st_size == 0:
-            return "empty file"
-        sha256_file(src)
+            return "empty file", None
+        return None, sha256_file(src)
     except OSError as error:
-        return f"read failed: {error.strerror or error}"
-    return None
+        return f"read failed: {error.strerror or error}", None
 
 
 def main(source_list, out_dir, extractions=None):
@@ -394,14 +394,14 @@ def main(source_list, out_dir, extractions=None):
             continue
         if not src.is_file():
             raise ValueError(f"entry {item['id']}: no file at {src}")
-        reason = read_reason(src)
+        reason, digest = read_reason(src)
         if reason is not None:
             log_invalid_source(out_dir, item["id"], src, reason)
             continue
         errors = []
         kind = entry_class(src)
-        entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": sha256_file(src),
-                 "metadata": source_metadata(src, item, errors)}
+        entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
+                 "metadata": source_metadata(src, item, errors, digest)}
         if errors:
             entry["metadata_error"] = "; ".join(errors)
         entry["docling"] = None
