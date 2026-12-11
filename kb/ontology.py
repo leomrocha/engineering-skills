@@ -11,7 +11,7 @@ Commands (JSON output):
   query SQL                  run one read-only SELECT
   cq FILE                    run the competency-question queries of a SQL file
   withdraw FILE              remove form attachments, occurrences, decisions or candidates, with a reason
-  closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, pointer entries, terms,
+  closure [--defects FILE]   closure check: open occurrences, untriaged candidates, entities, marked meanings, terms,
                              triage rules without valid sample, form decisions without review, shared reason texts.
                              The triage rules come from the rule file of the KB folder (triage_rules.json in the
                              folder of --db; --rules gives another file), then from kb/triage_rules.json (kb/triage.py)
@@ -99,6 +99,7 @@ import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
 from row_write import add_time_columns, all_columns, content_columns, write
+import marks
 import triage
 
 ROOT = Path(__file__).resolve().parent
@@ -412,7 +413,9 @@ def drop_removed_tables(db, script, today=None):
 def upgrade(db):
     """Bring an existing ontology layer to the current schema. Each step runs once.
 
-    1. meaning.definition_status (default 'defined').
+    1. kb_meaning.definition_status leaves the layer, and kb_meaning gets definition_mark (a foreign key to kb_entity).
+       create then runs marks.apply: each meaning with an empty textual definition gets the mark of the case
+       definition_missing (kb/marks.py), or a kb_vocabulary_gap row. No step deletes a meaning.
     2. fact identity with datatype and language: the table is rebuilt with the new unique key, and the ID of
        each fact with a datatype or a language is recomputed in fact, kb_fact_trace and kb_fact_premise.
     3. Every view of ontology.sql is created again.
@@ -426,9 +429,7 @@ def upgrade(db):
         return None
     for name in VIEW_NAME.findall(script):
         db.execute(f'DROP VIEW IF EXISTS main.{name}')
-    if 'definition_status' not in _columns(db, 'kb_meaning'):
-        db.execute("ALTER TABLE kb_meaning ADD COLUMN definition_status TEXT NOT NULL DEFAULT 'defined' "
-                   "CHECK(definition_status IN ('defined','pointer'))")
+    upgrade_marks(db)
     sql = db.execute("SELECT sql FROM sqlite_schema WHERE name='kb_fact'").fetchone()[0]
     if OLD_FACT_KEY in sql.replace(' ', ''):
         table = script[script.index('CREATE TABLE IF NOT EXISTS kb_fact('):]
@@ -463,6 +464,24 @@ def upgrade(db):
     return upgrade_decisions(db, script)
 
 
+def upgrade_marks(db):
+    """Step 1 of upgrade. A layer with kb_meaning.definition_status: drop the view pointer_meaning and the column
+    definition_status, and add the column definition_mark with its foreign key to kb_entity. A definition_mark column
+    without the foreign key (update-kbs adds a package column without it) goes and comes back with the key; its values
+    come back from marks.apply. Return True when the step ran."""
+    if 'definition_status' not in _columns(db, 'kb_meaning'):
+        return False
+    db.commit()
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('DROP VIEW IF EXISTS main.pointer_meaning')
+        if 'definition_mark' in _columns(db, 'kb_meaning'):
+            db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_mark')
+        db.execute('ALTER TABLE kb_meaning ADD COLUMN definition_mark TEXT REFERENCES kb_entity')
+        db.execute('ALTER TABLE kb_meaning DROP COLUMN definition_status')
+    return True
+
+
 def create(db):
     """Create or upgrade the layer. Returns the row counts of the form decision upgrade when that step ran."""
     upgraded = upgrade(db)
@@ -474,6 +493,7 @@ def create(db):
     with db:
         for prefix, iri in NAMESPACES.items():
             insert(db, 'kb_namespace', (prefix, iri))
+        marks.apply(db)
     return upgraded
 
 
@@ -509,7 +529,7 @@ def migrate(db):
             entity = 'kb:' + statement_id
             insert(db, 'kb_entity', (entity, None, 'concept', 'active', None, None, None))
             insert(db, 'kb_meaning', ('mng:' + statement_id, entity, subject_id or GENERAL, text, 'textual', 'domain_passage',
-                                   'psg:' + statement_id, None, None, None, None, None, None, 'defined'))
+                                   'psg:' + statement_id, None, None, None, None, None, None, None))
             canonical_languages = set()
             for label, language in db.execute('SELECT label,language FROM term_alias WHERE statement_id=? ORDER BY language,rowid',
                                               (statement_id,)).fetchall():
@@ -525,6 +545,7 @@ def migrate(db):
                                                (rule_id, version))]
             insert(db, 'kb_inference_rule', (rule_id, version, 'case', 0, 0, 'All premises pass: ' + ', '.join(premises) + '.',
                                           'Conclude ' + conclusion + '.', conclusion, None, None, 'psg:' + cited, 'active', None, None))
+        marks.apply(db)
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)}, counts=after)
     if upgraded:
@@ -616,6 +637,11 @@ def load(db, data):
 
     List decision_reviews: written_form, language, optional document_id (the key of a stored form decision),
     reviewer (the agent run identifier that the workflow script records) and reviewed_on (YYYY-MM-DD).
+
+    Column kb_meaning.definition_mark: marks.apply sets it after the records, in the same transaction. A meaning with
+    the definition '' gets the term of the case definition_missing (kb/marks.py) or a kb_vocabulary_gap row. The load
+    reads no record key definition_mark; the record key definition_status of a record file of an earlier layer has no
+    effect.
     """
     create(db)
     if isinstance(db, OntologyConnection):
@@ -639,9 +665,8 @@ def load(db, data):
             insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], m['definition'],
                                    m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
                                    m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
-                                   m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'),
-                                   m.get('definition_status', 'defined')),
-                           _absent(m, definition_kind='definition_kind', definition_status='definition_status'))
+                                   m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None),
+                           _absent(m, definition_kind='definition_kind') + ('definition_mark',))
         for f in data.get('forms', []):
             fid = form_id(f['written_form'], f['language'])
             insert(db, 'kb_lexical_form', (fid, f['written_form'], f['language'], normalize(f['written_form'])))
@@ -701,6 +726,7 @@ def load(db, data):
             write(db, 'tmp_build_term_candidate',
                   (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
                    c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
+        marks.apply(db)
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
     if isinstance(db, OntologyConnection) and db.write_mode is not None:
@@ -1275,7 +1301,7 @@ def closure(db, rules=()):
                                'ORDER BY noise IS NOT NULL,occurrences DESC,1,2',
         'ambiguous_occurrence': 'SELECT occurrence_id,passage_id,form_id,meanings FROM ambiguous_occurrence ORDER BY 1',
         'entity_without_definition': 'SELECT entity_id FROM entity_without_definition ORDER BY 1',
-        'pointer_meaning': 'SELECT meaning_id,entity_id FROM pointer_meaning ORDER BY 1',
+        'marked_meaning': 'SELECT meaning_id,entity_id,definition_mark FROM marked_meaning ORDER BY 1',
         'meaning_without_label': 'SELECT meaning_id FROM meaning_without_label ORDER BY 1',
         'fact_unknown_term': 'SELECT fact_id,term FROM fact_unknown_term WHERE term<>? ORDER BY 1,2',
         'decision_without_review': 'SELECT document_id,normalized,language,written_form,decision,reason '
@@ -1626,7 +1652,7 @@ def export_records(db):
     out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM kb_entity "
                             "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
     out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definition_kind,authority,passage_id,reference_title,"
-                            "reference_uri,reference_edition,reference_locator,valid_from,valid_until,definition_status "
+                            "reference_uri,reference_edition,reference_locator,valid_from,valid_until "
                             "FROM kb_meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
                             "ORDER BY meaning_id")
     out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
@@ -1776,7 +1802,8 @@ def check_owl(path):
 
 # Tables that later layer versions added. They enter the digest only when they hold rows,
 # so a layer of an earlier version without these rows keeps its digest.
-LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review')
+LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review',
+                'kb_vocabulary_gap')
 
 
 def rows_digest(db):

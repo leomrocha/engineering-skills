@@ -43,10 +43,20 @@ CREATE TABLE IF NOT EXISTS kb_meaning(
   reference_locator TEXT,
   valid_from TEXT,
   valid_until TEXT,
-  definition_status TEXT NOT NULL DEFAULT 'defined' CHECK(definition_status IN ('defined','pointer')),
+  -- Mark of a known unknown of the meaning (kb/marks.py): the term entity of the case. Code sets it.
+  definition_mark TEXT REFERENCES kb_entity,
   _created_at TEXT,
   _last_updated_at TEXT,
   CHECK(passage_id IS NOT NULL OR (reference_title IS NOT NULL AND reference_uri IS NOT NULL AND reference_edition IS NOT NULL AND reference_locator IS NOT NULL)));
+-- A case of a known unknown for which the knowledge base holds no term (kb/marks.py). Code writes and deletes the rows.
+CREATE TABLE IF NOT EXISTS kb_vocabulary_gap(
+  case_id TEXT NOT NULL,
+  record_table TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  case_text TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT,
+  PRIMARY KEY(case_id,record_table,record_id));
 CREATE TABLE IF NOT EXISTS kb_lexical_form(
   form_id TEXT PRIMARY KEY,
   written_form TEXT NOT NULL,
@@ -278,8 +288,10 @@ CREATE VIEW IF NOT EXISTS ambiguous_occurrence AS
 CREATE VIEW IF NOT EXISTS entity_without_definition AS
   SELECT e.* FROM current_entity e WHERE e.status='active'
     AND NOT EXISTS(SELECT 1 FROM current_meaning m WHERE m.entity_id=e.entity_id);
-CREATE VIEW IF NOT EXISTS pointer_meaning AS
-  SELECT m.* FROM current_meaning m WHERE m.definition_status='pointer';
+-- A current meaning with a mark of a known unknown, or with a vocabulary gap row (kb/marks.py).
+CREATE VIEW IF NOT EXISTS marked_meaning AS
+  SELECT m.* FROM current_meaning m WHERE m.definition_mark IS NOT NULL
+    OR EXISTS(SELECT 1 FROM kb_vocabulary_gap g WHERE g.record_table='kb_meaning' AND g.record_id=m.meaning_id);
 CREATE VIEW IF NOT EXISTS meaning_without_label AS
   SELECT m.* FROM current_meaning m WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
 -- One canonical form of two entities in one domain: pattern recognition cannot resolve its occurrences.

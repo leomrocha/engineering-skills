@@ -596,7 +596,7 @@ class RecordUpdateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'different value'):
             ontology.load(db, dict(passages=[dict(record, locator='Section 9')]))
 
-    def test_decisions_pointer_entries_coverage_and_structure(self):
+    def test_decisions_marked_meanings_coverage_and_structure(self):
         db = new_db()
         ontology.load(db, dict(
             entities=[dict(entity_id='ex:Step', kind='class'), dict(entity_id='ex:Term', kind='class'),
@@ -604,13 +604,13 @@ class RecordUpdateTests(unittest.TestCase):
             meanings=[dict(meaning_id='mS', entity_id='ex:Step', domain_id='general', authority='domain_passage',
                            definition='A unit of a method.', passage_id='psg:TEST-OD101-S3'),
                       dict(meaning_id='mT', entity_id='ex:Term', domain_id='general', authority='domain_passage',
-                           definition='Named in section 4.', passage_id='psg:TEST-OD101-S4', definition_status='pointer')],
+                           definition='', passage_id='psg:TEST-OD101-S4')],
             forms=[dict(meaning_id='mS', written_form='step', language='en', form_type='canonical'),
                    dict(meaning_id='mT', written_form='term', language='en', form_type='canonical')],
             occurrences=[dict(passage_id='psg:TEST-OD101-S3', written_form='the method', language='en', start_offset=0, method='statistical')],
             facts=facts(('ex:Step', 'rdfs:subClassOf', 'owl:Thing'))))
         report = ontology.closure(db)
-        self.assertEqual((report['status'], report['pointer_meaning']['count'], report['unresolved_occurrence']['count']), ('OPEN', 1, 1))
+        self.assertEqual((report['status'], report['marked_meaning']['count'], report['unresolved_occurrence']['count']), ('OPEN', 1, 1))
         ontology.load(db, dict(decisions=[dict(written_form='the method', language='en', decision='not_a_term',
                                                reason='A determiner phrase.')]))
         self.assertEqual(ontology.closure(db)['unresolved_occurrence']['count'], 0)
@@ -715,21 +715,20 @@ class Iteration2Tests(unittest.TestCase):
         self.db = new_db()
         self.document = self.db.execute("SELECT d.document_id FROM source_document d WHERE title LIKE 'Ontology Development%'").fetchone()[0]
 
-    def test_a_pointer_meaning_is_replaced_by_a_new_meaning_and_closed(self):
-        pointer = dict(meaning_id='mP', entity_id='ex:Term', domain_id='general', authority='domain_passage',
-                       definition='Named in section 3.', passage_id=P3, definition_status='pointer')
-        ontology.load(self.db, dict(entities=[dict(entity_id='ex:Term', kind='class')], meanings=[pointer],
+    def test_a_meaning_without_definition_is_replaced_by_a_new_meaning_and_closed(self):
+        empty = dict(meaning_id='mP', entity_id='ex:Term', domain_id='general', authority='domain_passage',
+                     definition='', passage_id=P3)
+        ontology.load(self.db, dict(entities=[dict(entity_id='ex:Term', kind='class')], meanings=[empty],
                                     forms=[dict(meaning_id='mP', written_form='term', language='en', form_type='canonical')]))
-        self.assertEqual(ontology.closure(self.db)['pointer_meaning']['count'], 1)
-        with self.assertRaisesRegex(ValueError, 'definition_status holds a different value'):
-            ontology.load(self.db, dict(meanings=[dict(pointer, definition_status='defined')]))
+        self.assertEqual(ontology.closure(self.db)['marked_meaning']['count'], 1)
+        with self.assertRaisesRegex(ValueError, 'definition holds a different value'):
+            ontology.load(self.db, dict(meanings=[dict(empty, definition='A word with a fixed meaning in a field.')]))
         ontology.load(self.db, dict(
-            meanings=[dict(pointer, valid_until='2000-01-01'),
-                      dict(pointer, meaning_id='mD', definition='A word with a fixed meaning in a field.',
-                           definition_status='defined')],
+            meanings=[dict(empty, valid_until='2000-01-01'),
+                      dict(empty, meaning_id='mD', definition='A word with a fixed meaning in a field.')],
             forms=[dict(meaning_id='mD', written_form='term', language='en', form_type='canonical')]))
         report = ontology.closure(self.db)
-        self.assertEqual((report['pointer_meaning']['count'], report['entity_without_definition']['count']), (0, 0))
+        self.assertEqual((report['marked_meaning']['count'], report['entity_without_definition']['count']), (0, 0))
         self.assertEqual(ontology.query(self.db, "SELECT meaning_id FROM entity_definition WHERE entity_id='ex:Term'"), [['mD']])
 
     def test_one_canonical_label_of_two_entities_in_one_domain_is_listed(self):
@@ -851,6 +850,57 @@ SELECT object FROM kb_fact WHERE predicate='rdfs:subClassOf' AND subject=(SELECT
 """)
             results = {r['id']: r['status'] for r in ontology.competency(self.db, path)}
         self.assertEqual(results, {'CQ-LABEL': 'LOOKUP', 'CQ-LIKE': 'LOOKUP', 'CQ-TERM': 'PASS', 'CQ-JOIN': 'PASS'})
+
+
+IAO_METADATA_INCOMPLETE = 'obo:IAO_0000123'
+
+
+class KnownUnknownMarkTests(unittest.TestCase):
+    """Marks of known unknowns (kb/marks.py), with fixture records and no particular knowledge base."""
+
+    def setUp(self):
+        self.db = new_db()
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:Term', kind='class')],
+            meanings=[dict(meaning_id='mP', entity_id='ex:Term', domain_id='general', authority='domain_passage',
+                           definition='', passage_id=P3)],
+            forms=[dict(meaning_id='mP', written_form='term', language='en', form_type='canonical')]))
+
+    def mark(self):
+        return self.db.execute("SELECT definition_mark FROM kb_meaning WHERE meaning_id='mP'").fetchone()[0]
+
+    def gaps(self):
+        return self.db.execute('SELECT case_id,record_table,record_id FROM kb_vocabulary_gap ORDER BY 1,2,3').fetchall()
+
+    def load_default_term(self):
+        ontology.load(self.db, dict(entities=[dict(entity_id=IAO_METADATA_INCOMPLETE, kind='individual')]))
+
+    def test_a_default_term_gives_a_mark(self):
+        self.load_default_term()
+        self.assertEqual((self.mark(), self.gaps()), (IAO_METADATA_INCOMPLETE, []))
+        self.assertEqual(ontology.closure(self.db)['marked_meaning']['items'], [['mP', 'ex:Term', IAO_METADATA_INCOMPLETE]])
+
+    def test_a_more_specific_term_replaces_the_mark(self):
+        self.load_default_term()
+        ontology.load(self.db, dict(entities=[dict(entity_id='ex:DefinitionMissing', kind='concept')],
+                                    facts=facts(('ex:DefinitionMissing', 'skos:broader', IAO_METADATA_INCOMPLETE))))
+        self.assertEqual((self.mark(), self.gaps()), ('ex:DefinitionMissing', []))
+
+    def test_an_absent_term_gives_a_gap_row(self):
+        self.assertEqual((self.mark(), self.gaps()), (None, [('definition_missing', 'kb_meaning', 'mP')]))
+        self.assertEqual(ontology.closure(self.db)['marked_meaning']['items'], [['mP', 'ex:Term', None]])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM kb_meaning').fetchone()[0],
+                         self.db.execute("SELECT count(*) FROM kb_meaning WHERE meaning_id<>'mP'").fetchone()[0] + 1)
+
+    def test_a_load_that_adds_the_term_clears_the_gap(self):
+        ontology.load(self.db, dict(
+            entities=[dict(entity_id='ex:Incomplete', kind='concept')],
+            meanings=[dict(meaning_id='mI', entity_id='ex:Incomplete', domain_id='general', authority='domain_passage',
+                           definition='A record whose metadata lack a part.', passage_id=P3)],
+            forms=[dict(meaning_id='mI', written_form='Metadata incomplete', language='en', form_type='canonical')]))
+        self.assertEqual((self.mark(), self.gaps()), ('ex:Incomplete', []))
+        self.load_default_term()
+        self.assertEqual((self.mark(), self.gaps()), (IAO_METADATA_INCOMPLETE, []))
 
 
 class DefinitionListCoverageTests(unittest.TestCase):

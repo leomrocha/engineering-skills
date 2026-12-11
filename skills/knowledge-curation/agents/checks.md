@@ -36,7 +36,7 @@ Correct each defect in the record that the source states:
 - A missing record: add it with `load FILE`.
 - A wrong record (it states what its source does not state): correct it with `--update load FILE`.
 - A form attachment, an occurrence, a form decision or a candidate to remove: `withdraw FILE` with a reason.
-- An incomplete record (a record that lacks a part, for example a pointer meaning or an occurrence without a meaning): search the sources for the missing part. When a source states it, add it. Else keep the record and write one `open_work` entry that names the missing part.
+- An incomplete record (a record that lacks a part, for example a meaning without definition (a meaning in the `closure` list `marked_meaning`) or an occurrence without a meaning): search the sources for the missing part. When a source states it, add it. Else keep the record and write one `open_work` entry that names the missing part.
 - A replaced meaning, fact or rule: add a new record or version and set `valid_until` of the old one with `load`.
 - A structure item: search the missing superclass, domain, range or relation by item 8 "Search of a structure item" of `skills/knowledge-curation/agents/facts.md`. Record the part that a source states as a fact that cites the passage of the statement. Record each passage that you read in the passages read of the item.
 - A correction that adds an entity (for example an entity for a term of `fact_unknown_term`): the new entity can enter the `structure` lists. Search the superclass of a new class, and the domain and the range of a new object or datatype property, in the same fix round, by item 8 of `facts.md`. Item 3 "Final checks" lists the new entities.
