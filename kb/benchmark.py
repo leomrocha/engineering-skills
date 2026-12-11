@@ -11,6 +11,17 @@ Commands:
   version [--write]
       Print the current measure code digests. --write stores them in kb/benchmark/version.json and raises the version
       when a digest changed.
+  compare BEFORE AFTER
+      List each measure with its value before and after (generalization check of kb/IMPROVEMENT-LOOP.md, section
+      "Benchmark knowledge base"). BEFORE and AFTER are the --out folders of two runs. The result file of a folder is
+      FOLDER/result.json, else the result.json of the last run (key run) below FOLDER/PROFILE/RUN/. The file
+      FOLDER/tests.json (keys ran, failures, errors), when both folders hold it, gives the test counts. Each measure of
+      BAD_DIRECTION (M1 to M5) and each test count of TEST_BAD_DIRECTION gets the move worse (a move in its bad
+      direction), better, same or unavailable (a value absent or not a number in one of the folders). The check fails
+      (passed false) when a measure or a test count gets the move worse. Else a measure of BAD_DIRECTION with the move
+      unavailable gives no result (passed null, list unavailable): a measure without value never passes. Else the check
+      passes. Exit code 0 for a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the
+      code of an error).
 
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
@@ -1038,6 +1049,74 @@ def _entry_digest(key, current):
     return current[key]
 
 
+# Generalization check: compare
+# The bad direction of each measure of the check: up (a higher value is worse) or down (a lower value is worse).
+BAD_DIRECTION = {'M1': 'up', 'M2': 'down', 'M3': 'down', 'M4': 'up', 'M5': 'down'}
+TESTS_FILE = 'tests.json'
+# The bad direction of each test count of TESTS_FILE.
+TEST_BAD_DIRECTION = {'failures': 'up', 'errors': 'up'}
+# Exit code of compare for a check without result (a measure of BAD_DIRECTION with the move unavailable).
+COMPARE_NO_RESULT = 3
+
+
+def result_file(folder):
+    """The result file of the run folder folder: FOLDER/result.json, else the result.json of the run with the last key
+    run below FOLDER/PROFILE/RUN/. ValueError without result file."""
+    folder = Path(folder)
+    if (folder / 'result.json').is_file():
+        return folder / 'result.json'
+    found = sorted(folder.glob('*/*/result.json'))
+    if not found:
+        raise ValueError(f'{folder}: no result.json in the folder and no PROFILE/RUN/result.json below it')
+    return max(found, key=lambda path: (str(json.loads(path.read_text(encoding='utf-8')).get('run', '')), str(path)))
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def move(before, after, bad):
+    """The move of a value from before to after with the bad direction bad (up or down): worse, better, same, or
+    unavailable when a value is no number."""
+    if not _number(before) or not _number(after):
+        return 'unavailable'
+    if after == before:
+        return 'same'
+    return 'worse' if (after > before if bad == 'up' else after < before) else 'better'
+
+
+def _test_counts(folder):
+    path = Path(folder) / TESTS_FILE
+    return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
+
+
+def compare(before, after):
+    """Compare the run folders before and after (module text, command compare). Result: the files, one entry per
+    measure (code, name, before, after, bad_direction, move), one entry per test count, the list worse, the list
+    unavailable (the measures of BAD_DIRECTION with the move unavailable) and passed (true, false, or null without
+    result)."""
+    files = dict(before=result_file(before), after=result_file(after))
+    values = {side: json.loads(path.read_text(encoding='utf-8')).get('measures', {}) for side, path in files.items()}
+    codes = sorted(set(values['before']) | set(values['after']) | set(BAD_DIRECTION), key=lambda c: int(c[1:]))
+    measures = []
+    for code in codes:
+        old, new = (values[side].get(code, {}).get('value') for side in ('before', 'after'))
+        bad = BAD_DIRECTION.get(code)
+        measures.append(dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
+                             bad_direction=bad, move=move(old, new, bad) if bad else 'not checked'))
+    counts = {side: _test_counts(folder) for side, folder in (('before', before), ('after', after))}
+    tests = []
+    for key, bad in TEST_BAD_DIRECTION.items():
+        old, new = ((counts[side] or {}).get(key) for side in ('before', 'after'))
+        tests.append(dict(code=f'tests.{key}', before=old, after=new, bad_direction=bad, move=move(old, new, bad)))
+    worse = [entry['code'] for entry in measures + tests if entry['move'] == 'worse']
+    unavailable = [entry['code'] for entry in measures if entry['code'] in BAD_DIRECTION
+                   and entry['move'] == 'unavailable']
+    passed = False if worse else (None if unavailable else True)
+    return dict(before=str(files['before']), after=str(files['after']), measures=measures, tests=tests, worse=worse,
+                unavailable=unavailable, passed=passed)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -1060,6 +1139,9 @@ def main(argv=None):
     s.add_argument('run_dir', type=Path)
     v = sub.add_parser('version')
     v.add_argument('--write', action='store_true')
+    c = sub.add_parser('compare')
+    c.add_argument('before', type=Path, help='--out folder of the run before the change')
+    c.add_argument('after', type=Path, help='--out folder of the run after the change')
     a = parser.parse_args(argv)
     if a.action == 'run':
         options = dict(targets=a.targets, domain=a.domain, db=a.db, gold=a.gold, repeat=a.repeat)
@@ -1076,13 +1158,17 @@ def main(argv=None):
                          indent=1, sort_keys=True))
     elif a.action == 'rescore':
         print(json.dumps(rescore(a.run_dir), indent=1))
+    elif a.action == 'compare':
+        result = compare(a.before, a.after)
+        print(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False))
+        return {True: 0, False: 1}.get(result['passed'], COMPARE_NO_RESULT)
     else:
         print(json.dumps(write_version() if a.write else dict(measures=measure_digests()), indent=1, sort_keys=True))
 
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, KeyError, sqlite3.Error, json.JSONDecodeError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

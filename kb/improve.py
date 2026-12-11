@@ -134,6 +134,26 @@ modules there. When the check and the tests pass, the command applies the patch 
 Step measure-after (step_measure_after): the measures of step measure again (function measure), with the same frozen
 checks of step start, in the folder DIR/iteration-N/measure-after/.
 
+Generalization check (generalization_check, section "Benchmark knowledge base" of kb/IMPROVEMENT-LOOP.md): with the
+key generalization of the iteration file (targets: the source files; out: the folder OUT under DIR), step
+measure-after runs the check after its measures. The command copies the tracked files of the tag of step start and of
+HEAD into OUT/trees/before and OUT/trees/after (copy_tracked), runs python -B kb/benchmark.py run --targets FILE...
+--out OUT/SIDE --db OUT/SIDE/kb.sqlite3 --no-agents in each copy (run_benchmark) and removes the copies. The command writes the
+test counts (ran, failures, errors) of step measure into OUT/before/tests.json and of step measure-after into
+OUT/after/tests.json, then runs python -B kb/benchmark.py compare OUT/before OUT/after. The check fails when a
+measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 without value in one of
+the run folders gives the status unavailable. Else the check passes. A failed check turns each applied change of the
+iteration into a proposal (revert_applied_changes), from the newest commit to the oldest commit: the command applies the reverse diff of the commit of the change
+and commits it (commit lock, explicit path list, message revert(SCOPE): iteration N, the generalization check failed,
+CHANGE), writes the proposal DIR/iteration-N/proposals/P-K.json with P-K.patch, sets the status proposal in
+builder-change.json and changes/K.result.json, sets the result proposal of the task builder-change.K and adds the task
+builder-change.K.revert (kind commit, level 1). The command writes OUT/generalization.json with the status failed
+before the reverts; a resume of step measure-after with this file runs no benchmark again and takes a revert commit
+of the range TAG..HEAD with the message of the revert (commit_with_subject) instead of a second reverse diff. A
+benchmark run or a compare that fails gives the status unavailable: the command reverts nothing. The command writes OUT/generalization.json and each failure into to-review.md. Step report
+lists the check in the sections changes and proposals, failed checks (status failed) and missing inputs (status
+unavailable).
+
 Step close (step_close): the command sets the status of each line of DIR/findings.jsonl of the knowledge base from the
 measures of step measure-after (collect_defects). A line whose finding the measures report again gets the count of
 affected records and the last iteration; a closed line gets the status reopened. An open or reopened line whose
@@ -2033,16 +2053,16 @@ def change_tests(tree, files, tests):
     return ids
 
 
-def copy_tracked(root, tree):
-    """Write each tracked file of the commit HEAD of the repository root into the folder tree, and make tree a Git
-    repository of its own (git apply in tree then reads the paths from tree). The copy holds no uncommitted change of
-    the working tree: the tests of a trial see the tree of the commit of the change (HEAD and the patch). The command
-    reads HEAD into a temporary index file beside tree; the index of root stays unchanged."""
+def copy_tracked(root, tree, revision='HEAD'):
+    """Write each tracked file of the commit revision (default HEAD) of the repository root into the folder tree, and
+    make tree a Git repository of its own (git apply in tree then reads the paths from tree). The copy holds no
+    uncommitted change of the working tree: the tests of a trial see the tree of the commit of the change (HEAD and the
+    patch). The command reads the commit into a temporary index file beside tree; the index of root stays unchanged."""
     tree = Path(tree).resolve()
     tree.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GIT_INDEX_FILE=str(tree.parent / 'trial.index'))
     try:
-        for args in (['read-tree', 'HEAD'], ['checkout-index', '-a', '-f', f'--prefix={tree}/']):
+        for args in (['read-tree', revision], ['checkout-index', '-a', '-f', f'--prefix={tree}/']):
             done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
             if done.returncode != 0:
                 raise ValueError(f'git {" ".join(args)}: {done.stderr.strip()}')
@@ -2170,11 +2190,18 @@ def undo_interrupted_apply(root, patch, files):
         return True
 
 
-def commit_message(iteration, files, reason):
-    """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope of the first part of the first file,
-    the iteration and the first line of the reason."""
+def message_parts(files, reason):
+    """The scope and the title of the commit message of a change: the scope is the first part of the first file (kb
+    without file), the title is the first line of the reason without its final full stop."""
     scope = Path(files[0]).parts[0].split('.')[0] if files else 'kb'
-    title = (reason.strip().splitlines() or [''])[0].strip().rstrip('.')
+    title = ((reason or '').strip().splitlines() or [''])[0].strip().rstrip('.')
+    return scope, title
+
+
+def commit_message(iteration, files, reason):
+    """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope and the title of message_parts and the
+    iteration."""
+    scope, title = message_parts(files, reason)
     return f'fix({scope}): iteration {iteration}, {title}'
 
 
@@ -2481,8 +2508,265 @@ REPORT_SECTIONS = (('identity', 'Identity'), ('input_and_target', 'Input and tar
 
 def step_measure_after(context):
     """Step measure-after (module text): the measures of step measure again, with the same frozen checks, in the
-    folder DIR/iteration-N/measure-after/."""
-    return measure(context)
+    folder DIR/iteration-N/measure-after/. With the key generalization of the iteration file, the generalization check
+    (generalization_check) follows the measures; its failure stops no measure and fails no step."""
+    outputs = measure(context)
+    if context['entry'].get('generalization'):
+        try:
+            check = generalization_check(context, outputs)
+        except Exception as error:  # the measures of the step stay valid
+            folder = Path(context['out']) / context['entry']['generalization']['out']
+            cause = f'{type(error).__name__}: {error}'
+            earlier = read_json_file(folder / GENERALIZATION_FILE)
+            if (isinstance(earlier, dict) and earlier.get('status') == 'failed'
+                    and earlier.get('iteration') == context['iteration']):
+                # a failed check keeps its status: a resume goes on with the reverts and runs no benchmark again
+                check = dict(earlier, errors=list(earlier.get('errors') or []) + [cause])
+                title = 'Step measure-after: revert of the generalization check'
+            else:
+                check = dict(status=UNAVAILABLE, errors=[cause], reverted=[], file=str(folder / GENERALIZATION_FILE))
+                title = 'Step measure-after: generalization check unavailable'
+            write_json(folder / GENERALIZATION_FILE, check)
+            append_review(review_file(context), title,
+                          f'Iteration {context["iteration"]}: {cause}. File: `{check["file"]}`.')
+        outputs.update(generalization=check['file'], generalization_status=check['status'],
+                       reverted=[record['number'] for record in check['reverted'] if record.get('revert_commit')])
+    return outputs
+
+
+# Generalization check (kb/IMPROVEMENT-LOOP.md, section "Benchmark knowledge base").
+GENERALIZATION_FILE = 'generalization.json'
+BENCHMARK = Path(__file__).resolve().parent / 'benchmark.py'
+GENERALIZATION_REASON = 'the generalization check failed'
+# Exit code of kb/benchmark.py compare for a check without result (benchmark.COMPARE_NO_RESULT).
+COMPARE_NO_RESULT = 3
+
+
+def benchmark_command(tree, targets, folder):
+    """The command kb/benchmark.py run of the folder tree on the targets, with --out folder, --db folder/kb.sqlite3 and
+    --no-agents: the check reads only the measures M1 to M5 that code computes, and the run starts no agent outside the
+    run configuration."""
+    folder = Path(folder)
+    return [sys.executable, '-B', str(Path(tree) / 'kb' / 'benchmark.py'), 'run', '--targets', *targets,
+            '--out', str(folder), '--db', str(folder / 'kb.sqlite3'), '--no-agents']
+
+
+def run_benchmark(tree, targets, folder):
+    """Run benchmark_command in the folder tree and write its output into folder/benchmark.txt. Result: command,
+    returncode, output."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    command = benchmark_command(tree, targets, folder)
+    done = subprocess.run(command, cwd=tree, capture_output=True, text=True)
+    (folder / 'benchmark.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
+    return dict(command=command, returncode=done.returncode, output=str(folder / 'benchmark.txt'))
+
+
+def compare_runs(before, after):
+    """Run kb/benchmark.py compare before after (BENCHMARK). Result: the JSON result of the command. ValueError for an
+    exit code other than 0 (check passed), 1 (check failed) and COMPARE_NO_RESULT (check without result: passed null)
+    or for an output without JSON."""
+    done = subprocess.run([sys.executable, '-B', str(BENCHMARK), 'compare', str(before), str(after)],
+                          capture_output=True, text=True)
+    if done.returncode not in (0, 1, COMPARE_NO_RESULT):
+        raise ValueError(f'kb/benchmark.py compare: exit code {done.returncode}: {done.stderr.strip()}')
+    try:
+        return json.loads(done.stdout)
+    except json.JSONDecodeError as error:
+        raise ValueError(f'kb/benchmark.py compare: no JSON output ({error})') from None
+
+
+def write_test_counts(measures_file, folder):
+    """Write the test counts (ran, failures, errors) of the measures file measures_file into folder/tests.json. No
+    file when the measures file or its test counts are absent. Result: the path or None."""
+    measures = read_json_file(measures_file)
+    tests = (measures or {}).get('tests')
+    path = Path(folder) / 'tests.json'
+    path.unlink(missing_ok=True)
+    if not isinstance(tests, dict):
+        return None
+    write_json(path, {key: tests.get(key) for key in ('ran', 'failures', 'errors')})
+    return path
+
+
+def revert_message(iteration, change):
+    """The commit message of the revert of an applied change: revert(SCOPE): iteration N, the generalization check
+    failed, CHANGE (message_parts)."""
+    scope, title = message_parts(change['files'], change.get('reason'))
+    return f'revert({scope}): iteration {iteration}, {GENERALIZATION_REASON}, {title}'
+
+
+def commit_with_subject(root, subject, tag):
+    """The newest commit of the range TAG..HEAD (HEAD without tag) of root whose subject equals subject, else None."""
+    log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
+    if log.returncode != 0:
+        raise ValueError(f'git log: {log.stderr.strip()}')
+    for line in log.stdout.splitlines():
+        commit, _, text = line.partition(' ')
+        if text == subject:
+            return commit
+    return None
+
+
+def revert_change(context, change, folder):
+    """Revert the commit of the applied change change of step builder-change and write its proposal (write_proposal).
+    The command writes the reverse diff of the commit into folder/revert-K.patch and applies and commits it
+    (apply_to_repo: explicit path list, commit lock). A resume takes the commit of the range TAG..HEAD (tag of step
+    start) whose subject equals the message of the revert (commit_with_subject) and applies no second reverse diff.
+    Result: the change with the status proposal, the keys proposal, revert_commit and the reason in kept_as_proposal."""
+    root, iteration, number = context['root'], context['iteration'], change['number']
+    files, message = change['files'], revert_message(iteration, change)
+    revert = commit_with_subject(root, message, (context['outputs'].get('start') or {}).get('tag'))
+    if revert is None:
+        diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
+        if diff.returncode != 0 or not diff.stdout:
+            raise ValueError(f'git diff of commit {change["commit"]}: {diff.stderr.strip() or "no difference"}')
+        patch = Path(folder) / f'revert-{number}.patch'
+        patch.parent.mkdir(parents=True, exist_ok=True)
+        patch.write_text(diff.stdout, encoding='utf-8')
+        revert = apply_to_repo(root, patch, files, message)
+    record = json.loads(Path(change['change']).read_text(encoding='utf-8'))
+    patch_file = Path(record['patch'])
+    patch_file = patch_file if patch_file.is_absolute() else Path(change['change']).parent / patch_file
+    proposal = write_proposal(Path(context['out']) / f'iteration-{iteration}' / 'proposals', number, iteration, record,
+                              files, patch_file.read_text(encoding='utf-8'), change.get('test_result'))
+    change.update(status='proposal', proposal=str(proposal), revert_commit=revert, revert_message=message,
+                  kept_as_proposal=list(change.get('kept_as_proposal') or []) + [GENERALIZATION_REASON])
+    return change
+
+
+def revert_applied_changes(context, folder):
+    """Turn each applied change of DIR/iteration-N/builder-change/builder-change.json into a proposal (revert_change):
+    the command updates builder-change.json, changes/K.result.json, the task builder-change.K (result proposal) and
+    adds the task builder-change.K.revert (kind commit, level 1) to tasks.jsonl. The command reverts the applied changes
+    from the newest commit to the oldest commit: the reverse diff of an older commit then applies on HEAD also when a
+    newer change of the iteration changed the same lines. A failure of one revert writes into
+    to-review.md and stops no other revert. Result: one record per applied change (number, commit, revert_commit,
+    proposal, error)."""
+    path = (context['outputs'].get('builder-change') or {}).get('builder_change')
+    summary = read_json_file(path)
+    if not summary:
+        return []
+    records, tasks, reverted = [], [], {}
+    applied = [change for change in summary.get('changes', []) if change.get('status') == 'applied'
+               and change.get('commit')]
+    for change in reversed(applied):
+        record = dict(number=change['number'], commit=change['commit'], revert_commit=None, proposal=None, error=None)
+        try:
+            revert_change(context, change, folder)
+            record.update(revert_commit=change['revert_commit'], proposal=change['proposal'])
+            write_json(Path(path).parent / 'changes' / f'{change["number"]}.result.json', change)
+            reverted[f'builder-change.{change["number"]}'] = change
+            tasks.append(dict(task_id=f'builder-change.{change["number"]}.revert', kind='commit', difficulty_level=1,
+                              task_size=1, actual_size={'files': len(change['files'])},
+                              agent=context['run_config']['difficulty_levels'].get('1'), origin='code', result='done',
+                              seconds=None, commit=change['revert_commit']))
+        except Exception as error:  # a failure of one revert stops no other revert
+            record['error'] = f'{type(error).__name__}: {error}'
+            append_review(review_file(context), f'Step measure-after: revert of change {change["number"]}',
+                          f'Iteration {context["iteration"]}: the generalization check failed; the revert of commit '
+                          f'`{change["commit"]}` failed: {record["error"]}. The change stays applied. File: `{path}`.')
+        records.append(record)
+    write_json(path, summary)
+    lines = read_jsonl(tasks_path(context))
+    for task in lines:
+        if task['task_id'] in reverted:
+            task['result'] = 'proposal'
+    write_jsonl(tasks_path(context), lines)
+    if tasks:
+        record_tasks(tasks_path(context), tasks)
+    return records
+
+
+def generalization_check(context, outputs):
+    """The generalization check of the key generalization (targets, out) of the iteration file. The command copies the
+    tracked files of the tag of step start and of HEAD (copy_tracked) into OUT/trees/before and OUT/trees/after, runs
+    kb/benchmark.py run of each copy on the targets with --out OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3
+    (run_benchmark) and removes the copies. The command writes the test counts of step measure into
+    OUT/before/tests.json and of step measure-after into OUT/after/tests.json, then runs kb/benchmark.py compare
+    OUT/before OUT/after (compare_runs). A failed check turns each applied change of the iteration into a proposal
+    (revert_applied_changes). A run or a compare that fails, or a compare without result (passed null: a measure of M1
+    to M5 without value), gives the status unavailable: the command reverts nothing and writes the cause into
+    to-review.md. Before the reverts, the command writes OUT/generalization.json with the compare result, the status
+    failed and the commit head (HEAD of the side after). A resume that reads this file with the status failed, the same
+    iteration and the same tag runs no benchmark again and goes on with the reverts; the records of the earlier reverts
+    stay in the key reverted. Result: the content of OUT/generalization.json (status passed, failed or unavailable)."""
+    root, entry, iteration = context['root'], context['entry'], context['iteration']
+    folder = Path(context['out']) / entry['generalization']['out']
+    targets = [str(repo_path(root, path).resolve()) for path in entry['generalization']['targets']]
+    tag = (context['outputs'].get('start') or {}).get('tag')
+    earlier = read_json_file(folder / GENERALIZATION_FILE)
+    if (isinstance(earlier, dict) and earlier.get('status') == 'failed' and earlier.get('iteration') == iteration
+            and earlier.get('tag') == tag):
+        return revert_failed_check(context, folder, earlier)
+    check = dict(iteration=iteration, targets=targets, out=str(folder), tag=tag, head=None, runs={}, test_counts={},
+                 compare=None, status=None, worse=[], unavailable=[], reverted=[], errors=[],
+                 file=str(folder / GENERALIZATION_FILE))
+    head = git(root, 'rev-parse', 'HEAD')
+    if head.returncode == 0:
+        check['head'] = head.stdout.strip()
+    else:
+        check['errors'].append(f'after: git rev-parse HEAD: {head.stderr.strip()}')
+    for side, revision in (('before', tag), ('after', check['head'])):
+        if revision is None:
+            if side == 'before':
+                check['errors'].append(f'{side}: step start holds no tag')
+            continue
+        tree = folder / 'trees' / side
+        try:
+            if tree.exists():
+                shutil.rmtree(tree)
+            copy_tracked(root, tree, revision)
+            run_result = run_benchmark(tree, targets, folder / side)
+            check['runs'][side] = run_result
+            if run_result['returncode'] != 0:
+                check['errors'].append(f'{side}: kb/benchmark.py run exit code {run_result["returncode"]} (output '
+                                       f'{run_result["output"]})')
+        except Exception as error:
+            check['errors'].append(f'{side}: {type(error).__name__}: {error}')
+        finally:
+            if tree.exists():
+                shutil.rmtree(tree)
+    for side, measures_file in (('before', (context['outputs'].get('measure') or {}).get('measures')),
+                                ('after', outputs.get('measures'))):
+        written = write_test_counts(measures_file, folder / side)
+        check['test_counts'][side] = str(written) if written else None
+    if not check['errors']:
+        try:
+            check['compare'] = compare_runs(folder / 'before', folder / 'after')
+        except Exception as error:
+            check['errors'].append(f'compare: {type(error).__name__}: {error}')
+    if not check['errors']:
+        check['worse'] = check['compare'].get('worse', [])
+        check['unavailable'] = check['compare'].get('unavailable', [])
+        if check['compare'].get('passed') is None and not check['worse']:
+            check['errors'].append(f'compare: no result; the measures {", ".join(check["unavailable"])} have no value '
+                                   f'in one of the run folders')
+    if check['errors']:
+        check['status'] = UNAVAILABLE
+        append_review(review_file(context), 'Step measure-after: generalization check unavailable',
+                      f'Iteration {iteration}: {"; ".join(check["errors"])}. The command reverts no change. File: '
+                      f'`{check["file"]}`.')
+    else:
+        check['status'] = 'passed' if check['compare']['passed'] else 'failed'
+    write_json(folder / GENERALIZATION_FILE, check)
+    if check['status'] == 'failed':
+        append_review(review_file(context), 'Step measure-after: generalization check failed',
+                      f'Iteration {iteration}: the measures {", ".join(check["worse"])} moved in their bad direction. '
+                      f'The command turns each applied change into a proposal. File: `{check["file"]}`.')
+        return revert_failed_check(context, folder, check)
+    return check
+
+
+def revert_failed_check(context, folder, check):
+    """The reverts of the failed check check (revert_applied_changes). The records of the reverts join the records of
+    an earlier call (key reverted, one record per change number). Result: check, written into OUT/generalization.json."""
+    records = {record['number']: record for record in check.get('reverted') or []}
+    for record in revert_applied_changes(context, folder):
+        records[record['number']] = record
+    check['reverted'] = list(records.values())
+    write_json(folder / GENERALIZATION_FILE, check)
+    return check
 
 
 def measured_by(check, measured):
@@ -2749,6 +3033,10 @@ def step_report(context):
                    if summary.get(key) == UNAVAILABLE]
     unavailable += [dict(step=name, measure='measures.json', error='no file') for name, summary in
                     (('measure', before), ('measure-after', after)) if summary == UNAVAILABLE]
+    generalization = read_json_file((outputs.get('measure-after') or {}).get('generalization'))
+    if (generalization or {}).get('status') == UNAVAILABLE:
+        unavailable.append(dict(step='measure-after', measure='generalization',
+                                error='; '.join(generalization.get('errors') or [])))
     tasks = finish_tasks(out / f'iteration-{iteration}' / TASKS_FILE)
     report = dict(
         identity=dict(kb=entry['kb'], iteration=iteration, tag=(line or {}).get('tag'),
@@ -2773,9 +3061,14 @@ def step_report(context):
                              for change in (builder or {}).get('changes', [])],
             proposals=proposals,
             content_change={key: (content or {}).get(key) for key in ('build_step', 'agent_steps', 'items',
-                                                                      'returncode', 'build_status', 'next_step')}),
+                                                                      'returncode', 'build_status', 'next_step')},
+            generalization=None if generalization is None else {
+                key: generalization.get(key) for key in ('file', 'status', 'worse', 'unavailable', 'reverted',
+                                                         'errors')}),
         failed_checks=dict(checks=failed_checks(after if after != UNAVAILABLE else before,
-                                                'measure-after' if after != UNAVAILABLE else 'measure', close)),
+                                                'measure-after' if after != UNAVAILABLE else 'measure', close)
+                           + ([dict(step='measure-after', check='generalization', worse=generalization['worse'])]
+                              if (generalization or {}).get('status') == 'failed' else [])),
         missing_inputs=dict(refusals=refusals, unavailable_measures=unavailable, steps=steps),
         tasks=dict(tasks=[{key: task.get(key) for key in ('task_id', 'kind', 'difficulty_level', 'task_size',
                                                           'actual_size', 'result', 'seconds')} for task in tasks],

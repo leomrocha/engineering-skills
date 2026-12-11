@@ -2018,5 +2018,221 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                                 if line['kind'] == 'content-change'), sorted(line['task_id'] for line in lines))
 
 
+
+GENERALIZATION = {'targets': ['kb/demo/sources.jsonl'], 'out': 'generalization'}
+REVERT_SUBJECT = 'revert(tests): iteration 1, the generalization check failed, demo test checks a positive number'
+
+
+def benchmark_stub(values, seen, returncodes=None):
+    """A stub of improve.run_benchmark: it records the text of tests/test_demo.py of the copy tree by side (the last
+    part of the folder) in seen and writes FOLDER/t/RUN/result.json with the measure values values[SIDE]."""
+    def run(tree, targets, folder):
+        side = Path(folder).name
+        seen[side] = (Path(tree) / DEMO_FILE).read_text(encoding='utf-8')
+        seen[f'{side}-targets'] = list(targets)
+        run_dir = Path(folder) / 't' / '20261211T000000'
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / 'result.json').write_text(json.dumps(dict(run='20261211T000000', measures={
+            code: dict(value=value) for code, value in values[side].items()})), encoding='utf-8')
+        return dict(command=['stub'], returncode=(returncodes or {}).get(side, 0), output=str(folder))
+    return run
+
+
+class GeneralizationCheckTest(MeasureRepoTestCase):
+    """Generalization check of step measure-after: an applied change, then kb/benchmark.py compare of the run folders
+    before and after (stub of the benchmark runs, real compare command)."""
+
+    def setUp(self):
+        super().setUp()
+        for key, value in (('user.name', 'test'), ('user.email', 'test@example.org')):
+            subprocess.run(['git', '-C', str(self.repo.root), 'config', key, value], check=True)
+        self.folder = self.repo.root / 'tmp/loop/iteration-1/builder-change'
+
+    git = BuilderChangeTest.git
+    deliver = BuilderChangeTest.deliver
+
+    def run_check(self, values, returncodes=None, last_step='measure-after'):
+        steps = builder_steps()
+        steps['measure-after'] = improve.STEP_FUNCTIONS['measure-after']
+        if last_step == 'report':
+            steps.update(close=improve.STEP_FUNCTIONS['close'], report=improve.STEP_FUNCTIONS['report'])
+        options = ('--apply-changes',)
+        code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                     generalization=GENERALIZATION)
+        self.assertEqual(code, 3, err)
+        self.deliver(demo_patch('self.assertTrue(number)'))
+        seen = {}
+        with mock.patch.object(improve, 'run_benchmark', benchmark_stub(values, seen, returncodes)):
+            code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
+                                         generalization=GENERALIZATION)
+        self.assertEqual(code, 0 if last_step == 'report' else 3, err)
+        self.assertEqual(self.status()[(1, 'measure-after')], 'done')
+        changes = self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']
+        return self.repo.read('tmp/loop/generalization/generalization.json'), changes, seen
+
+    def test_failed_check_reverts_the_applied_change_into_a_proposal(self):
+        before = dict(M1=2, M2=0.5, M3=0.5, M4=1, M5=0.5)
+        check, changes, seen = self.run_check(dict(before=before, after=dict(before, M1=3, M3=0.6)),
+                                              last_step='report')
+        self.assertEqual((check['status'], check['worse']), ('failed', ['M1']))
+        self.assertIn('self.assertEqual(number, 0)', seen['before'])
+        self.assertIn('self.assertTrue(number)', seen['after'])
+        self.assertEqual(seen['before-targets'], [str(self.repo.root / 'kb/demo/sources.jsonl')])
+        self.assertFalse((self.repo.root / 'tmp/loop/generalization/trees/before').exists())
+        self.assertFalse((self.repo.root / 'tmp/loop/generalization/trees/after').exists())
+        counts = {side: self.repo.read(f'tmp/loop/generalization/{side}/tests.json') for side in ('before', 'after')}
+        self.assertEqual(counts['after']['failures'], 0)
+        self.assertGreater(counts['before']['failures'], 0)
+        head = self.git('rev-parse', 'HEAD')
+        self.assertEqual(self.git('log', '-1', '--format=%s', head), REVERT_SUBJECT)
+        self.assertEqual(self.git('log', '-1', '--format=%s', 'HEAD^'), 'fix(tests): iteration 1, demo test checks '
+                                                                        'a positive number')
+        self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), DEMO_FILE)
+        self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertEqual([(change['status'], change['revert_commit'], change['kept_as_proposal'][-1])
+                          for change in changes], [('proposal', head, 'the generalization check failed')])
+        self.assertEqual(check['reverted'], [dict(number=1, commit=changes[0]['commit'], revert_commit=head,
+                                                  proposal=changes[0]['proposal'], error=None)])
+        self.assertEqual(self.repo.read('tmp/loop/iteration-1/builder-change/changes/1.result.json')['status'],
+                         'proposal')
+        proposal = self.repo.read('tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual((proposal['files'], proposal['tests'], proposal['finding']),
+                         ([DEMO_FILE], [TEST_FAILURE], [['tests.failure', TEST_FAILURE]]))
+        self.assertEqual(Path(proposal['patch']).read_text(encoding='utf-8'), demo_patch('self.assertTrue(number)'))
+        tasks = {task['task_id']: task for task in self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')}
+        self.assertEqual(tasks['builder-change.1']['result'], 'proposal')
+        self.assertEqual((tasks['builder-change.1.revert']['kind'], tasks['builder-change.1.revert']['difficulty_level'],
+                          tasks['builder-change.1.revert']['commit']), ('commit', 1, head))
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step measure-after: generalization check failed', review)
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        self.assertEqual(report['changes_and_proposals']['generalization']['status'], 'failed')
+        self.assertEqual([change['status'] for change in report['changes_and_proposals']['builder_changes']],
+                         ['proposal'])
+        self.assertIn(str(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json'),
+                      report['changes_and_proposals']['proposals'])
+        self.assertIn(dict(step='measure-after', check='generalization', worse=['M1']),
+                      report['failed_checks']['checks'])
+
+    def test_passed_check_keeps_the_applied_change(self):
+        before = dict(M1=2, M2=0.5, M3=0.5, M4=1, M5=0.5)
+        check, changes, _ = self.run_check(dict(before=before, after=dict(before, M1=1, M2=0.7)))
+        self.assertEqual((check['status'], check['worse'], check['reverted']), ('passed', [], []))
+        moves = {entry['code']: entry['move'] for entry in check['compare']['measures'] + check['compare']['tests']}
+        self.assertEqual(moves, dict(M1='better', M2='better', M3='same', M4='same', M5='same',
+                                     **{'tests.failures': 'better', 'tests.errors': 'same'}))
+        self.assertEqual([change['status'] for change in changes], ['applied'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), changes[0]['commit'])
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals').exists())
+
+    def test_failed_benchmark_run_gives_unavailable_and_reverts_nothing(self):
+        before = dict(M1=2)
+        check, changes, _ = self.run_check(dict(before=before, after=dict(M1=9)), returncodes=dict(after=2))
+        self.assertEqual((check['status'], check['compare'], check['reverted']), ('unavailable', None, []))
+        self.assertIn('after: kb/benchmark.py run exit code 2', check['errors'][0])
+        self.assertEqual([change['status'] for change in changes], ['applied'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), changes[0]['commit'])
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step measure-after: generalization check unavailable', review)
+
+    def test_benchmark_command_of_the_check(self):
+        command = improve.benchmark_command('/t', ['/a.pdf', '/b.pdf'], Path('/o/after'))
+        self.assertEqual(command[1:], ['-B', '/t/kb/benchmark.py', 'run', '--targets', '/a.pdf', '/b.pdf', '--out',
+                                       '/o/after', '--db', '/o/after/kb.sqlite3', '--no-agents'])
+
+    def test_compare_without_result_gives_unavailable_and_reverts_nothing(self):
+        check, changes, _ = self.run_check(dict(before=dict(M1=2), after=dict(M1=2)))
+        self.assertEqual((check['status'], check['worse'], check['unavailable'], check['reverted']),
+                         ('unavailable', [], ['M2', 'M3', 'M4', 'M5'], []))
+        self.assertIsNone(check['compare']['passed'])
+        self.assertIn('compare: no result', check['errors'][0])
+        self.assertEqual([change['status'] for change in changes], ['applied'])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), changes[0]['commit'])
+
+    def commit_demo(self, number, text, reason):
+        """Commit tests/test_demo.py with the text text and write the change file K.json with its patch and the
+        entry of builder-change.json of an applied change number."""
+        path = self.repo.root / DEMO_FILE
+        old = path.read_text(encoding='utf-8')
+        patch = ''.join(difflib.unified_diff(old.splitlines(keepends=True), text.splitlines(keepends=True),
+                                             f'a/{DEMO_FILE}', f'b/{DEMO_FILE}'))
+        path.write_text(text, encoding='utf-8')
+        self.git('commit', '-q', '-m', improve.commit_message(1, [DEMO_FILE], reason), '--', DEMO_FILE)
+        changes = self.folder / 'changes'
+        changes.mkdir(parents=True, exist_ok=True)
+        (changes / f'{number}.patch').write_text(patch, encoding='utf-8')
+        (changes / f'{number}.json').write_text(json.dumps(dict(
+            finding=[['tests.failure', TEST_FAILURE]], patch=str(changes / f'{number}.patch'), tests=[TEST_FAILURE],
+            reason=reason, evidence=[])), encoding='utf-8')
+        return dict(number=number, status='applied', commit=self.git('rev-parse', 'HEAD'), files=[DEMO_FILE],
+                    change=str(changes / f'{number}.json'), test_result=None, reason=reason)
+
+    def test_two_changes_of_one_file_revert_from_the_newest_commit(self):
+        first = DEMO_TESTS.replace('self.assertEqual(number, 0)', 'self.assertTrue(number)')
+        changes = [self.commit_demo(1, first, 'demo test checks a true number'),
+                   self.commit_demo(2, first.replace('self.assertTrue(number)', 'self.assertGreater(number, 0)'),
+                                    'demo test checks a positive number')]
+        summary = self.folder / 'builder-change.json'
+        summary.write_text(json.dumps(dict(changes=changes)), encoding='utf-8')
+        context = dict(root=self.repo.root, iteration=1, out=self.repo.root / 'tmp/loop',
+                       outputs={'builder-change': {'builder_change': str(summary)}, 'start': {'tag': self.repo.head}},
+                       run_config={'difficulty_levels': {'1': {'agent': 'level-1'}}})
+        folder = self.repo.root / 'tmp/loop/generalization'
+        records = improve.revert_applied_changes(context, folder)
+        self.assertEqual([(record['number'], record['error']) for record in records], [(2, None), (1, None)])
+        self.assertEqual((self.repo.root / DEMO_FILE).read_text(encoding='utf-8'), DEMO_TESTS)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        subjects = self.git('log', '-2', '--format=%s').splitlines()
+        self.assertEqual(subjects, [improve.revert_message(1, changes[0]), improve.revert_message(1, changes[1])])
+        written = json.loads(summary.read_text(encoding='utf-8'))['changes']
+        self.assertEqual([change['status'] for change in written], ['proposal', 'proposal'])
+        for number in (1, 2):
+            self.assertTrue((self.repo.root / f'tmp/loop/iteration-1/proposals/P-{number}.json').is_file())
+        # Resume after an interruption before the write of builder-change.json: change 2 holds the status applied
+        # again; its revert commit is not the last commit. The command takes this commit and applies no reverse diff.
+        head = self.git('rev-parse', 'HEAD')
+        written[1].update(status='applied')
+        summary.write_text(json.dumps(dict(changes=written)), encoding='utf-8')
+        records = improve.revert_applied_changes(context, folder)
+        self.assertEqual([(record['number'], record['revert_commit'], record['error']) for record in records],
+                         [(2, self.git('rev-parse', 'HEAD^'), None)])
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+
+    def test_resume_after_the_revert_runs_no_benchmark_and_keeps_the_revert(self):
+        before = dict(M1=2, M2=0.5, M3=0.5, M4=1, M5=0.5)
+        check, changes, _ = self.run_check(dict(before=before, after=dict(before, M1=3)))
+        head = self.git('rev-parse', 'HEAD')
+        self.assertEqual(check['status'], 'failed')
+        self.assertEqual(check['head'], changes[0]['commit'])
+        # Interruption after the revert commit and before the write of builder-change.json and of the step record.
+        state = self.repo.read('tmp/loop/state.json')
+        state['finished'] = [record for record in state['finished'] if record['step'] != 'measure-after']
+        (self.repo.root / 'tmp/loop/state.json').write_text(json.dumps(state), encoding='utf-8')
+        path = self.repo.root / 'tmp/loop/iteration-1/builder-change/builder-change.json'
+        summary = json.loads(path.read_text(encoding='utf-8'))
+        for change in summary['changes']:
+            for key in ('proposal', 'revert_commit', 'revert_message'):
+                change.pop(key)
+            change.update(status='applied', kept_as_proposal=change['kept_as_proposal'][:-1])
+        path.write_text(json.dumps(summary), encoding='utf-8')
+        check_file = self.repo.root / 'tmp/loop/generalization/generalization.json'
+        check_file.write_text(json.dumps(dict(check, reverted=[])), encoding='utf-8')
+        seen = {}
+        steps = builder_steps()
+        steps['measure-after'] = improve.STEP_FUNCTIONS['measure-after']
+        with mock.patch.object(improve, 'run_benchmark', benchmark_stub(dict(before=before, after=before), seen)):
+            code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=('--apply-changes',),
+                                         generalization=GENERALIZATION)
+        self.assertEqual(code, 3, err)
+        self.assertEqual(seen, {})
+        self.assertEqual(self.git('rev-parse', 'HEAD'), head)
+        check = self.repo.read('tmp/loop/generalization/generalization.json')
+        self.assertEqual((check['status'], [record['revert_commit'] for record in check['reverted']]),
+                         ('failed', [head]))
+        changes = self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']
+        self.assertEqual([(change['status'], change['revert_commit']) for change in changes], [('proposal', head)])
+
+
 if __name__ == '__main__':
     unittest.main()
