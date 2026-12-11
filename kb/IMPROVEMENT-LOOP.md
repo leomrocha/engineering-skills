@@ -232,6 +232,33 @@ The run configuration maps each task difficulty level to an agent configuration 
 
 Code writes each task into `DIR/iteration-N/tasks.jsonl`: the task identifier, the task kind, the task difficulty level, the task size, the actual size (values with units, for example `{"decisions": 100}`), the agent configuration of the run configuration, the result and the seconds.
 
+### Initial values
+
+The implementation of the task difficulty level and the task size set the values of this section. This specification gives no value of its own. The owner records a decision on these values in the line "Owner decision". The line has one of two forms. The form "Owner decision: none." states that the owner recorded no decision. The form "Owner decision: YYYY-MM-DD: TEXT." gives the date of the owner decision and its text. Until the owner records a decision, each value stays open work. A test of `tests/test_improve.py` compares each value of this section with the code of `kb/improve.py` and with the prompt files.
+
+Owner decision: none.
+
+Values in `kb/improve.py`:
+
+- `LEVEL_2_LISTS`: `triage_rule_unchecked`, `document_without_term_run`, `document_without_recognition`. An item of these check lists gets task difficulty level 2. An item of each other check list gets task difficulty level 3.
+- `BUILDER_CHANGE_INITIAL`: initial task difficulty level 3, initial task size 1.
+
+Values in the prompt files of `skills/knowledge-curation/agents/`:
+
+- `benchmark-answer.md`: initial task difficulty level 3, initial task size 1.
+- `benchmark-builder.md`: initial task difficulty level 3, initial task size 3.
+- `benchmark-question_writer.md`: initial task difficulty level 3, initial task size 1.
+- `benchmark-sample_checker.md`: initial task difficulty level 3, initial task size 1.
+- `checks.md`: initial task difficulty level 3, initial task size 2.
+- `cq-writer.md`: initial task difficulty level 3, initial task size 1.
+- `decision-review.md`: initial task difficulty level 3, initial task size 1.
+- `facts.md`: initial task difficulty level 3, initial task size 2.
+- `meanings.md`: initial task difficulty level 3, initial task size 2.
+- `pdf-recovery.md`: initial task difficulty level 3, initial task size 1.
+- `pdf.md`: initial task difficulty level 3, initial task size 1.
+- `terms.md`: initial task difficulty level 3, initial task size 3.
+- `verified-improvement.md`: initial task difficulty level 3, initial task size 1.
+
 ## Retry
 
 No step retries a failed task inside the iteration. A failed task becomes an open finding. A later iteration retries it with a changed input: a smaller batch, a higher task difficulty level or added sources.
