@@ -97,7 +97,7 @@ class BuiltDatabaseTests(unittest.TestCase):
         cls.expect = json.loads(EXPECT.read_text())
 
     def test_each_query_returns_the_expected_answer(self):
-        """DerivedFactQueryTests tests the questions of level L2."""
+        # The questions of level L2 run in DerivedFactQueryTests.
         results = {result['id']: result for result in ontology.competency(self.db, QUERIES)}
         for entry in self.expect:
             if entry['level'] == 'L2':

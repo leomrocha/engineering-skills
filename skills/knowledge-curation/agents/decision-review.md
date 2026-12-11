@@ -28,15 +28,16 @@ The coordinator gives these values:
 - `decision`, `reason`: the decision and its reason.
 - `candidate`: `null`, or an object with `method`, `occurrences`, `passage_id` and `noise`.
 - `docling`: `null`, or the path of the DoclingDocument file of the document.
+- `sources`: the text files that hold the written form. Each entry holds `document_id`, `file`, `format` (`docling` or `rdf`) and `span_keys` (the keys of the spans that hold the form). `sources` is `null` when the document has no text file, and `[]` when no text file holds the form. A decision with `document_id` `""` gets the text files of other documents.
 
 ## Commands
 
 Run each command from the repository root. Use `uv run` only.
 
-Command READ prints the key of each span that holds the string, and 160 characters of text on each side of each occurrence. Replace `DOCLING` with the value of `docling` and `WRITTEN_FORM` with the value of `written_form`:
+Command READ prints the key of each span that holds the string, and 160 characters of text on each side of each occurrence. Replace `FILE` and `FORMAT` with the values `file` and `format` of one entry of `sources` (for a decision without `sources`: the value of `docling` and `docling`), and `WRITTEN_FORM` with the value of `written_form`:
 
 ```
-uv run python -B -c "import re, sys; sys.path.insert(0, 'kb'); import passages; text, spans = passages.spans(sys.argv[1], 'docling'); form = sys.argv[2].lower(); [print(s['key'], '|', t[max(0, m.start() - 160):m.end() + 160]) for s in spans for t in [' '.join(text[s['start']:s['end']].split())] for m in re.finditer(r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(map(re.escape, form.split())) + r'(?![a-z0-9])', t.lower())]" DOCLING "WRITTEN_FORM"
+uv run python -B -c "import re, sys; sys.path.insert(0, 'kb'); import passages; text, spans = passages.spans(sys.argv[1], sys.argv[3]); form = sys.argv[2].lower(); [print(s['key'], '|', t[max(0, m.start() - 160):m.end() + 160]) for s in spans for t in [' '.join(text[s['start']:s['end']].split())] for m in re.finditer(r'(?<![a-z0-9])' + r'[^a-z0-9]+'.join(map(re.escape, form.split())) + r'(?![a-z0-9])', t.lower())]" FILE "WRITTEN_FORM" FORMAT
 ```
 
 The command compares lower case text. It accepts any run of space and punctuation between two words of the string, so `literal typedliteral` also matches `Literal := typedLiteral` and `ndez de` matches `Fernández, & De`.
@@ -60,12 +61,13 @@ Do these steps for each decision of `BATCH`, in the order of the file.
 
 1. **Check for a source file**
 
-   When `docling` is `null`, the decision has no source text. Write one `open_work` entry with the reason "the decision names no document file: no source text to read" and `passages` `[]`. Go to the next decision.
+   When `sources` is `[]`, no text file holds the form. Write one `open_work` entry with the reason "no source text of the knowledge base holds the written form" and `passages` `[]`. Go to the next decision.
+   When `sources` is `null` or absent and `docling` is `null`, the decision has no source text. Write one `open_work` entry with the reason "the decision names no document file: no source text to read" and `passages` `[]`. Go to the next decision.
 
 
 2. **Read the source text**
 
-   Run READ. When `candidate.passage_id` is given, run PASSAGE and read the span with that key first. Record each span key that you read. When READ prints no line, write one `open_work` entry with the reason "the string does not occur in the source text" and the span keys that you read. Go to the next decision.
+   Run READ on each entry of `sources`, and read the spans of its `span_keys` first. A decision without `sources`: run READ on `docling`. When `candidate.passage_id` is given, run PASSAGE and read the span with that key first. Record each span key that you read. When READ prints no line, write one `open_work` entry with the reason "the string does not occur in the source text" and the span keys that you read. Go to the next decision.
 
 
 3. **Test the reason**
