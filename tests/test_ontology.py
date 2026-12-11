@@ -852,5 +852,33 @@ SELECT object FROM kb_fact WHERE predicate='rdfs:subClassOf' AND subject=(SELECT
             results = {r['id']: r['status'] for r in ontology.competency(self.db, path)}
         self.assertEqual(results, {'CQ-LABEL': 'LOOKUP', 'CQ-LIKE': 'LOOKUP', 'CQ-TERM': 'PASS', 'CQ-JOIN': 'PASS'})
 
+class DefinitionListCoverageTests(unittest.TestCase):
+    def test_coverage_lists_each_item_without_entity(self):
+        """A fixture definition list, no particular knowledge base: an item has an entity by entity_id, by iri or by
+        the normalized form of its term."""
+        db = sqlite3.connect(':memory:')
+        db.execute('PRAGMA foreign_keys=ON')
+        relational.build(db, dict(evidence=[dict(FIXTURE_DOC, id='E1', locator='S1', claim='c')], rules=[]))
+        ontology.create(db)
+        section = db.execute('SELECT section_id FROM source_statement').fetchone()[0]
+        ontology.load(db, dict(
+            passages=[dict(passage_id='P1', section_id=section, locator='S1')],
+            domains=[dict(domain_id='general', label='General')],
+            entities=[dict(entity_id='ex:TermOne', kind='concept'),
+                      dict(entity_id='ex:Other', iri='http://example.org/stuff/1.0/TermThree', kind='concept'),
+                      dict(entity_id='ex:Four', kind='concept')],
+            meanings=[dict(meaning_id='m4', entity_id='ex:Four', domain_id='general', authority='domain_passage',
+                           definition='d', passage_id='P1')],
+            forms=[dict(meaning_id='m4', written_form='term  four', language='en', form_type='canonical')]))
+        items = ontology.read_definition_list(ROOT / 'tests' / 'fixtures' / 'definition_list.json')
+        result = ontology.definition_list_coverage(db, items)
+        self.assertEqual((result['items'], result['status']), (5, 'PARTIAL'))
+        self.assertEqual([i['item_id'] for i in result['without_entity']['items']], ['T2', 'T5'])
+        db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:TermTwo','concept')")
+        self.assertEqual(ontology.definition_list_coverage(db, items[:4])['status'], 'COVERED')
+        with self.assertRaises(ValueError):
+            ontology.definition_list_coverage(db, [dict(item_id='T9')])
+
+
 if __name__ == '__main__':
     unittest.main()

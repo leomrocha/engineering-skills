@@ -29,6 +29,7 @@
 
    - `src/ontology-engineering/oops/extract_oops.py` reads the Java and JSP files of the folder `--sources` and writes `pitfalls.json` to the path `--out` (8 unimplemented pitfalls, 19 categories, importance labels).
    - `src/ontology-engineering/oops/catalogue.py` reads `OC-S035.html` (`--html`) and `pitfalls.json` (`--pitfalls`) and writes `catalogue.json` to the path `--out` (41 pitfalls P01 to P41, 19 categories, 3 importance levels, 12 page references, locators; no detection logic).
+   - `src/ontology-engineering/oops/pitfall_records.py` reads the catalogue (`--catalogue`), the DoclingDocument extraction of `OC-S035.html` (`--extraction`) and the passages of the page in the database (`--db`, read-only). It writes a load file (`--out`) with one entity `oc:OOPSPitfallPnn` (kind `concept`), one meaning and one canonical form per pitfall, and a source definition list (`--list-out`) for `kb/ontology.py definition-coverage`. Each definition is the page text of the pitfall and cites the passage of its section of the page.
    - `kb/ontology-engineering/oops_catalogue.json` is the catalogue file that the repository tracks. Its key `inputs` names each input file with its name, role and SHA-256.
 
 2. **Content**

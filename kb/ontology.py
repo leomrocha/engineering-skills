@@ -17,6 +17,9 @@ Commands (JSON output):
                              folder of --db; --rules gives another file), then from kb/triage_rules.json (kb/triage.py)
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
                              without extraction record; two shares per document (document_shares)
+  definition-coverage FILE   coverage check of a source definition list: each item of FILE without an entity
+                             (function definition_list_coverage). FILE: a JSON list of items, or an object with the
+                             key items. Item keys: item_id, and entity_id, iri or term
   verify-extraction FILE [--edition ID] [--format F] [--on DATE]
                              compute text_sha256 and the span count of an extracted file, set span_count and
                              verified_on of each extraction record with that text_sha256. The workflow script runs it;
@@ -1313,6 +1316,45 @@ def coverage(db):
     return out
 
 
+def read_definition_list(path):
+    """Read a source definition list file: a JSON object with the key items, or a JSON list of items."""
+    data = json.loads(Path(path).read_text(encoding='utf-8'))
+    items = data.get('items') if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError(f'{path}: no list of items (a JSON list, or an object with the key items)')
+    return items
+
+
+def definition_list_coverage(db, items):
+    """Coverage check of a source definition list. A source definition list is the list of the terms that one source
+    defines, for example the pitfall catalogue of a tool. Each item is an object with the key item_id (the identifier
+    of the item in the source) and at least one of the keys entity_id, iri and term.
+
+    An item has an entity when kb_entity holds its entity_id or its iri. An item without entity_id and without iri
+    has an entity when a meaning of an entity holds a lexical form with the normalized string of its term.
+    Key without_entity: each item without an entity, as given. Status COVERED when the list is empty, else PARTIAL.
+    """
+    without = []
+    for number, item in enumerate(items, 1):
+        if not isinstance(item, dict) or not item.get('item_id'):
+            raise ValueError(f'item {number} of the definition list: no item_id')
+        keys = [k for k in ('entity_id', 'iri', 'term') if item.get(k)]
+        if not keys:
+            raise ValueError(f"item {item['item_id']} of the definition list: no entity_id, iri or term")
+        if item.get('entity_id') or item.get('iri'):
+            found = db.execute('SELECT 1 FROM kb_entity WHERE entity_id=? OR iri=?',
+                               (item.get('entity_id'), item.get('iri'))).fetchone()
+        else:
+            found = db.execute('SELECT 1 FROM kb_meaning_form mf JOIN kb_lexical_form f ON f.form_id=mf.form_id '
+                               'JOIN kb_meaning m ON m.meaning_id=mf.meaning_id '
+                               'JOIN kb_entity e ON e.entity_id=m.entity_id WHERE f.normalized=?',
+                               (normalize(item['term']),)).fetchone()
+        if found is None:
+            without.append(item)
+    return dict(items=len(items), without_entity=dict(count=len(without), items=without),
+                status='COVERED' if not without else 'PARTIAL')
+
+
 def _share(part, whole):
     return round(part / whole, 4) if part is not None and whole else None
 
@@ -2071,6 +2113,7 @@ def main():
     sub.add_parser('explain').add_argument('fact_id')
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
+    sub.add_parser('definition-coverage').add_argument('file', type=Path)
     check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure')}
     for name, command in check_parsers.items():
         command.add_argument('--defects', type=Path, required=True,
@@ -2167,6 +2210,8 @@ def main():
         data = json.loads(a.file.read_text())
         if not isinstance(data, dict):
             raise ValueError(f'{a.file}: not a JSON object')
+    elif a.action == 'definition-coverage':
+        data = read_definition_list(a.file)
     db = open_db(a.db, open_mode, a.archive)
     try:
         result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
@@ -2222,6 +2267,8 @@ def _run(a, db, data, as_of, writes, values):
             result = dict(closure(db, rules.pop('rules')), triage_rules=rules)
         elif a.action == 'coverage':
             result = coverage(db)
+        elif a.action == 'definition-coverage':
+            result = definition_list_coverage(db, data)
         elif a.action == 'structure':
             result = structure(db, values['declaration'], values['upper'])
         elif a.action == 'verify-extraction':
