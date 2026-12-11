@@ -1121,7 +1121,7 @@ def item_of(name, row):
 
 
 def finding_key(kb, check, item):
-    return (kb, check, json.dumps(item, ensure_ascii=False, sort_keys=True))
+    return (kb, *pair_key(check, item))
 
 
 def collect_defects(folder, measures):
@@ -1130,7 +1130,7 @@ def collect_defects(folder, measures):
     found, measured = {}, []
 
     def add(check, item, cause, source, row):
-        key = (check, json.dumps(item, ensure_ascii=False, sort_keys=True))
+        key = pair_key(check, item)
         found.setdefault(key, dict(check=check, item=item, cause=cause, measure=source, rows=[]))['rows'].append(row)
 
     gate = measures.get('gate')
@@ -1626,12 +1626,12 @@ def content_tasks(step, items, prompt, config, files, unsolved=frozenset()):
     """The tasks of the agent step step of step content-change: items, the items of DIR/iteration-N/content-change/STEP.json
     (runtime fact: the check lists of the items give the level, their count the size), else the initial values of the
     prompt file prompt. files: the keys file (STEP.json) and done_file (the marker file of the build). unsolved: the
-    [check, item] pairs of the unsolved tasks of the step of the earlier iterations (unsolved_items): a task of the level
-    3 whose items each belong to unsolved gets ESCALATED_LEVEL."""
+    [check, item] pairs of the unsolved tasks of the step of the earlier iterations (unsolved_items, keys of pair_key):
+    a task of the level 3 whose items each belong to unsolved gets ESCALATED_LEVEL."""
     initial = prompt_task_values(prompt)
     level = items_level(items) or initial['level']
     findings = [[item['check'], item['item']] for item in items]
-    if items and level >= 3 and all(tuple(pair) in unsolved for pair in findings):
+    if items and level >= 3 and all(pair_key(*pair) in unsolved for pair in findings):
         level = ESCALATED_LEVEL
     task = make_task(f'content-change.{step}', 'content-change', level,
                      task_size(len(items)) if items else initial['size'], {'rows': len(items)} if items else None,
@@ -1685,9 +1685,15 @@ def unsolved_tasks(out, iteration, kind):
 
 def unsolved_items(out, iteration, step):
     """The (check, item) pairs of the key findings of the unsolved tasks of the agent step step of step content-change
-    of the earlier iterations (unsolved_tasks)."""
-    return {tuple(pair) for task in unsolved_tasks(out, iteration, 'content-change') if task.get('step') == step
+    of the earlier iterations (unsolved_tasks), each in the form of pair_key."""
+    return {pair_key(*pair) for task in unsolved_tasks(out, iteration, 'content-change') if task.get('step') == step
             for pair in task.get('findings') or []}
+
+
+def pair_key(check, item):
+    """The hashable key of a (check, item) pair: the item as JSON text. An item of a gate defect list is a list of
+    cells (build.item_key), and a list has no hash."""
+    return (check, json.dumps(item, ensure_ascii=False, sort_keys=True))
 
 
 def builder_task(context, number, finding):
@@ -2880,7 +2886,7 @@ def step_close(context):
         for line in lines:
             if line['kb'] != entry['kb']:
                 continue
-            key = (line['check'], json.dumps(line['item'], ensure_ascii=False, sort_keys=True))
+            key = pair_key(line['check'], line['item'])
             known.add(key)
             defect = found.get(key)
             if defect is not None:
