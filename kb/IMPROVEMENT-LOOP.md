@@ -46,6 +46,31 @@
 
    The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files.
 
+
+10. **Target name**
+
+    A text that names one target of a round, for example `software`. The user writes it. Pattern: `^[A-Za-z0-9][A-Za-z0-9._-]*$`. Code gives an iteration without a target name a name of its own (section "Iteration file and command").
+
+
+11. **Round**
+
+    One pass of the improvement loop through all targets of the round file, with 1 iteration per target (section "Rounds").
+
+
+12. **Round file**
+
+    The JSON file of the user that holds the set of targets, the seed, the launch number and the count of rounds of the launch (section "Rounds").
+
+
+13. **Round folder (`RDIR`)**
+
+    The folder of the option `--out` of the command `round`. It lies under `./tmp/` or `_local/`, and Git ignores it. It holds the records of each round.
+
+
+14. **Launch**
+
+    One start of the driver of the loop by the user. The key `launch` of the round file numbers it.
+
 ## Improvement in place
 
 An iteration starts from the current knowledge base, the current build folder and the current code. No iteration rebuilds a knowledge base from scratch. No iteration deletes a knowledge base to start again.
@@ -69,8 +94,50 @@ The iteration file holds the key `iterations`: a list with 1 to 3 entries. Each 
 - `target`: the target of the iteration (section "Iteration target").
 - `held_out`: optional. The path of a file of competency questions and expected answers that no agent of the run reads (section "Held-out competency questions").
 - `generalization`: optional. The source list and the folder of the generalization check (section "Benchmark knowledge base").
+- `target_name`: optional. The target name of the iteration. Without the key, code takes the folder name of the knowledge base, `:` and the first 12 characters of the SHA-256 of the canonical JSON of the key `target`.
 
-`kb/improve.py` writes each output of iteration N into `DIR/iteration-N/`. Each step writes into `DIR/iteration-N/STEP/`.
+The optional top-level key `round` makes the iteration an iteration of a round (section "Rounds"). It holds the only key `dir`: the round folder `RDIR`. `RDIR` follows the rules of `DIR`. With the key `round`, the iteration file holds 1 entry, the entry holds the key `target_name`, and the entry holds no key `generalization`. `kb/improve.py` refuses the run with the exit code 2 when `RDIR` holds no open round or when `target_name` is not the target of the first position of the round without a progress line. The refusal text names only the target of the call. After a run with the exit code 0, `kb/improve.py` writes the progress line `done` of the position into `RDIR/round-N/progress.jsonl`. A second call with the options of a finished position returns 0 and writes nothing.
+
+`kb/improve.py` writes each output of iteration N into `DIR/iteration-N/`. Each step writes into `DIR/iteration-N/STEP/`. The line of `DIR/iterations.jsonl`, each file `STEP.json` of step `content-change`, each brief `briefs/K.json` of step `builder-change` and the section identity of the report hold the target name. In a round, the line of `DIR/iterations.jsonl` also holds the round and the position, and the section identity of the report holds the round, the seed, the position and the count of positions.
+
+## Rounds
+
+A round is one pass through all targets of the round file, with 1 iteration per target. The count of iterations of a round is the count of targets: 1 to 9. One call of `kb/improve.py` runs the iteration of one target, with an iteration file of 1 entry.
+
+The user decides the set of targets: the key `targets` of the round file. Code decides the order. The user still writes the input and the target of each iteration file (section "Iteration input").
+
+The round file holds these keys:
+
+- `seed`: an integer. Code takes the order of each round from it.
+- `launch`: an integer from 1. A new launch needs a higher value than the launch of each earlier round.
+- `rounds`: the fixed count of rounds of the launch, 1 to 3.
+- `targets`: a list of 1 to 9 different target names.
+- `probes` and `tolerance`: optional. The generalization check of a round reads them.
+
+`kb/improve.py` refuses each other key and each wrong value with the exit code 2.
+
+The order stays fixed inside a round. For each new round, code takes the next row of a Latin square from the seed. The square is a Williams square of the sorted target names. SHA-256 values of the seed order the labels and the rows of the square, so the order does not depend on the random generator of one interpreter version. Over the rounds of one block, each target takes each position 1 time. With an even count of targets, each target stands right before each other target 1 time per block. With an odd count of targets, 2 blocks (the square and its mirror) give this balance. Code tries at most 20 row orders per block and takes the first row order in which no round starts with the last target of the round before. When no row order passes, code takes the first row order and records `boundary_rule` `false`. With 2 targets, this rule cannot hold. A new round takes the next row of the block when the seed and the sorted targets equal the values of the round before. A full block starts the next block at row 0. A changed seed or a changed set of targets starts the next even block at row 0.
+
+The command `uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR` gives the next iteration. The command prints the maximum agent count of the launch: the count of rounds of the launch times the count of targets times the sum of the values of `agents_per_step` times the round count of a step (3). Then the command prints one JSON line with the key `next`:
+
+- `iteration`, with `round`, `position`, `of`, `target` and `seed`: the first position of the round without a progress line.
+- `round-check`, with `round`: each position of the round has a progress line, and the key `check` of the round is `null`.
+- `launch-complete`: the count of rounds of the launch reached the key `rounds`. The command starts no other round in this launch.
+
+The command starts a new round only when the round before has a value in the key `check`. The option `--skip TEXT` writes the progress line `skipped` with the reason `TEXT` for the current position. The option `--close TEXT` sets the key `check` to `{"status": "not run", "reason": TEXT}` and sets the key `end`, when each position has a progress line. `--close` also writes the report of the round.
+
+The option `--skip` changes nothing in `DIR/state.json`. A skipped position can leave an unfinished run in its output folder `DIR`, for example a step that waits for the files of its agents (exit code 3). The command refuses each other iteration file in that `DIR` (exit code 2). The user therefore runs the next iteration of the round in another output folder `DIR`. A call with the options of the unfinished run continues that run.
+
+An iteration of a round never takes a complete run of an earlier round. When `DIR/state.json` holds a complete run with the same options, the command starts a new iteration after the last iteration of that run. The progress line `done` of the round then names the new iteration.
+
+No agent and no brief names an earlier or a later target. The order lies only in `RDIR/round-N/round.json`, in `RDIR/rounds.jsonl` and in the report of the round. The command `round` prints only the next target. A refusal names only the target of the call. The files that `kb/improve.py` writes for agents (`STEP.json`, `briefs/K.json`) hold only the input, the target and the target name of their own iteration. The report of an iteration records the round, the seed and the position, and no order.
+
+Records of a round:
+
+- `RDIR/rounds.jsonl`: one line per round.
+- `RDIR/round-N/round.json`: the round, the launch, the seed, the block, the row, the sorted targets, the order, `boundary_rule`, the commit of `HEAD` at the start, the start, the end and the check.
+- `RDIR/round-N/progress.jsonl`: one line per finished position: the position, the target, the status (`done` or `skipped`), the knowledge base, the folder `DIR`, the iteration, the path of the report of the iteration, the reason and the time.
+- `RDIR/round-N/report.json` and `report.md`: the round, the launch, the seed, the block, the row, `boundary_rule`, the order, the commits at the start and at the end, the check and, per position, the target, the status, the knowledge base, the folder, the iteration, the path of its report and the measures, finding counts and proposals of its `report.json`.
 
 ## Steps of an iteration
 
@@ -128,6 +195,8 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 The input of an iteration is the set of material that the iteration processes. The user decides the input before the run starts. No agent, no script and no command chooses the input.
 
+In a round, the user decides the set of targets and code decides the order (section "Rounds"). The user writes the input and the target of the iteration file of each target. Code refuses an iteration of a round whose target name is not the next target of the order.
+
 The key `input` of the iteration file holds a list. Each entry holds the key `kind` and the keys of its kind:
 
 - `sources`: `ids`, a list of source identifiers of the `sources.jsonl` of the knowledge base folder.
@@ -157,7 +226,7 @@ Steps `findings` and `select` keep only the defects inside the target. Step `bui
 
 The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding.
 
-The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text.
+The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text, the target name, and the round and the position of an iteration of a round (`null` outside a round).
 
 ## Benchmark knowledge base
 
@@ -279,4 +348,4 @@ The agents of step `meanings` and the agents of an iteration whose target is gap
 
 No step runs an unconstrained loop. Each step has a fixed round count of at most 3: one work round, one review and one fix. The plan of a run states the round count of each step. No retry repeats the same input.
 
-A run holds at most 3 iterations. The run configuration states the agent count of each step (`agents_per_step`) and the count of findings per iteration (`findings_per_iteration`). Before a run starts, `kb/improve.py` prints the maximum agent count and the round count of the run.
+A run holds at most 3 iterations: the limit of 3 entries per iteration file stays. An iteration of a round runs alone in its run. A round holds 1 to 9 iterations, and a launch holds a fixed count of 1 to 3 rounds (key `rounds` of the round file). The run configuration states the agent count of each step (`agents_per_step`) and the count of findings per iteration (`findings_per_iteration`). Before a run starts, `kb/improve.py` prints the maximum agent count and the round count of the run.

@@ -2,6 +2,7 @@
 
 Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR [--apply-changes]
 Command: uv run python -B kb/improve.py apply --proposal FILE
+Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
@@ -14,6 +15,44 @@ identifier gives the exit code 2. When DIR is valid, the command writes the refu
 refusals, a list of texts) for the report. A call that passes the checks writes DIR/refusals.json with an empty list.
 A file of the knowledge base folder, DIR/state.json or .env that the command cannot read gives a refusal with the path
 and the line of the file. A path of the iteration file is absolute or starts at the repository root.
+
+Target name (target_name_of): the optional entry key target_name (pattern TARGET_NAME), else the folder name of the
+knowledge base, ':' and the first 12 characters of the SHA-256 of the canonical JSON of the key target. The step
+context (key target_name), the line of DIR/iterations.jsonl, each file STEP.json of step content-change, each brief
+briefs/K.json of step builder-change and the section identity of the report hold the target name.
+
+Rounds (section "Rounds" of kb/IMPROVEMENT-LOOP.md): a round is one pass through all targets of the round file, with 1
+iteration per target. The user decides the set of targets; code decides the order. The round file is a JSON object with
+the keys seed (integer), launch (integer from 1), rounds (1 to MAX_LAUNCH_ROUNDS) and targets (a list of 1 to
+MAX_ROUND_TARGETS different target names) and the optional keys probes and tolerance (check_round_file; another key or
+a wrong value gives the exit code 2). RDIR passes out_dir. latin_order builds the order of a round: a Williams square
+of the sorted target names (williams_rows), labels and row order from SHA-256 values of the seed, at most ROW_TRIES row
+orders for the rule that no round starts with the last target of the round before (key boundary_rule), and for an odd
+count of targets the mirror square in each odd block. Command round (round_state): the command prints the maximum
+agent count of the launch (rounds x targets x the sum of agents_per_step x the round count of a step) and one JSON line
+with the key next: iteration (round, position, of, target, seed) for the first position without a progress line,
+round-check (round) when each position has a progress line and the key check of the round is null, launch-complete
+when the rounds of the key launch reached the key rounds. The command starts a new round (new_round) only when the
+round before has a value in the key check: the next row of the block when the seed and the sorted targets equal the
+values of the round before, else row 0 of the next block (a changed seed or set takes the next even block). A launch
+below the launch of an earlier round gives the exit code 2. Records: RDIR/rounds.jsonl and RDIR/round-N/round.json
+(round, launch, seed, block, row, targets, order, boundary_rule, commit of HEAD, start, end, check) and
+RDIR/round-N/progress.jsonl (position, target, status done or skipped, kb, out, iteration, report, reason, at). --skip
+TEXT writes the progress line skipped with the reason for the current position. --close TEXT sets check to
+{"status": "not run", "reason": TEXT} and end when each position has a progress line, and writes the report of the
+round (round_report: RDIR/round-N/report.json and report.md with the seed, the order, the commits at the start and at
+the end and per position the target, the status, the folder, the iteration and the measures, finding counts and
+proposals of its report.json). The output of the command names no target other than the next target.
+
+Iteration of a round: the iteration file holds the top-level key round (an object with the only key dir: RDIR) and 1
+entry with the key target_name and without the key generalization (check_iteration_file). The command refuses with
+the exit code 2 an RDIR without an open round and a target_name that is not the target of the first position without
+a progress line (round_position); the refusal text names only the target of the call. After a run with the exit code
+0, the command appends the progress line done (finish_position). A call with the options of a finished position
+returns 0 and writes nothing. A complete run of an earlier round with the same options in DIR/state.json starts a new
+iteration (next_state). --skip changes nothing in DIR/state.json: after a skipped position with an unfinished run, the
+next iteration of the round runs in another DIR. The line of DIR/iterations.jsonl holds the round and the position; the
+report holds the round, the seed, the position and the count of positions. No file of an iteration holds the order.
 
 Before the run, the command prints the maximum agent count and the round count of the run. The maximum agent count is
 the count of iterations times the sum of the values of agents_per_step times the round count. The round count of a
@@ -36,7 +75,8 @@ each task kind of the run (TASK_KIND_LEVELS: the steps of agents_per_step with a
 ROOT/kb/checks.json to DIR/iteration-N/start/generic-checks.json and the checks.json of the knowledge base folder to
 DIR/iteration-N/start/kb-checks.json. These copies freeze the checks of the iteration. The command creates the Git tag
 iteration/KB-N on HEAD (KB: the name of the knowledge base folder) and writes the line of the iteration into
-DIR/iterations.jsonl: iteration, kb, tag, commit, start, end (null until step report), input and target as JSON text.
+DIR/iterations.jsonl: iteration, kb, tag, commit, start, end (null until step report), input and target as JSON text,
+target_name, round and position (null outside a round).
 A repository without a commit gets no tag: the command writes the cause into DIR/iteration-N/to-review.md. Before the
 run, the command refuses a tag iteration/KB-N on a commit other than HEAD for each iteration of the run without a
 finished step start (tag_errors, exit code 2): an earlier run in another output folder holds this tag. For a resume,
@@ -284,7 +324,21 @@ MAX_ITERATIONS = 3
 OUT_FOLDERS = ('tmp', '_local')
 
 ENTRY_REQUIRED = ('kb', 'db', 'build_out', 'input', 'target')
-ENTRY_OPTIONAL = ('held_out', 'generalization')
+ENTRY_OPTIONAL = ('held_out', 'generalization', 'target_name')
+ITERATION_FILE_KEYS = ('iterations', 'round')
+# Rounds (section "Rounds" of kb/IMPROVEMENT-LOOP.md): at most 9 targets per round, at most 3 rounds per launch, at
+# most 20 row orders per block of the Latin square.
+MAX_ROUND_TARGETS = 9
+MAX_LAUNCH_ROUNDS = 3
+ROW_TRIES = 20
+TARGET_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+ROUND_FILE_REQUIRED = ('seed', 'launch', 'rounds', 'targets')
+ROUND_FILE_OPTIONAL = ('probes', 'tolerance')
+ROUNDS_FILE = 'rounds.jsonl'
+ROUND_FILE = 'round.json'
+PROGRESS_FILE = 'progress.jsonl'
+ROUND_REPORT_FILE = 'report.json'
+ROUND_REPORT_TEXT = 'report.md'
 INPUT_KINDS = {
     'sources': (('ids',), ()),
     'pages': (('id', 'pages'), ()),
@@ -636,16 +690,38 @@ def check_generalization(where, value, root):
     return errors
 
 
+def check_round_key(value, root):
+    """The refusal texts of the key round of the iteration file: a JSON object with the only key dir, a folder RDIR
+    that passes out_dir."""
+    if not isinstance(value, dict):
+        return ['iteration file: round is no JSON object']
+    errors = [f'iteration file: round: key {key} unknown' for key in value if key != 'dir']
+    if 'dir' not in value:
+        return errors + ['iteration file: round: key dir missing']
+    if not isinstance(value['dir'], str) or not value['dir']:
+        return errors + ['iteration file: round: dir is no path text']
+    try:
+        out_dir(root, value['dir'])
+    except Refusal as refusal:
+        errors += [f'iteration file: round: {message}' for message in refusal.messages]
+    return errors
+
+
 def check_iteration_file(data, root):
     """The refusal texts of the iteration file: the key iterations, a list of 1 to MAX_ITERATIONS entries, each with
     the keys of ENTRY_REQUIRED and ENTRY_OPTIONAL only, and the identifiers of each input and target in the knowledge
-    base folder."""
+    base folder. The optional key round (check_round_key) asks for 1 entry with the key target_name and without the
+    key generalization. A refusal text names no target name other than the target name of the entry."""
     if not isinstance(data, dict):
         return ['iteration file: no JSON object']
-    errors = [f'iteration file: key {key} unknown' for key in data if key != 'iterations']
+    errors = [f'iteration file: key {key} unknown' for key in data if key not in ITERATION_FILE_KEYS]
+    if 'round' in data:
+        errors += check_round_key(data['round'], root)
     entries = data.get('iterations')
     if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_ITERATIONS:
         return errors + [f'iteration file: iterations is no list of 1 to {MAX_ITERATIONS} entries']
+    if 'round' in data and len(entries) != 1:
+        errors.append('iteration file: an iteration file with the key round holds 1 entry')
     for index, entry in enumerate(entries):
         at = f'iterations[{index}]'
         if not isinstance(entry, dict):
@@ -654,6 +730,15 @@ def check_iteration_file(data, root):
         errors += [f'{at}: key {key} unknown' for key in entry if key not in (*ENTRY_REQUIRED, *ENTRY_OPTIONAL)]
         missing = [key for key in ENTRY_REQUIRED if key not in entry]
         errors += [f'{at}: key {key} missing' for key in missing]
+        if 'target_name' in entry and (not isinstance(entry['target_name'], str)
+                                       or not TARGET_NAME.match(entry['target_name'])):
+            errors.append(f'{at}: target_name is no target name ({TARGET_NAME.pattern})')
+        if 'round' in data:
+            if 'target_name' not in entry:
+                errors.append(f'{at}: key target_name missing: the iteration file holds the key round')
+            if 'generalization' in entry:
+                errors.append(f'{at}: key generalization with the key round: an iteration of a round takes no '
+                              f'generalization check')
         for key in ('kb', 'db', 'build_out', 'held_out'):
             if key in entry and (not isinstance(entry[key], str) or not entry[key]):
                 errors.append(f'{at}: {key} is no path text')
@@ -717,6 +802,12 @@ def load_state(out, options):
         return state
     if not state.get('complete'):
         raise Refusal([f'{path}: an unfinished run with other options holds DIR; call the command with its options'])
+    return next_state(state, options)
+
+
+def next_state(state, options):
+    """A new state after the complete state of an earlier run: the first iteration after the last iteration of the
+    earlier run, and the earlier run in the key earlier_runs."""
     last = state['first_iteration'] + state['run_iterations'] - 1
     earlier = state.get('earlier_runs', []) + [dict(options=state['options'], first_iteration=state['first_iteration'],
                                                     last_iteration=last, finished=state['finished'])]
@@ -734,17 +825,29 @@ def append_review(path, title, text):
         handle.write(f'\n### {title}\n\n{text}\n')
 
 
-def step_context(root, out, state, entry, config, iteration, step, done):
+def target_name_of(entry):
+    """The target name of an iteration entry: the key target_name, else the folder name of the knowledge base, ':' and
+    the first 12 characters of the SHA-256 of the canonical JSON of the key target."""
+    if entry.get('target_name'):
+        return entry['target_name']
+    text = json.dumps(entry['target'], ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return f'{Path(entry["kb"]).name}:{hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]}'
+
+
+def step_context(root, out, state, entry, config, iteration, step, done, round_info=None):
+    """The context of one step. round_info: null, or the round of an iteration of a round (round, seed, position,
+    positions); it holds no order."""
     folder = Path(out) / f'iteration-{iteration}' / step
     return dict(root=Path(root), out=Path(out), iteration=iteration, entry=entry, run_config=config,
                 kb_name=Path(entry['kb']).name, apply_changes=state['options']['apply_changes'], step=step,
-                folder=folder, outputs={name: record['outputs'] for name, record in done.items()})
+                folder=folder, outputs={name: record['outputs'] for name, record in done.items()},
+                target_name=target_name_of(entry), round=round_info)
 
 
-def run(root, out, state, entries, config, steps=None):
+def run(root, out, state, entries, config, steps=None, round_info=None):
     """Run the steps of each iteration from the first unfinished step. Write DIR/state.json after each step. Return 0
     when each step of each iteration is finished, else 3 (a step without code, or a step that waits for the files of
-    its agents: AgentsPending)."""
+    its agents: AgentsPending). round_info: the round of an iteration of a round (step_context), else null."""
     steps = STEP_FUNCTIONS if steps is None else steps
     out = Path(out)
     state['run_iterations'] = len(entries)
@@ -768,7 +871,7 @@ def run(root, out, state, entries, config, steps=None):
                       file=sys.stderr)
                 return 3
             else:
-                context = step_context(root, out, state, entry, config, iteration, step, done)
+                context = step_context(root, out, state, entry, config, iteration, step, done, round_info)
                 context['folder'].mkdir(parents=True, exist_ok=True)
                 started = now()
                 try:
@@ -911,9 +1014,12 @@ def step_start(context):
             made = git(root, 'tag', tag, commit)
             if made.returncode != 0:
                 raise ValueError(f'git tag {tag}: {made.stderr.strip()}')
+    round_info = context.get('round') or {}
     line = dict(iteration=iteration, kb=entry['kb'], tag=tag, commit=commit, start=now(), end=None,
                 input=json.dumps(entry['input'], ensure_ascii=False, sort_keys=True),
-                target=json.dumps(entry['target'], ensure_ascii=False, sort_keys=True))
+                target=json.dumps(entry['target'], ensure_ascii=False, sort_keys=True),
+                target_name=context.get('target_name') or target_name_of(entry),
+                round=round_info.get('round'), position=round_info.get('position'))
     path = Path(context['out']) / 'iterations.jsonl'
     lines = [record for record in read_jsonl(path) if record.get('iteration') != iteration] + [line]
     write_jsonl(path, sorted(lines, key=lambda record: record['iteration']))
@@ -2036,6 +2142,7 @@ def step_content_change(context):
         path = folder / f'{step}.json'
         write_json(path, dict(iteration=iteration, kb=entry['kb'], step=step, prompt=build.AGENT_PROMPTS[step],
                               db=str(db), build_out=str(build_out), input=entry['input'], target=entry['target'],
+                              target_name=context.get('target_name') or target_name_of(entry),
                               items=items[step]))
         summary['files'][step] = str(path)
         summary['items'][step] = len(items[step])
@@ -2582,6 +2689,7 @@ def step_builder_change(context):
         change = folder / 'changes' / f'{number}.json'
         write_json(folder / 'briefs' / f'{number}.json', dict(
             iteration=iteration, kb=entry['kb'], number=number, finding=finding, target_files=target_files,
+            target_name=context.get('target_name') or target_name_of(entry),
             apply_changes=context['apply_changes'],
             mode='apply' if context['apply_changes'] and target_files else 'proposal', rounds=ROUNDS,
             change_file=str(change), patch_file=str(folder / 'changes' / f'{number}.patch'), change_keys=CHANGE_KEYS,
@@ -3293,8 +3401,13 @@ def step_report(context):
         unavailable.append(dict(step='measure-after', measure='generalization',
                                 error='; '.join(generalization.get('errors') or [])))
     tasks = finish_tasks(out / f'iteration-{iteration}' / TASKS_FILE)
+    round_info = context.get('round') or {}
     report = dict(
-        identity=dict(kb=entry['kb'], iteration=iteration, tag=(line or {}).get('tag'),
+        identity=dict(kb=entry['kb'], iteration=iteration,
+                      target_name=context.get('target_name') or target_name_of(entry),
+                      round=round_info.get('round'), seed=round_info.get('seed'),
+                      position=round_info.get('position'), positions=round_info.get('positions'),
+                      tag=(line or {}).get('tag'),
                       commit_at_start=(line or {}).get('commit'),
                       commit_at_end=head.stdout.strip() if head.returncode == 0 else None,
                       database=entry['db'], database_commit=database),
@@ -3346,10 +3459,312 @@ STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings':
                        'close': step_close, 'report': step_report})
 
 
+def check_round_file(data):
+    """The refusal texts of the round file: a JSON object with the keys seed (integer), launch (integer from 1),
+    rounds (1 to MAX_LAUNCH_ROUNDS) and targets (a list of 1 to MAX_ROUND_TARGETS different target names) and the
+    optional keys probes and tolerance. Another key is refused. Item D2-5 checks the content of probes and tolerance."""
+    if not isinstance(data, dict):
+        return ['round file: no JSON object']
+    errors = [f'round file: key {key} unknown' for key in data
+              if key not in (*ROUND_FILE_REQUIRED, *ROUND_FILE_OPTIONAL)]
+    errors += [f'round file: key {key} missing' for key in ROUND_FILE_REQUIRED if key not in data]
+    if 'seed' in data and (not isinstance(data['seed'], int) or isinstance(data['seed'], bool)):
+        errors.append('round file: seed is no integer')
+    if 'launch' in data and not positive_int(data['launch']):
+        errors.append('round file: launch is no integer from 1')
+    if 'rounds' in data and (not positive_int(data['rounds']) or data['rounds'] > MAX_LAUNCH_ROUNDS):
+        errors.append(f'round file: rounds is no integer from 1 to {MAX_LAUNCH_ROUNDS}')
+    if 'targets' in data:
+        targets = data['targets']
+        if not isinstance(targets, list) or not 1 <= len(targets) <= MAX_ROUND_TARGETS:
+            errors.append(f'round file: targets is no list of 1 to {MAX_ROUND_TARGETS} target names')
+        else:
+            bad = [index for index, name in enumerate(targets)
+                   if not isinstance(name, str) or not TARGET_NAME.match(name)]
+            errors += [f'round file: targets[{index}] is no target name ({TARGET_NAME.pattern})' for index in bad]
+            if not bad and len(set(targets)) != len(targets):
+                errors.append('round file: targets holds a target name 2 times')
+    return errors
+
+
+def hash_text(text):
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def williams_rows(count):
+    """The rows of the Williams square of count labels 0 to count - 1: first row w = 0, 1, count - 1, 2, count - 2 and
+    so on; row i holds (v + i) % count for each v of w."""
+    first, low, high = [0], 1, count - 1
+    while len(first) < count:
+        first.append(low)
+        low += 1
+        if len(first) < count:
+            first.append(high)
+            high -= 1
+    return [[(value + index) % count for value in first] for index in range(count)]
+
+
+def boundary_holds(rows, previous_last):
+    """True when no row starts with the last target of the row before it and the first row does not start with
+    previous_last."""
+    if previous_last is not None and rows[0][0] == previous_last:
+        return False
+    return all(rows[index][0] != rows[index - 1][-1] for index in range(1, len(rows)))
+
+
+def latin_order(names, seed, block, row, previous_last=None):
+    """The order of round row of block block of the Latin square of the target names names from the seed seed: the
+    result (order, boundary_rule). The square is a Williams square of the sorted names (williams_rows). For an even
+    count n, b is the block. For an odd count n, b is block // 2, and an odd block takes each row in reverse (the
+    mirror square). The labels: the names in the order of sha256(f'{seed}:{b}:label:{name}'). The row order: the rows
+    in the order of sha256(f'{seed}:{b}:row:{t}:{i}') for the try t from 0 to ROW_TRIES - 1; the first try that passes
+    boundary_holds with previous_last gives the order and boundary_rule true; else try 0 and boundary_rule false.
+    previous_last is the last target of the round before row 0 of the block: each call for one block takes the same
+    value, so each row of the block comes from the same square."""
+    names = sorted(names)
+    count = len(names)
+    if not count or not isinstance(row, int) or not 0 <= row < count or not isinstance(block, int) or block < 0:
+        raise ValueError(f'latin_order: no row {row} of block {block} for {count} names')
+    b, mirror = (block // 2, block % 2 == 1) if count % 2 else (block, False)
+    labels = sorted(names, key=lambda name: hash_text(f'{seed}:{b}:label:{name}'))
+    square = [[labels[value] for value in (values[::-1] if mirror else values)] for values in williams_rows(count)]
+    first = None
+    for attempt in range(ROW_TRIES):
+        rows = [square[index] for index in sorted(range(count),
+                                                  key=lambda index: hash_text(f'{seed}:{b}:row:{attempt}:{index}'))]
+        first = first or rows
+        if boundary_holds(rows, previous_last):
+            return list(rows[row]), True
+    return list(first[row]), False
+
+
+def round_folder(rdir, number):
+    return Path(rdir) / f'round-{number}'
+
+
+def read_records(path, what):
+    """The lines of a JSON lines file of the round folder (read_jsonl). Refusal for a line with no JSON."""
+    try:
+        return read_jsonl(path)
+    except json.JSONDecodeError as error:
+        raise Refusal([f'{what} {path}:{error.lineno}: no JSON ({error.msg})']) from None
+
+
+def write_round(rdir, rounds):
+    """Write RDIR/rounds.jsonl with the records rounds and RDIR/round-N/round.json of the last record."""
+    write_jsonl(Path(rdir) / ROUNDS_FILE, rounds)
+    write_json(round_folder(rdir, rounds[-1]['round']) / ROUND_FILE, rounds[-1])
+
+
+def open_position(record, progress):
+    """The first position (from 1) of the round record without a line of progress, else null."""
+    done = {line.get('position') for line in progress}
+    return next((position for position in range(1, len(record['order']) + 1) if position not in done), None)
+
+
+def head_commit(root):
+    head = git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    return head.stdout.strip() if head.returncode == 0 else None
+
+
+def new_round(root, rounds, data):
+    """The record of the next round: the next row of the block of the round before when the seed and the sorted
+    targets equal its values and the block holds a row more; else row 0 of the next block. A changed seed or a changed
+    set of targets starts the next even block, so the square and its mirror of an odd count of targets stay a pair."""
+    targets = sorted(data['targets'])
+    previous = rounds[-1] if rounds else None
+    same = previous is not None and previous['seed'] == data['seed'] and previous['targets'] == targets
+    if same and previous['row'] + 1 < len(targets):
+        block, row = previous['block'], previous['row'] + 1
+    elif previous is None:
+        block, row = 0, 0
+    else:
+        block, row = previous['block'] + 1, 0
+        if not same:
+            block += block % 2
+    # The last target of the round before row 0 of the block: each row of a block takes the same value.
+    start = next((index for index, record in enumerate(rounds) if record['block'] == block), len(rounds))
+    previous_last = rounds[start - 1]['order'][-1] if start else None
+    order, boundary_rule = latin_order(targets, data['seed'], block, row, previous_last)
+    return dict(round=len(rounds) + 1, launch=data['launch'], seed=data['seed'], block=block, row=row,
+                targets=targets, order=order, boundary_rule=boundary_rule, commit=head_commit(root), start=now(),
+                end=None, check=None)
+
+
+def next_line(record, progress):
+    """The line of the key next for the round record: iteration with the round, the position, the count of positions,
+    the target of the position and the seed, for the first position without a progress line; else round-check."""
+    position = open_position(record, progress)
+    if position is None:
+        return dict(next='round-check', round=record['round'])
+    return dict(next='iteration', round=record['round'], position=position, of=len(record['order']),
+                target=record['order'][position - 1], seed=record['seed'])
+
+
+def report_of_iteration(path):
+    """The measures, the finding counts and the proposals of the report.json of an iteration; null values without the
+    file."""
+    report = read_json_file(path) if path else None
+    if not isinstance(report, dict):
+        return dict(measures=None, findings=None, proposals=None)
+    findings = report.get('findings') or {}
+    return dict(measures=report.get('measures'),
+                findings={key: len(value) for key, value in findings.items() if isinstance(value, list)},
+                proposals=(report.get('changes_and_proposals') or {}).get('proposals'))
+
+
+def round_report(root, rdir, number):
+    """Write RDIR/round-N/report.json and report.md of round number: the round, the launch, the seed, the block, the
+    row, boundary_rule, the order, the commits at the start and at the end, the check and per position the target,
+    the status, the knowledge base, the folder, the iteration, the path of its report and the measures, finding counts
+    and proposals of its report.json. Result: the paths of both files."""
+    folder = round_folder(rdir, number)
+    record = read_json(folder / ROUND_FILE, 'round record')
+    progress = {line.get('position'): line for line in read_records(folder / PROGRESS_FILE, 'progress file')}
+    positions = []
+    for position, target in enumerate(record['order'], 1):
+        line = progress.get(position) or {}
+        positions.append(dict(position=position, target=target, status=line.get('status'), kb=line.get('kb'),
+                              out=line.get('out'), iteration=line.get('iteration'), report=line.get('report'),
+                              reason=line.get('reason'), **report_of_iteration(line.get('report'))))
+    report = dict(round=record['round'], launch=record['launch'], seed=record['seed'], block=record['block'],
+                  row=record['row'], boundary_rule=record['boundary_rule'], order=record['order'],
+                  commit_at_start=record.get('commit'), commit_at_end=head_commit(root), start=record.get('start'),
+                  end=record.get('end'), check=record.get('check'), positions=positions)
+    write_json(folder / ROUND_REPORT_FILE, report)
+    lines = [f'# Report of round {report["round"]}', '', '## 1. Identity', '']
+    lines += [f'- `{key}`: {report_value(report[key])}' for key in ('round', 'launch', 'seed', 'block', 'row',
+                                                                     'boundary_rule', 'order', 'commit_at_start',
+                                                                     'commit_at_end', 'start', 'end', 'check')]
+    lines += ['', '## 2. Positions', '']
+    for entry in positions:
+        lines += [f'### Position {entry["position"]}: {entry["target"]}', '']
+        lines += [f'- `{key}`: {report_value(value)}' for key, value in entry.items()
+                  if key not in ('position', 'target')]
+        lines.append('')
+    (folder / ROUND_REPORT_TEXT).write_text('\n'.join(lines), encoding='utf-8')
+    return dict(report_json=str(folder / ROUND_REPORT_FILE), report=str(folder / ROUND_REPORT_TEXT))
+
+
+def round_counts(data, config):
+    """The maximum agent count of a launch: the rounds of the launch times the targets times the sum of the values of
+    agents_per_step times the round count of a step."""
+    per_round = sum(config['agents_per_step'].values())
+    return dict(agents=data['rounds'] * len(data['targets']) * per_round * ROUNDS, rounds=data['rounds'],
+                targets=len(data['targets']), agents_per_round=per_round)
+
+
+def round_state(root, rdir, data, skip=None, close=None):
+    """Command round (module text) after the checks: the actions of --close, of a new round and of --skip, then the
+    line of the key next. Refusal for --close or --skip without a position to close or to skip, and for a launch below
+    the launch of an earlier round."""
+    rounds = read_records(Path(rdir) / ROUNDS_FILE, 'rounds file')
+    last = rounds[-1] if rounds else None
+    if last is not None and data['launch'] < max(record['launch'] for record in rounds):
+        raise Refusal([f'round file: launch {data["launch"]} is below the launch of round {last["round"]}; a new '
+                       f'launch needs a higher value of the key launch'])
+    if close is not None:
+        if last is None or last.get('check') is not None:
+            raise Refusal(['--close: the round folder holds no open round'])
+        if open_position(last, read_records(round_folder(rdir, last['round']) / PROGRESS_FILE, 'progress file')):
+            raise Refusal([f'--close: round {last["round"]} holds a position without a progress line'])
+        last.update(check=dict(status='not run', reason=close), end=now())
+        write_round(rdir, rounds)
+        round_report(root, rdir, last['round'])
+    if last is None or last.get('check') is not None:
+        count = sum(1 for record in rounds if record['launch'] == data['launch'])
+        if count >= data['rounds']:
+            if skip is not None:
+                raise Refusal(['--skip: the launch is complete; the round folder holds no open round'])
+            return dict(next='launch-complete', launch=data['launch'], rounds=count)
+        last = new_round(root, rounds, data)
+        rounds.append(last)
+        write_round(rdir, rounds)
+    progress_path = round_folder(rdir, last['round']) / PROGRESS_FILE
+    progress = read_records(progress_path, 'progress file')
+    if skip is not None:
+        position = open_position(last, progress)
+        if position is None:
+            raise Refusal([f'--skip: round {last["round"]} holds no position without a progress line'])
+        progress.append(dict(position=position, target=last['order'][position - 1], status='skipped', kb=None,
+                             out=None, iteration=None, report=None, reason=skip, at=now()))
+        write_jsonl(progress_path, progress)
+    return next_line(last, progress)
+
+
+def main_round(argv, root):
+    """Command round: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR
+    [--skip TEXT | --close TEXT]."""
+    parser = argparse.ArgumentParser(prog='improve.py round', description='Rounds of the improvement loop '
+                                     '(section "Rounds" of kb/IMPROVEMENT-LOOP.md).')
+    parser.add_argument('--round-file', type=Path, required=True, metavar='FILE', help='round file')
+    parser.add_argument('--run-config', type=Path, required=True, metavar='FILE', help='run configuration')
+    parser.add_argument('--out', type=Path, required=True, metavar='RDIR',
+                        help='round folder under tmp/ or _local/ that Git ignores')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--skip', metavar='TEXT', help='write the progress line skipped for the current position')
+    group.add_argument('--close', metavar='TEXT', help='close the round with the check status not run')
+    a = parser.parse_args(argv)
+    try:
+        rdir = out_dir(root, a.out)
+        data = read_json(a.round_file, 'round file')
+        config = read_json(a.run_config, 'run configuration')
+        errors = check_round_file(data) + check_run_config(config)
+        if errors:
+            raise Refusal(errors)
+        counts = round_counts(data, config)
+        print(f'maximum agent count: {counts["agents"]} ({counts["rounds"]} rounds x {counts["targets"]} targets x '
+              f'{counts["agents_per_round"]} agents per step round x {ROUNDS} step rounds); round count: {ROUNDS} '
+              f'per step (one work round, one review, one fix)')
+        line = round_state(root, rdir, data, a.skip, a.close)
+    except Refusal as refusal:
+        print('\n'.join(refusal.messages), file=sys.stderr)
+        return 2
+    print(json.dumps(line, ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+def round_position(root, data, out):
+    """The position of the iteration of a round (key round of the iteration file): dict(rdir, round, seed, position,
+    positions, target), or dict(finished=True, ...) when the last round holds the progress line done of the target
+    name with the folder out. Refusal without an open round and for a target name that is not the target of the first
+    position without a progress line. A refusal text names only the target name of the call."""
+    name = data['iterations'][0]['target_name']
+    rdir = out_dir(root, data['round']['dir'])
+    rounds = read_records(rdir / ROUNDS_FILE, 'rounds file')
+    last = rounds[-1] if rounds else None
+    progress = read_records(round_folder(rdir, last['round']) / PROGRESS_FILE, 'progress file') if last else []
+    if any(line.get('target') == name and line.get('status') == 'done' and line.get('out') == str(out)
+           for line in progress):
+        return dict(finished=True, rdir=rdir, round=last['round'], target=name)
+    if last is None or last.get('check') is not None:
+        raise Refusal([f'target {name}: the round folder {rdir} holds no open round; call the command round'])
+    position = open_position(last, progress)
+    if position is None or last['order'][position - 1] != name:
+        raise Refusal([f'target {name}: the target is not the next target of round {last["round"]}; call the '
+                       f'command round'])
+    return dict(rdir=rdir, round=last['round'], seed=last['seed'], position=position, positions=len(last['order']),
+                target=name)
+
+
+def finish_position(position, entry, out, iteration):
+    """Append the progress line done of the position of a round after a run with the exit code 0."""
+    path = round_folder(position['rdir'], position['round']) / PROGRESS_FILE
+    progress = read_jsonl(path)
+    if any(line.get('position') == position['position'] for line in progress):
+        return
+    progress.append(dict(position=position['position'], target=position['target'], status='done', kb=entry['kb'],
+                         out=str(out), iteration=iteration,
+                         report=str(Path(out) / f'iteration-{iteration}' / REPORT_FILE), reason=None, at=now()))
+    write_jsonl(path, progress)
+
+
 def main(argv=None, root=ROOT, steps=None, env=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['apply']:
         return main_apply(argv[1:], root)
+    if argv[:1] == ['round']:
+        return main_round(argv[1:], root)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--iteration', type=Path, required=True, metavar='FILE', help='iteration file')
     parser.add_argument('--run-config', type=Path, required=True, metavar='FILE', help='run configuration')
@@ -3369,7 +3784,17 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         errors = check_run_config(config) + check_iteration_file(data, root)
         if errors:
             raise Refusal(errors)
-        state = load_state(out, options_record(a.iteration, a.run_config, apply_changes))
+        position = round_position(root, data, out) if 'round' in data else None
+        if position and position.get('finished'):
+            print(f'target {position["target"]}: round {position["round"]} holds the progress line done of the '
+                  f'target; the command writes nothing')
+            return 0
+        options = options_record(a.iteration, a.run_config, apply_changes)
+        state = load_state(out, options)
+        if position is not None and state.get('complete'):
+            # An iteration of a round never takes the complete run of an earlier round with the same options: the
+            # current round holds no progress line done of the target name with DIR (round_position).
+            state = next_state(state, options)
         errors = tag_errors(root, out, state, data['iterations'])
         if errors:
             raise Refusal(errors)
@@ -3382,7 +3807,12 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     print(f'maximum agent count: {counts["agents"]} ({counts["iterations"]} iterations x {counts["agents_per_round"]} '
           f'agents per round x {counts["rounds"]} rounds); round count: {counts["rounds"]} per step '
           f'(one work round, one review, one fix)')
-    return run(root, out, state, data['iterations'], config, steps)
+    round_info = None if position is None else {key: position[key] for key in ('round', 'seed', 'position',
+                                                                               'positions')}
+    code = run(root, out, state, data['iterations'], config, steps, round_info)
+    if code == 0 and position is not None:
+        finish_position(position, data['iterations'][0], out, state['first_iteration'])
+    return code
 
 
 if __name__ == '__main__':
