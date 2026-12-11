@@ -108,7 +108,7 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 ## Exclusions
 
-- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except the file of `db`.
 - Run no `reason` command. Run no `gate` command.
 - Change no `checks.json` and no check code.
 - Make no git commit. The coordinator commits.

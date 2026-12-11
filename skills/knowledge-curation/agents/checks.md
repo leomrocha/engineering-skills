@@ -83,7 +83,7 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 ## Exclusions
 
-- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except the file of `db`.
 - Change no `checks.json` (`kb/checks.json` and the `checks.json` of the KB folder) and no check code.
 - Run no check with an option value outside `checks.json`.
 - Run no `reason` command. Run no `gate` command: the coordinator runs `gate` after `status` `complete`.

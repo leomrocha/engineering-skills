@@ -103,7 +103,7 @@ Write your model ID into the key `producer` of the marker file. The records of t
 
 ## Exclusions
 
-- Open no database except the file of `db`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except the file of `db`.
 - Run no `reason` command. Run no `gate` command. Change no `checks.json` and no check code. Make no git commit.
 - Cite no title, heading, table of contents, front matter or site navigation as the support of a definition.
 - Write no definition from your own knowledge. Each definition comes from a passage, a domain reference or a reference work that you read, with its citation.

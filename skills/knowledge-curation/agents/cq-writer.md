@@ -83,5 +83,5 @@ SQL QUERY;
 
 - Write no file except `OUTPUT`. Run no command that writes to the database: no `load`, `withdraw`, `reason`, `triage` or `init`.
 - Read no file under `tests/` and no other query file. `INPUT` gives the questions.
-- Open no database except `DB`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except `DB`.
 - Make no git commit.

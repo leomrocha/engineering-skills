@@ -116,7 +116,7 @@ Leave out the key `document_id` when `document_id` is `""`.
 
 ## Limits
 
-- Open no database except `DB`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except `DB`.
 - Change no form decision. Run no `withdraw`, `reason` or `gate` command. Make no git commit.
 - Write a review row only for a decision whose source text you read.
 - Write no file except `OUTPUT`.

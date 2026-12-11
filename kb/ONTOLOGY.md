@@ -259,6 +259,8 @@ Question terms: a quote that occurs in the question text (case folded, at a word
 
 ## Seals and the shipped database
 
+This section applies only to a database with a row in `snapshot_export_seal`. `resources.py build` writes this row. A database that `build.py` builds holds no such row. The steps of `build.py` write the statement-layer records of that database. Item 2 is no condition of a build with `build.py`.
+
 1. `resource_store.public_only` accepts the ontology tables. The resource-layer seal (`snapshot_export_seal`) covers the statement and resource tables only. A change to the ontology layer keeps `verify_common` valid.
 2. New statement-layer records (documents, editions, sections, statements) in a sealed database need a reviewed snapshot: `resources.py build ... --source-seed`. This includes the OWL 2 RL source records. `knowledge.py build` refuses a copy of a sealed database. Until the review exists, build a separate candidate database: `knowledge.py --db candidate.sqlite3 build --seed seed.json`, then `ontology.py init`, `load-owl2rl` and `load`.
 3. `resources.py build` refuses an empty resource set. A source set without a resource enters the shipped database with at least one resource that cites it, for example the procedure resource that the sources support. The author decides the merge of a candidate database into the shipped database.

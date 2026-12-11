@@ -39,7 +39,7 @@ Write no producer key. The code records the model of the reply in the run log.
 
 ## Exclusions
 
-- Open no database except the file of `out_db`. Never open `kb/engineering/engineering.sqlite3`.
+- Open no database except the file of `out_db`.
 - Read no source except the file of `target`.
 - Write no file outside the folder of `out_db`.
 - Make no git commit.
