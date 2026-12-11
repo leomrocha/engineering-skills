@@ -35,6 +35,10 @@ Commands (JSON output):
                              the checks.json of the KB folder (--checks gives another file; --declaration gives other predicates for one run).
                              No record of the knowledge base adds a declaration predicate.
                              Without --upper: the key upper of that file
+  sql-checks GROUP --defects FILE
+                             run the checks of kind sql of kb/checks.json and the checks.json of the KB folder whose
+                             key group is GROUP (function gate_sql): one defect list per key set, status COMPLETE or
+                             INCOMPLETE. A group without a check of kind sql is an error
   export-records RECORDS OCCURRENCES  write the curated records as two load files
   counts                     row counts of the ontology tables, for a rebuild comparison
   triage-sample RULE --seed S [--size N]  reproducible sample of the strings of a triage rule of the rule file
@@ -50,7 +54,8 @@ Commands (JSON output):
                              run the fixed check list of kb/checks.json and the checks.json of the KB folder and
                              write DIR/gate.json with the sections
                              source, open_work and derived. Each option value comes from checks.json; the input
-                             paths come from the parameters. class_without_superclass is open work: it fails no check
+                             paths come from the parameters. class_without_superclass is open work: it fails no check.
+                             Section source also holds one check per group of the checks of kind sql (gate_sql)
 
 Every command needs --db FILE. open_db opens the file. A write command inserts new rows and keeps the values of the
 existing rows; load fills the null fillable columns of an existing row (insert_or_fill). The command reports the
@@ -62,22 +67,22 @@ As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of 
 The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
 file kb/checks.json first; a key of the KB file replaces the same key of the generic file.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
-whose validity dates hold the as-of date. reason, closure, structure, cq, definition-coverage and export-owl stop
-without an as-of date.
+whose validity dates hold the as-of date. reason, closure, structure, sql-checks, cq, definition-coverage and
+export-owl stop without an as-of date.
 Another command reads a current view only with an as-of date.
 A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
 
-Options from checks.json: closure, coverage and structure read their option values from kb/checks.json and the checks.json of the KB folder: the keys as_of (the three commands), declaration and upper (structure). A file without the key declaration
-or upper gives an empty list. An option of the command line gives another value for one run. Each of the three
+Options from checks.json: closure, coverage, structure and sql-checks read their option values from kb/checks.json and the checks.json of the KB folder: the keys as_of (the four commands), declaration and upper (structure). A file without the key declaration
+or upper gives an empty list. An option of the command line gives another value for one run. Each of the four
 commands prints the record 'options': status, checks_file, values (the values of the run) and nonstandard (each
 value of the run that differs from the value of checks.json, with both values). status is NONSTANDARD when one value
 differs, when no checks file exists or when the checks hold no key as_of, else STANDARD. The record does not
 change the key 'status'
 of the check.
 
-Defect lists of closure, coverage and structure: the command writes every record of each list to the JSON file of
+Defect lists of closure, coverage, structure and sql-checks: the command writes every record of each list to the JSON file of
 --defects FILE (required). The output prints the count of each
 list and the path of the file under the key defects_file. Key 'lists' of the file: list name to records; the lists
 of the key 'review' of structure get the names 'review.NAME'.
@@ -1927,6 +1932,28 @@ def gate_oops(db, checks):
     return out
 
 
+def sql_groups(checks):
+    """The sorted distinct values of the key group of the checks of kind sql."""
+    return sorted({check['group'] for check in checks.get('checks', [])
+                   if check.get('kind') == 'sql' and check.get('group')})
+
+
+def gate_sql(db, checks, group):
+    """Checks of kind sql of one group: each entry of checks['checks'] with the kind sql and the key group equal to
+    group. Result: for the key set of each entry, the rows of its query (count, items; the item key of a row is its
+    first cell), the check ID and the title; status COMPLETE when each query returns no row, else INCOMPLETE.
+    ValueError when the checks hold no entry of kind sql with the group."""
+    entries = [check for check in checks.get('checks', []) if check.get('kind') == 'sql' and check.get('group') == group]
+    if not entries:
+        raise ValueError(f'the checks hold no check of kind sql with the group {group!r}')
+    out = {}
+    for check in entries:
+        out[check['set']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
+                                 title=check.get('title'))
+    out['status'] = 'COMPLETE' if all(not value['count'] for value in out.values()) else 'INCOMPLETE'
+    return out
+
+
 def gate_cq(db, checks_file, keys, level, inputs):
     """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
     questions file of the key cq.questions, and by the key level of the expectation file of the parameter --cq-expect
@@ -2073,6 +2100,10 @@ def gate(db_path, folder, inputs=None):
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
     Section oops: the checks of kind oops of the checks on the copy without derived facts (gate_oops), with the
     defect list of each pitfall.
+    Section source also holds one check per distinct value of the key group of the checks of kind sql, in sorted
+    order (sql_groups): gate_sql on the copy without derived facts, under the name of the group, with the defects file
+    folder/defects/source.GROUP.json and one list per key set. A group with the name of another check of the section
+    source gets the status ERROR with a message in place of that check.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
     of the output holds the path and the SHA-256 of the KB file (file, sha256) and of the generic file (generic_file,
     generic_sha256), the content of the checks after the override, and the record options: checks_file, generic_file,
@@ -2145,6 +2176,12 @@ def gate(db_path, folder, inputs=None):
                 source, checks_file, inputs, 'support', as_of, values['min_words'], values['min_share'])),
             cq=run('source', 'cq', lambda: gate_cq(
                 source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1', inputs)))
+        for group in sql_groups(checks):
+            if group in out['source']:
+                out['source'][group] = dict(status='ERROR', error=f'the group {group!r} of the checks of kind sql '
+                                                                  'has the name of another check of the section source')
+                continue
+            out['source'][group] = run('source', group, lambda group=group: gate_sql(source, checks, group))
         out['oops'] = run('oops', 'pitfalls', lambda: gate_oops(source, checks))
         out['open_work'] = run('open_work', 'structure', lambda: {
             name: structure(source, values['declaration'], values['upper'])[name] for name in OPEN_WORK})
@@ -2193,7 +2230,8 @@ def main():
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
     sub.add_parser('definition-coverage').add_argument('file', type=Path)
-    check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure')}
+    check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure', 'sql-checks')}
+    check_parsers['sql-checks'].add_argument('group', help='value of the key group of the checks of kind sql')
     for name, command in check_parsers.items():
         command.add_argument('--defects', type=Path, required=True,
                              help='JSON file for every record of each defect list')
@@ -2267,7 +2305,8 @@ def main():
         as_of = values['as_of']
     else:
         as_of = a.as_of or checks_as_of()
-    if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'definition-coverage', 'export-owl'):
+    if as_of is None and a.action in ('reason', 'closure', 'structure', 'sql-checks', 'cq', 'definition-coverage',
+                                      'export-owl'):
         raise ValueError(NO_AS_OF)
     if a.overwrite and a.action not in ('init', 'load'):
         raise ValueError('--overwrite applies to init and load only')
@@ -2307,7 +2346,8 @@ def main():
                          f'(archive copy {copy})') from error
     db.close()
     if a.action in check_parsers:
-        result = write_defects(result, a.defects, a.action, as_of)
+        check = f'source.{a.group}' if a.action == 'sql-checks' else a.action
+        result = write_defects(result, a.defects, check, as_of)
         result['options'] = options
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 
@@ -2350,6 +2390,8 @@ def _run(a, db, data, as_of, writes, values):
             result = definition_list_coverage(db, data)
         elif a.action == 'structure':
             result = structure(db, values['declaration'], values['upper'])
+        elif a.action == 'sql-checks':
+            result = gate_sql(db, passages.read_checks()[1] or {}, a.group)
         elif a.action == 'verify-extraction':
             result = verify_extraction(db, a.file, a.format, a.edition, a.on)
         elif a.action == 'export-records':
