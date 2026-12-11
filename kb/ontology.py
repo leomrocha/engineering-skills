@@ -62,7 +62,8 @@ As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of 
 The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
 file kb/checks.json first; a key of the KB file replaces the same key of the generic file.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
-whose validity dates hold the as-of date. reason, closure, structure, cq and export-owl stop without an as-of date.
+whose validity dates hold the as-of date. reason, closure, structure, cq, definition-coverage and export-owl stop
+without an as-of date.
 Another command reads a current view only with an as-of date.
 A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
@@ -1330,10 +1331,13 @@ def definition_list_coverage(db, items):
     defines, for example the pitfall catalogue of a tool. Each item is an object with the key item_id (the identifier
     of the item in the source) and at least one of the keys entity_id, iri and term.
 
-    An item has an entity when kb_entity holds its entity_id or its iri. An item without entity_id and without iri
-    has an entity when a meaning of an entity holds a lexical form with the normalized string of its term.
+    The check reads the entities and meanings that are current at the as-of date of the connection (use_as_of): the
+    views current_entity and current_meaning. An item has an entity when current_entity holds its entity_id or its
+    iri. An item without entity_id and without iri has an entity when a current meaning holds a lexical form with the
+    normalized string of its term. An entity with valid_until on or before the as-of date gives no entity to an item.
     Key without_entity: each item without an entity, as given. Status COVERED when the list is empty, else PARTIAL.
     """
+    as_of_of(db)
     without = []
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict) or not item.get('item_id'):
@@ -1342,12 +1346,11 @@ def definition_list_coverage(db, items):
         if not keys:
             raise ValueError(f"item {item['item_id']} of the definition list: no entity_id, iri or term")
         if item.get('entity_id') or item.get('iri'):
-            found = db.execute('SELECT 1 FROM kb_entity WHERE entity_id=? OR iri=?',
+            found = db.execute('SELECT 1 FROM current_entity WHERE entity_id=? OR iri=?',
                                (item.get('entity_id'), item.get('iri'))).fetchone()
         else:
             found = db.execute('SELECT 1 FROM kb_meaning_form mf JOIN kb_lexical_form f ON f.form_id=mf.form_id '
-                               'JOIN kb_meaning m ON m.meaning_id=mf.meaning_id '
-                               'JOIN kb_entity e ON e.entity_id=m.entity_id WHERE f.normalized=?',
+                               'JOIN current_meaning m ON m.meaning_id=mf.meaning_id WHERE f.normalized=?',
                                (normalize(item['term']),)).fetchone()
         if found is None:
             without.append(item)
@@ -2188,7 +2191,7 @@ def main():
         as_of = values['as_of']
     else:
         as_of = a.as_of or checks_as_of()
-    if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'export-owl'):
+    if as_of is None and a.action in ('reason', 'closure', 'structure', 'cq', 'definition-coverage', 'export-owl'):
         raise ValueError(NO_AS_OF)
     if a.overwrite and a.action not in ('init', 'load'):
         raise ValueError('--overwrite applies to init and load only')

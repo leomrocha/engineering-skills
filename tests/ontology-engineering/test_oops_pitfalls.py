@@ -42,6 +42,12 @@ class OopsPitfallEntityTests(unittest.TestCase):
                                  [('concept', page['description'], 'domain_passage',
                                    stored[f'oc:OOPSPitfall{pid}'][0][3], 'doc:OC-S035', page['title'])])
                 self.assertTrue(stored[f'oc:OOPSPitfall{pid}'][0][3].startswith('psg:OC-S035:'))
+        # Each pitfall cites its own passage: 41 distinct passage IDs, and the passage ordinals follow the pitfall
+        # order P01 to P41.
+        cited = [stored[f'oc:OOPSPitfall{pid}'][0][3] for pid in sorted(pitfalls)]
+        self.assertEqual(len(set(cited)), len(pitfalls))
+        ordinals = [int(passage_id.rsplit(':', 1)[1]) for passage_id in cited]
+        self.assertEqual(ordinals, sorted(ordinals))
 
 
 if __name__ == '__main__':

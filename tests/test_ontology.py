@@ -852,14 +852,16 @@ SELECT object FROM kb_fact WHERE predicate='rdfs:subClassOf' AND subject=(SELECT
             results = {r['id']: r['status'] for r in ontology.competency(self.db, path)}
         self.assertEqual(results, {'CQ-LABEL': 'LOOKUP', 'CQ-LIKE': 'LOOKUP', 'CQ-TERM': 'PASS', 'CQ-JOIN': 'PASS'})
 
+
 class DefinitionListCoverageTests(unittest.TestCase):
     def test_coverage_lists_each_item_without_entity(self):
         """A fixture definition list, no particular knowledge base: an item has an entity by entity_id, by iri or by
-        the normalized form of its term."""
+        the normalized form of its term. An entity with valid_until on or before the as-of date gives no entity."""
         db = sqlite3.connect(':memory:')
         db.execute('PRAGMA foreign_keys=ON')
         relational.build(db, dict(evidence=[dict(FIXTURE_DOC, id='E1', locator='S1', claim='c')], rules=[]))
         ontology.create(db)
+        ontology.use_as_of(db, AS_OF)
         section = db.execute('SELECT section_id FROM source_statement').fetchone()[0]
         ontology.load(db, dict(
             passages=[dict(passage_id='P1', section_id=section, locator='S1')],
@@ -876,6 +878,10 @@ class DefinitionListCoverageTests(unittest.TestCase):
         self.assertEqual([i['item_id'] for i in result['without_entity']['items']], ['T2', 'T5'])
         db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:TermTwo','concept')")
         self.assertEqual(ontology.definition_list_coverage(db, items[:4])['status'], 'COVERED')
+        db.execute("UPDATE kb_entity SET valid_until='2026-01-01' WHERE entity_id IN ('ex:TermOne','ex:Four')")
+        result = ontology.definition_list_coverage(db, items[:4])
+        self.assertEqual(result['status'], 'PARTIAL')
+        self.assertEqual([i['item_id'] for i in result['without_entity']['items']], ['T1', 'T4'])
         with self.assertRaises(ValueError):
             ontology.definition_list_coverage(db, [dict(item_id='T9')])
 
