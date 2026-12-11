@@ -95,8 +95,17 @@ build and writes no file STEP.json. Resume: before the run of kb/build.py, the c
 the key reruns of the build state into content-change.json (key reruns_before). A call after an interruption reads
 the content-change.json of the earlier call. When that file names the same first build step and the build state holds
 an entry of reruns at the index reruns_before with this step, kb/build.py --rerun ran already: with the exit code 0
-in content-change.json, the command runs no build and returns the stored summary; else the command runs kb/build.py
-with the same options without --rerun, and kb/build.py resumes from its build state (key resumed true).
+in content-change.json, the command runs no second kb/build.py --rerun; else the command runs kb/build.py with the
+same options without --rerun, and kb/build.py resumes from its build state (key resumed true). Wait at an agent step:
+when kb/build.py stops with the status waiting at an agent step (build.AGENT_STEPS, key next of the build state), the
+step waits for the output files of the agents of this build step (agent_wait: the output file of each batch of step
+decision-review, else the marker file BUILD_OUT/agent-done/STEP.json): the command raises AgentsPending with the
+missing files, and the run stops before steps measure-after, close and report (exit code 3). A later call after a
+finished kb/build.py --rerun reads the build state: while an output file of the waiting agent step is missing, the
+command runs no build and waits again; with each output file present, the command runs kb/build.py without --rerun
+(key resumed true), and kb/build.py continues from its build state. The key build_runs of content-change.json counts
+the runs of kb/build.py of the step. When the build state names no wait at an agent step, the command runs no build
+and returns the stored summary with the status of the build state, and the step ends with the status done.
 
 Step builder-change (step_builder_change): for each selected finding of selection.json with the cause builder, in the
 order of selection.json (number K from 1), the command writes the brief DIR/iteration-N/builder-change/briefs/K.json:
@@ -1757,8 +1766,9 @@ BUILD_OPTIONS = (('db', '--db'), ('source_list', '--source-list'), ('max_ocr_age
                  ('short_pdf_pages', '--short-pdf-pages'), ('domain', '--domain'), ('domain_label', '--domain-label'))
 BUILD_RERUN_OUTPUT = 'build-rerun.txt'
 CONTENT_CHANGE_FILE = 'content-change.json'
-# Keys of content-change.json that the run of kb/build.py gives.
-BUILD_RUN_KEYS = ('command', 'returncode', 'build_status', 'next_step', 'reruns_before', 'resumed')
+# Keys of content-change.json that the run of kb/build.py gives. build_runs: the count of runs of kb/build.py of the
+# step (the run with --rerun and each run without --rerun after a wait at an agent step).
+BUILD_RUN_KEYS = ('command', 'returncode', 'build_status', 'next_step', 'reruns_before', 'resumed', 'build_runs')
 
 
 def build_step_of(finding):
@@ -1810,6 +1820,21 @@ def rerun_done(previous, build_state, step):
     reruns = build_state.get('reruns') or []
     return (previous.get('build_step') == step and isinstance(before, int) and not isinstance(before, bool)
             and 0 <= before < len(reruns) and isinstance(reruns[before], dict) and reruns[before].get('step') == step)
+
+
+def agent_wait(build_state):
+    """The output files of the agents of the agent step at which the build state build_state of kb/build.py waits: the
+    output file of each batch of step decision-review, else the marker file of the step (key next of the build state).
+    None when the build state names no wait at an agent step (build.AGENT_STEPS)."""
+    if not isinstance(build_state, dict) or build_state.get('status') != 'waiting':
+        return None
+    next_step = build_state.get('next')
+    if not isinstance(next_step, dict) or next_step.get('step') not in build.AGENT_STEPS:
+        return None
+    if next_step['step'] == build.REVIEW_STEP:
+        return [str(batch['output']) for batch in (next_step.get('inputs') or {}).get('batches') or []
+                if isinstance(batch, dict) and batch.get('output')]
+    return [str(next_step['marker'])] if next_step.get('marker') else []
 
 
 def waiting_tasks(context, next_step, db):
@@ -1884,18 +1909,34 @@ def step_content_change(context):
     build_state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.is_file() else {}
     resumed = rerun_done(previous, build_state, first)
     if resumed and previous.get('returncode') == 0:
-        # kb/build.py --rerun ran in the earlier call with the exit code 0: no second run.
-        waiting_tasks(context, build_state.get('next'), db)
-        return dict(content_change=str(summary_file), build_step=first, agent_steps=agent_steps,
-                    files=summary['files'], build_status=previous.get('build_status'),
-                    next_step=previous.get('next_step'))
+        # kb/build.py --rerun ran in the earlier call with the exit code 0: no second --rerun.
+        stored = dict(summary, **{key: previous[key] for key in BUILD_RUN_KEYS if key in previous})
+        waiting = agent_wait(build_state)
+        if waiting is None:
+            # The build state names no wait at an agent step: the stored summary with the status of the build state.
+            stored.update(build_status=build_state.get('status'),
+                          next_step=(build_state.get('next') or {}).get('step'))
+            write_json(summary_file, stored)
+            waiting_tasks(context, build_state.get('next'), db)
+            return dict(content_change=str(summary_file), build_step=first, agent_steps=agent_steps,
+                        files=summary['files'], build_status=stored['build_status'], next_step=stored['next_step'])
+        missing = [path for path in waiting if not Path(path).is_file()]
+        if missing:
+            # The agents of the waiting build step have not written each output file: no build run.
+            write_json(summary_file, stored)
+            waiting_tasks(context, build_state.get('next'), db)
+            raise AgentsPending(missing)
+        # Each output file of the agents of the waiting build step exists: kb/build.py without --rerun continues
+        # the build from its build state.
     command = build_rerun_command(build_state, build_out, db, None if resumed else first)
     summary.update(command=command, resumed=resumed,
+                   build_runs=(previous.get('build_runs') or 1 if resumed else 0) + 1,
                    reruns_before=previous['reruns_before'] if resumed else len(build_state.get('reruns') or []))
     write_json(folder / CONTENT_CHANGE_FILE, summary)
     result = subprocess.run(command, cwd=root, capture_output=True, text=True)
     (folder / BUILD_RERUN_OUTPUT).write_text(result.stdout + result.stderr, encoding='utf-8')
     summary['returncode'] = result.returncode
+    state = {}
     if result.returncode == 0:
         state = json.loads(result.stdout)
         summary['build_status'] = state.get('status')
@@ -1903,8 +1944,13 @@ def step_content_change(context):
         waiting_tasks(context, state.get('next'), db)
     write_json(folder / CONTENT_CHANGE_FILE, summary)
     if result.returncode != 0:
-        raise ValueError(f'kb/build.py --rerun {first} gave the exit code {result.returncode}: '
+        run = 'kb/build.py' if resumed else f'kb/build.py --rerun {first}'
+        raise ValueError(f'{run} gave the exit code {result.returncode}: '
                          f'{result.stderr.strip()[-500:]} (output {folder / BUILD_RERUN_OUTPUT})')
+    waiting = agent_wait(state)
+    if waiting is not None:
+        # kb/build.py waits at an agent step: the step waits for the output files of the agents of this build step.
+        raise AgentsPending([path for path in waiting if not Path(path).is_file()] or [state_file])
     return dict(content_change=str(folder / CONTENT_CHANGE_FILE), build_step=first, agent_steps=agent_steps,
                 files=summary['files'], build_status=summary['build_status'], next_step=summary['next_step'])
 

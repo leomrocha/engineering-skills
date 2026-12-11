@@ -835,7 +835,10 @@ class ContentChangeTest(MeasureRepoTestCase):
         files = sorted(str(path.relative_to(build_out)) for path in build_out.rglob('*') if path.is_file())
         code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'content-change'), self.status())
+        self.assertEqual(self.repo.read('tmp/loop/state.json')['stopped_at'],
+                         dict(iteration=1, step='content-change',
+                              waiting=[str(build_out / 'agent-done' / 'facts.json')]))
         folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
                          ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json'])
@@ -856,8 +859,8 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertEqual([item['input'] for item in facts['items']], [[0], [1], [0], [1]])
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
         self.assertEqual((summary['build_step'], summary['agent_steps'], summary['returncode'],
-                          summary['build_status'], summary['next_step']),
-                         ('facts', ['facts', 'checks'], 0, 'waiting', 'facts'))
+                          summary['build_status'], summary['next_step'], summary['build_runs']),
+                         ('facts', ['facts', 'checks'], 0, 'waiting', 'facts', 1))
         self.assertEqual(summary['command'][-4:], ['--out', str(build_out), '--rerun', 'facts'])
         state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
         self.assertEqual(state['reruns'][-1]['step'], 'facts')
@@ -928,13 +931,14 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertIn('gave the exit code 2', review)
 
     def interrupted_run(self):
-        """Run the steps up to content-change; an interruption after the real step content-change and before
-        DIR/state.json. Result: the build folder."""
+        """Run the steps up to content-change; an interruption after the real step content-change (its wait at the
+        agent step facts of kb/build.py) and before DIR/state.json. Result: the build folder."""
         build_out = write_build_state(self.repo)
         steps = content_change_steps()
 
         def interrupted(context):
-            improve.step_content_change(context)
+            with self.assertRaises(improve.AgentsPending):
+                improve.step_content_change(context)
             raise Interrupt()
         steps['content-change'] = interrupted
         with self.assertRaises(Interrupt):
@@ -944,15 +948,20 @@ class ContentChangeTest(MeasureRepoTestCase):
     def test_resume_after_finished_build_run_runs_no_second_rerun(self):
         build_out = self.interrupted_run()
         output = (self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').read_bytes()
+        build_files = digests(build_out)
         code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'content-change'), self.status())
+        self.assertEqual(self.repo.read('tmp/loop/state.json')['stopped_at']['waiting'],
+                         [str(build_out / 'agent-done' / 'facts.json')])
+        self.assertEqual(digests(build_out), build_files)
         state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
         self.assertEqual([entry['step'] for entry in state['reruns']], ['facts'])
         self.assertEqual((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').read_bytes(), output)
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
-        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['command'][-1]),
-                         (0, 0, False, 'facts'))
+        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['command'][-1],
+                          summary['build_runs'], summary['build_status']),
+                         (0, 0, False, 'facts', 1, 'waiting'))
 
     def test_resume_after_interrupted_build_run_runs_build_without_rerun(self):
         build_out = self.interrupted_run()
@@ -962,12 +971,13 @@ class ContentChangeTest(MeasureRepoTestCase):
         path.write_text(json.dumps(summary), encoding='utf-8')
         code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'content-change'), self.status())
         state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
         self.assertEqual([entry['step'] for entry in state['reruns']], ['facts'])
         summary = json.loads(path.read_text(encoding='utf-8'))
-        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['next_step']),
-                         (0, 0, True, 'facts'))
+        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['next_step'],
+                          summary['build_runs']),
+                         (0, 0, True, 'facts', 2))
         self.assertNotIn('--rerun', summary['command'])
         self.assertEqual(summary['command'][-2:], ['--out', str(build_out)])
 
@@ -1984,7 +1994,9 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         with mock.patch.object(improve, 'rule_reasons', return_value=set()):
             code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'content-change'), self.status())
+        self.assertEqual(self.repo.read('tmp/loop/state.json')['stopped_at']['waiting'],
+                         [str(self.repo.root / '_local' / 'batches' / f'batch-{number}.out.json') for number in (1, 2)])
         lines = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
         self.assertEqual([(line['task_id'], line['difficulty_level'], line['task_size'], line['actual_size'])
                           for line in lines],
@@ -2010,7 +2022,7 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         self.drop_content_change()
         code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
         self.assertEqual(code, 3, err)
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertNotIn((1, 'content-change'), self.status())
         review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
         self.assertIn('### Step content-change: tasks of the waiting build step', review)
         self.assertIn('FileNotFoundError', review)
@@ -2018,35 +2030,38 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                                 if line['kind'] == 'content-change'), sorted(line['task_id'] for line in lines))
 
 
-def waiting_measure_after(content_done):
-    """improve.STEP_FUNCTIONS with a step builder-change that returns no output and a step measure-after that waits
-    (improve.AgentsPending) in each iteration above content_done: the stop of the workflow script of one iteration
-    between step content-change and step measure-after, while the agents of the build steps run."""
-    steps = dict(improve.STEP_FUNCTIONS)
-    steps['builder-change'] = lambda context: {}
-    measure_after = improve.STEP_FUNCTIONS['measure-after']
-
-    def waiting(context):
-        if context['iteration'] > content_done:
-            raise improve.AgentsPending([context['out'] / f'iteration-{context["iteration"]}' / 'content-change'
-                                         / improve.CONTENT_CHANGE_FILE])
-        return measure_after(context)
-
-    steps['measure-after'] = waiting
-    return steps
+def write_agent_markers(build_out, steps):
+    """Write the marker file BUILD_OUT/agent-done/STEP.json of each agent step of steps: the output of the agents of
+    the step, without open work."""
+    folder = build_out / improve.build.AGENT_DONE_DIR
+    folder.mkdir(exist_ok=True)
+    for step in steps:
+        (folder / f'{step}.json').write_text(json.dumps(dict(step=step, open_work=[])), encoding='utf-8')
 
 
 class IterationWorkflowTest(MeasureRepoTestCase):
     """Behavior of kb/improve.py that the workflow script of one iteration uses (item 9 of the implementation plan)."""
 
-    def test_measure_after_waits_after_content_change_and_resume_ends_with_report(self):
+    def test_content_change_waits_at_agent_step_and_second_call_ends_with_report(self):
         build_out = write_build_state(self.repo)
-        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=waiting_measure_after(0))
+        summary_file = self.repo.root / 'tmp/loop/iteration-1/content-change/content-change.json'
+        steps = dict(improve.STEP_FUNCTIONS)
+        steps['builder-change'] = lambda context: {}
+        measure_after = improve.STEP_FUNCTIONS['measure-after']
+        build_runs = []
+
+        def counted(context):
+            build_runs.append(json.loads(summary_file.read_text(encoding='utf-8'))['build_runs'])
+            return measure_after(context)
+        steps['measure-after'] = counted
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=steps)
         self.assertEqual(code, 3, err)
         state = self.repo.read('tmp/loop/state.json')
-        self.assertEqual((state['stopped_at']['iteration'], state['stopped_at']['step']), (1, 'measure-after'))
-        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        self.assertEqual(state['stopped_at'], dict(iteration=1, step='content-change',
+                                                   waiting=[str(build_out / 'agent-done' / 'facts.json')]))
+        self.assertNotIn((1, 'content-change'), self.status())
         self.assertNotIn((1, 'measure-after'), self.status())
+        self.assertEqual(build_runs, [])
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/measure-after/measures.json').exists())
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/report.md').exists())
         build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
@@ -2054,12 +2069,38 @@ class IterationWorkflowTest(MeasureRepoTestCase):
         pending = [line['task_id'] for line in self.repo.lines('tmp/loop/iteration-1/tasks.jsonl')
                    if line['kind'] == 'content-change' and line.get('step') == 'facts' and line['result'] is None]
         self.assertEqual(pending, ['content-change.facts'])
-        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=waiting_measure_after(1))
+        write_agent_markers(build_out, ('facts', 'checks'))
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=steps)
         self.assertEqual(code, 0, err)
-        state = self.repo.read('tmp/loop/state.json')
-        self.assertTrue(state['complete'])
-        self.assertEqual(self.status()[(1, 'measure-after')], 'done')
+        self.assertTrue(self.repo.read('tmp/loop/state.json')['complete'])
+        self.assertEqual((self.status()[(1, 'content-change')], self.status()[(1, 'measure-after')]), ('done', 'done'))
+        self.assertEqual(build_runs, [2])
         self.assertTrue((self.repo.root / 'tmp/loop/iteration-1/report.md').is_file())
+        build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual([entry['step'] for entry in build_state['reruns']], ['facts'])
+        self.assertEqual(build_state['status'], 'complete')
+        summary = json.loads(summary_file.read_text(encoding='utf-8'))
+        self.assertEqual((summary['build_runs'], summary['resumed'], summary['returncode'], summary['build_status'],
+                          summary['reruns_before']), (2, True, 0, 'complete', 0))
+        self.assertNotIn('--rerun', summary['command'])
+
+    def test_resume_after_a_wait_runs_no_build_while_an_agent_output_file_is_missing(self):
+        build_out = ContentChangeTest.interrupted_run(self)
+        write_agent_markers(build_out, ('facts',))
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.repo.read('tmp/loop/state.json')['stopped_at']['waiting'],
+                         [str(build_out / 'agent-done' / 'checks.json')])
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['build_runs'], summary['next_step'], summary['resumed']), (2, 'checks', True))
+        build_files = digests(build_out)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertNotIn((1, 'content-change'), self.status())
+        self.assertEqual(digests(build_out), build_files)
+        self.assertEqual(self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')['build_runs'], 2)
+        build_state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual([entry['step'] for entry in build_state['reruns']], ['facts'])
 
     def test_waiting_tasks_with_the_context_of_the_workflow_records_the_batches(self):
         out = self.repo.root / 'tmp' / 'loop'
