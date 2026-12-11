@@ -149,11 +149,18 @@ Generalization check (generalization_check, section "Benchmark knowledge base" o
 key generalization of the iteration file (targets: the source files; out: the folder OUT under DIR), step
 measure-after runs the check after its measures. The command copies the tracked files of the tag of step start and of
 HEAD into OUT/trees/before and OUT/trees/after (copy_tracked), runs python -B kb/benchmark.py run --targets FILE...
---out OUT/SIDE --db OUT/SIDE/kb.sqlite3 --no-agents in each copy (run_benchmark) and removes the copies. The command writes the
+--out OUT/SIDE --db OUT/SIDE/kb.sqlite3 --no-agents in each copy (run_benchmark) and removes the copies. Before the run
+of a side, the command moves an earlier folder OUT/SIDE aside to OUT/moved-aside/SIDE-STAMP: the run then builds
+OUT/SIDE/kb.sqlite3 anew with the code steps of kb/build.py of the copy (kb/benchmark.py, build of the targets); the
+build stops before the first agent step and starts no agent. The command writes the
 test counts (ran, failures, errors) of step measure into OUT/before/tests.json and of step measure-after into
 OUT/after/tests.json, then runs python -B kb/benchmark.py compare OUT/before OUT/after. The check fails when a
 measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 without value in one of
-the run folders gives the status unavailable. Else the check passes. A failed check turns each applied change of the
+the run folders, or no measure of M1 to M5 with a value in both run folders, gives the status unavailable. A measure
+without entry in both run folders (move not measured: no run had its inputs) blocks no result; the key not_measured
+of OUT/generalization.json lists these measures. Else the check passes. The side builds run the code steps of
+kb/build.py only: the check measures no change of a skill, an instruction or a prompt file.
+A failed check turns each applied change of the
 iteration into a proposal (revert_applied_changes), from the newest commit to the oldest commit: the command applies the reverse diff of the commit of the change
 and commits it (commit lock, explicit path list, message revert(SCOPE): iteration N, the generalization check failed,
 CHANGE), writes the proposal DIR/iteration-N/proposals/P-K.json with P-K.patch, sets the status proposal in
@@ -2724,13 +2731,31 @@ GENERALIZATION_REASON = 'the generalization check failed'
 COMPARE_NO_RESULT = 3
 
 
+# Move of a measure without an entry in both result files of kb/benchmark.py compare (benchmark.NOT_MEASURED).
+NOT_MEASURED = 'not measured'
+
+
 def benchmark_command(tree, targets, folder):
     """The command kb/benchmark.py run of the folder tree on the targets, with --out folder, --db folder/kb.sqlite3 and
     --no-agents: the check reads only the measures M1 to M5 that code computes, and the run starts no agent outside the
-    run configuration."""
+    run configuration. The file folder/kb.sqlite3 does not exist before the run: kb/benchmark.py run builds it from the
+    targets with the code steps of kb/build.py of tree."""
     folder = Path(folder)
     return [sys.executable, '-B', str(Path(tree) / 'kb' / 'benchmark.py'), 'run', '--targets', *targets,
             '--out', str(folder), '--db', str(folder / 'kb.sqlite3'), '--no-agents']
+
+
+def move_side_aside(folder, side):
+    """Move the folder FOLDER/SIDE of an earlier run of the check aside to FOLDER/moved-aside/SIDE-STAMP (UTC time),
+    so that kb/benchmark.py run builds FOLDER/SIDE/kb.sqlite3 anew and measures no database of earlier code. The command
+    deletes nothing. Result: the new path, or None without earlier folder."""
+    source = Path(folder) / side
+    if not source.exists():
+        return None
+    target = Path(folder) / 'moved-aside' / f'{side}-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")}'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(source), str(target))
+    return target
 
 
 def run_benchmark(tree, targets, folder):
@@ -2862,14 +2887,17 @@ def revert_applied_changes(context, folder):
 
 def generalization_check(context, outputs):
     """The generalization check of the key generalization (targets, out) of the iteration file. The command copies the
-    tracked files of the tag of step start and of HEAD (copy_tracked) into OUT/trees/before and OUT/trees/after, runs
-    kb/benchmark.py run of each copy on the targets with --out OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3
-    (run_benchmark) and removes the copies. The command writes the test counts of step measure into
+    tracked files of the tag of step start and of HEAD (copy_tracked) into OUT/trees/before and OUT/trees/after, moves
+    an earlier folder OUT/SIDE aside (move_side_aside), runs kb/benchmark.py run of each copy on the targets with --out
+    OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3 (run_benchmark: the run builds the database from the targets)
+    and removes the copies. The command writes the test counts of step measure into
     OUT/before/tests.json and of step measure-after into OUT/after/tests.json, then runs kb/benchmark.py compare
     OUT/before OUT/after (compare_runs). A failed check turns each applied change of the iteration into a proposal
     (revert_applied_changes). A run or a compare that fails, or a compare without result (passed null: a measure of M1
-    to M5 without value), gives the status unavailable: the command reverts nothing and writes the cause into
-    to-review.md. Before the reverts, the command writes OUT/generalization.json with the compare result, the status
+    to M5 without value in one run folder, or no measure of M1 to M5 with a value in both), gives the status
+    unavailable. The key not_measured lists the measures with the move not measured (no entry in both run folders): a
+    status passed covers no such measure. A status unavailable means: the command reverts nothing and writes the cause
+    into to-review.md. Before the reverts, the command writes OUT/generalization.json with the compare result, the status
     failed and the commit head (HEAD of the side after). A resume that reads this file with the status failed, the same
     iteration and the same tag runs no benchmark again and goes on with the reverts; the records of the earlier reverts
     stay in the key reverted. Result: the content of OUT/generalization.json (status passed, failed or unavailable)."""
@@ -2882,7 +2910,7 @@ def generalization_check(context, outputs):
             and earlier.get('tag') == tag):
         return revert_failed_check(context, folder, earlier)
     check = dict(iteration=iteration, targets=targets, out=str(folder), tag=tag, head=None, runs={}, test_counts={},
-                 compare=None, status=None, worse=[], unavailable=[], reverted=[], errors=[],
+                 compare=None, status=None, worse=[], unavailable=[], not_measured=[], reverted=[], errors=[],
                  file=str(folder / GENERALIZATION_FILE))
     head = git(root, 'rev-parse', 'HEAD')
     if head.returncode == 0:
@@ -2898,6 +2926,9 @@ def generalization_check(context, outputs):
         try:
             if tree.exists():
                 shutil.rmtree(tree)
+            moved = move_side_aside(folder, side)
+            if moved:
+                check.setdefault('moved_aside', {})[side] = str(moved)
             copy_tracked(root, tree, revision)
             run_result = run_benchmark(tree, targets, folder / side)
             check['runs'][side] = run_result
@@ -2921,9 +2952,12 @@ def generalization_check(context, outputs):
     if not check['errors']:
         check['worse'] = check['compare'].get('worse', [])
         check['unavailable'] = check['compare'].get('unavailable', [])
+        check['not_measured'] = [entry['code'] for entry in check['compare'].get('measures', [])
+                                 if entry.get('move') == NOT_MEASURED]
         if check['compare'].get('passed') is None and not check['worse']:
             check['errors'].append(f'compare: no result; the measures {", ".join(check["unavailable"])} have no value '
-                                   f'in one of the run folders')
+                                   f'in one of the run folders' if check['unavailable'] else
+                                   'compare: no result; no measure of M1 to M5 has a value in both run folders')
     if check['errors']:
         check['status'] = UNAVAILABLE
         append_review(review_file(context), 'Step measure-after: generalization check unavailable',
