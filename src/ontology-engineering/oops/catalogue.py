@@ -21,8 +21,8 @@ HEADER = {
     "title": "OOPS! pitfall catalogue, extracted knowledge",
     "description": "Knowledge that scripts extracted from the OOPS! catalogue page and from the OOPS! repository files. "
                    "The file holds extracted knowledge, not the original files. "
-                   "Provenance, extraction method and licence are in kb/OOPS-PROVENANCE.md.",
-    "provenance_document": "kb/OOPS-PROVENANCE.md",
+                   "Provenance, extraction method and licence are in kb/ontology-engineering/OOPS-PROVENANCE.md.",
+    "provenance_document": "kb/ontology-engineering/OOPS-PROVENANCE.md",
     "wayback_machine": "https://web.archive.org/web/2026*/https://oops.linkeddata.es/catalogue.jsp "
                        "(snapshot of 2026-12-04; the exact snapshot URL is not recorded)",
     "licence_statement": "SPDX-License-Identifier: Apache-2.0 (OC-S035-oops-README.md:5; OC-S035-oops-catalogue.jsp:6; "

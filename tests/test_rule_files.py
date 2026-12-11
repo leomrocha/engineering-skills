@@ -141,6 +141,29 @@ class RuleSetTest(unittest.TestCase):
         # The generic rule file given as the file of the knowledge base gives the generic rules once.
         self.assertEqual(triage.read_rule_set(self.db_path, triage.RULES_FILE)["rules"], self.generic)
 
+    def test_the_fixture_of_the_folder_gives_the_samples_of_the_generic_rules(self):
+        fixture = dict(fixtures=[
+            dict(triage_rule_id="g-url", checked_on=AS_OF, strings=[dict(normalized="www example", noise="url")],
+                 terms=[dict(normalized="url")]),
+            dict(triage_rule_id="g-prefix", checked_on=AS_OF, strings=[dict(normalized="prefix ex")],
+                 terms=[dict(normalized="prefix declaration")])])
+        (self.folder / triage.FIXTURE_NAME).write_text(json.dumps(fixture))
+        rules = triage.read_rule_set(self.db_path)
+        self.assertEqual(rules["fixture_file"], str((self.folder / triage.FIXTURE_NAME).resolve()))
+        # Rule g-url decides its string and leaves the term url. Rule g-prefix decides the term prefix declaration.
+        self.assertEqual({r["triage_rule_id"]: r["sample"] for r in rules["rules"]},
+                         {"g-url": dict(seed=triage.FIXTURE_NAME, size=1, terms=0, checked_on=AS_OF),
+                          "g-prefix": dict(seed=triage.FIXTURE_NAME, size=2, terms=1, checked_on=AS_OF)})
+        db = new_db()
+        self.candidates(db)
+        # The sample of rule g-url is valid. The sample of rule g-prefix holds a term: the check lists the rule.
+        self.assertEqual(triage.unchecked(db, rules["rules"]), [["g-prefix", 2, 1, 1]])
+        self.assertEqual(ontology.closure(db, rules["rules"])["triage_rule_unchecked"]["items"],
+                         [["g-prefix", 2, 1, 1]])
+        (self.folder / triage.FIXTURE_NAME).write_text(json.dumps(dict(fixtures=[dict(triage_rule_id="g-url")])))
+        with self.assertRaisesRegex(ValueError, "an entry needs the keys"):
+            triage.read_rule_set(self.db_path)
+
 
 class ChecksTest(unittest.TestCase):
     def setUp(self):
@@ -158,6 +181,15 @@ class ChecksTest(unittest.TestCase):
         for word in ("_local", "tmp/", '"db"'):
             self.assertNotIn(word, text)
         self.assertEqual(self.checks["oops_catalogue"], "kb/ontology-engineering/oops_catalogue.json")
+
+    def test_provenance_document_of_the_oops_catalogue_is_in_the_kb_folder(self):
+        # The catalogue of the OOPS! (OntOlogy Pitfall Scanner) pitfalls and its provenance document live in the
+        # folder of the knowledge base, not in the generic folder kb/.
+        header = json.loads((ROOT / self.checks["oops_catalogue"]).read_text())["header"]
+        self.assertEqual(header["provenance_document"], "kb/ontology-engineering/OOPS-PROVENANCE.md")
+        self.assertIn(header["provenance_document"], header["description"])
+        self.assertTrue((ROOT / header["provenance_document"]).is_file())
+        self.assertFalse((FOLDER / "OOPS-PROVENANCE.md").exists())
 
     def test_class_without_superclass_is_open_work(self):
         entry = next(c for c in self.checks["checks"] if c["id"] == "source.structure.class_without_superclass")

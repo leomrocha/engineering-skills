@@ -44,6 +44,14 @@ def make_sources(base):
     return listing
 
 
+def kb_keys():
+    """The keys of kb/ontology-engineering/kb.json without the key extractions: that key names a folder relative to
+    the KB folder, and a build in a temporary folder writes no copy outside it."""
+    keys = json.loads((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
+    keys.pop('extractions', None)
+    return json.dumps(keys)
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -51,7 +59,7 @@ class BuildTest(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.listing = make_sources(self.tmp)
         self.db = self.tmp / 'kb.sqlite3'
-        (self.tmp / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
+        (self.tmp / 'kb.json').write_text(kb_keys())
         # The checks of the agent steps read the as-of date from the key as_of of the checks.json of the KB folder.
         (self.tmp / 'checks.json').write_text(json.dumps({'as_of': date.today().isoformat()}))
         self.out = self.tmp / 'out'
@@ -323,6 +331,18 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(len(state['step_checks']['terms']), 1)
 
+    def test_each_open_work_entry_of_the_build_state_holds_reason_and_passages(self):
+        self.build()
+        self.write_marker('terms', [])
+        state = self.build()
+        entries = [e for e in state['open_work'] if e['step'] == 'terms']
+        self.assertEqual(len(entries), 6)
+        for entry in entries:
+            self.assertEqual((entry['reason'], entry['passages']), (build.OPEN_WORK_REASON, []))
+            self.assertTrue(build.entry_complete(entry))
+        stored = json.loads((self.out / 'build-state.json').read_text())['open_work']
+        self.assertTrue(all('reason' in e and 'passages' in e for e in stored))
+
     def test_entry_without_reason_or_passages_covers_no_item(self):
         self.build()
         self.write_marker('terms', [{'check': name, 'item': document}
@@ -401,6 +421,22 @@ class BuildTest(unittest.TestCase):
         marker = {'open_work': [{'check': 'closure.untriaged_candidate',
                                  'item': ['doc:a', 'pump', 'pattern', 4, None], 'reason': 'r'}]}
         self.assertEqual(build.remaining_items(checked, marker), {})
+
+    def test_entry_of_a_structure_item_covers_the_row_only_with_passages(self):
+        checked = {'lists': {'structure.class_without_superclass': [['oc:Drink'], ['oc:Food'], ['oc:Meal']],
+                             'structure.property_without_domain': [['oc:hasPart']]}}
+        marker = {'open_work': [{'check': 'class_without_superclass', 'item': 'oc:Drink',
+                                 'passages': ['psg:OC-S026:0013'], 'reason': 'no source states a superclass'},
+                                {'check': 'class_without_superclass', 'item': 'oc:Food',
+                                 'reason': 'no source states a superclass'},
+                                {'check': 'class_without_superclass', 'item': 'oc:Meal', 'passages': [],
+                                 'reason': 'no source states a superclass'},
+                                {'check': 'structure', 'item': 'oc:hasPart', 'reason': 'no source states a domain'}]}
+        self.assertEqual(build.remaining_items(checked, marker),
+                         {'structure.class_without_superclass': [['oc:Food'], ['oc:Meal']],
+                          'structure.property_without_domain': [['oc:hasPart']]})
+        self.assertFalse(build.entry_complete({'reason': 'r'}, 'entity_without_relation'))
+        self.assertTrue(build.entry_complete({'reason': 'r'}, 'shared_canonical_label'))
 
     def test_entry_for_one_edition_leaves_the_other_edition(self):
         checked = {'lists': {'coverage.document_without_extraction': [['doc:a', 'ed:a1', 3], ['doc:a', 'ed:a2', 2]],
@@ -605,6 +641,41 @@ class BuildTest(unittest.TestCase):
         self.assertEqual([d['written_form'] for d in json.loads(Path(batch['input']).read_text())['decisions']],
                          ['head', 'pump', 'valve'])
 
+    def test_review_step_writes_the_output_of_a_batch_whose_decisions_all_have_docling_null(self):
+        self.build()
+        self.add_decisions()
+        (self.out / 'docling' / 'a.json').unlink()
+        self.write_marker('terms')
+        with mock.patch.object(build, 'REVIEW_BATCH_SIZE', 2):
+            state = self.build()
+        # Code writes the output file of each batch: no batch goes to a reader, and the step finishes.
+        self.assertEqual(state['next']['step'], 'meanings')
+        self.assertEqual(state['finished'][-1], 'decision-review')
+        folder = self.out / 'work' / 'decision-review' / '1'
+        entries = [entry for number in (1, 2)
+                   for entry in json.loads((folder / f'batch-{number}.out.json').read_text())['open_work']]
+        self.assertEqual(entries, [{'check': 'decision_without_review', 'item': ['doc:a', form, 'en', form],
+                                    'reason': build.NO_SOURCE_REASON, 'passages': []}
+                                   for form in ('head', 'pump', 'valve')])
+        self.assertEqual(build.NO_SOURCE_REASON, 'the decision names no document file: no source text to read')
+        self.assertEqual([c['remaining_counts'] for c in state['step_checks']['decision-review']],
+                         [{'closure.decision_without_review': 3}, {}])
+
+    def test_review_step_gives_a_reader_each_batch_with_a_decision_with_source_text(self):
+        self.build()
+        self.add_decisions()
+        self.write_marker('terms')
+        with mock.patch.object(build, 'REVIEW_BATCH_SIZE', 2):
+            first, second = self.build()['next']['inputs']['batches']
+        # A batch file of the state whose decisions all have docling null gets its output file at the next run.
+        batch = json.loads(Path(second['input']).read_text())
+        batch['decisions'][0]['docling'] = None
+        Path(second['input']).write_text(json.dumps(batch))
+        state = self.build()
+        self.assertEqual(state['next']['inputs']['batches'], [first])
+        [entry] = json.loads(Path(second['output']).read_text())['open_work']
+        self.assertEqual(entry['item'], ['doc:a', 'valve', 'en', 'valve'])
+
     def test_review_entry_without_reason_or_passages_covers_no_decision(self):
         self.build()
         self.add_decisions()
@@ -699,6 +770,40 @@ class BuildTest(unittest.TestCase):
             build.build(self.db, self.listing, self.out, 3, extractions=self.tmp / 'other')
         self.assertFalse((self.tmp / 'other').exists())
 
+    def test_extractions_come_from_the_key_of_kb_json_of_the_db_folder_and_an_explicit_option_wins(self):
+        (self.tmp / 'kb.json').write_text(json.dumps(dict(json.loads(kb_keys()), extractions='sources/kb-a')))
+        folder = self.tmp / 'sources' / 'kb-a'
+        state = self.build()
+        self.assertEqual(state['extractions'], str(folder.absolute()))
+        entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+        self.assertEqual({k: v['extraction'] for k, v in entries.items()},
+                         {'a': 'sources/kb-a/a.json', 'b': 'sources/kb-a/b.json', 'c': None})
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['a.json', 'b.json'])
+        # A second run with the same key gives no error.
+        self.assertEqual(self.build()['extractions'], str(folder.absolute()))
+        other = self.tmp / 'other'
+        state = build.build(self.db, self.listing, self.tmp / 'out2', 3, extractions=other)
+        self.assertEqual(state['extractions'], str(other.absolute()))
+        self.assertEqual(sorted(p.name for p in other.iterdir()), ['a.json', 'b.json'])
+
+    def test_state_with_extractions_null_takes_the_folder_of_kb_json_and_the_command_gives_no_exit_code_2(self):
+        from contextlib import redirect_stdout
+        import io
+        self.assertIsNone(self.build()['extractions'])
+        (self.tmp / 'kb.json').write_text(json.dumps(dict(json.loads(kb_keys()), extractions='sources/kb-a')))
+        folder = self.tmp / 'sources' / 'kb-a'
+        printed = io.StringIO()
+        with redirect_stdout(printed):
+            build.main(['--db', str(self.db), '--source-list', str(self.listing), '--out', str(self.out),
+                        '--max-ocr-agents', '3'])
+        self.assertEqual(json.loads(printed.getvalue())['extractions'], str(folder.absolute()))
+        stored = json.loads((self.out / 'build-state.json').read_text())
+        self.assertEqual(stored['extractions'], str(folder.absolute()))
+        self.assertEqual(stored['finished'][:2], ['init', 'extract'])
+        # Another folder than the stored folder still stops the run.
+        with self.assertRaisesRegex(ValueError, 'extractions'):
+            build.build(self.db, self.listing, self.out, 3, extractions=self.tmp / 'other')
+
     def test_domain_option_reaches_seed_and_rdfimport(self):
         build.build(self.db, self.listing, self.out, 3, 'process-engineering', 'Process engineering')
         import sqlite3
@@ -780,7 +885,7 @@ class GateStepTest(unittest.TestCase):
                                                encoding='utf-8')
         self.listing = self.tmp / 'sources.jsonl'
         acquire.write_source_list(self.listing, [dict(id='b', path='src/b.md')])
-        (self.tmp / 'kb.json').write_text((ROOT / 'kb' / 'ontology-engineering' / 'kb.json').read_text())
+        (self.tmp / 'kb.json').write_text(kb_keys())
         (self.tmp / 'questions.md').write_text('| ID | Level | Question |\n|---|---|---|\n'
                                                '| CQ-B-01 | L1 | Passages? |\n| CQ-B-02 | L2 | Derived facts? |\n')
         self.cq = self.tmp / 'cq.sql'

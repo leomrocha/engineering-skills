@@ -175,11 +175,18 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(entries["D"]["metadata"]["title"], "Java file")
         self.assertEqual(entries["a"]["docling_sha256"], extract.sha256_file(out / "docling" / "a.json"))
 
-    def test_missing_file_of_an_entry_stops(self):
+    def test_missing_file_of_an_entry_gets_the_invalid_source_mark_and_the_run_continues(self):
         listing, out = make_sources(self.tmp, with_pdf=False)
-        (self.tmp / "src" / "b.md").unlink()
-        with self.assertRaisesRegex(ValueError, "no file"):
-            extract.main(listing, out)
+        missing = self.tmp / "src" / "b.md"
+        missing.unlink()
+        before = listing.read_bytes()
+        manifest = extract.main(listing, out)
+        self.assertEqual(listing.read_bytes(), before)
+        self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "c"])
+        self.assertFalse((out / "docling" / "b.json").exists())
+        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        self.assertEqual([(r["id"], r["status"], r["reason"], r["path"]) for r in lines],
+                         [("b", "invalid-source", "file missing", str(missing))])
 
     def test_empty_file_gets_the_invalid_source_mark_in_the_source_list_and_the_log(self):
         listing, out = make_sources(self.tmp, with_pdf=False)
@@ -264,6 +271,23 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual((folder / "c.json").read_bytes(), document.read_bytes())
         with self.assertRaisesRegex(ValueError, "no entry with the id x"):
             extract.record_extractions(listing, {"x": document}, folder)
+
+    def test_kb_extractions_reads_the_key_of_kb_json_relative_to_the_kb_folder(self):
+        folder = self.tmp / "kb" / "kb-a"
+        folder.mkdir(parents=True)
+        self.assertIsNone(extract.kb_extractions(folder))
+        (folder / extract.KB_FILE).write_text(json.dumps({"domain": "kb-a"}))
+        self.assertIsNone(extract.kb_extractions(folder))
+        (folder / extract.KB_FILE).write_text(json.dumps({"domain": "kb-a", "extractions": "../../sources/kb-a"}))
+        self.assertEqual(extract.kb_extractions(folder), (self.tmp / "sources" / "kb-a").absolute())
+        for value in ("", " ", 5):
+            (folder / extract.KB_FILE).write_text(json.dumps({"extractions": value}))
+            with self.assertRaisesRegex(ValueError, "key extractions"):
+                extract.kb_extractions(folder)
+
+    def test_kb_json_of_the_ontology_engineering_kb_names_the_sources_folder(self):
+        self.assertEqual(extract.kb_extractions(ROOT / "kb" / "ontology-engineering"),
+                         ROOT / "sources" / "ontology-engineering")
 
     def test_assembly_of_a_pdf_adds_the_location_of_its_extraction_to_its_entry(self):
         out = self.tmp / "out"
@@ -905,6 +929,23 @@ class ExtractTest(unittest.TestCase):
         done = subprocess.run(base + ["--out", str(out)], capture_output=True, text=True)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--source-list", done.stderr)
+
+    def test_cli_extract_takes_the_extractions_folder_of_kb_json_and_an_explicit_option_wins(self):
+        listing, out = make_sources(self.tmp, with_pdf=False)
+        (listing.parent / extract.KB_FILE).write_text(json.dumps({"extractions": "sources/kb-a"}))
+        base = [sys.executable, "-B", str(ROOT / "kb" / "extract.py"), "--source-list", str(listing)]
+        done = subprocess.run(base + ["--out", str(out)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entries = {e["id"]: e for e in acquire.read_source_list(listing)}
+        self.assertEqual({k: v["extraction"] for k, v in entries.items()},
+                         {"a": "sources/kb-a/a.json", "b": "sources/kb-a/b.json", "c": None, "D": None})
+        self.assertEqual(sorted(p.name for p in (self.tmp / "sources" / "kb-a").iterdir()), ["a.json", "b.json"])
+        done = subprocess.run(base + ["--out", str(self.tmp / "out2"), "--extractions", str(self.tmp / "other")],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entries = {e["id"]: e for e in acquire.read_source_list(listing)}
+        self.assertEqual(entries["a"]["extraction"], "other/a.json")
+        self.assertEqual(sorted(p.name for p in (self.tmp / "other").iterdir()), ["a.json", "b.json"])
 
     def test_pdf_metadata_gives_no_edition(self):
         pdf = self.tmp / "x.pdf"

@@ -62,7 +62,7 @@ Read the `review` lists of `structure`. They do not change its status.
 
 - Corrected rows in `db`.
 - The defect files and the record files in `OUT/work/checks/`.
-- The marker file. Write it last, once, with the keys `step` (`"checks"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`), `statuses` (the `status` of `closure`, `coverage` and `structure` of item 3 "Final checks"), `fix_rounds` (`1`) and `open_work` (list of `{"check", "item", "reason"}`, with the key `passages` for a structure item). The key `open_work` is the build report of the open items: one entry per open item, with the check name, the item key, the reason and, for a structure item, the passages read. The key `passages` of a structure item holds a list with at least one passage ID.
+- The marker file. Write it last, once, with the keys `step` (`"checks"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`), `statuses` (the `status` of `closure`, `coverage` and `structure` of item 3 "Final checks"), `fix_rounds` (`1`) and `open_work` (list of `{"check", "item", "reason"}`, with the key `passages` for a structure item). The key `open_work` is the build report of the open items: one entry per open item, with the check name, the item key, the reason and, for a structure item, the passages read. The key `passages` of a structure item holds a list with at least one passage ID. `kb/build.py` (`entry_complete`) accepts an `open_work` entry of a structure item only with a non-empty list `passages`. An entry of a structure item without this list covers no row.
 
 ## Stop rule
 

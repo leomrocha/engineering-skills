@@ -22,6 +22,21 @@ matches a candidate decides the candidate, and a rule acts only on its candidate
 normalized strings of its candidates. A form decision of a rule: one row of tmp_build_form_decision with the document
 of the candidate, the normalized string as written form, the decision and the reason of the rule. The database holds
 no rule record. The code of this module computes the strings and the decisions of each rule from the rule files.
+
+The fixture of the generic rules. Each knowledge base holds the file triage_fixture.json (FIXTURE_NAME) in the folder
+of the database file. The fixture holds sample strings of the knowledge base for each generic rule. read_rule_set runs
+the generic rules on the fixture (fixture_samples) and gives each generic rule with a fixture entry the sample of the
+fixture. The fixture holds one JSON object with the key 'fixtures': a list of entries. An entry has these keys:
+  triage_rule_id  the ID of a generic rule
+  checked_on      YYYY-MM-DD: the date of the reading of the strings
+  strings         list of fixture candidates: strings of the knowledge base that are no term of the KB subject
+  terms           list of fixture candidates: terms of the KB subject (for example forms with a meaning in the KB)
+                  that resemble the strings of the rule
+A fixture candidate is a JSON object with the key normalized and optional other keys of CANDIDATE_COLUMNS; the code
+gives each absent key the value of FIXTURE_DEFAULTS. The sample of a generic rule: seed 'triage_fixture.json', size
+the count of fixture candidates of all entries whose first matching generic rule is the rule, terms the count of
+these candidates that come from the lists terms, checked_on the date of the entry. A generic rule that decides a term
+of the fixture has a sample with terms 1 or more: the check triage_rule_unchecked lists the rule when it has strings.
 """
 from datetime import date
 import hashlib
@@ -43,6 +58,10 @@ CANDIDATES = ('SELECT c.document_id,c.normalized,c.language,c.method,c.occurrenc
               'FROM tmp_build_term_candidate c WHERE NOT EXISTS(SELECT 1 FROM kb_lexical_form f JOIN kb_meaning_form mf USING(form_id) '
               'WHERE f.normalized=c.normalized) ORDER BY 1,2,3')
 CANDIDATE_COLUMNS = ('document_id', 'normalized', 'language', 'method', 'occurrences', 'passage_id', 'noise')
+FIXTURE_NAME = 'triage_fixture.json'
+FIXTURE_KEYS = ('triage_rule_id', 'checked_on', 'strings', 'terms')
+FIXTURE_DEFAULTS = dict(document_id='', language='en', method='statistical', occurrences=1, passage_id=None,
+                        noise=None)
 
 
 def kb_rules_path(db_path, path=None):
@@ -117,18 +136,82 @@ def read_rules(path):
                 rules=check_rules(data['rules'], path))
 
 
+def _fixture_candidate(path, rule_id, item):
+    if not isinstance(item, dict) or not isinstance(item.get('normalized'), str) or not item['normalized']:
+        raise ValueError(f'{path}: entry {rule_id}: a fixture candidate has no text normalized')
+    unknown = set(item) - set(CANDIDATE_COLUMNS)
+    if unknown:
+        raise ValueError(f'{path}: entry {rule_id}: a fixture candidate has the unknown keys {sorted(unknown)}')
+    return dict(FIXTURE_DEFAULTS, **item)
+
+
+def read_fixture(db_path):
+    """The fixture of the generic rules: triage_fixture.json (FIXTURE_NAME) in the folder of the database file
+    db_path (module text). Result: dict(file, sha256, entries). An entry holds triage_rule_id, checked_on, and the
+    lists strings and terms of complete candidates (CANDIDATE_COLUMNS). An absent file gives
+    dict(file=None, sha256=None, entries=[]). ValueError for a missing or wrong key."""
+    path = Path(db_path).resolve().parent / FIXTURE_NAME
+    if not path.exists():
+        return dict(file=None, sha256=None, entries=[])
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or set(data) != {'fixtures'} or not isinstance(data['fixtures'], list):
+        raise ValueError(f'{path}: not a JSON object with the one key fixtures that holds a list')
+    entries, seen = [], set()
+    for entry in data['fixtures']:
+        if not isinstance(entry, dict) or set(entry) != set(FIXTURE_KEYS):
+            raise ValueError(f'{path}: an entry needs the keys {list(FIXTURE_KEYS)}')
+        rule_id = entry['triage_rule_id']
+        if not isinstance(rule_id, str) or not rule_id or rule_id in seen:
+            raise ValueError(f'{path}: an entry has no triage_rule_id or a triage_rule_id that occurs twice')
+        seen.add(rule_id)
+        try:
+            date.fromisoformat(entry['checked_on'])
+        except (TypeError, ValueError):
+            raise ValueError(f'{path}: entry {rule_id}: checked_on is no date YYYY-MM-DD') from None
+        lists = {}
+        for key in ('strings', 'terms'):
+            if not isinstance(entry[key], list):
+                raise ValueError(f'{path}: entry {rule_id}: {key} is no list')
+            lists[key] = [_fixture_candidate(path, rule_id, item) for item in entry[key]]
+        entries.append(dict(triage_rule_id=rule_id, checked_on=entry['checked_on'], **lists))
+    return dict(file=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest(), entries=entries)
+
+
+def fixture_samples(generic, entries):
+    """Run the generic rules (generic) on the fixture entries (read_fixture). Result: rule ID to the sample of the
+    rule (module text), for each generic rule with an entry."""
+    rows = [(c, False) for e in entries for c in e['strings']] + [(c, True) for e in entries for c in e['terms']]
+    found = {}
+    for candidate, term in rows:
+        rule = first_rule(generic, candidate)
+        if rule is not None:
+            size, terms = found.get(rule['triage_rule_id'], (0, 0))
+            found[rule['triage_rule_id']] = (size + 1, terms + term)
+    ids = {rule['triage_rule_id'] for rule in generic}
+    return {e['triage_rule_id']: dict(seed=FIXTURE_NAME, size=found.get(e['triage_rule_id'], (0, 0))[0],
+                                      terms=found.get(e['triage_rule_id'], (0, 0))[1], checked_on=e['checked_on'])
+            for e in entries if e['triage_rule_id'] in ids}
+
+
 def read_rule_set(db_path, path=None):
     """The rules of a command on the database file db_path: the rules of the rule file of the knowledge base
     (kb_rules_path(db_path, path)), then the generic rules of RULES_FILE. When the rule file of the knowledge base is
-    RULES_FILE, the result holds the generic rules once. ValueError for a triage_rule_id in both files.
-    Result: dict(file, sha256, generic_file, generic_sha256, rules). file and sha256 name the rule file of the
-    knowledge base (None for an absent file); generic_file and generic_sha256 name RULES_FILE."""
+    RULES_FILE, the result holds the generic rules once. ValueError for a triage_rule_id in both files. The code runs
+    the generic rules on the fixture of the folder of db_path (read_fixture, fixture_samples): a generic rule with a
+    fixture entry gets the sample of the fixture.
+    Result: dict(file, sha256, generic_file, generic_sha256, fixture_file, fixture_sha256, rules). file and sha256
+    name the rule file of the knowledge base (None for an absent file); generic_file and generic_sha256 name
+    RULES_FILE; fixture_file and fixture_sha256 name the fixture (None for an absent file)."""
     generic = read_rules(RULES_FILE)
     kb_file = kb_rules_path(db_path, path)
     kb = dict(file=None, sha256=None, rules=[]) if kb_file == Path(RULES_FILE).resolve() else read_rules(kb_file)
-    rules = check_rules(kb['rules'] + generic['rules'], f'{kb_file} and {RULES_FILE}')
+    fixture = read_fixture(db_path)
+    samples = fixture_samples(generic['rules'], fixture['entries'])
+    generic_rules = [dict(rule, sample=samples[rule['triage_rule_id']]) if rule['triage_rule_id'] in samples else rule
+                     for rule in generic['rules']]
+    rules = check_rules(kb['rules'] + generic_rules, f'{kb_file} and {RULES_FILE}')
     return dict(file=kb['file'], sha256=kb['sha256'], generic_file=generic['file'], generic_sha256=generic['sha256'],
-                rules=rules)
+                fixture_file=fixture['file'], fixture_sha256=fixture['sha256'], rules=rules)
 
 
 def matches(test, candidate):

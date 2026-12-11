@@ -1,0 +1,292 @@
+{
+ "fixtures": [
+  {
+   "triage_rule_id": "url",
+   "checked_on": "2026-12-11",
+   "strings": [
+    {
+     "normalized": "about http",
+     "noise": "url"
+    },
+    {
+     "normalized": "about http example",
+     "noise": "url"
+    },
+    {
+     "normalized": "about http example com",
+     "noise": "url"
+    },
+    {
+     "normalized": "accessurl http",
+     "noise": "url"
+    },
+    {
+     "normalized": "accessurl http dcat",
+     "noise": "url"
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "url",
+     "noise": null
+    },
+    {
+     "normalized": "iri",
+     "noise": null
+    },
+    {
+     "normalized": "iri reference",
+     "noise": null
+    },
+    {
+     "normalized": "url de descarga",
+     "noise": null
+    },
+    {
+     "normalized": "url de acceso",
+     "noise": null
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "ident",
+   "checked_on": "2026-12-11",
+   "strings": [
+    {
+     "normalized": "a1 ex",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "aaa rdfs",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "aat style",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "abbreviatediri otheront",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "abc en",
+     "noise": "identifier_part"
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "identifier",
+     "noise": null
+    },
+    {
+     "normalized": "namespace",
+     "noise": null
+    },
+    {
+     "normalized": "namespace hijacking",
+     "noise": null
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "prefix",
+   "checked_on": "2026-12-11",
+   "strings": [
+    {
+     "normalized": "prefix declaration mechanism",
+     "noise": null
+    },
+    {
+     "normalized": "prefix declarations contains",
+     "noise": null
+    },
+    {
+     "normalized": "prefix declarations contains multiple",
+     "noise": null
+    },
+    {
+     "normalized": "prefix declarations for sparql",
+     "noise": null
+    },
+    {
+     "normalized": "prefix handling",
+     "noise": null
+    },
+    {
+     "normalized": "prefix handling rules",
+     "noise": null
+    },
+    {
+     "normalized": "prefix label",
+     "noise": null
+    },
+    {
+     "normalized": "prefix manager",
+     "noise": null
+    },
+    {
+     "normalized": "prefix name pn",
+     "noise": null
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "prefix",
+     "noise": null
+    },
+    {
+     "normalized": "prefixes",
+     "noise": null
+    },
+    {
+     "normalized": "prefix declaration",
+     "noise": null
+    },
+    {
+     "normalized": "prefix declarations",
+     "noise": null
+    },
+    {
+     "normalized": "prefix name",
+     "noise": null
+    },
+    {
+     "normalized": "prefix names",
+     "noise": null
+    },
+    {
+     "normalized": "prefixed name",
+     "noise": null
+    },
+    {
+     "normalized": "namespace prefix",
+     "noise": null
+    },
+    {
+     "normalized": "prefix iri",
+     "noise": null
+    },
+    {
+     "normalized": "prefix mappings",
+     "noise": null
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "name",
+   "checked_on": "2026-12-11",
+   "strings": [
+    {
+     "normalized": "person and not parent",
+     "noise": null
+    },
+    {
+     "normalized": "person bill",
+     "noise": null
+    },
+    {
+     "normalized": "person bill baumgartner",
+     "noise": null
+    },
+    {
+     "normalized": "person bill hogan",
+     "noise": null
+    },
+    {
+     "normalized": "person bjoern",
+     "noise": null
+    },
+    {
+     "normalized": "person bjoern peters",
+     "noise": null
+    },
+    {
+     "normalized": "person chen",
+     "noise": null
+    },
+    {
+     "normalized": "person chen yang",
+     "noise": null
+    },
+    {
+     "normalized": "person jennifer",
+     "noise": null
+    },
+    {
+     "normalized": "person jennifer fostel",
+     "noise": null
+    },
+    {
+     "normalized": "person jie",
+     "noise": null
+    },
+    {
+     "normalized": "person jie zheng",
+     "noise": null
+    },
+    {
+     "normalized": "person jie zheng chris",
+     "noise": null
+    },
+    {
+     "normalized": "person jonathan",
+     "noise": null
+    },
+    {
+     "normalized": "person jonathan rees",
+     "noise": null
+    },
+    {
+     "normalized": "person lawrence",
+     "noise": null
+    },
+    {
+     "normalized": "person lawrence hunter",
+     "noise": null
+    },
+    {
+     "normalized": "person melanie",
+     "noise": null
+    },
+    {
+     "normalized": "person melanie courtot",
+     "noise": null
+    },
+    {
+     "normalized": "person michel",
+     "noise": null
+    },
+    {
+     "normalized": "person michel dumontier",
+     "noise": null
+    },
+    {
+     "normalized": "person or organization",
+     "noise": null
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "person",
+     "noise": null
+    },
+    {
+     "normalized": "personal name",
+     "noise": null
+    },
+    {
+     "normalized": "personal names",
+     "noise": null
+    },
+    {
+     "normalized": "creator",
+     "noise": null
+    },
+    {
+     "normalized": "contributor",
+     "noise": null
+    }
+   ]
+  }
+ ]
+}

@@ -1,4 +1,4 @@
-"""Upgrade regressions of the multi-client setup. The legacy Codex installer still uses the pinned Skills CLI."""
+"""Upgrade regressions of the multi-client setup. The Python installer of the multi-client setup installs each test project."""
 from contextlib import closing
 import hashlib
 import io
@@ -14,16 +14,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from test_multiclient import ROOT, RUNTIME
+from test_multiclient import ROOT, RUNTIME, project_modules
 
 sys.path.insert(0, str(ROOT.parent.parent / 'kb'))
 import row_write  # noqa: E402
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
-LEGACY = ROOT.parent / 'codex-cli/adapter/setup.py'
-# CLI: the pinned Skills CLI of the legacy Codex installer. Only the legacy installer and its fixture use it.
-CLI = Path(os.environ.get('SKILLS_CLI_PATH',
-                          ROOT.parent / 'codex-cli/tooling/node_modules/skills/bin/cli.mjs')).resolve()
 BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
 VERSION = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
 
@@ -42,15 +38,26 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.marker = private / 'fixture-marker.txt'
         self.secret = b'B7_CANDIDATE_' + b'PRIVATE_MARKER_M24_V1'
         self.marker.write_bytes(self.secret)
-        unrelated = self.root / 'unrelated'
-        shutil.copytree(ROOT / 'tests/fixtures/unrelated', unrelated)
-        self.call(CLI, 'add', unrelated, '--agent',
-                  'codex', '--copy', '--yes', node=True)
-        setup = self.root / 'legacy'
-        self.call(LEGACY, 'stage', '--project', self.project, '--stage-dir', setup,
-                  '--runtime', BASELINE, '--skill', 'engineering-discussion')
-        plan = json.loads((setup / 'plan.json').read_text())
-        self.call(LEGACY, 'apply', '--stage-dir', setup, '--approval', plan['plan_id'], '--cli', CLI)
+        # The owner skill owner-unrelated and its lockfile entry exist before the setup.
+        # Python writes them, so the test needs no Skills CLI.
+        project_setup, _ = project_modules()
+        shutil.copytree(ROOT / 'tests/fixtures/unrelated', self.project / '.agents/skills/owner-unrelated')
+        (self.project / 'skills-lock.json').write_text(json.dumps(
+            {'version': project_setup.LOCK_VERSION,
+             'skills': {'owner-unrelated': {'source': 'owner-unrelated', 'sourceType': 'local'}}}, indent=2) + '\n')
+        # The update needs a runtime folder that differs from RUNTIME. A copy of RUNTIME with a changed
+        # README.md gives the same version and another runtime folder checksum.
+        baseline = BASELINE
+        if baseline == RUNTIME:
+            baseline = self.root / 'baseline'
+            shutil.copytree(RUNTIME, baseline)
+            with (baseline / 'README.md').open('ab') as f:
+                f.write(b'\nBaseline fixture.\n')
+        # The Python installer of the multi-client setup installs the Codex CLI client.
+        setup = self.root / 'setup'
+        staged = self.call(SETUP, 'stage', '--client', 'codex-cli', '--project', self.project,
+                           '--stage-dir', setup, '--runtime', baseline, '--skill', 'engineering-discussion')
+        self.call(SETUP, 'apply', '--stage-dir', setup, '--approval', json.loads(staged.stdout)['plan_id'])
         self.stage = self.root / 'update'
         self.binding = self.project / '.engineering-skills/binding.json'
         self.lock = self.project / 'skills-lock.json'

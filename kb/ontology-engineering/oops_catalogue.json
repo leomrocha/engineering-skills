@@ -3,8 +3,8 @@
   "source": "OOPS! pitfall catalogue (OC-S035), https://oops.linkeddata.es/catalogue.jsp; Java and README files of the OOPS! repository",
   "archive_url": "https://github.com/oeg-upm/OOPS",
   "title": "OOPS! pitfall catalogue, extracted knowledge",
-  "description": "Knowledge that scripts extracted from the OOPS! catalogue page and from the OOPS! repository files. The file holds extracted knowledge, not the original files. Provenance, extraction method and licence are in kb/OOPS-PROVENANCE.md.",
-  "provenance_document": "kb/OOPS-PROVENANCE.md",
+  "description": "Knowledge that scripts extracted from the OOPS! catalogue page and from the OOPS! repository files. The file holds extracted knowledge, not the original files. Provenance, extraction method and licence are in kb/ontology-engineering/OOPS-PROVENANCE.md.",
+  "provenance_document": "kb/ontology-engineering/OOPS-PROVENANCE.md",
   "wayback_machine": "https://web.archive.org/web/2026*/https://oops.linkeddata.es/catalogue.jsp (snapshot of 2026-12-04; the exact snapshot URL is not recorded)",
   "extraction_scripts": [
    "src/ontology-engineering/oops/extract_oops.py",
