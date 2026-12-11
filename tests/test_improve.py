@@ -796,7 +796,196 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
         self.assertEqual([(r['item'], r['status']) for r in selection['selected']], [('ex:Delta', 'reopened')])
 
 
+def write_build_state(repo):
+    """Replace the build state of the build folder _local/build of repo with the state of a finished build: the options
+    of kb/build.py, each step finished, the open_work entry of the fixture, and the map index of step spans."""
+    build_out = repo.root / '_local' / 'build'
+    state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+    build = improve.build
+    state.update(status='complete', db=str(repo.db), source_list=str(repo.kb / 'sources.jsonl'), max_ocr_agents=1,
+                 short_pdf_pages=4, domain='demo', domain_label='Demo', extractions=None,
+                 finished=build.FIRST_STEPS + list(build.AGENT_STEPS) + build.REASONING_STEPS + [build.GATE_STEP])
+    (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+    index = build_out / build.load_sources.MAP_INDEX
+    index.parent.mkdir(parents=True)
+    index.write_text('{}\n', encoding='utf-8')
+    return build_out
+
+
+def content_change_steps():
+    """improve.STEP_FUNCTIONS up to step content-change, with a step builder-change that returns no output."""
+    steps = {step: improve.STEP_FUNCTIONS[step] for step in ('start', 'measure', 'findings', 'select', 'content-change')}
+    steps['builder-change'] = lambda context: {}
+    return steps
+
+
+class ContentChangeTest(MeasureRepoTestCase):
+    def items(self, step):
+        data = self.repo.read(f'tmp/loop/iteration-1/content-change/{step}.json')
+        return [(item['check'], item['item'], item['selected']) for item in data['items']]
+
+    def test_agent_step_files_hold_only_items_of_input_inside_target(self):
+        build_out = write_build_state(self.repo)
+        before = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        files = sorted(str(path.relative_to(build_out)) for path in build_out.rglob('*') if path.is_file())
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json'])
+        self.assertEqual(self.items('facts'), [
+            ('open_work.structure.class_without_superclass', 'ex:Alpha', True),
+            ('open_work.structure.class_without_superclass', 'ex:Gamma', True),
+            ('source.structure.entity_without_relation', 'ex:Alpha', False),
+            ('source.structure.entity_without_relation', 'ex:Gamma', False),
+        ])
+        self.assertEqual(self.items('checks'), [
+            ('oops.pitfalls.P04', 'ex:Alpha', True),
+            ('oops.pitfalls.P04', 'ex:Gamma', True),
+            ('source.cq.not_passed', 'CQ-DM-02', False),
+        ])
+        facts = self.repo.read('tmp/loop/iteration-1/content-change/facts.json')
+        self.assertEqual((facts['step'], facts['prompt'], facts['input'], facts['target']),
+                         ('facts', improve.build.AGENT_PROMPTS['facts'], FIXTURE_INPUT, FIXTURE_TARGET))
+        self.assertEqual([item['input'] for item in facts['items']], [[0], [1], [0], [1]])
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['build_step'], summary['agent_steps'], summary['returncode'],
+                          summary['build_status'], summary['next_step']),
+                         ('facts', ['facts', 'checks'], 0, 'waiting', 'facts'))
+        self.assertEqual(summary['command'][-4:], ['--out', str(build_out), '--rerun', 'facts'])
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual(state['reruns'][-1]['step'], 'facts')
+        self.assertEqual(state['next']['step'], 'facts')
+        self.assertLessEqual(set(state) - set(before), {'out', 'next', 'reruns', 'records', 'step_checks'})
+        self.assertEqual({key: state[key] for key in improve.build.RUN_OPTIONS},
+                         {key: before[key] for key in improve.build.RUN_OPTIONS})
+        self.assertEqual(sorted(str(path.relative_to(build_out)) for path in build_out.rglob('*') if path.is_file()),
+                         files)
+
+    def test_no_selected_content_finding_runs_no_build(self):
+        build_out = write_build_state(self.repo)
+        build_files = digests(build_out)
+        target = [{'kind': 'files', 'paths': ['tests/test_demo.py']}]
+        code, _, err = self.repo.run(target, [{'kind': 'sources', 'ids': ['S-1']}], steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
+        self.assertEqual([path.name for path in folder.iterdir()], ['content-change.json'])
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['build_step'], summary['agent_steps'], summary['command']), (None, [], None))
+        self.assertEqual(digests(build_out), build_files)
+
+    def test_build_state_without_options_fails_the_step_after_the_agent_step_files(self):
+        build_out = self.repo.root / '_local' / 'build'
+        build_files = digests(build_out)
+        target = [{'kind': 'checks', 'names': ['source.closure']}]
+        inputs = [{'kind': 'open_work', 'checks': ['closure.entity_without_definition']}]
+        code, _, err = self.repo.run(target, inputs, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'failed')
+        self.assertEqual(self.items('meanings'), [('source.closure.entity_without_definition', 'ex:Delta', True)])
+        self.assertEqual(self.items('facts'), [])
+        self.assertEqual(self.items('checks'), [])
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('### Step content-change: failure', review)
+        self.assertIn('holds no value of db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label',
+                      review)
+        self.assertEqual(digests(build_out), build_files)
+
+    def test_build_state_with_other_database_fails_the_step(self):
+        build_out = write_build_state(self.repo)
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['db'] = str(self.repo.root / 'other.sqlite3')
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        build_files = digests(build_out)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'failed')
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('the iteration file names the database', review)
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').exists())
+        self.assertEqual(digests(build_out), build_files)
+
+    def test_failed_build_run_fails_the_step_after_the_agent_step_files(self):
+        build_out = write_build_state(self.repo)
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['max_ocr_agents'] = 0
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'failed')
+        folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
+        self.assertTrue((folder / 'facts.json').is_file())
+        self.assertIn('--max-ocr-agents must be 1 or more', (folder / 'build-rerun.txt').read_text(encoding='utf-8'))
+        self.assertEqual(self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')['returncode'], 2)
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('gave the exit code 2', review)
+
+    def interrupted_run(self):
+        """Run the steps up to content-change; an interruption after the real step content-change and before
+        DIR/state.json. Result: the build folder."""
+        build_out = write_build_state(self.repo)
+        steps = content_change_steps()
+
+        def interrupted(context):
+            improve.step_content_change(context)
+            raise Interrupt()
+        steps['content-change'] = interrupted
+        with self.assertRaises(Interrupt):
+            self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=steps)
+        return build_out
+
+    def test_resume_after_finished_build_run_runs_no_second_rerun(self):
+        build_out = self.interrupted_run()
+        output = (self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').read_bytes()
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual([entry['step'] for entry in state['reruns']], ['facts'])
+        self.assertEqual((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').read_bytes(), output)
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['command'][-1]),
+                         (0, 0, False, 'facts'))
+
+    def test_resume_after_interrupted_build_run_runs_build_without_rerun(self):
+        build_out = self.interrupted_run()
+        path = self.repo.root / 'tmp/loop/iteration-1/content-change/content-change.json'
+        summary = json.loads(path.read_text(encoding='utf-8'))
+        summary.update(returncode=None, build_status=None, next_step=None)
+        path.write_text(json.dumps(summary), encoding='utf-8')
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'done')
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual([entry['step'] for entry in state['reruns']], ['facts'])
+        summary = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual((summary['returncode'], summary['reruns_before'], summary['resumed'], summary['next_step']),
+                         (0, 0, True, 'facts'))
+        self.assertNotIn('--rerun', summary['command'])
+        self.assertEqual(summary['command'][-2:], ['--out', str(build_out)])
+
+
 class MatchingTest(unittest.TestCase):
+    def test_build_step_of_finding(self):
+        cases = [('build.closure.decision_without_review', 'content', 'decision-review'),
+                 ('source.closure.untriaged_candidate', 'content', 'terms'),
+                 ('source.closure.entity_without_definition', 'content', 'meanings'),
+                 ('open_work.structure.class_without_superclass', 'content', 'facts'),
+                 ('source.structure.class_outside_upper', 'content', 'checks'),
+                 ('oops.pitfalls.P04', 'content', 'checks'),
+                 ('source.cq.not_passed', 'unclassified', 'checks'),
+                 ('derived.check_owl.errors', 'content', 'checks'),
+                 ('tests.failure', 'builder', None)]
+        for check, cause, step in cases:
+            with self.subTest(check=check):
+                self.assertEqual(improve.build_step_of(dict(check=check, cause=cause)), step)
+        findings = [dict(check=check, cause=cause) for check, cause, _ in cases]
+        self.assertEqual(improve.first_build_step(findings), 'terms')
+        self.assertEqual(improve.first_build_step(findings[3:]), 'facts')
+        self.assertIsNone(improve.first_build_step(findings[-1:]))
+
     def test_check_name_and_item_key_matching(self):
         self.assertTrue(improve.check_matches('source.closure.decision_without_review', 'source.closure'))
         self.assertTrue(improve.check_matches('build.closure.decision_without_review', 'closure.decision_without_review'))
