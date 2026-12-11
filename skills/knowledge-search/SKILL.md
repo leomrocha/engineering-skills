@@ -99,3 +99,15 @@ Run every command as `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py
 4. **Explain a derived fact.** Run `explain FACT_ID`. Return each step: the triple, the rule ID and version, the premise facts and the source passages. Every derivation ends in asserted facts that cite a passage. A `kb:violates` fact names the rule that found an inconsistency. Source of the rules: OWL 2 Profiles, https://www.w3.org/TR/owl2-profiles/, section 4.3.
 5. **Check coverage before an answer.** Run `closure`, `coverage` and `structure`. Each of the three commands needs `--defects FILE` and writes each record of its defect lists to this file. An open occurrence, an untriaged candidate, a marked meaning (`marked_meaning`) or an entity without a meaning (`closure`), or a canonical form shared by two entities of one domain (`structure`) limits the answer. A document without recognition or without a candidate run (`coverage`) can hold terms that the KB does not know. A stale rule or an open superseded rule (`structure`) makes the derived facts stale. Report each limit that applies to the answer.
 6. **Find the passages that name an entity.** Join `src_entity_occurrence` (resolved `meaning_id`) with `passage_citation`. Each row gives the passage locator and the offsets of the form. The `method` column gives the recognition method: `parser`, `pattern`, `statistical`, `language_model` or `manual`.
+7. **Find the words of a lexicon and the translations of a sense.** The view `current_fact` holds the facts with the predicates `lime:entry`, `ontolex:canonicalForm`, `ontolex:writtenRep`, `ontolex:sense`, `ontolex:reference` and `vartrans:translation`. A query from a written form and a language tag to the entity uses the view `entity_label` (item 1). A query for the approved words of one lexicon joins `lime:entry`, `ontolex:sense` and `ontolex:reference`. A query for the translations of a sense reads the facts `vartrans:translation` of the sense in both directions. The query below returns the written forms of the entries of the lexicon `ex:lexicon-a` with the referenced entity. Replace `ex:lexicon-a` with the ID of the lexicon, and run the query with `query`. Source: OntoLex-Lemon, https://www.w3.org/2016/05/ontolex/, sections 3, 6.2 and 7.1.
+
+```sql
+SELECT w.object AS written_form, w.language, r.object AS entity_id
+FROM current_fact e
+JOIN current_fact c ON c.subject = e.object AND c.predicate = 'ontolex:canonicalForm'
+JOIN current_fact w ON w.subject = c.object AND w.predicate = 'ontolex:writtenRep'
+JOIN current_fact s ON s.subject = e.object AND s.predicate = 'ontolex:sense'
+JOIN current_fact r ON r.subject = s.object AND r.predicate = 'ontolex:reference'
+WHERE e.subject = 'ex:lexicon-a' AND e.predicate = 'lime:entry' AND e.origin = 'asserted'
+ORDER BY 1, 3;
+```

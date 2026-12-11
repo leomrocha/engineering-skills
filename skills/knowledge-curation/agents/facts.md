@@ -16,6 +16,8 @@ Terms:
 - Structure item: a row of one of the `structure` lists `class_without_superclass`, `property_without_domain`, `property_without_range` and `entity_without_relation`. The row names a class without a superclass fact, an object or datatype property without a domain fact or without a range fact, or an entity without a relation fact.
 - Passages read: the list of the passage IDs whose text the agent read to find the missing part of a structure item. The list includes the passage of the source declaration of the entity (for an RDF source, the passage of the declaration line) and each other passage that names the entity.
 - Item key of a row of `fact_unknown_term`: the list `[FACT_ID, TERM]`. For the other lists of this step: the first cell of the row; for `declaration_property_with_domain` the first 2 cells, and for `property_axiom_on_non_property` the first 3 cells, as a list. `kb/build.py` compares the key `item` of each `open_work` entry with the item key of each row (`ITEM_WIDTH`).
+- Lexical node: a lexical entry, a form, a lexical sense or a node of the class `vartrans:Translation` of OntoLex-Lemon. A lexical node is a fact subject without a `kb_entity` record.
+- Item key of a row of a lexicon list: the first cell of the row. A lexicon list is one of the 13 lists of the command `sql-checks lexicon`.
 
 ## Inputs
 
@@ -78,15 +80,20 @@ An entity that item 7 adds enters the `structure` lists: a new class can lack a 
 
 Record the part that a source states as a fact that cites the passage of the statement, by the rules of items 2, 3 and 4. Record each passage that you read in the passages read of the item. A structure item whose searched sources state no missing part stays open: write one `open_work` entry per row with the key `passages` (section "Content not found"). Write no entry of a structure item before its search. Run `structure --defects OUT/work/facts/structure-final.json` again after the last load.
 
+
+9. **Lexicons, lexical entries, senses and translations**
+
+When a source of the build defines a lexicon, a controlled word list or a translation, record the facts by the sub-section "Languages, lexicons and translations" of `skills/knowledge-curation/SKILL.md`. Load them with `load OUT/work/facts/FILE.json` (lists `namespaces`, `forms`, `facts`). Run `sql-checks lexicon --defects OUT/work/facts/lexicon.json`. Correct each row that a source corrects. `kb/build.py` does not run `sql-checks` after the marker file. Command `gate` lists the rows in the check `source.lexicon`.
+
 ## Output
 
-- Rows in `db`: asserted facts, rules, rule exceptions, source statements of the rules, the entities, meanings and forms of item 7 "Unknown fact terms".
+- Rows in `db`: asserted facts, rules, rule exceptions, source statements of the rules, the entities, meanings and forms of item 7 "Unknown fact terms", and the lexicon facts and forms of item 9 "Lexicons, lexical entries, senses and translations".
 - Work files in `OUT/work/facts/`, with the license records in `OUT/work/facts/references.json`.
 - The marker file. Write it last, once, with the keys `step` (`"facts"`), `producer`, `finished_on`, `commands`, `files`, `counts` (output of `counts`) and `open_work` (list of `{"check", "item", "reason"}`, with the optional key `passages`). An entry of a structure item holds the key `passages` with the passages read: a list with at least one passage ID.
 
 ## Stop rule
 
-Stop when each row of the `closure` list `fact_unknown_term` has an entity or a covering `open_work` entry, each row of the `closure` lists `marked_meaning`, `meaning_without_label` and `entity_without_definition` for an entity of item 7 "Unknown fact terms" has a correction or a covering `open_work` entry, `structure` lists no `declaration_property_with_domain` and no `property_axiom_on_non_property`, and each structure item of the last `structure` run (item 8 "Search of a structure item") has a covering `open_work` entry with its passages read. Then write the marker file. `kb/build.py` runs the lists again after the marker file and writes each row without a covering entry to `OUT/agent-checks/facts.N.json`.
+Stop when each row of the `closure` list `fact_unknown_term` has an entity or a covering `open_work` entry, each row of the `closure` lists `marked_meaning`, `meaning_without_label` and `entity_without_definition` for an entity of item 7 "Unknown fact terms" has a correction or a covering `open_work` entry, `structure` lists no `declaration_property_with_domain` and no `property_axiom_on_non_property`, and each structure item of the last `structure` run (item 8 "Search of a structure item") has a covering `open_work` entry with its passages read, and each row of the last `sql-checks lexicon` run has a correction or a covering `open_work` entry. Then write the marker file. `kb/build.py` runs the lists again after the marker file and writes each row without a covering entry to `OUT/agent-checks/facts.N.json`.
 
 ## Content not found
 
@@ -99,6 +106,7 @@ Stop when each row of the `closure` list `fact_unknown_term` has an entity or a 
 - An entity of item 7 "Unknown fact terms" that no searched source defines: a meaning without definition. One `open_work` entry per row: `{"check": "marked_meaning", "item": MEANING_ID, "reason": ...}`, with the check `meaning_without_label` and the meaning ID for a meaning without a canonical form, and with the check `entity_without_definition` and the entity ID for an entity without meaning. The reason names the sources that you searched.
 - A web source that the run cannot read: the reason of the entry names the specifications and the reference works that you could not read.
 - An anonymous node: no entity. One `open_work` entry per row of `fact_unknown_term`, with the item `[FACT_ID, TERM]` and the reason "anonymous node of kb/rdfimport.py: no IRI and no name in the source".
+- A row of a lexicon list that no source corrects: one `open_work` entry with the check name of the list and the first cell of the row: `{"check": SET, "item": FIRST_CELL, "reason": ...}`.
 - Each entry names one row by its item key. An entry that names a count or a group of rows covers no row.
 
 ## Producer
@@ -117,6 +125,8 @@ Write your model ID into the key `producer` of the marker file. The records of t
 - Write no property axiom (`owl:inverseOf`, `rdfs:subPropertyOf`, `owl:equivalentProperty`, `owl:propertyDisjointWith`, `rdfs:domain`, `rdfs:range`) on a class or an individual.
 - Write no fact without a `passage_id`.
 - Write no work file outside `OUT/work/facts/`, except the marker file.
+- Write no `kb_entity` record and no meaning for a lexical entry, a form or a lexical sense.
+- Write no second entity for a word of another language.
 
 ## Example
 
