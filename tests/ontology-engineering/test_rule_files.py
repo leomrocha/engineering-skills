@@ -35,14 +35,14 @@ class TriageRulesTest(unittest.TestCase):
 
     def test_each_rule_acts_only_on_the_candidates_that_it_decides(self):
         rows = [candidate("example.org", noise="url"), candidate("rdf", noise="identifier_part"),
-                candidate("prefix declaration"), candidate("creator name"), candidate("ontology")]
+                candidate("prefix ex"), candidate("creator name"), candidate("ontology")]
         decided = {row["normalized"]: (triage.first_rule(self.rules["rules"], row) or {}).get("triage_rule_id")
                    for row in rows}
-        self.assertEqual(decided, {"example.org": "tr-oe-url", "rdf": "tr-oe-ident-2", "prefix declaration": "prefix",
+        self.assertEqual(decided, {"example.org": "tr-oe-url", "rdf": "tr-oe-ident-2", "prefix ex": "prefix",
                                    "creator name": "name", "ontology": None})
         self.assertEqual(triage.rule_strings(self.rules["rules"], rows),
                          {"tr-oe-url": {"example.org"}, "tr-oe-ident-2": {"rdf"}, "url": set(), "ident": set(),
-                          "prefix": {"prefix declaration"}, "name": {"creator name"}})
+                          "prefix": {"prefix ex"}, "name": {"creator name"}})
 
 
 class ChecksTest(unittest.TestCase):

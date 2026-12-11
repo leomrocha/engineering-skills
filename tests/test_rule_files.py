@@ -110,6 +110,21 @@ class RuleSetTest(unittest.TestCase):
         self.assertEqual(report["decision_without_review"]["count"], 0)
         self.assertEqual(report["triage_rule_unchecked"]["items"], [["g-prefix", None, None, 1]])
 
+    def test_a_first_rule_without_a_sample_writes_no_decision_for_a_later_sampled_rule(self):
+        sampled = [dict(self.generic[0], sample=dict(seed="s", size=1, terms=0, checked_on=AS_OF)), self.generic[1]]
+        (self.folder / "generic.json").write_text(json.dumps(dict(rules=sampled)))
+        kb_rule = dict(triage_rule_id="kb-url", test=dict(noise=["url"]), decision="not_a_term", reason="URL part.")
+        (self.folder / "triage_rules.json").write_text(json.dumps(dict(rules=[kb_rule])))
+        rules = triage.read_rule_set(self.db_path)
+        self.assertEqual([r["triage_rule_id"] for r in rules["rules"]], ["kb-url", "g-url", "g-prefix"])
+        db = new_db()
+        self.candidates(db)
+        # Rule kb-url matches the URL candidate first and has no sample. Rule g-url has a valid sample and matches the
+        # same candidate, but rule g-url decides no candidate. No rule writes a decision for the URL candidate.
+        self.assertEqual(triage.unchecked(db, rules["rules"]), [["kb-url", None, None, 1], ["g-prefix", None, None, 1]])
+        self.assertEqual(triage.apply(db, rules["rules"]), dict(inserted={}, skipped=["kb-url", "g-prefix"]))
+        self.assertEqual(db.execute("SELECT count(*) FROM tmp_build_form_decision").fetchone(), (0,))
+
     def test_a_rule_id_occurs_once_in_the_two_files(self):
         same = dict(self.generic[0], test=dict(prefix=["http"]))
         (self.folder / "triage_rules.json").write_text(json.dumps(dict(rules=[same])))
