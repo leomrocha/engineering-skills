@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import date
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,8 @@ class BuildTest(unittest.TestCase):
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
-                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'rdfimport'])
+                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'rdfimport',
+                                             'clear-derived'])
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'terms')
         self.assertEqual(state['next']['inputs']['max_ocr_agents'], 3)
@@ -421,6 +423,26 @@ class BuildTest(unittest.TestCase):
             self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
             self.assertEqual(db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='owl2rl'").fetchone()[0],
                              rules['rules'])
+
+    def test_second_build_round_deletes_the_derived_facts_before_the_agent_steps(self):
+        self.complete_build()
+        # The copy holds the records of round 1 without the derived facts. It is in the folder of the database, so
+        # check_lists reads the same checks.json.
+        copy = self.tmp / 'asserted.sqlite3'
+        with closing(sqlite3.connect(self.db)) as source, closing(sqlite3.connect(copy)) as target:
+            source.backup(target)
+            with target:
+                build.reasoning.clear_derived(target)
+        expected = build.check_lists(copy, 'checks')['lists']
+        self.out = self.tmp / 'out-2'
+        state = self.build()
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertGreater(state['records']['clear-derived']['kb_fact'], 0)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute("SELECT (SELECT count(*) FROM kb_fact WHERE origin='derived'),"
+                                        "(SELECT count(*) FROM kb_fact_trace),"
+                                        "(SELECT count(*) FROM kb_reasoning_run)").fetchone(), (0, 0, 0))
+        self.assertEqual(build.check_lists(self.db, 'checks')['lists'], expected)
 
     def test_load_owl2rl_step_writes_the_statements_and_the_rules_once(self):
         self.build()

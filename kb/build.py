@@ -48,6 +48,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 span_count and verified_on (verify_extractions).
   rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
                 manifest.json.
+  clear-derived Code. kb/reasoning.py clear_derived: deletes the derived facts, the traces and the reasoning runs of an
+                earlier step reason (section Reasoning steps below).
   terms, decision-review, meanings, facts, checks
                 Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
                 that has no marker file OUT/agent-done/STEP.json or whose check (below) finds remaining items.
@@ -72,6 +74,10 @@ kb/reasoning.py reason at the as-of date: it deletes the derived facts of an ear
 to a fixed point. The record of the step holds the run summary (run_id, as_of, rules, rounds, derived,
 inconsistencies, derived_by_rule). Each kb:violates fact of the run is an inconsistency. View derived_fact_mark of
 kb/ontology.sql lists each derived fact that depends on a record with a mark of a known unknown (kb/marks.py).
+Step clear-derived runs before the agent steps. A later build round on the same database (a new --out) holds the
+derived facts of the earlier round until this step deletes them. Then the checks of the agent steps (check_lists) and
+the agents read asserted facts only (skills/knowledge-curation/SKILL.md, section "Step order"). The record of the step
+holds the count of deleted rows of each table.
 
 Step verify-extraction. The text file of an edition is the DoclingDocument file, or for a file of class structured
 the RDF/XML text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
@@ -178,10 +184,10 @@ RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
-              'rdfimport', 'load-owl2rl', 'reason']
+              'rdfimport', 'clear-derived', 'load-owl2rl', 'reason']
 # Steps before the agent steps, in this order. pdf and pdf-recovery are agent steps; the others are code steps.
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
-               'verify-extraction', 'rdfimport']
+               'verify-extraction', 'rdfimport', 'clear-derived']
 # Code steps after the agent steps, in this order (module text, Reasoning steps).
 REASONING_STEPS = ['load-owl2rl', 'reason']
 TERMS_INPUT_DIR = 'terms-input'
@@ -312,6 +318,8 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         return verify_extractions(db, out, source_list)
     elif step == 'rdfimport':
         return import_structured(db, source_list, out, domain)
+    elif step == 'clear-derived':
+        return clear_derived_facts(db)
     elif step == 'load-owl2rl':
         return load_reasoning_rules(db)
     elif step == 'reason':
@@ -356,6 +364,18 @@ def load_reasoning_rules(db):
             statements = write_owl2rl_statements(connection)
         result = ontology.load_owl2rl(connection, as_of)
     return dict(as_of=as_of, rules=result['rules'], added=result['added'], statements=statements)
+
+
+def clear_derived_facts(db):
+    """Step clear-derived (module text, Reasoning steps). Result: the count of deleted rows of each table of
+    kb/reasoning.py clear_derived."""
+    tables = ('kb_fact_premise', 'kb_fact_trace', 'kb_reasoning_run')
+    with closing(ontology.open_db(db, 'load')) as connection:
+        before = {table: connection.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in tables}
+        before['kb_fact'] = connection.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0]
+        with connection:
+            reasoning.clear_derived(connection)
+    return before
 
 
 def run_reasoner(db):
