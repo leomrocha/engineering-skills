@@ -44,6 +44,32 @@ class TriageRulesTest(unittest.TestCase):
                          {"tr-oe-url": {"example.org"}, "tr-oe-ident-2": {"rdf"}, "url": set(), "ident": set(),
                           "prefix": {"prefix ex"}, "name": {"creator name"}})
 
+    def test_the_fixture_gives_a_sample_to_each_generic_rule(self):
+        """kb/ontology-engineering/triage_fixture.json holds one entry for each generic rule. read_rule_set runs the
+        generic rules on the fixture. The generic rule prefix decides terms of the fixture, for example the form
+        prefix declaration of the KB: its sample holds terms. The other generic rules decide no term."""
+        generic = triage.read_rules(triage.RULES_FILE)["rules"]
+        fixture = triage.read_fixture(FOLDER / "ontology-engineering" / "ontology.sqlite3")
+        self.assertEqual(self.rules["fixture_file"],
+                         str((FOLDER / "ontology-engineering" / triage.FIXTURE_NAME).resolve()))
+        self.assertEqual(self.rules["fixture_sha256"], fixture["sha256"])
+        self.assertEqual(sorted(e["triage_rule_id"] for e in fixture["entries"]),
+                         sorted(r["triage_rule_id"] for r in generic))
+        samples = {r["triage_rule_id"]: r.get("sample") for r in self.rules["rules"]}
+        self.assertEqual({k: samples[k] for k in ("url", "ident", "prefix", "name")},
+                         triage.fixture_samples(generic, fixture["entries"]))
+        for rule_id in ("url", "ident", "prefix", "name"):
+            with self.subTest(rule=rule_id):
+                self.assertEqual(samples[rule_id]["seed"], triage.FIXTURE_NAME)
+                self.assertGreater(samples[rule_id]["size"], 0)
+        self.assertEqual([samples[k]["terms"] for k in ("url", "ident", "name")], [0, 0, 0])
+        self.assertGreater(samples["prefix"]["terms"], 0)
+        term = dict(triage.FIXTURE_DEFAULTS, normalized="prefix declaration")
+        self.assertEqual(triage.first_rule(generic, term)["triage_rule_id"], "prefix")
+        # The sample of rule name covers each string of its fixture entry.
+        self.assertEqual(samples["name"]["size"],
+                         len(next(e for e in fixture["entries"] if e["triage_rule_id"] == "name")["strings"]))
+
 
 class ChecksTest(unittest.TestCase):
     def setUp(self):

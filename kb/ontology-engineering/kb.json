@@ -1,4 +1,5 @@
 {
  "domain": "ontology-engineering",
- "domain_label": "Ontology engineering"
+ "domain_label": "Ontology engineering",
+ "extractions": "../../sources/ontology-engineering"
 }

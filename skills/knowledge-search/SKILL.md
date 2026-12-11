@@ -86,7 +86,7 @@ For Table 7-2 row 5.2.1b, space segment equipment, use the address record's `res
 
 For role-based discovery, supply a batch item with `rules_for_role: true`, role, domain, context and item ID. Matching curated rule IDs are limited to 64 per item. Batch role items with term or unit items in the same pinned request.
 
-For curator verification before selection, use inspect-candidate with the same installed command and JSON request as lookup. The private candidate binding supplies the filename. The result carries review_candidate=true and cannot establish selection, qualification or release.
+For curator verification before selection, use inspect-candidate with the same installed command and JSON request as lookup. The private candidate binding supplies the filename. The result carries review_candidate=true and cannot establish selection, qualification or publication.
 
 ## Query the ontology layer and explain a derived fact
 

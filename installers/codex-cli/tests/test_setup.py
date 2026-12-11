@@ -4,6 +4,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
 CLI=Path(os.environ.get('SKILLS_CLI_PATH',ROOT/'tooling/node_modules/skills/bin/cli.mjs')).resolve()
+# needs_cli: each test that runs the pinned Skills CLI skips when cli.mjs is absent.
+needs_cli=unittest.skipUnless(CLI.is_file(),'skills CLI absent: run `npm ci` in `installers/codex-cli/tooling/`')
 SETUP=ROOT/'adapter/setup.py'
 PACKAGE=ROOT.parents[1]
 
@@ -46,6 +48,7 @@ class SetupTests(unittest.TestCase):
         self.tmp=Path(tempfile.mkdtemp(prefix='engineering-skills-setup-'))
     def tearDown(self): shutil.rmtree(self.tmp,ignore_errors=True)
 
+    @needs_cli
     def test_one_skill_route_from_subdir_restore_when_source_hidden(self):
         hidden=self.tmp/'runtime-source.hidden'
         source=self.tmp/'runtime-source'
@@ -77,6 +80,7 @@ class SetupTests(unittest.TestCase):
             self.assertTrue((project/'.agents/skills/knowledge-search/SKILL.md').is_file())
         finally:hidden.rename(source)
 
+    @needs_cli
     def test_all_skills_preconfigured_project_preserves_owner_and_lock(self):
         clean=self.tmp/'clean-all';install(clean)
         selected={p.name for p in (RUNTIME/'skills').iterdir() if (p/'SKILL.md').is_file()}
@@ -89,6 +93,7 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((project/'.agents/skills/owner-unrelated/SKILL.md').is_file())
         agents=(project/'AGENTS.md').read_text();self.assertIn('Keep this text.',agents);self.assertIn('Engineering Skills project runtime',agents)
 
+    @needs_cli
     def test_wrong_approval_and_skill_collision_make_no_project_writes(self):
         project=self.tmp/'blocked';project.mkdir();stage=self.tmp/'blocked-stage'
         run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
@@ -99,6 +104,7 @@ class SetupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode,0);self.assertEqual((skill/'SKILL.md').read_text(),'Owner edit.\n');self.assertFalse((project/'.engineering-skills').exists());self.assertFalse((project/'AGENTS.md').exists())
 
 
+    @needs_cli
     def test_cli_upgrade_rollback_and_project_isolation(self):
         first=self.tmp/'first';install(first,['knowledge-search'])
         second=self.tmp/'second';install(second)
@@ -120,6 +126,7 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((second/'.agents/skills/knowledge-search/SKILL.md').is_file())
 
 
+    @needs_cli
     def test_guarded_remove_preserves_owner_edits_and_unrelated_files(self):
         project=self.tmp/'remove';install(project,existing_agents='# Owner rules\n\nKeep custom policy.\n',preexisting=True)
         private = project / '.engineering-skills/private'
@@ -141,6 +148,7 @@ class SetupTests(unittest.TestCase):
         self.assertTrue((last/'AGENTS.md').read_text().startswith('# Keep me'))
         self.assertNotIn('Engineering Skills project runtime',(last/'AGENTS.md').read_text())
 
+    @needs_cli
     def test_stale_stage_and_cli_failure_roll_back(self):
         project=self.tmp/'stale';project.mkdir();stage=self.tmp/'stage-stale'
         run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
@@ -155,6 +163,7 @@ class SetupTests(unittest.TestCase):
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage2),'--approval',plan2['plan_id'],'--cli',str(fake)],cwd=ROOT,check=False)
         self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills/runtime'/VERSION).exists())
 
+    @needs_cli
     def test_database_change_logs_info_and_text_skill_is_independent(self):
         project=self.tmp/'digest';install(project,['knowledge-search'])
         db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')

@@ -14,7 +14,7 @@ Invalid source mark: when the download fails (for example HTTP status 404), when
 
 `uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--extractions DIR]`
 
-The command reads each file at the `path` of each entry. It never downloads. Without `--extractions`, it never writes the source list. `--extractions DIR` names the folder of the Docling extractions of the knowledge base, for example `sources/<kb>/` of the repository. With `--extractions`, the command copies each DoclingDocument file that it writes to `DIR/<id>.json` and writes the location of the copy into the key `extraction` of the entry (function `record_extractions`). The function `assemble` does the same for the DoclingDocument file of a PDF when it gets the source list and the folder.
+The command reads each file at the `path` of each entry. It never downloads. Without `--extractions` and without the key `extractions` of `kb.json` in the folder of the source list, it never writes the source list. Without `--extractions`, the command takes the key `extractions` of `kb.json` in the folder of the source list (function `kb_extractions`): a path relative to that folder, for example `"../../sources/ontology-engineering"` in `kb/ontology-engineering/kb.json`. An explicit option wins over the key. `--extractions DIR` names the folder of the Docling extractions of the knowledge base, for example `sources/<kb>/` of the repository. With `--extractions`, the command copies each DoclingDocument file that it writes to `DIR/<id>.json` and writes the location of the copy into the key `extraction` of the entry (function `record_extractions`). The function `assemble` does the same for the DoclingDocument file of a PDF when it gets the source list and the folder.
 
 - `.html`, `.htm`, `.md`: Docling converts the file to `OUT/docling/<id>.json`.
 - `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read window files with the pages of the PDF, never the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.
@@ -23,7 +23,7 @@ The command reads each file at the `path` of each entry. It never downloads. Wit
 
 The command writes `OUT/manifest.json`.
 
-The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for each entry with a file that code cannot read, and leaves the entry out of `OUT/manifest.json`. The line holds the keys `time`, `id`, `path`, `"status": "invalid-source"` and `reason`. Causes: the entry holds the invalid source mark of `kb/acquire.py` (the line copies its `reason`), the file holds no byte (`empty file`), or a read of the file fails (`read failed: ...`). The command writes the mark into no other file and into no database row. A missing file stops the command.
+The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for each entry with a file that code cannot read, and leaves the entry out of `OUT/manifest.json`. The line holds the keys `time`, `id`, `path`, `"status": "invalid-source"` and `reason`. Causes: the entry holds the invalid source mark of `kb/acquire.py` (the line copies its `reason`), the local path holds no file (`file missing`), the file holds no byte (`empty file`), or a read of the file fails (`read failed: ...`). The command writes the mark into no other file and into no database row. After a mark, the command continues with the next entry.
 
 3. **Planning the PDF sequences**
 

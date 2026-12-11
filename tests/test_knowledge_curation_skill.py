@@ -44,7 +44,7 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         self.assertLess(section.index('Build step 1 loads and validates source facts only'),
                         section.index('derived-fact step starts only after build step 1 ends'))
         for text in ('It runs no `reason` command', '`reason --as-of DATE`', '`checks.json`',
-                     'changes rule records only'):
+                     'corrects asserted records in its own run', 'No step starts again'):
             self.assertIn(text, section)
         # The numbered steps of the build keep their own heading and their numbers 1 to 16.
         rest = self.lines[end:]

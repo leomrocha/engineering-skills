@@ -14,8 +14,12 @@ writes the resulting domain and label into OUT/build-state.json, and step seed w
 --extractions is the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of the
 repository. With --extractions, steps extract and pdf-assemble copy each DoclingDocument file that they write to
 DIR/<id>.json and write the location of the copy into the key extraction of the entry of the source list
-(kb/extract.py record_extractions). Without --extractions, the steps write no copy and leave the source list
-unchanged. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
+(kb/extract.py record_extractions). Without --extractions, the command takes the key extractions of kb.json in the
+KB folder (kb/extract.py kb_extractions): a path relative to the KB folder, for example
+"../../sources/ontology-engineering" in kb/ontology-engineering/kb.json. An explicit option wins over the key. Without
+the option and without the key, the steps write no copy and leave the source list unchanged. A state of
+OUT/build-state.json with extractions null takes the folder of the key: the command writes the new value into the
+state and gives no exit code 2. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
 kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR. The command writes both files into
 OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file or --cq-expect takes the stored value.
 
@@ -123,7 +127,9 @@ The command writes each batch to OUT/work/decision-review/N/batch-K.json (N: the
 and stops: next.inputs.batches holds, for each batch, the batch file (input), the output file of the reader (output,
 OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
 each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null) and the
-DoclingDocument file of the document (or null). The reader writes the output file, a JSON object with the lists
+DoclingDocument file of the document (or null). The command writes the output file of each batch whose decisions all
+have docling null: one open_work entry per decision with the 4 key values and the reason NO_SOURCE_REASON. The
+command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
 decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
 marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
 file, the command stops with the batches without output file. When each batch has its output file, the command runs
@@ -138,7 +144,9 @@ of these lists. An open_work entry of the marker file covers a remaining item wh
 with the list name, the command name (closure, coverage or structure) or the name COMMAND.LIST; the key item with
 the key of the row (the first ITEM_WIDTH cells of the row: a string for a key of one cell, a list of strings for a
 key of more cells; a list of more cells covers the row when its first ITEM_WIDTH cells equal the key); and a
-non-empty string reason or a non-empty list passages (the passages that the agent read). The command accepts the step
+non-empty string reason or a non-empty list passages (the passages that the agent read). An entry of a structure item
+(a row of class_without_superclass, property_without_domain, property_without_range or entity_without_relation:
+STRUCTURE_ITEM_LISTS) covers the row only with a non-empty list passages. The command accepts the step
 when each remaining item has a covering entry. The command writes the check result to OUT/agent-checks/STEP.N.json
 (N: the attempt number): the key remaining holds the rows of each list without a covering entry, and the key
 remaining_items holds the item key of each row, in the same order. The agent of a step runs once: the command finishes the step after the check, also when the check does not accept the step, and
@@ -151,9 +159,10 @@ the file triage_rules.json in the folder of --db, when this file exists, and the
 (kb/triage.py RULES_FILE; check_rules). The record of an accepted step holds the result file and the counts.
 
 Open work. The key open_work of OUT/build-state.json holds one entry for each remaining item of the last check of an
-agent step that the check does not accept: step, check (COMMAND.LIST), item (the item key), row (the row of the list)
-and file (the check result file). The record of the step holds the count of its entries (key open_work). A later
-step reads no entry; the entries name the work that a later build round can complete.
+agent step that the check does not accept: step, check (COMMAND.LIST), item (the item key), row (the row of the list),
+file (the check result file), reason (OPEN_WORK_REASON) and passages (an empty list). The record of the step holds
+the count of its entries (key open_work). A later step reads no entry; the entries name the work that a later build
+round can complete.
 
 Step gate. The last step runs kb/ontology.py --db DB gate --out OUT --maps-index OUT/spans/maps/_index.json
 --map-root out=OUT, with --cq-file and --cq-expect when the command gets them (run_gate). The gate writes
@@ -243,6 +252,10 @@ AGENT_PROMPTS = {'terms': TERMS_PROMPT, REVIEW_STEP: DECISION_REVIEW_PROMPT, 'me
 # Count of form decisions in one batch of step decision-review, and the work folder of the batches (in OUT).
 REVIEW_BATCH_SIZE = 100
 REVIEW_DIR = 'work/decision-review'
+# Reason of the open_work entry of a decision with docling null (skills/knowledge-curation/agents/decision-review.md).
+NO_SOURCE_REASON = 'the decision names no document file: no source text to read'
+# Reason of the open_work entry of OUT/build-state.json for a remaining item (record_open_work).
+OPEN_WORK_REASON = 'the agent step wrote no open_work entry with a reason or the passages read for this item'
 CHECKS_DIR = 'agent-checks'
 # Check lists of each agent step: command of kb/ontology.py -> list names. The lists come from the stop rule and the
 # work of the prompt of the step. None: every list of closure, coverage and structure (key review excluded).
@@ -260,6 +273,10 @@ STEP_CHECKS = {
                             'property_axiom_on_non_property')},
     'checks': {'closure': None, 'coverage': None, 'structure': None},
 }
+# The structure lists of a structure item (skills/knowledge-curation/agents/checks.md, section Terms). An open_work
+# entry of a row of these lists covers the row only with a non-empty list passages (entry_complete).
+STRUCTURE_ITEM_LISTS = ('class_without_superclass', 'property_without_domain', 'property_without_range',
+                        'entity_without_relation')
 # Count of the first cells of a row that identify the item of a list. A list without a key here: 1.
 ITEM_WIDTH = {'untriaged_candidate': 2, 'decision_without_review': 4, 'fact_unknown_term': 2,
               'shared_canonical_label': 3, 'declaration_property_with_domain': 2, 'property_axiom_on_non_property': 3,
@@ -588,7 +605,9 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
 def check_rules(db):
     """The triage rules of the checks on the database file db (triage.read_rule_set): the rules of the file
     triage_rules.json in the folder of db, when this file exists, then the rules of kb/triage_rules.json
-    (triage.RULES_FILE)."""
+    (triage.RULES_FILE). The code runs the generic rules on the fixture triage_fixture.json in the folder of db
+    (triage.read_fixture, triage.fixture_samples): each generic rule with a fixture entry gets the sample of the
+    fixture. A generic rule that decides a term of the fixture gets a sample with terms 1 or more."""
     return triage.read_rule_set(db)['rules']
 
 
@@ -640,10 +659,15 @@ def entry_key(entry, name):
     return [str(item)] if item is not None else None
 
 
-def entry_complete(entry):
-    """True when the open_work entry names the reason (non-empty string) or the passages read (non-empty list)."""
+def entry_complete(entry, name=None):
+    """True when the open_work entry names the reason (non-empty string) or the passages read (non-empty list). For
+    the list name of a structure item (STRUCTURE_ITEM_LISTS), True only when the entry names the passages read (a
+    non-empty list), as skills/knowledge-curation/agents/checks.md requires."""
     reason, read = entry.get('reason'), entry.get('passages')
-    return (isinstance(reason, str) and bool(reason.strip())) or (isinstance(read, list) and bool(read))
+    passages_read = isinstance(read, list) and bool(read)
+    if name in STRUCTURE_ITEM_LISTS:
+        return passages_read
+    return (isinstance(reason, str) and bool(reason.strip())) or passages_read
 
 
 def remaining_items(checked, marker):
@@ -651,11 +675,12 @@ def remaining_items(checked, marker):
     'COMMAND.LIST' -> rows, only lists with rows. A marker that is no JSON object, or open_work that is no list, covers
     no row."""
     entries = marker.get('open_work') if isinstance(marker, dict) else None
-    entries = [e for e in entries if isinstance(e, dict) and entry_complete(e)] if isinstance(entries, list) else []
+    entries = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
     out = {}
     for qualified, rows in checked['lists'].items():
         command, name = qualified.split('.', 1)
-        keys = [entry_key(e, name) for e in entries if e.get('check') in (command, name, qualified)]
+        keys = [entry_key(e, name) for e in entries
+                if e.get('check') in (command, name, qualified) and entry_complete(e, name)]
         left = [row for row in rows if item_key(name, row) not in keys]
         if left:
             out[qualified] = left
@@ -731,6 +756,27 @@ def review_batches(out, db, attempt, rows):
     return batches
 
 
+def write_unsourced_outputs(batches):
+    """Write the output file of each batch of batches without output file whose decisions all have docling null. The
+    file holds no review row and one open_work entry per decision: check decision_without_review, item (the 4 key
+    values), reason NO_SOURCE_REASON and passages []. Result: the batches with a new output file."""
+    written = []
+    for batch in batches:
+        output = Path(batch['output'])
+        if output.is_file():
+            continue
+        decisions = json.loads(Path(batch['input']).read_text(encoding='utf-8'))['decisions']
+        if not decisions or any(d['docling'] is not None for d in decisions):
+            continue
+        entries = [dict(check='decision_without_review',
+                        item=[d['document_id'], d['normalized'], d['language'], d['written_form']],
+                        reason=NO_SOURCE_REASON, passages=[]) for d in decisions]
+        output.write_text(json.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
+                          + '\n', encoding='utf-8')
+        written.append(batch)
+    return written
+
+
 def output_open_work(path):
     """The open_work entries of the output file of a reader of step decision-review. A file that does not exist, that
     is no JSON object or whose open_work is no list gives no entry."""
@@ -745,13 +791,15 @@ def output_open_work(path):
 def review_step(out, db, attempts):
     """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
 
-    The readers run once: only the first check writes batches. While a batch of
+    The readers run once: only the first check writes batches. Code writes the output file of each batch whose
+    decisions all have docling null (write_unsourced_outputs). While a batch of
     the last attempt has no output file: the batches without output file. Else run the check of the step with the
     open_work entries of the output files of all attempts and append the result to attempts. Result None when the
     step ends: the check accepts the step, or the readers of the batches ran (the caller then records the remaining
     decisions of the last result as open work). Else the batches of the first attempt (review_batches) with the
-    remaining decisions. That result holds the key batches."""
+    remaining decisions without the batches that write_unsourced_outputs gave an output file."""
     if attempts and attempts[-1].get('batches'):
+        write_unsourced_outputs(attempts[-1]['batches'])
         pending = [batch for batch in attempts[-1]['batches'] if not Path(batch['output']).is_file()]
         if pending:
             return pending
@@ -763,6 +811,8 @@ def review_step(out, db, attempts):
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
     if remaining and not attempts:
         result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'])
+        attempts.append(result)
+        return review_step(out, db, attempts)
     attempts.append(result)
     return result.get('batches')
 
@@ -771,10 +821,11 @@ def record_open_work(state, step, result):
     """Write one open_work entry of OUT/build-state.json for each remaining item of the check result result of the
     agent step step (check_agent_step or review_step), after the replacement of the earlier entries of the step. An
     entry holds step, check (COMMAND.LIST), item (the item key, as in the key remaining_items of the result file),
-    row (the row of the list) and file (the result file). Result: the count of entries of the step."""
+    row (the row of the list), file (the result file), reason (OPEN_WORK_REASON) and passages (an empty list: no
+    agent entry names the passages read). Result: the count of entries of the step."""
     checked = json.loads(Path(result['file']).read_text(encoding='utf-8'))
     entries = [dict(step=step, check=qualified, item=item_key(qualified.split('.', 1)[1], row), row=row,
-                    file=result['file'])
+                    file=result['file'], reason=OPEN_WORK_REASON, passages=[])
                for qualified, rows in checked['remaining'].items() for row in rows]
     state['open_work'] = [entry for entry in state.get('open_work', []) if entry.get('step') != step] + entries
     return len(entries)
@@ -825,7 +876,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
-    extractions = Path(extractions).absolute() if extractions is not None else None
+    # Without --extractions, the key extractions of kb.json in the KB folder (extract.kb_extractions).
+    extractions_from_kb = extractions is None
+    extractions = Path(extractions).absolute() if extractions is not None else extract.kb_extractions(db.parent)
     cq_file = Path(cq_file).absolute() if cq_file is not None else None
     cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None
     out.mkdir(parents=True, exist_ok=True)
@@ -833,7 +886,10 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
                    short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label,
                    extractions=str(extractions) if extractions is not None else None)
-    differ = [key for key in RUN_OPTIONS if key in state and state[key] != options[key]]
+    # A state without a folder of the Docling extractions (extractions None) takes the folder of the key extractions
+    # of kb.json: the command writes the new value into the state and gives no error.
+    differ = [key for key in RUN_OPTIONS if key in state and state[key] != options[key]
+              and not (key == 'extractions' and extractions_from_kb and state[key] is None)]
     if differ:
         raise ValueError(f"{out / STATE_FILE} holds another value of {', '.join(differ)}: "
                          + '; '.join(f'{key} {state[key]!r}, given {options[key]!r}' for key in differ)
@@ -931,7 +987,7 @@ def main(argv=None):
     parser.add_argument('--extractions', type=Path, metavar='DIR',
                         help='folder of the Docling extractions of the knowledge base; steps extract and '
                              'pdf-assemble copy each DoclingDocument file there and write its location into the '
-                             'source list')
+                             'source list; default: the key extractions of kb.json in the folder of --db')
     parser.add_argument('--cq-file', type=Path, metavar='FILE',
                         help='competency query SQL file of step gate (kb/ontology.py gate --cq-file); without it, '
                              'the gate checks cq get the status ERROR')

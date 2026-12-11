@@ -3,10 +3,14 @@
 Commands (the first argument; the default is extract):
   extract  --source-list FILE --out DIR [--extractions DIR]
       Reads each file at the local path of each entry of the JSON Lines source list (written by kb/acquire.py).
-      It never downloads a file. Without --extractions, it never writes the source list.
+      It never downloads a file. Without --extractions and without the key extractions of kb.json in the folder of
+      the source list, it never writes the source list.
       --extractions DIR: the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of
         the repository. The command copies each DoclingDocument file that it writes to DIR/<id>.json and writes the
-        location of the copy into the key extraction of the entry (record_extractions).
+        location of the copy into the key extraction of the entry (record_extractions). Without --extractions, the
+        command takes the key extractions of the file kb.json in the folder of the source list (kb_extractions): a
+        path relative to that folder, for example "../../sources/ontology-engineering" in
+        kb/ontology-engineering/kb.json. An explicit option wins over the key.
       .html, .htm, .md: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
       .pdf: no conversion. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
@@ -24,9 +28,9 @@ Commands (the first argument; the default is extract):
       Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
       entry that it cannot read, and leaves the entry out of the manifest. The line holds time, id, path,
       "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
-      its reason), the file holds no byte (reason "empty file"), or a read of the file fails (reason
-      "read failed: ..."). The command writes the mark into no other file and into no database row. A missing
-      file stops the command (ValueError).
+      its reason), the local path holds no file (reason "file missing"), the file holds no byte (reason "empty
+      file"), or a read of the file fails (reason "read failed: ..."). The command writes the mark into no other
+      file and into no database row. After a mark, the command continues with the next entry.
       The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
       metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
   plan  --out DIR [--short-pdf-pages N]
@@ -72,6 +76,7 @@ DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
 STRUCTURED = (".ttl", ".owl", ".rdf")
 METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
 SHORT_PDF_PAGES = 4  # default of --short-pdf-pages: page count of a short PDF and maximum page count of a window
+KB_FILE = "kb.json"  # file of the keys of a knowledge base in the KB folder (kb/load_sources.py KB_FILE)
 PDF_PROMPT = settings.value("PDF_PROMPT", "skills/knowledge-curation/agents/pdf.md")  # prompt file of the extraction agent
 RECOVERY_PROMPT = settings.value("RECOVERY_PROMPT", "skills/knowledge-curation/agents/pdf-recovery.md")  # prompt file of the recovery agent
 # Keys of the output file of an extraction agent and of the recovery agent (kb/EXTRACT.md).
@@ -332,6 +337,22 @@ def entry_class(src):
     return "structured" if suffix in STRUCTURED else "unsupported"
 
 
+def kb_extractions(folder):
+    """The folder of the Docling extractions of the knowledge base of the KB folder folder: the key extractions of
+    the file KB_FILE in folder. The key holds a path relative to folder, for example ../../sources/<kb> for
+    kb/<kb>/kb.json. Returns the absolute path without the parts "..", or None when the file or the key does not
+    exist. The path keeps each symbolic link, so that record_extractions writes a location relative to the folder of
+    the source list. ValueError when the key holds no non-empty string."""
+    path = Path(folder) / KB_FILE
+    values = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    value = values.get("extractions")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{path}: the key extractions holds no folder path")
+    return Path(os.path.normpath(Path(folder).absolute() / value))
+
+
 def record_extractions(source_list, documents, extractions):
     """Copy each DoclingDocument file of documents ({source id: file}) to EXTRACTIONS/<id>.json and write the location
     of the copy into the key extraction of the entry of the source list: the path relative to the folder of the
@@ -379,9 +400,9 @@ def read_reason(src):
 def main(source_list, out_dir, extractions=None):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
-    (record_extractions). Returns the manifest. ValueError when a file of an entry is missing. An entry with the
-    invalid source mark of kb/acquire.py, an empty file or a file that code cannot read gets one line in
-    OUT/EXTRACT_LOG (log_invalid_source) and no manifest entry."""
+    (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
+    file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
+    no manifest entry. The function then continues with the next entry."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
@@ -393,7 +414,8 @@ def main(source_list, out_dir, extractions=None):
             log_invalid_source(out_dir, item["id"], src, item.get("reason"))
             continue
         if not src.is_file():
-            raise ValueError(f"entry {item['id']}: no file at {src}")
+            log_invalid_source(out_dir, item["id"], src, "file missing")
+            continue
         reason, digest = read_reason(src)
         if reason is not None:
             log_invalid_source(out_dir, item["id"], src, reason)
@@ -1348,7 +1370,8 @@ if __name__ == "__main__":
     parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract: JSON Lines source list")
     parser.add_argument("--extractions", type=Path, metavar="DIR",
                         help="extract: folder of the Docling extractions of the knowledge base; the command copies "
-                             "each DoclingDocument file there and writes its location into the source list")
+                             "each DoclingDocument file there and writes its location into the source list; "
+                             "default: the key extractions of kb.json in the folder of --source-list")
     parser.add_argument("--short-pdf-pages", type=int, default=SHORT_PDF_PAGES, metavar="N",
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()
@@ -1356,7 +1379,10 @@ if __name__ == "__main__":
         if args.action == "extract":
             if not args.source_list:
                 parser.error("extract requires --source-list")
-            result = main(args.source_list, args.out, args.extractions)
+            extractions = args.extractions
+            if extractions is None:
+                extractions = kb_extractions(Path(args.source_list).absolute().parent)
+            result = main(args.source_list, args.out, extractions)
             print(len(result["files"]), "entries listed")
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))
