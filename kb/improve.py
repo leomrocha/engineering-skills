@@ -130,6 +130,35 @@ the tracked files in the folder P-K.apply beside the proposal and runs the tests
 modules there. When the check and the tests pass, the command applies the patch to the working tree and commits it
 (apply_to_repo, commit lock) with exit code 0. When the check or a test fails, the command applies nothing (exit code
 1). The command writes the result into P-K.apply.json beside the proposal.
+
+Step measure-after (step_measure_after): the measures of step measure again (function measure), with the same frozen
+checks of step start, in the folder DIR/iteration-N/measure-after/.
+
+Step close (step_close): the command sets the status of each line of DIR/findings.jsonl of the knowledge base from the
+measures of step measure-after (collect_defects). A line whose finding the measures report again gets the count of
+affected records and the last iteration; a closed line gets the status reopened. An open or reopened line whose
+finding the measures no longer report gets the status closed and closed_by N, when a measure with a value covers its
+check name (measured_by). A measure with the value unavailable closes nothing: the line stays open (key unmeasured of
+close.json). Closure check (closure_records): a line with the cause content closes only when each record of its item
+cites a passage of src_source_passage whose edition has a row of src_extraction_record. The records of an item are
+the rows of kb_meaning of a text of the item, the lexical forms, occurrences, passages, sections, editions and
+documents that a text of the item names, and the asserted rows of kb_fact whose subject is a text of the item. When a
+record cites no such passage, the line stays open (key open_without_passage of close.json with the records without
+such a passage, section failed checks of the report). When the item names no record of the database, the line stays
+open (key no_record of close.json, section failed checks of the report). A line with the cause builder or
+unclassified closes by the measure alone. A finding of the measures after the change inside the target without a
+line gets a new line with the status open (key opened of close.json). The command writes
+DIR/iteration-N/close/close.json. Only a measure closes a finding.
+
+Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
+commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
+changes, Git does not ignore it and Git is available. The command sets the key end of the line of the iteration in
+DIR/iterations.jsonl and writes DIR/iteration-N/report.json and DIR/iteration-N/report.md with the sections of
+REPORT_SECTIONS in this order: identity (knowledge base, iteration, tag, commit at the start and at the end, database
+commit), input and target, measures before and after, findings opened, closed and reopened, changes and proposals,
+failed checks, missing inputs (refusals, unavailable measures, steps failed or not done), tasks (lines of
+DIR/iteration-N/tasks.jsonl), cost (agent calls: the tasks with an agent configuration; seconds of the tasks and of the
+iteration). The step needs no other step: a section of a step without output holds empty values.
 """
 import argparse
 import contextlib
@@ -1058,6 +1087,33 @@ class RecordIndex:
         if not set(tables) <= self.tables:
             return set()
         return {row[0] for row in self.con.execute(sql, args) if row[0] is not None}
+
+    def rows(self, tables, sql, args):
+        if not set(tables) <= self.tables:
+            return []
+        return list(self.con.execute(sql, args))
+
+    def text_record(self, value):
+        """The passages of the record that the text value names when value is the identifier of a lexical form, an
+        occurrence, a passage, a section, an edition or a document: the passages of refs and the passages of the
+        section, of the sections of the edition or of the sections of the editions of the document. None when value
+        names no such record."""
+        named = any(self.values(tables, sql, (value,)) for tables, sql in (
+            (('kb_lexical_form',), 'SELECT form_id FROM kb_lexical_form WHERE form_id=?'),
+            (('src_entity_occurrence',), 'SELECT occurrence_id FROM src_entity_occurrence WHERE occurrence_id=?'),
+            (('src_source_passage',), 'SELECT passage_id FROM src_source_passage WHERE passage_id=?'),
+            (('document_section',), 'SELECT section_id FROM document_section WHERE section_id=?'),
+            (('document_edition',), 'SELECT edition_id FROM document_edition WHERE edition_id=?'),
+            (('source_document',), 'SELECT document_id FROM source_document WHERE document_id=?')))
+        if not named:
+            return None
+        passages_ = set(self.refs(value)['passages'])
+        passages_ |= self.values(
+            ('src_source_passage', 'document_section', 'document_edition'),
+            'SELECT p.passage_id FROM src_source_passage p JOIN document_section s USING(section_id) JOIN '
+            'document_edition e USING(edition_id) WHERE s.section_id=? OR e.edition_id=? OR e.document_id=?',
+            (value, value, value))
+        return passages_
 
     def passage_documents(self, passage):
         return self.values(('src_source_passage', 'document_section', 'document_edition'),
@@ -2012,9 +2068,336 @@ def main_apply(argv, root):
     return code
 
 
+CLOSE_FILE = 'close.json'
+REPORT_FILE = 'report.json'
+REPORT_TEXT = 'report.md'
+# The prefix of the check names of the findings of each measure of collect_defects that is no gate check.
+MEASURE_PREFIX = {'tests': 'tests', 'build_open_work': 'build'}
+# The key of the key errors of measures.json that holds the error of each measure whose error has another key (measure).
+MEASURE_ERROR_KEY = {'build_open_work': 'build_state', 'competency_queries': 'gate'}
+# The sections of report.md and report.json in their fixed order (kb/IMPROVEMENT-LOOP.md, step report).
+REPORT_SECTIONS = (('identity', 'Identity'), ('input_and_target', 'Input and target'),
+                   ('measures', 'Measures before and after'),
+                   ('findings', 'Findings opened, closed and reopened'),
+                   ('changes_and_proposals', 'Changes and proposals'), ('failed_checks', 'Failed checks'),
+                   ('missing_inputs', 'Missing inputs'), ('tasks', 'Tasks'), ('cost', 'Cost'))
+
+
+def step_measure_after(context):
+    """Step measure-after (module text): the measures of step measure again, with the same frozen checks, in the
+    folder DIR/iteration-N/measure-after/."""
+    return measure(context)
+
+
+def measured_by(check, measured):
+    """True when a measure of the list measured (collect_defects) reports the findings of the check name check."""
+    for name in measured:
+        prefix = MEASURE_PREFIX.get(name, name)
+        if check == prefix or check.startswith(prefix + '.'):
+            return True
+    return False
+
+
+def closure_records(index, item):
+    """The closure check of an item (kb/IMPROVEMENT-LOOP.md, section "Gaps, unknowns and faults") on the database of
+    the RecordIndex index. Result: one dict(record, cited, extracted) per record of the item. The records of the item:
+    each row of kb_meaning whose meaning_id or entity_id is a text of the item (record kb_meaning:ID); each lexical
+    form, occurrence, passage, section, edition or document that a text of the item names (record TEXT, passages of
+    RecordIndex.text_record); each asserted row of kb_fact whose subject is a text of the item (record kb_fact:ID).
+    cited: the passages that the record cites. extracted: the passages of cited whose edition has a row of
+    src_extraction_record. An empty list: the item names no record of the database."""
+    records = {}
+    for text in cells(item):
+        meanings = index.rows(('kb_meaning',), 'SELECT meaning_id,passage_id FROM kb_meaning WHERE meaning_id=? OR '
+                                               'entity_id=?', (text, text))
+        for meaning, passage in meanings:
+            records.setdefault(f'kb_meaning:{meaning}', set()).update({passage} - {None})
+        if not meanings:
+            passages_ = index.text_record(text)
+            if passages_ is not None:
+                records.setdefault(text, set()).update(passages_)
+        for fact, passage in index.rows(('kb_fact',), "SELECT fact_id,passage_id FROM kb_fact WHERE subject=? AND "
+                                                      "origin='asserted'", (text,)):
+            records.setdefault(f'kb_fact:{fact}', set()).update({passage} - {None})
+    result = []
+    for record, cited in sorted(records.items()):
+        extracted = set()
+        for passage in cited:
+            extracted |= index.values(
+                ('src_source_passage', 'document_section', 'src_extraction_record'),
+                'SELECT p.passage_id FROM src_source_passage p JOIN document_section s USING(section_id) WHERE '
+                'p.passage_id=? AND EXISTS(SELECT 1 FROM src_extraction_record x WHERE x.edition_id=s.edition_id)',
+                (passage,))
+        result.append(dict(record=record, cited=sorted(cited), extracted=sorted(extracted)))
+    return result
+
+
+def finding_brief(line):
+    return {key: line[key] for key in ('check', 'item', 'cause', 'affected', 'status')}
+
+
+def step_close(context):
+    """Step close (module text): the status of each finding of the knowledge base of DIR/findings.jsonl from the
+    measures of step measure-after, the closure check of each finding with the cause content, and the findings that
+    the measures after the change report for the first time, into DIR/findings.jsonl and
+    DIR/iteration-N/close/close.json."""
+    root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
+    measures = json.loads(Path(context['outputs']['measure-after']['measures']).read_text(encoding='utf-8'))
+    found, measured = collect_defects(folder, measures)
+    path = Path(context['out']) / 'findings.jsonl'
+    lines = read_jsonl(path)
+    result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
+                  open_without_passage=[], no_record=[], unmeasured=[])
+    index = RecordIndex(repo_path(root, entry['db']))
+    try:
+        known = set()
+        for line in lines:
+            if line['kb'] != entry['kb']:
+                continue
+            key = (line['check'], json.dumps(line['item'], ensure_ascii=False, sort_keys=True))
+            known.add(key)
+            defect = found.get(key)
+            if defect is not None:
+                line.update(affected=len(defect['rows']), last_iteration=iteration)
+                if line['status'] == 'closed':
+                    line['status'] = 'reopened'
+                    result['reopened'].append(finding_brief(line))
+                continue
+            if line['status'] not in OPEN_STATUSES:
+                continue
+            if not measured_by(line['check'], measured):
+                result['unmeasured'].append(finding_brief(line))
+                continue
+            extracted = []
+            if line['cause'] == 'content':
+                records = closure_records(index, line['item'])
+                if not records:
+                    result['no_record'].append(finding_brief(line))
+                    continue
+                without = [record for record in records if not record['extracted']]
+                if without:
+                    cited = sorted({passage for record in records for passage in record['cited']})
+                    result['open_without_passage'].append(dict(finding_brief(line), cited=cited, records=without))
+                    continue
+                extracted = sorted({passage for record in records for passage in record['extracted']})
+            line.update(status='closed', closed_by=iteration)
+            result['closed'].append(dict(finding_brief(line), passages=extracted))
+        domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
+                   if target['kind'] == 'domain'}
+        for key, defect in sorted(found.items()):
+            if key in known:
+                continue
+            record = dict(check=defect['check'], item=defect['item'], cause=defect['cause'],
+                          affected=len(defect['rows']),
+                          refs={name: sorted(value) for name, value in index.row_refs(defect['rows']).items()})
+            if not in_target(record, entry['target'], domains):
+                continue
+            line = dict(check=defect['check'], item=defect['item'], kb=entry['kb'], cause=defect['cause'],
+                        affected=len(defect['rows']), first_iteration=iteration, last_iteration=iteration,
+                        status='open', closed_by=None)
+            lines.append(line)
+            result['opened'].append(finding_brief(line))
+    finally:
+        index.close()
+    write_jsonl(path, lines)
+    write_json(folder / CLOSE_FILE, result)
+    return dict(close=str(folder / CLOSE_FILE), file=str(path),
+                **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
+                                                     'no_record', 'unmeasured')})
+
+
+def commit_database(root, db, iteration):
+    """Commit the database file db (explicit path, commit lock). Result: dict(status, commit, message, cause); status
+    committed, no change (the file holds no uncommitted change), not committed (a database outside the repository, a
+    path that Git ignores, Git not available) or failed (a failed git command)."""
+    root = Path(root).resolve()
+    try:
+        relative = str(Path(db).resolve().relative_to(root))
+    except ValueError:
+        return dict(status='not committed', commit=None, cause=f'the database {db} lies outside the repository {root}')
+    errors = path_errors([relative])
+    if errors:
+        return dict(status='not committed', commit=None, cause='; '.join(errors))
+    try:
+        status = git(root, 'status', '--porcelain', '--', relative)
+        if status.returncode != 0:
+            return dict(status='not committed', commit=None, cause=f'git status: {status.stderr.strip()}')
+        if not status.stdout.strip():
+            if git(root, 'check-ignore', '-q', '--', relative).returncode == 0:
+                return dict(status='not committed', commit=None, cause=f'Git ignores the database {relative}')
+            return dict(status='no change', commit=None, cause=f'the database {relative} holds no uncommitted change')
+        message = f'chore({Path(relative).parts[0]}): iteration {iteration}, database of the knowledge base'
+        try:
+            return dict(status='committed', commit=commit_change(root, [relative], message), message=message)
+        except ValueError as error:
+            return dict(status='failed', commit=None, message=message, cause=str(error))
+    except OSError as error:
+        return dict(status='not committed', commit=None, cause=f'Git is not available ({error})')
+
+
+def measure_summary(outputs):
+    """The summary of the measures.json of the outputs of step measure or measure-after, or unavailable."""
+    path = (outputs or {}).get('measures')
+    if not path or not Path(path).is_file():
+        return UNAVAILABLE
+    measures = json.loads(Path(path).read_text(encoding='utf-8'))
+    gate = measures.get('gate')
+    checks = UNAVAILABLE
+    if isinstance(gate, dict):
+        checks = {}
+        for check, value in gate['checks'].items():
+            defects = value.get('defects')
+            checks[check] = dict(status=value.get('status'), defects=defects if defects == UNAVAILABLE else sum(
+                defects.values()))
+    tests = measures.get('tests')
+    open_work = measures.get('build_open_work')
+    return dict(file=str(path), gate=checks, competency_queries=measures.get('competency_queries', UNAVAILABLE),
+                held_out=measures.get('held_out'),
+                tests=tests if not isinstance(tests, dict) else {key: tests[key] for key in ('ran', 'failures',
+                                                                                             'errors')},
+                build_open_work=open_work.get('count') if isinstance(open_work, dict) else open_work,
+                errors=measures.get('errors', {}))
+
+
+def failed_checks(summary, step, close):
+    """The failed checks of the measure summary summary of the step step and the items of the closure check of
+    close.json."""
+    failed = []
+    if isinstance(summary, dict):
+        if isinstance(summary['gate'], dict):
+            failed += [dict(step=step, check=check, status=value['status'], defects=value['defects'])
+                       for check, value in summary['gate'].items() if value['status'] in ('FAIL', 'ERROR')]
+        if isinstance(summary['competency_queries'], dict):
+            failed += [dict(step=step, check=check, status=value['status'], not_passed=value.get('not_passed'))
+                       for check, value in summary['competency_queries'].items()
+                       if isinstance(value, dict) and value.get('status') != 'PASS']
+        held_out = summary.get('held_out')
+        if isinstance(held_out, dict) and held_out.get('not_passed'):
+            failed.append(dict(step=step, check='held_out', not_passed=held_out['not_passed']))
+        tests = summary['tests']
+        if isinstance(tests, dict) and (tests['failures'] or tests['errors']):
+            failed.append(dict(step=step, check='tests', failures=tests['failures'], errors=tests['errors']))
+    for item in (close or {}).get('open_without_passage', []):
+        failed.append(dict(step='close', check='closure.cited_extracted_passage', finding=item['check'],
+                           item=item['item'], cited=item['cited'], records=item.get('records', [])))
+    for item in (close or {}).get('no_record', []):
+        failed.append(dict(step='close', check='closure.record_of_item', finding=item['check'], item=item['item']))
+    return failed
+
+
+def read_json_file(path):
+    """The JSON value of the file path, or None when the path is empty or the file is absent."""
+    return json.loads(Path(path).read_text(encoding='utf-8')) if path and Path(path).is_file() else None
+
+
+def seconds_between(start, end):
+    try:
+        return int((datetime.strptime(end, '%Y-%m-%dT%H:%M:%SZ') - datetime.strptime(
+            start, '%Y-%m-%dT%H:%M:%SZ')).total_seconds())
+    except (TypeError, ValueError):
+        return None
+
+
+def report_value(value):
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def report_text(report):
+    """The text of report.md: one section per entry of REPORT_SECTIONS, in this order, with one line per key."""
+    lines = [f'# Report of iteration {report["identity"]["iteration"]} of {report["identity"]["kb"]}', '']
+    for number, (key, title) in enumerate(REPORT_SECTIONS, 1):
+        lines += [f'## {number}. {title}', '']
+        lines += [f'- `{name}`: {report_value(value)}' for name, value in report[key].items()]
+        lines.append('')
+    return '\n'.join(lines)
+
+
+def step_report(context):
+    """Step report (module text): the commit of the database file, the end of the line of DIR/iterations.jsonl,
+    DIR/iteration-N/report.json and DIR/iteration-N/report.md with the sections of REPORT_SECTIONS."""
+    root, entry, iteration = context['root'], context['entry'], context['iteration']
+    out, outputs = Path(context['out']), context['outputs']
+    folder = out / f'iteration-{iteration}'
+    database = commit_database(root, repo_path(root, entry['db']), iteration)
+    if database['status'] == 'failed':
+        append_review(review_file(context), 'Step report: commit of the database',
+                      f'Iteration {iteration}: {database["cause"]}. File: `{entry["db"]}`.')
+    head = git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}')
+    end = now()
+    path = out / 'iterations.jsonl'
+    lines = read_jsonl(path)
+    line = next((record for record in lines if record.get('iteration') == iteration), None)
+    if line is not None:
+        line['end'] = end
+        write_jsonl(path, lines)
+    close = read_json_file((outputs.get('close') or {}).get('close'))
+    findings = read_json_file((outputs.get('findings') or {}).get('findings'))
+    builder = read_json_file((outputs.get('builder-change') or {}).get('builder_change'))
+    content = read_json_file((outputs.get('content-change') or {}).get('content_change'))
+    selection = read_json_file((outputs.get('select') or {}).get('selection'))
+    before, after = measure_summary(outputs.get('measure')), measure_summary(outputs.get('measure-after'))
+    all_lines = [record for record in read_jsonl(out / 'findings.jsonl') if record['kb'] == entry['kb']]
+    reopened = [finding_brief(record) for record in (findings or {}).get('records', [])
+                if record.get('status') == 'reopened']
+    proposals = sorted(str(file) for file in (out / f'iteration-{iteration}' / 'proposals').glob('P-*.json')
+                       if not file.name.endswith('.apply.json'))
+    state = read_json_file(out / 'state.json') or {}
+    steps = [dict(step=record['step'], status=record['status'], reason=record.get('reason'))
+             for record in state.get('finished', []) if record.get('iteration') == iteration
+             and record['status'] != 'done']
+    refusals = (read_json_file(out / 'refusals.json') or {}).get('refusals', [])
+    unavailable = [dict(step=name, measure=key, error=summary['errors'].get(MEASURE_ERROR_KEY.get(key, key)))
+                   for name, summary in
+                   (('measure', before), ('measure-after', after)) if isinstance(summary, dict)
+                   for key in ('gate', 'competency_queries', 'held_out', 'tests', 'build_open_work')
+                   if summary.get(key) == UNAVAILABLE]
+    unavailable += [dict(step=name, measure='measures.json', error='no file') for name, summary in
+                    (('measure', before), ('measure-after', after)) if summary == UNAVAILABLE]
+    tasks = read_jsonl(out / f'iteration-{iteration}' / 'tasks.jsonl')
+    report = dict(
+        identity=dict(kb=entry['kb'], iteration=iteration, tag=(line or {}).get('tag'),
+                      commit_at_start=(line or {}).get('commit'),
+                      commit_at_end=head.stdout.strip() if head.returncode == 0 else None,
+                      database=entry['db'], database_commit=database),
+        input_and_target=dict(input=entry['input'], target=entry['target'],
+                              selected=[{key: record[key] for key in ('check', 'item', 'cause', 'affected')}
+                                        for record in (selection or {}).get('selected', [])]),
+        measures=dict(before=before, after=after),
+        findings=dict(opened=[finding_brief(record) for record in all_lines
+                              if record.get('first_iteration') == iteration],
+                      closed=[finding_brief(record) for record in all_lines
+                              if record.get('closed_by') == iteration and record['status'] == 'closed'],
+                      reopened=reopened + (close or {}).get('reopened', []),
+                      open_without_passage=(close or {}).get('open_without_passage', []),
+                      no_record=(close or {}).get('no_record', []),
+                      unmeasured=(close or {}).get('unmeasured', [])),
+        changes_and_proposals=dict(
+            builder_changes=[{key: change.get(key) for key in ('number', 'finding', 'status', 'commit', 'proposal',
+                                                               'kept_as_proposal', 'cause')}
+                             for change in (builder or {}).get('changes', [])],
+            proposals=proposals,
+            content_change={key: (content or {}).get(key) for key in ('build_step', 'agent_steps', 'items',
+                                                                      'returncode', 'build_status', 'next_step')}),
+        failed_checks=dict(checks=failed_checks(after if after != UNAVAILABLE else before,
+                                                'measure-after' if after != UNAVAILABLE else 'measure', close)),
+        missing_inputs=dict(refusals=refusals, unavailable_measures=unavailable, steps=steps),
+        tasks=dict(tasks=[{key: task.get(key) for key in ('task_id', 'kind', 'difficulty_level', 'task_size',
+                                                          'actual_size', 'result', 'seconds')} for task in tasks],
+                   file=str(out / f'iteration-{iteration}' / 'tasks.jsonl')),
+        cost=dict(agent_calls=sum(1 for task in tasks if task.get('agent')),
+                  task_seconds=sum(task['seconds'] for task in tasks if isinstance(task.get('seconds'), (int, float))),
+                  iteration_seconds=seconds_between((line or {}).get('start'), end)))
+    report['sections'] = [key for key, _ in REPORT_SECTIONS]
+    write_json(folder / REPORT_FILE, report)
+    (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
+    return dict(report=str(folder / REPORT_TEXT), report_json=str(folder / REPORT_FILE),
+                database_commit=database['status'], commit=report['identity']['commit_at_end'])
+
+
 STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,
                        'select': step_select, 'builder-change': step_builder_change,
-                       'content-change': step_content_change})
+                       'content-change': step_content_change, 'measure-after': step_measure_after,
+                       'close': step_close, 'report': step_report})
 
 
 def main(argv=None, root=ROOT, steps=None, env=None):

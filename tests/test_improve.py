@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -629,7 +630,7 @@ class StartStepTest(MeasureRepoTestCase):
         config = fixture('run-config.json')
         del config['difficulty_levels']['2']
         code, _, err = self.repo.run(FIXTURE_TARGET, config=config)
-        self.assertEqual(code, 3, err)
+        self.assertEqual(code, 0, err)
         status = self.status()
         self.assertEqual([status[(1, step)] for step in ('start', 'measure', 'findings', 'select')],
                          ['failed', 'not done', 'not done', 'not done'])
@@ -760,7 +761,7 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
                   {'kind': 'pages', 'id': 'S-2', 'pages': [1]}]
         target = [{'kind': 'checks', 'names': ['build.closure', 'source.structure']}]
         code, _, err = repo.run(target, inputs)
-        self.assertEqual(code, 3, err)
+        self.assertEqual(code, 0, err)
         selection = repo.read('tmp/loop/iteration-1/select/selection.json')
         self.assertEqual([(r['check'], r['item'], r['input']) for r in selection['selected']], [
             ('build.closure.decision_without_review', DECISION_ITEM, [0]),
@@ -1374,6 +1375,260 @@ class BuilderChangeUnitTest(unittest.TestCase):
             env = Path(folder) / '.env'
             env.write_text('APPLY_CHANGES=true\n', encoding='utf-8')
             self.assertTrue(settings.flag('APPLY_CHANGES', False, settings.read_env(env)))
+
+
+CLOSE_TARGET = [{'kind': 'checks', 'names': ['source.closure', 'tests.failure']}]
+CLOSE_INPUT = [{'kind': 'open_work', 'checks': ['closure.entity_without_definition']}]
+DELTA = ('source.closure.entity_without_definition', 'ex:Delta')
+FAILURE = ('tests.failure', TEST_FAILURE)
+
+
+def close_steps(change):
+    """improve.STEP_FUNCTIONS with a step builder-change that returns no output and the step content-change change."""
+    steps = dict(improve.STEP_FUNCTIONS)
+    steps['builder-change'] = lambda context: {}
+    steps['content-change'] = change
+    return steps
+
+
+class CloseAndReportTest(MeasureRepoTestCase):
+    """Two iterations on the fixture repository. Iteration 1: the content change adds the meaning of ex:Delta with a
+    passage of S-1 without extraction record and repairs the failing test. Iteration 2: the content change adds the
+    extraction record of the edition of S-1 and brings the failing test back."""
+
+    def setUp(self):
+        super().setUp()
+        for key, value in (('user.name', 'test'), ('user.email', 'test@example.org')):
+            subprocess.run(['git', '-C', str(self.repo.root), 'config', key, value], check=True)
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo.root), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def change(self, context):
+        """The fixture step content-change of iteration 1 and iteration 2 (class text)."""
+        test_file = self.repo.root / 'tests' / 'test_demo.py'
+        with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+            with db:
+                if context['iteration'] == 1:
+                    improve.ontology.load(db, dict(
+                        meanings=[dict(meaning_id='mD', entity_id='ex:Delta', domain_id='demo',
+                                       authority='domain_passage', definition='A delta thing.',
+                                       passage_id='psg:S-1:0001')],
+                        forms=[dict(meaning_id='mD', written_form='delta', language='en', form_type='canonical')]))
+                    test_file.write_text(DEMO_TESTS.replace('self.assertEqual(number, 0)', 'self.assertTrue(number)'),
+                                         encoding='utf-8')
+                else:
+                    db.execute('INSERT INTO src_extraction_record(edition_id,tool,tool_version,arguments,text_sha256,'
+                               "extracted_on) VALUES ('ed:S-1','docling','1','--demo',?,'2026-12-01')", ('0' * 64,))
+                    test_file.write_text(DEMO_TESTS, encoding='utf-8')
+        return {}
+
+    def run_iterations(self):
+        entry = dict(kb='kb/demo', db='kb/demo/demo.sqlite3', build_out='_local/build', input=CLOSE_INPUT,
+                     target=CLOSE_TARGET)
+        iteration = self.repo.root / 'tmp' / 'iteration.json'
+        iteration.parent.mkdir(exist_ok=True)
+        iteration.write_text(json.dumps(dict(iterations=[entry, entry])), encoding='utf-8')
+        run_config = self.repo.root / 'tmp' / 'run-config.json'
+        run_config.write_text(json.dumps(fixture('run-config.json')), encoding='utf-8')
+        argv = ['--iteration', str(iteration), '--run-config', str(run_config), '--out',
+                str(self.repo.root / 'tmp/loop')]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = improve.main(argv, root=self.repo.root, steps=close_steps(self.change), env={})
+        return code, stderr.getvalue()
+
+    def keys(self, records):
+        return [(record['check'], record['item']) for record in records]
+
+    def test_closed_finding_reopened_finding_and_item_open_without_cited_passage(self):
+        code, err = self.run_iterations()
+        self.assertEqual(code, 0, err)
+        status = self.status()
+        for iteration in (1, 2):
+            for step in ('measure-after', 'close', 'report'):
+                self.assertEqual(status[(iteration, step)], 'done', (iteration, step))
+        first = self.repo.read('tmp/loop/iteration-1/close/close.json')
+        self.assertEqual(self.keys(first['closed']), [FAILURE])
+        self.assertEqual(first['closed'][0]['passages'], [])
+        self.assertEqual([(item['check'], item['item'], item['cited']) for item in first['open_without_passage']],
+                         [(*DELTA, ['psg:S-1:0001'])])
+        self.assertEqual((first['reopened'], first['opened'], first['unmeasured']), ([], [], []))
+        second = self.repo.read('tmp/loop/iteration-2/close/close.json')
+        self.assertEqual(self.keys(second['closed']), [DELTA])
+        self.assertEqual(second['closed'][0]['passages'], ['psg:S-1:0001'])
+        self.assertEqual(self.keys(second['reopened']), [FAILURE])
+        self.assertEqual((second['open_without_passage'], second['opened'], second['no_record']), ([], [], []))
+        lines = {(line['check'], line['item']): line for line in self.repo.lines('tmp/loop/findings.jsonl')}
+        self.assertEqual(sorted(lines), sorted([DELTA, FAILURE]))
+        self.assertEqual({key: lines[DELTA][key] for key in ('status', 'closed_by', 'first_iteration')},
+                         dict(status='closed', closed_by=2, first_iteration=1))
+        self.assertEqual({key: lines[FAILURE][key] for key in ('status', 'closed_by', 'last_iteration')},
+                         dict(status='reopened', closed_by=1, last_iteration=2))
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        self.assertEqual(report['sections'], [key for key, _ in improve.REPORT_SECTIONS])
+        self.assertEqual(list(report)[:len(improve.REPORT_SECTIONS)], report['sections'])
+        self.assertEqual(self.keys(report['findings']['opened']), [FAILURE, DELTA])
+        self.assertEqual(self.keys(report['findings']['closed']), [FAILURE])
+        self.assertEqual(self.keys(report['findings']['open_without_passage']), [DELTA])
+        self.assertIn(dict(step='close', check='closure.cited_extracted_passage', finding=DELTA[0], item=DELTA[1],
+                           cited=['psg:S-1:0001'],
+                           records=[dict(record='kb_meaning:mD', cited=['psg:S-1:0001'], extracted=[])]),
+                      report['failed_checks']['checks'])
+        self.assertEqual((report['measures']['before']['tests']['failures'],
+                          report['measures']['after']['tests']['failures']), (2, 0))
+        second_report = self.repo.read('tmp/loop/iteration-2/report.json')
+        self.assertEqual(self.keys(second_report['findings']['closed']), [DELTA])
+        self.assertEqual(self.keys(second_report['findings']['reopened']), [FAILURE])
+        self.assertEqual(second_report['findings']['opened'], [])
+        checks = second_report['failed_checks']['checks']
+        self.assertIn(dict(step='measure-after', check='tests', failures=2, errors=0), checks)
+        self.assertEqual([check for check in checks if check['step'] == 'close'], [])
+        log = self.git('log', '--format=%s', f'{self.repo.head}..HEAD').splitlines()
+        self.assertEqual(log, ['chore(kb): iteration 2, database of the knowledge base',
+                               'chore(kb): iteration 1, database of the knowledge base'])
+        self.assertEqual(self.git('show', '--name-only', '--format=', 'HEAD'), 'kb/demo/demo.sqlite3')
+        self.assertEqual(second_report['identity']['commit_at_end'], self.git('rev-parse', 'HEAD'))
+        self.assertEqual(second_report['identity']['database_commit']['status'], 'committed')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        self.assertTrue(all(line['end'] for line in self.repo.lines('tmp/loop/iterations.jsonl')))
+        text = (self.repo.root / 'tmp/loop/iteration-1/report.md').read_text(encoding='utf-8')
+        headings = [line[3:] for line in text.splitlines() if line.startswith('## ')]
+        self.assertEqual(headings, [f'{number}. {title}' for number, (_, title)
+                                    in enumerate(improve.REPORT_SECTIONS, 1)])
+
+    def test_unavailable_measure_after_closes_nothing(self):
+        def change(context):
+            (self.repo.root / '_local' / 'build' / 'build-state.json').unlink()
+            self.repo.db.unlink()
+            self.repo.db.write_bytes(b'')
+            return {}
+
+        target = [{'kind': 'checks', 'names': ['source.closure', 'build.closure']}]
+        code, _, err = self.repo.run(target, CLOSE_INPUT, steps=close_steps(change))
+        self.assertEqual(code, 0, err)
+        close = self.repo.read('tmp/loop/iteration-1/close/close.json')
+        self.assertEqual(close['closed'], [])
+        self.assertEqual(sorted(self.keys(close['unmeasured'])),
+                         [('build.closure.decision_without_review', DECISION_ITEM), DELTA])
+        self.assertEqual({line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}, {'open'})
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        unavailable = {(item['step'], item['measure']) for item in report['missing_inputs']['unavailable_measures']}
+        self.assertEqual(unavailable, {('measure-after', 'gate'), ('measure-after', 'competency_queries'),
+                                       ('measure-after', 'build_open_work')})
+        errors = {item['measure']: item['error'] for item in report['missing_inputs']['unavailable_measures']}
+        after = self.repo.read('tmp/loop/iteration-1/measure-after/measures.json')['errors']
+        self.assertEqual(errors, dict(gate=after['gate'], competency_queries=after['gate'],
+                                      build_open_work=after['build_state']))
+        self.assertTrue(errors['build_open_work'].startswith('FileNotFoundError: '), errors)
+        self.assertTrue(errors['gate'], errors)
+
+    def test_measured_by_and_database_commit_outside_git(self):
+        self.assertTrue(improve.measured_by('source.closure.entity_without_definition', ['source.closure']))
+        self.assertTrue(improve.measured_by('tests.failure', ['tests']))
+        self.assertTrue(improve.measured_by('build.closure.decision_without_review', ['build_open_work']))
+        self.assertFalse(improve.measured_by('source.closure.entity_without_definition', ['source.closure_x', 'tests']))
+        self.assertEqual(improve.commit_database(self.repo.root, self.repo.db, 1), dict(
+            status='no change', commit=None, cause='the database kb/demo/demo.sqlite3 holds no uncommitted change'))
+        local = self.repo.root / '_local' / 'kb.sqlite3'
+        local.write_bytes(b'x')
+        self.assertEqual(improve.commit_database(self.repo.root, local, 1), dict(
+            status='not committed', commit=None, cause='_local/kb.sqlite3: a path under _local/ is no tracked file of a '
+                                                        'change'))
+        with (self.repo.root / '.gitignore').open('a', encoding='utf-8') as gitignore:
+            gitignore.write('*.ignored.sqlite3\n')
+        ignored = self.repo.kb / 'demo.ignored.sqlite3'
+        ignored.write_bytes(b'x')
+        self.assertEqual(improve.commit_database(self.repo.root, ignored, 1), dict(
+            status='not committed', commit=None, cause='Git ignores the database kb/demo/demo.ignored.sqlite3'))
+        with tempfile.TemporaryDirectory() as folder:
+            outside = Path(folder).resolve() / 'kb.sqlite3'
+            outside.write_bytes(b'x')
+            self.assertEqual(improve.commit_database(self.repo.root, outside, 1), dict(
+                status='not committed', commit=None,
+                cause=f'the database {outside} lies outside the repository {self.repo.root}'))
+        self.repo.db.write_bytes(self.repo.db.read_bytes() + b'x')
+        with mock.patch.object(improve, 'git', side_effect=OSError('no git')):
+            self.assertEqual(improve.commit_database(self.repo.root, self.repo.db, 1), dict(
+                status='not committed', commit=None, cause='Git is not available (no git)'))
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.repo.head)
+
+    def write_open_work(self, items):
+        """Write the open_work entries of the decision step with the item keys items into the build state of the
+        fixture repository."""
+        path = self.repo.root / '_local' / 'build' / 'build-state.json'
+        state = json.loads(path.read_text(encoding='utf-8'))
+        state['open_work'] = [dict(step='decision-review', check='closure.decision_without_review', item=item,
+                                   row=item + ['reason'], file='x.json', reason='r', passages=[]) for item in items]
+        path.write_text(json.dumps(state), encoding='utf-8')
+
+    def test_resolved_open_work_closes_by_document_passage_and_item_without_record_stays_open(self):
+        no_record = ['zeta', 'en', 'doc:S-9', 'keep']
+        self.write_open_work([DECISION_ITEM, no_record])
+
+        def change(context):
+            self.write_open_work([])
+            with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+                with db:
+                    db.execute('INSERT INTO src_extraction_record(edition_id,tool,tool_version,arguments,text_sha256,'
+                               "extracted_on) VALUES ('ed:S-2','docling','1','--demo',?,'2026-12-01')", ('0' * 64,))
+            return {}
+
+        decision = 'build.closure.decision_without_review'
+        code, _, err = self.repo.run([{'kind': 'checks', 'names': ['build.closure']}], CLOSE_INPUT,
+                                     steps=close_steps(change))
+        self.assertEqual(code, 0, err)
+        close = self.repo.read('tmp/loop/iteration-1/close/close.json')
+        self.assertEqual(self.keys(close['closed']), [(decision, DECISION_ITEM)])
+        self.assertEqual(close['closed'][0]['passages'], ['psg:S-2:0001'])
+        self.assertEqual(self.keys(close['no_record']), [(decision, no_record)])
+        self.assertEqual((close['open_without_passage'], close['unmeasured']), ([], []))
+        lines = {json.dumps(line['item']): line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}
+        self.assertEqual(lines, {json.dumps(DECISION_ITEM): 'closed', json.dumps(no_record): 'open'})
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        self.assertEqual(self.keys(report['findings']['no_record']), [(decision, no_record)])
+        self.assertIn(dict(step='close', check='closure.record_of_item', finding=decision, item=no_record),
+                      report['failed_checks']['checks'])
+
+    def test_item_with_one_record_without_extracted_passage_stays_open_and_report_lists_tasks(self):
+        tasks = [dict(task_id='T-1', kind='content-change', difficulty_level=2, task_size=1, actual_size=1,
+                      result='done', seconds=30, agent=dict(level=2)),
+                 dict(task_id='T-2', kind='close', difficulty_level=0, task_size=1, actual_size=None, result='done',
+                      seconds=12)]
+
+        def change(context):
+            with contextlib.closing(improve.ontology.open_db(self.repo.db, 'load')) as db:
+                with db:
+                    improve.ontology.load(db, dict(
+                        meanings=[dict(meaning_id='mD', entity_id='ex:Delta', domain_id='demo',
+                                       authority='domain_passage', definition='A delta thing.',
+                                       passage_id='psg:S-1:0001')],
+                        forms=[dict(meaning_id='mD', written_form='delta', language='en', form_type='canonical')]))
+                    db.execute('INSERT INTO src_extraction_record(edition_id,tool,tool_version,arguments,text_sha256,'
+                               "extracted_on) VALUES ('ed:S-1','docling','1','--demo',?,'2026-12-01')", ('0' * 64,))
+                    db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                               "VALUES ('f1','ex:Delta','rdfs:comment','A delta note.','literal','asserted',"
+                               "'psg:S-2:0001')")
+            (self.repo.root / 'tmp/loop/iteration-1/tasks.jsonl').write_text(
+                ''.join(json.dumps(task) + '\n' for task in tasks), encoding='utf-8')
+            return {}
+
+        code, _, err = self.repo.run(CLOSE_TARGET, CLOSE_INPUT, steps=close_steps(change))
+        self.assertEqual(code, 0, err)
+        close = self.repo.read('tmp/loop/iteration-1/close/close.json')
+        self.assertNotIn(DELTA, self.keys(close['closed']))
+        self.assertEqual([(item['check'], item['item'], item['cited'], item['records'])
+                          for item in close['open_without_passage']],
+                         [(*DELTA, ['psg:S-1:0001', 'psg:S-2:0001'],
+                           [dict(record='kb_fact:f1', cited=['psg:S-2:0001'], extracted=[])])])
+        lines = {(line['check'], line['item']): line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}
+        self.assertEqual(lines[DELTA], 'open')
+        report = self.repo.read('tmp/loop/iteration-1/report.json')
+        self.assertEqual(report['tasks']['tasks'], [{key: task.get(key) for key in (
+            'task_id', 'kind', 'difficulty_level', 'task_size', 'actual_size', 'result', 'seconds')} for task in tasks])
+        self.assertEqual({key: report['cost'][key] for key in ('agent_calls', 'task_seconds')},
+                         dict(agent_calls=1, task_seconds=42))
 
 
 class MatchingTest(unittest.TestCase):
