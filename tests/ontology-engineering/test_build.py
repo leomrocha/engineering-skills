@@ -1,4 +1,5 @@
-"""Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, and with one PDF."""
+"""Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, with one PDF, and with
+one SQLite database file."""
 from contextlib import closing
 from datetime import date
 import json
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 
 import acquire  # noqa: E402
 import build  # noqa: E402
+import extract  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 
@@ -910,6 +912,61 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(gate['derived']['reasoning_run']['run_id'], state['records']['reason']['run_id'])
         self.assertEqual(sorted(gate['source']['quote_check']['documents']), ['a', 'b'])
 
+    def add_database_source(self, script=''):
+        """Create src/s.sqlite3 from tests/fixtures/source_database_a.sql plus the SQL text script, and add it to the
+        source list with the id s. Return the database file."""
+        path = self.tmp / 'src' / 's.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript((FIXTURES / 'source_database_a.sql').read_text(encoding='utf-8') + script)
+            db.commit()
+        entries = acquire.read_source_list(self.listing) + [dict(id='s', path='src/s.sqlite3')]
+        acquire.write_source_list(self.listing, entries)
+        return path
+
+    def test_database_source_gives_one_passage_per_row_with_the_row_locator(self):
+        self.add_database_source()
+        state = self.build()
+        self.assertEqual((state['status'], state['next']['step']), ('waiting', 'terms'))
+        text = self.out / 'docling' / 's.json'
+        spans = passages.spans(text, 'docling')[1]
+        row = 'zarvo {"zarvo_nim":1}'
+        self.assertIn(row, [span['locator'] for span in spans])
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            stored = [locator for locator, in db.execute(
+                "SELECT locator FROM src_source_passage WHERE section_id='sec:s' ORDER BY passage_id")]
+        self.assertEqual(stored, [span['locator'] for span in spans])
+        self.assertEqual(stored.count(row), 1)
+        today = date.today().isoformat()
+        self.assertEqual(self.extraction_records()['ed:s'], ('kb/passages.py', 'cut --format docling',
+                                                            acquire.sha256_file(text), len(spans), today))
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        entry = documents['s']
+        self.assertEqual((entry['class'], entry['format'], entry['text']), ('docling', 'docling', str(text)))
+        mapping = json.loads(Path(entry['map']).read_text())
+        self.assertEqual(sorted(mapping), sorted(span['key'] for span in spans))
+        self.assertEqual(state['records']['extract'], {'database_gaps': {}})
+
+    def test_extract_record_holds_the_database_gaps(self):
+        rows = extract.DATABASE_MAX_ROWS + 1
+        self.add_database_source(
+            'CREATE TABLE plindor (plindor_n INTEGER PRIMARY KEY, vesk TEXT);\n'
+            'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d)\n'
+            "INSERT INTO plindor SELECT i, 'vesk ' || i FROM n;\n" % rows)
+        state = self.build()
+        gaps = state['records']['extract']['database_gaps']
+        self.assertEqual(sorted(gaps), ['s'])
+        self.assertEqual(gaps['s']['truncated_tables'],
+                         [{'table': 'plindor', 'rows': rows, 'read': extract.DATABASE_MAX_ROWS}])
+        stored = json.loads((self.out / 'build-state.json').read_text())
+        self.assertEqual(stored['records']['extract'], state['records']['extract'])
+
+    def test_build_with_a_database_source_reaches_the_status_complete(self):
+        self.add_database_source()
+        state = self.complete_build()
+        self.assertEqual(state['status'], 'complete')
+        gate = json.loads((self.out / 'gate.json').read_text())
+        self.assertIn('s', gate['source']['quote_check']['documents'])
+
     def test_command_without_db_fails(self):
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), '--source-list',
                                  str(self.listing), '--out', str(self.out), '--max-ocr-agents', '2'],
@@ -983,7 +1040,8 @@ class GateStepTest(unittest.TestCase):
 
     def test_gate_is_the_last_step_of_the_build(self):
         expect = self.tmp / 'cq-expect.json'
-        expect.write_text(json.dumps({'CQ-B-01': [[1]], 'CQ-B-02': [[0]]}))
+        expect.write_text(json.dumps([dict(id='CQ-B-01', level='L1', expect=[[1]]),
+                                      dict(id='CQ-B-02', level='L2', expect=[[0]])]))
         # The later runs give no --cq-file and no --cq-expect: the build takes the values of build-state.json.
         state = self.finish_agent_steps(cq_file=self.cq, cq_expect=expect)
         self.assertEqual(state['status'], 'complete')
