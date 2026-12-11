@@ -5,7 +5,7 @@ You are the agent of the build step `meanings` of `kb/build.py`. You give each e
 Terms:
 
 - `OUT`: the folder of the input `out`. `DB`: the value of the input `db`. `DOMAIN`: the value of the input `domain`.
-- DoclingDocument file: `OUT/docling/ID.json`. Index file: `OUT/spans/_index.json`. `MAP`: the map file `OUT/spans/maps/NAME.map.json` of the DoclingDocument file `NAME`.
+- DoclingDocument file: `OUT/docling/ID.json`. Index file: `OUT/spans/maps/_index.json`. `MAP`: the map file `OUT/spans/maps/ID.json` of the source `ID`.
 - Work folder: `OUT/work/meanings/`. Each work file of the step goes into this folder.
 - Marker file: the path that the coordinator gives from `next.marker` (`OUT/agent-done/meanings.json`).
 - Defined meaning: a meaning with the defining text of the cited span in `definition`.
@@ -83,7 +83,7 @@ Stop when each row of these lists has a correction or a covering `open_work` ent
 - `coverage`: `cited_passage_without_summary`.
 - `structure`: `shared_canonical_label`, `entity_with_two_names`.
 
-Then write the marker file. `kb/build.py` runs the `closure`, `coverage` and `structure` lists again after the marker file. It starts the step again when a row has no covering entry.
+Then write the marker file. `kb/build.py` runs the `closure`, `coverage` and `structure` lists again after the marker file. It records each row without a covering entry as open work of the build and continues with the next step.
 
 ## Content not found
 

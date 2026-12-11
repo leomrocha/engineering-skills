@@ -60,12 +60,14 @@ class LoadSources(unittest.TestCase):
             self.assertEqual(span['key'], span['anchor'])
         self.assertEqual([s['level'] for s in spans], [1, 2, 2])
         self.assertNotIn('body one', json.dumps(record))
-        mapping = json.loads((self.out / 'spans' / 'maps' / 'a.json.map.json').read_text())
+        mapping = json.loads((self.out / 'spans' / 'maps' / 'a.json').read_text())
         self.assertEqual(mapping[spans[2]['key']], 'psg:a:0003')
         self.assertEqual(sorted(p.name for p in (self.out / 'spans').glob('*.spans.json')),
                          ['a.json.spans.json', 'b.json.spans.json'])
-        index = json.loads((self.out / 'spans' / '_index.json').read_text())
-        self.assertEqual(index['a.json']['format'], 'docling')
+        index = json.loads((self.out / 'spans' / 'maps' / '_index.json').read_text())
+        self.assertEqual(index['a'], dict(root='out', file='docling/a.json', format='docling', heading=None,
+                                          text='a.json', text_sha256=record['text_sha256'], span_count=3))
+        self.assertFalse((self.out / 'spans' / '_index.json').exists())
 
     def test_locator_holds_item_reference_and_page(self):
         text, spans = passages.spans(self.out / 'docling' / 'a.json', 'docling')

@@ -1,7 +1,8 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
-         [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR]
+         [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
+         [--cq-expect FILE]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -14,7 +15,8 @@ writes the resulting domain and label into OUT/build-state.json, and step seed w
 repository. With --extractions, steps extract and pdf-assemble copy each DoclingDocument file that they write to
 DIR/<id>.json and write the location of the copy into the key extraction of the entry of the source list
 (kb/extract.py record_extractions). Without --extractions, the steps write no copy and leave the source list
-unchanged.
+unchanged. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
+kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -39,7 +41,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 of the window file (open_recovery).
   pdf-assemble  Code. For each PDF: kb/extract.py assemble writes OUT/docling/<id>.json, its SHA-256 and pdf_gaps
                 into manifest.json. The record of the step holds pdf_gaps of each PDF.
-  spans         Code. kb/load_sources.py spans.
+  spans         Code. kb/load_sources.py spans: the span files, the map files OUT/spans/maps/ID.json and the map
+                index OUT/spans/maps/_index.json in the format that kb/ontology.py gate reads.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
   verify-extraction
                 Code. For each edition with a DoclingDocument file (OUT/docling/ID.json) or of class structured
@@ -61,6 +64,7 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 (term_documents, section below).
   load-owl2rl   Code. The OWL 2 RL rules of kb/owl2rl.py (section Reasoning steps below).
   reason        Code. kb/reasoning.py reason: the derived facts at the as-of date (section Reasoning steps below).
+  gate          Code. The last step. kb/ontology.py gate on --db (section Step gate below).
 
 Reasoning steps. The steps load-owl2rl and reason run after the agent steps, so the reasoner reads the asserted facts
 of build step 1 (skills/knowledge-curation/SKILL.md, section "Step order"). The as-of date of both steps is the key
@@ -99,7 +103,7 @@ Term documents (term_documents). The step terms gets one entry for each file of 
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
 and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
 reason (null, or the cause of a null text). A file of class docling has text OUT/docling/ID.json, format docling and
-map OUT/spans/maps/ID.json.map.json. A file of class structured has the text file of rdf_text (the RDF/XML source
+map OUT/spans/maps/ID.json. A file of class structured has the text file of rdf_text (the RDF/XML source
 file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
 OUT/terms-input/ID.map.json maps the IRI of each span of the text file (the span locator) to a passage of section
 sec:ID. The passage of a span is the passage of the line of its IRI in the source file (locator FILE:LINE, as step
@@ -122,9 +126,10 @@ DoclingDocument file of the document (or null). The reader writes the output fil
 decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
 marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
 file, the command stops with the batches without output file. When each batch has its output file, the command runs
-the check of the step (STEP_CHECKS) with the open_work entries of the output files of all attempts, writes
-OUT/agent-checks/decision-review.N.json and accepts the step when each remaining decision has a covering entry. Else
-the command writes the batches of the next attempt with the remaining decisions and stops.
+the check of the step (STEP_CHECKS) with the open_work entries of the output files, writes
+OUT/agent-checks/decision-review.2.json and finishes the step. The readers run once: the command writes no batches
+of a second attempt. Each remaining decision without a covering entry becomes an open_work entry of the build state
+(section Open work below).
 
 Check of an agent step. When the marker file of an agent step exists, the command runs the check lists of the step
 (STEP_CHECKS: lists of closure, coverage and structure of kb/ontology.py) on --db. A remaining item is a row of one
@@ -133,21 +138,37 @@ with the list name, the command name (closure, coverage or structure) or the nam
 the key of the row (the first ITEM_WIDTH cells of the row: a string for a key of one cell, a list of strings for a
 key of more cells; a list of more cells covers the row when its first ITEM_WIDTH cells equal the key); and a
 non-empty string reason or a non-empty list passages (the passages that the agent read). The command accepts the step
-when each remaining item has a covering entry. Else the command renames the marker file to
-OUT/agent-done/STEP.rejected-N.json (N: the attempt number), writes the remaining items to
-OUT/agent-checks/STEP.N.json and stops at the same step again: next.inputs.remaining holds the file and the count of
-remaining items of each list. The key remaining of the file holds the rows of each list, and the key remaining_items
-holds the item key of each row, in the same order: an open_work entry copies the list name and the item key. The
-records of the database stay unchanged. The as-of date of the checks is the key as_of of the checks.json of the KB
+when each remaining item has a covering entry. The command writes the check result to OUT/agent-checks/STEP.N.json
+(N: the attempt number): the key remaining holds the rows of each list without a covering entry, and the key
+remaining_items holds the item key of each row, in the same order. The agent of a step runs once: the command finishes the step after the check, also when the check does not accept the step, and
+continues with the next step. Each remaining item becomes an open_work entry of the build state (section Open work
+below). The marker file stays. The records of the database stay unchanged. A build state of an earlier version can
+hold a check that does not accept the step and no marker file: the command records the remaining items of that check
+as open work and finishes the step. The as-of date of the checks is the key as_of of the checks.json of the KB
 folder (kb/ontology.py rule). Without this key, the command stops with exit code 2. The triage rules of closure come from
 the file triage_rules.json in the folder of --db, when this file exists, and then from kb/triage_rules.json
 (kb/triage.py RULES_FILE; check_rules). The record of an accepted step holds the result file and the counts.
 
+Open work. The key open_work of OUT/build-state.json holds one entry for each remaining item of the last check of an
+agent step that the check does not accept: step, check (COMMAND.LIST), item (the item key), row (the row of the list)
+and file (the check result file). The record of the step holds the count of its entries (key open_work). A later
+step reads no entry; the entries name the work that a later build round can complete.
+
+Step gate. The last step runs kb/ontology.py --db DB gate --out OUT --maps-index OUT/spans/maps/_index.json
+--map-root out=OUT, with --cq-file and --cq-expect when the command gets them (run_gate). The gate writes
+OUT/gate.json, OUT/gate.ttl and the defect lists OUT/defects/. It changes nothing in the database. The record of the
+step holds the file gate.json, the arguments and the status of each check (SECTION.NAME). A failed check of the gate
+leaves the step finished; the step fails only when the gate command fails (for example without checks.json in the
+KB folder).
+
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
-accepted, file, marker, attempt, counts, remaining_counts) and the options of the run (db, source_list, max_ocr_agents,
-short_pdf_pages, domain, domain_label, extractions). A later run reads the file, skips each finished step and
-continues with the first step that is not finished. A later run with another value of one of these options stops
+accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work) and the options of the run
+(db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions). A later run reads the file,
+skips each finished step and continues with the first step that is not finished. One exception: when the state lists
+step spans as finished and the map index OUT/spans/maps/_index.json does not exist (span files of an earlier
+version), the command runs step spans again. A state with status complete also runs each step that it does not list
+as finished. A later run with another value of one of these options stops
 with exit code 2: the finished steps belong to the stored values. A code step that fails stops the run with exit
 code 2 and stays unfinished.
 
@@ -184,12 +205,14 @@ RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
-              'rdfimport', 'clear-derived', 'load-owl2rl', 'reason']
+              'rdfimport', 'clear-derived', 'load-owl2rl', 'reason', 'gate']
 # Steps before the agent steps, in this order. pdf and pdf-recovery are agent steps; the others are code steps.
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
                'verify-extraction', 'rdfimport', 'clear-derived']
 # Code steps after the agent steps, in this order (module text, Reasoning steps).
 REASONING_STEPS = ['load-owl2rl', 'reason']
+# The last step: kb/ontology.py gate (module text, Step gate).
+GATE_STEP = 'gate'
 TERMS_INPUT_DIR = 'terms-input'
 # Arguments of the extraction record of a DoclingDocument file and of an RDF/XML text file (step verify-extraction).
 DOCLING_CUT = 'cut --format docling'
@@ -461,9 +484,8 @@ def term_documents(out, source_list, db):
                             source=str(source) if source else None, text=None, format=None, map=None, reason=None,
                             **{'class': item['class']})
             if item.get('docling'):
-                name = Path(item['docling']).name
                 document.update(text=str(out / item['docling']), format='docling',
-                                map=str(out / 'spans' / 'maps' / f'{name}.map.json'))
+                                map=str(out / 'spans' / 'maps' / f"{item['id']}.json"))
             elif item['class'] == 'structured' and source is not None:
                 try:
                     copy = rdf_text(out, item['id'], source)
@@ -638,8 +660,8 @@ def check_agent_step(out, step, db, attempt):
     """Check the agent step step after its marker file: run check_lists and compare with the open_work entries.
 
     Writes OUT/agent-checks/STEP.ATTEMPT.json with the as-of date, the marker file, the rows of each list, the
-    remaining rows (key remaining) and the item key of each remaining row (key remaining_items). When items remain, renames the marker file to OUT/agent-done/STEP.rejected-ATTEMPT.json. Result:
-    dict(accepted, file, counts, remaining_counts, marker)."""
+    remaining rows (key remaining) and the item key of each remaining row (key remaining_items). The marker file stays.
+    Result: dict(accepted, file, counts, remaining_counts, marker)."""
     marker_file = Path(out) / AGENT_DONE_DIR / f'{step}.json'
     try:
         marker = json.loads(marker_file.read_text(encoding='utf-8'))
@@ -647,10 +669,6 @@ def check_agent_step(out, step, db, attempt):
         marker = None
     checked = check_lists(db, step)
     remaining = remaining_items(checked, marker)
-    if remaining:
-        kept = marker_file.with_name(f'{step}.rejected-{attempt}.json')
-        marker_file.replace(kept)
-        marker_file = kept
     return write_check_result(out, step, attempt, checked, remaining, str(marker_file))
 
 
@@ -721,10 +739,12 @@ def output_open_work(path):
 def review_step(out, db, attempts):
     """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
 
-    While a batch of the last attempt has no output file: the batches without output file. Else run the check of the
-    step with the open_work entries of the output files of all attempts and append the result to attempts. Result
-    None when the check accepts the step, else the batches of the new attempt (review_batches) with the remaining
-    decisions. The new result holds the key batches."""
+    The readers run once: only the first check writes batches. While a batch of
+    the last attempt has no output file: the batches without output file. Else run the check of the step with the
+    open_work entries of the output files of all attempts and append the result to attempts. Result None when the
+    step ends: the check accepts the step, or the readers of the batches ran (the caller then records the remaining
+    decisions of the last result as open work). Else the batches of the first attempt (review_batches) with the
+    remaining decisions. That result holds the key batches."""
     if attempts and attempts[-1].get('batches'):
         pending = [batch for batch in attempts[-1]['batches'] if not Path(batch['output']).is_file()]
         if pending:
@@ -735,16 +755,63 @@ def review_step(out, db, attempts):
     checked = check_lists(db, REVIEW_STEP)
     remaining = remaining_items(checked, {'open_work': entries})
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
-    if remaining:
+    if remaining and not attempts:
         result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'])
     attempts.append(result)
     return result.get('batches')
 
 
+def record_open_work(state, step, result):
+    """Write one open_work entry of OUT/build-state.json for each remaining item of the check result result of the
+    agent step step (check_agent_step or review_step), after the replacement of the earlier entries of the step. An
+    entry holds step, check (COMMAND.LIST), item (the item key, as in the key remaining_items of the result file),
+    row (the row of the list) and file (the result file). Result: the count of entries of the step."""
+    checked = json.loads(Path(result['file']).read_text(encoding='utf-8'))
+    entries = [dict(step=step, check=qualified, item=item_key(qualified.split('.', 1)[1], row), row=row,
+                    file=result['file'])
+               for qualified, rows in checked['remaining'].items() for row in rows]
+    state['open_work'] = [entry for entry in state.get('open_work', []) if entry.get('step') != step] + entries
+    return len(entries)
+
+
+def gate_inputs(out, cq_file=None, cq_expect=None):
+    """The arguments of kb/ontology.py gate for the step gate: --out OUT, the map index of step spans
+    (load_sources.MAP_INDEX) with --map-root out=OUT, and --cq-file and --cq-expect when given."""
+    arguments = ['gate', '--out', out, '--maps-index', Path(out) / load_sources.MAP_INDEX,
+                 '--map-root', f'{load_sources.MAP_ROOT}={out}']
+    if cq_file is not None:
+        arguments += ['--cq-file', cq_file]
+    if cq_expect is not None:
+        arguments += ['--cq-expect', cq_expect]
+    return arguments
+
+
+def run_gate(db, out, cq_file=None, cq_expect=None):
+    """Step gate (module text, Step gate): run kb/ontology.py gate on db with the inputs of gate_inputs. The command
+    writes OUT/gate.json, OUT/gate.ttl and OUT/defects/. Result: dict(file, inputs, status, consistent, violates):
+    status maps each check of gate.json with a status (SECTION.NAME) to its status; consistent is the key consistent of
+    derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts."""
+    arguments = [str(value) for value in gate_inputs(out, cq_file, cq_expect)]
+    run_program('ontology.py', '--db', db, *arguments)
+    result_file = Path(out) / 'gate.json'
+    result = json.loads(result_file.read_text(encoding='utf-8'))
+    status = {}
+    for section in ('source', 'derived'):
+        for name, value in (result.get(section) or {}).items():
+            if isinstance(value, dict) and 'status' in value:
+                status[f'{section}.{name}'] = value['status']
+    if isinstance(result.get('open_work'), dict) and 'status' in result['open_work']:
+        status['open_work'] = result['open_work']['status']
+    derived = result.get('derived') or {}
+    return dict(file=str(result_file), inputs=arguments[1:], status=status,
+                consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'))
+
+
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
-          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None):
+          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
-    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call."""
+    ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
+    competency query file and its expectation file of the step gate, or None."""
     if max_ocr_agents < 1:
         raise ValueError('--max-ocr-agents must be 1 or more')
     if short_pdf_pages < 1:
@@ -752,6 +819,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
     extractions = Path(extractions).absolute() if extractions is not None else None
+    cq_file = Path(cq_file).absolute() if cq_file is not None else None
+    cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
     options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
@@ -764,6 +833,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
                          + '; the finished steps belong to the stored values; use another --out')
     state.update(options, out=str(out))
     state.pop('next', None)
+    if 'spans' in state['finished'] and not (out / load_sources.MAP_INDEX).is_file():
+        # Span files of an earlier format: step spans runs again and writes the map index of the gate.
+        state['finished'].remove('spans')
 
     def finish(step, record=None):
         state['finished'].append(step)
@@ -796,7 +868,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             batches = review_step(out, db, attempts)
             write_state(out, state)
             if batches is None:
-                finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts']))
+                finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts'],
+                                  open_work=record_open_work(state, step, attempts[-1])))
                 continue
             waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
             waiting.pop('marker')
@@ -804,23 +877,22 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             waiting['inputs']['remaining'] = dict(file=attempts[-1]['file'], counts=attempts[-1]['remaining_counts'])
             return stop(waiting)
         if (out / AGENT_DONE_DIR / f'{step}.json').is_file():
-            result = check_agent_step(out, step, db, len(attempts) + 1)
-            attempts.append(result)
+            attempts.append(check_agent_step(out, step, db, len(attempts) + 1))
             write_state(out, state)
-            if result['accepted']:
-                finish(step, dict(checks=result['file'], counts=result['counts']))
-                continue
+        if attempts:
+            # The agent of the step ran once. The remaining items of the last check become open work.
+            last = attempts[-1]
+            finish(step, dict(checks=last['file'], counts=last['counts'], open_work=record_open_work(state, step, last)))
+            continue
         waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
         if step == 'terms':
             waiting['inputs']['documents'] = term_documents(out, source_list, db)
-        if attempts:
-            last = attempts[-1]
-            waiting['inputs']['remaining'] = dict(file=last['file'], counts=last['remaining_counts'],
-                                                  rejected_marker=last['marker'])
         return stop(waiting)
     for step in REASONING_STEPS:
         if step not in state['finished']:
             finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions))
+    if GATE_STEP not in state['finished']:
+        finish(GATE_STEP, run_gate(db, out, cq_file, cq_expect))
     state['status'] = 'complete'
     write_state(out, state)
     return state
@@ -845,10 +917,16 @@ def main(argv=None):
                         help='folder of the Docling extractions of the knowledge base; steps extract and '
                              'pdf-assemble copy each DoclingDocument file there and write its location into the '
                              'source list')
+    parser.add_argument('--cq-file', type=Path, metavar='FILE',
+                        help='competency query SQL file of step gate (kb/ontology.py gate --cq-file); without it, '
+                             'the gate checks cq get the status ERROR')
+    parser.add_argument('--cq-expect', type=Path, metavar='FILE',
+                        help='expectation file of the competency questions of step gate (kb/ontology.py gate '
+                             '--cq-expect)')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
-                      args.short_pdf_pages, args.extractions)
+                      args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
