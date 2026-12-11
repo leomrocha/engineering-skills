@@ -470,7 +470,7 @@ class RoundIterationFilesTest(unittest.TestCase):
         brief = json.loads(brief_file.read_text(encoding='utf-8'))
         Path(brief['change_file']).write_text(json.dumps(dict(
             finding=[[brief['finding']['check'], brief['finding']['item']]], patch=None, tests=[],
-            reason='no change', evidence=[])), encoding='utf-8')
+            reason='no change', evidence=[], cause='no file causes the finding.')), encoding='utf-8')
         code, _, err = self.iterate(own, steps)
         self.assertEqual(code, 3, err)
         step_files = sorted((folder / 'content-change').glob('*.json'))

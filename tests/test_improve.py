@@ -1057,6 +1057,19 @@ DEMO_FILE = 'tests/test_demo.py'
 FILES_TARGET = [{'kind': 'files', 'paths': [DEMO_FILE]}]
 SOURCE_INPUT = [{'kind': 'sources', 'ids': ['S-1']}]
 FIX_REASON = 'demo test checks a positive number\n\nThe test compared each number with 0.'
+FIX_CAUSE = 'tests/test_demo.py compares each positive number with 0.'
+# A second target of the finding line: the evidence of a generic change (kb/IMPROVEMENT-LOOP.md, rule for a generic
+# change).
+OTHER_TARGET = 'other-target'
+
+
+def add_other_target(root, out='tmp/loop'):
+    """Add OTHER_TARGET to the key targets of each line of OUT/findings.jsonl."""
+    path = Path(root) / out / 'findings.jsonl'
+    lines = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+    for line in lines:
+        line['targets'] = sorted(set(line.get('targets') or []) | {OTHER_TARGET})
+    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
 
 
 def demo_patch(new_line):
@@ -1083,15 +1096,19 @@ class BuilderChangeTest(MeasureRepoTestCase):
         return subprocess.run(['git', '-C', str(self.repo.root), *args], check=True, capture_output=True,
                               text=True).stdout.strip()
 
-    def deliver(self, patch, tests=(TEST_FAILURE,), reason=FIX_REASON):
-        """Write the patch and the change file of finding 1 at the paths of the brief, as the fixer agent does."""
+    def deliver(self, patch, tests=(TEST_FAILURE,), reason=FIX_REASON, other_target=True):
+        """Write the patch and the change file of finding 1 at the paths of the brief, as the fixer agent does.
+        other_target true: add OTHER_TARGET to each finding line (add_other_target), so that the generic patch of
+        tests/test_demo.py passes the rule for a generic change."""
         brief = json.loads((self.folder / 'briefs' / '1.json').read_text(encoding='utf-8'))
         if patch is not None:
             Path(brief['patch_file']).write_text(patch, encoding='utf-8')
         Path(brief['change_file']).write_text(json.dumps(dict(
             finding=[[brief['finding']['check'], brief['finding']['item']]],
             patch=None if patch is None else brief['patch_file'], tests=list(tests), reason=reason,
-            evidence=['tmp/loop/iteration-1/measure/tests.txt'])), encoding='utf-8')
+            evidence=['tmp/loop/iteration-1/measure/tests.txt'], cause=FIX_CAUSE)), encoding='utf-8')
+        if other_target:
+            add_other_target(self.repo.root)
 
     def run_change(self, patch, target=FILES_TARGET, options=(), tests=(TEST_FAILURE,), prepare=None):
         """Run the steps up to step builder-change, deliver the change of finding 1, call prepare (no argument), run
@@ -2567,7 +2584,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         (changes / f'{number}.patch').write_text(patch, encoding='utf-8')
         (changes / f'{number}.json').write_text(json.dumps(dict(
             finding=[['tests.failure', TEST_FAILURE]], patch=str(changes / f'{number}.patch'), tests=[TEST_FAILURE],
-            reason=reason, evidence=[])), encoding='utf-8')
+            reason=reason, evidence=[], cause=FIX_CAUSE)), encoding='utf-8')
         return dict(number=number, status='applied', commit=self.git('rev-parse', 'HEAD'), files=[DEMO_FILE],
                     change=str(changes / f'{number}.json'), test_result=None, reason=reason)
 

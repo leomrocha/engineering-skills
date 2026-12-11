@@ -234,6 +234,8 @@ Each line also holds these keys:
 
 Code reads a line without these keys as `targets` `[]`, `reopened_by` `null` and `reopen_count` 0.
 
+Step `builder-change` adds the key `cause_text` to the line of a finding: the text of the key `cause` of the change file of the finding. Code writes the text for the reader. Code compares no free text.
+
 The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text, the target name, and the round and the position of an iteration of a round (`null` outside a round).
 
 ## Benchmark knowledge base
@@ -276,9 +278,21 @@ SQLite controls the writes to a database file. No run lock file exists. `kb/impr
 
 By default, an iteration proposes each change to the code, the skills, the scripts, the instructions and the commands. The setting `apply_changes` lets the iteration apply the change. Its values are `false` and `true`. The order of the sources of the value: the option `--apply-changes` of `kb/improve.py`, then the key `APPLY_CHANGES` of `.env` (`kb/settings.py`), then the default value `false`.
 
-A proposal is the file `DIR/iteration-N/proposals/P-K.json` with the patch `P-K.patch` beside it. The JSON file holds `proposal_id`, `finding` (the finding keys), `files`, `patch` (the path of the unified diff), `tests` (the test identifiers that the change adds or changes), `test_result`, `reason` and `evidence` (the files and keys that support the reason). The report lists each proposal.
+A proposal is the file `DIR/iteration-N/proposals/P-K.json` with the patch `P-K.patch` beside it. The JSON file holds `proposal_id`, `finding` (the finding keys), `files`, `patch` (the path of the unified diff), `tests` (the test identifiers that the change adds or changes), `test_result`, `reason` and `evidence` (the files and keys that support the reason). Code writes the keys `scope` (`generic` or `kb`), `kb` (the folder name of the knowledge base, or `null`), `target_name`, `finding_keys` (a list of objects with `kb`, `check`, `item` and `cause` of the finding of the brief) and `cause` (the key `cause` of the change file). The report lists each proposal.
 
-The user reads a proposal. The command `uv run python -B kb/improve.py apply --proposal FILE` checks the patch with `git apply --check`, applies it, runs the tests of the key `tests` and commits the change. The command applies nothing when the check or a test fails.
+The change file of the agents holds the key `cause`: one sentence with the file and the behavior that cause the finding. The rules of the brief `briefs/K.json` state it.
+
+The scope of a change is `kb` when each file of the change lies in the folders of one knowledge base NAME: the folder of its file `kb.json`, `tests/NAME/`, `src/NAME/` or `sources/NAME/`. The scope is `generic` for each other change: generic code, a prompt file, a generic rule file. Code takes the folders of the files `kb.json` that Git tracks or does not ignore. Code skips a file `kb.json` under `tests/`, `src/` or `sources/`: these folders hold the files of a knowledge base, never its folder. Code derives the scope from the paths of the patch. Code never takes the scope from a key that an agent or a file holds.
+
+Rule for a generic change: a change of generic code, of a prompt file or of a generic rule file needs a finding with the same cause in at least 2 targets (`MIN_GENERIC_TARGETS`). Code takes 2 findings as findings with the same cause when they hold the same check name (cause `content` or `unclassified`), or the same check name and the same item (cause `builder`). The evidence is the lines of the findings files with the status `open` or `reopened`, and the lines of the finding keys of the change with each status. The targets of the evidence are the union of the key `targets` of these lines. A change of scope `generic` without a finding key or with fewer than 2 targets stays a proposal. The refusal text names the targets that code found and the rule.
+
+A finding of 1 target leads only to a change in the folders of its knowledge base. A change of scope `kb` passes when each finding key names the knowledge base NAME. A finding key of another knowledge base refuses the change.
+
+Step `builder-change` applies these rules when `apply_changes` is `true`. It reads `DIR/findings.jsonl`. Each error text joins the key `kept_as_proposal`, and the change stays a proposal.
+
+The user reads a proposal. The command `uv run python -B kb/improve.py apply --proposal FILE [--findings FILE]...` checks the scope of the change, checks the patch with `git apply --check`, applies it, runs the tests of the key `tests` and commits the change. The option `--findings` names the findings file of another output folder, for example the file `findings.jsonl` of another target; the option takes any count. The command also reads `DIR/findings.jsonl` of the folder of the proposal (the third parent folder of `P-K.json`) when the file exists. The command computes the scope from the patch before the trial. The command applies nothing when the scope rule, the check or a test fails: status `refused`, exit code 1. The file `P-K.apply.json` beside the proposal holds `scope`, `kb`, `targets`, `findings` (the findings files) and `evidence` (the lines of the evidence).
+
+The command `uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...` prints one JSON line with `targets`, `lines` (the count of lines of the evidence) and `generic_allowed` (`true` for at least 2 targets). Without `--item`, code compares the check name. With `--item`, code compares the check name and the item. The driver of the loop calls the command before a generic change that no proposal carries.
 
 A change that only adds a table or a column follows the same rule. A change that renames or removes a table, a column or a stored key stays a proposal also with `apply_changes` `true`.
 
