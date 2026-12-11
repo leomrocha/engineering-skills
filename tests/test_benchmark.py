@@ -1,11 +1,15 @@
 """Benchmark code kb/benchmark.py: runs without a model. Agent calls go to a stub."""
 import json
+import os
 from pathlib import Path
+import shlex
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -416,6 +420,62 @@ class BuildTargetsTests(unittest.TestCase):
         result = benchmark.run(profile, self.dir / 'out')
         self.assertNotIn('build', result)
         self.assertFalse((self.dir / 'out' / 'sources.jsonl').exists())
+
+
+class AgentCommandTests(unittest.TestCase):
+    """The agent command comes from the key AGENT_COMMAND. No tracked code names a provider."""
+
+    def test_environment_comes_before_env_file(self):
+        words = benchmark.agent_command('P', environ={'AGENT_COMMAND': 'tool-a --x'},
+                                        pairs={'AGENT_COMMAND': 'tool-b'})
+        self.assertEqual(words, ['tool-a', '--x', 'P'])
+
+    def test_env_file_without_environment(self):
+        words = benchmark.agent_command('P', environ={}, pairs={'AGENT_COMMAND': "tool-b -p {prompt} --y 'a b'"})
+        self.assertEqual(words, ['tool-b', '-p', 'P', '--y', 'a b'])
+
+    def test_missing_command_stops(self):
+        with self.assertRaises(ValueError):
+            benchmark.agent_command('P', environ={}, pairs={})
+        with self.assertRaises(ValueError):
+            benchmark.agent_command('P', environ={'AGENT_COMMAND': '  '}, pairs={})
+
+    def test_default_adapter_runs_the_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'agent.py'
+            script.write_text(
+                'import json, sys\n'
+                'prompt = sys.argv[-1]\n'
+                'print(json.dumps(dict(result=\'answer {"ok": true, "size": %d}\' % len(prompt),'
+                ' usage=dict(input_tokens=1), model="m1")))\n', encoding='utf-8')
+            command = shlex.join([sys.executable, '-B', str(script)])
+            with mock.patch.dict(os.environ, {'AGENT_COMMAND': command}):
+                reply = benchmark.default_adapter('answer', dict(question='Q?'))
+        self.assertTrue(reply['result']['ok'])
+        self.assertGreater(reply['result']['size'], 0)
+        self.assertEqual(reply['usage'], dict(input_tokens=1))
+        self.assertEqual(reply['model'], 'm1')
+
+    def test_default_adapter_reads_plain_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'agent.py'
+            script.write_text('print(\'text {"ok": 1} end\')\n', encoding='utf-8')
+            command = shlex.join([sys.executable, '-B', str(script)])
+            with mock.patch.dict(os.environ, {'AGENT_COMMAND': command}):
+                reply = benchmark.default_adapter('answer', dict(question='Q?'))
+        self.assertEqual(reply, dict(result={'ok': 1}, usage={}, model='unknown'))
+
+    def test_no_provider_name_in_kb(self):
+        done = subprocess.run(['git', 'ls-files', 'kb/'], cwd=ROOT, capture_output=True, text=True)
+        if done.returncode:
+            self.skipTest('no git file list')
+        files = [ROOT / name for name in done.stdout.splitlines()
+                 if name.endswith(('.py', '.md')) and name != 'kb/corpus.jsonl']
+        self.assertIn(ROOT / 'kb' / 'benchmark.py', files)
+        names = ('cla' + 'ude', 'anth' + 'ropic')
+        found = [f'{path.relative_to(ROOT)}: {name}' for path in files if path.is_file()
+                 for name in names if name in path.read_text(encoding='utf-8', errors='replace').lower()]
+        self.assertEqual(found, [])
 
 
 if __name__ == '__main__':

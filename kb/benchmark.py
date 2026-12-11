@@ -72,7 +72,10 @@ A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes
 The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
 default_adapter sends the prompt file of the role (ROLE_PROMPTS: skills/knowledge-curation/agents/
-benchmark-ROLE.md) and the JSON packet to the agent.
+benchmark-ROLE.md) and the JSON packet to the agent command. The key AGENT_COMMAND holds the agent command: the
+environment variable AGENT_COMMAND, else the key AGENT_COMMAND of .env. The command words split as in a shell. The word
+{prompt} takes the prompt. A command without the word {prompt} takes the prompt as its last word. A call without an
+agent command stops with ValueError.
 """
 import argparse
 from datetime import date, datetime, timezone
@@ -81,9 +84,11 @@ import hashlib
 import inspect
 import json
 import math
+import os
 from pathlib import Path
 import random
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -119,19 +124,44 @@ ROLE_PROMPTS = {role: AGENTS_DIR / f'benchmark-{role}.md' for role in ROLES}  # 
 
 
 # Agent adapter
+AGENT_COMMAND = 'AGENT_COMMAND'  # key of the agent command: environment variable, else .env
+
+
+def agent_command(prompt, environ=None, pairs=None):
+    """The words of the agent command for prompt. The source of the command: the key AGENT_COMMAND of environ (default:
+    os.environ), else of pairs (default: the pairs of .env). The word {prompt} takes prompt. A command without the
+    word {prompt} takes prompt as its last word. ValueError when no source holds a command."""
+    environ = os.environ if environ is None else environ
+    pairs = settings.read_env() if pairs is None else pairs
+    text = (environ.get(AGENT_COMMAND) or pairs.get(AGENT_COMMAND) or '').strip()
+    if not text:
+        raise ValueError(f'no agent command: set {AGENT_COMMAND} in the environment or in .env')
+    words = shlex.split(text)
+    if '{prompt}' in words:
+        return [prompt if word == '{prompt}' else word for word in words]
+    return [*words, prompt]
+
+
 def default_adapter(role, packet):
-    """Call one agent with the Claude Code CLI: the prompt file of the role (ROLE_PROMPTS), then the JSON packet.
+    """Call one agent with the agent command (agent_command): the prompt file of the role (ROLE_PROMPTS), then the
+    JSON packet. The command writes JSON with the keys result (text), usage and model, else the answer text.
     Result: dict with result (parsed JSON), usage and model."""
     prompt = (ROLE_PROMPTS[role].read_text(encoding='utf-8') + '\nJSON packet:\n'
               + json.dumps(packet, ensure_ascii=False))
-    done = subprocess.run(['claude', '-p', prompt, '--output-format', 'json'], capture_output=True, text=True)
+    done = subprocess.run(agent_command(prompt), capture_output=True, text=True)
     if done.returncode:
         raise ValueError(f'agent {role} failed: {done.stderr.strip()}')
-    outer = json.loads(done.stdout)
+    try:
+        outer = json.loads(done.stdout)
+    except ValueError:
+        outer = dict(result=done.stdout)
+    if not isinstance(outer, dict) or 'result' not in outer:
+        outer = dict(result=done.stdout)
     text = outer.get('result', '')
+    text = text if isinstance(text, str) else json.dumps(text)
     match = re.search(r'\{.*\}', text, re.S)
     return dict(result=json.loads(match.group(0)) if match else {}, usage=outer.get('usage', {}),
-                model=outer.get('model', 'claude'))
+                model=outer.get('model', 'unknown'))
 
 
 ADAPTER = default_adapter
