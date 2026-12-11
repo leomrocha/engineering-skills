@@ -29,7 +29,7 @@
 
 6. **Finding**
 
-   One defect that a measure of the iteration reports: a defect row of `kb/ontology.py gate`, a failing competency question, a failing test or an open work entry of a build step. A row of table `kb_finding` records each finding (section "Findings").
+   One defect that a measure of the iteration reports: a defect row of `kb/ontology.py gate`, a failing competency question, a failing test or an open work entry of a build step. A line of `DIR/findings.jsonl` records each finding (section "Findings").
 
 
 7. **Proposal**
@@ -56,6 +56,8 @@ An iteration adds content and improves the existing records. Where the iteration
 
 The command `uv run python -B kb/improve.py --iteration FILE --run-config FILE --out DIR` runs the iterations of the iteration file. The options `--iteration`, `--run-config` and `--out` have no default value. The option `--apply-changes` sets `apply_changes` to `true` for the run (section "Changes to code, skills, scripts, instructions and commands").
 
+`--out DIR` names a folder under `./tmp/` or `_local/` of the repository. Git ignores both folders. `kb/improve.py` refuses a `DIR` that Git does not ignore (`git check-ignore`). Each file of the loop goes into `DIR`. The loop writes no file into the database, into the build folder or into a tracked path, except the changes of step `builder-change`.
+
 The iteration file holds the key `iterations`: a list with 1 to 3 entries. Each entry holds these keys:
 
 - `kb`: the folder of the knowledge base, for example `kb/ontology-engineering`.
@@ -74,17 +76,17 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 1. **`start`**
 
-   Code reads the iteration file and the run configuration. Code checks that each task kind of the run has an entry in the run configuration. Code copies `kb/checks.json` and the `checks.json` of the knowledge base folder into `DIR/iteration-N/start/`. These copies freeze the checks of the iteration. Code creates the Git tag `iteration/KB-N` on `HEAD` and writes a row of table `kb_iteration`.
+   Code reads the iteration file and the run configuration. Code checks that each task kind of the run has an entry in the run configuration. Code copies `kb/checks.json` and the `checks.json` of the knowledge base folder into `DIR/iteration-N/start/`. These copies freeze the checks of the iteration. Code creates the Git tag `iteration/KB-N` on `HEAD` and writes a line of `DIR/iterations.jsonl`.
 
 
 2. **`measure`**
 
-   Code runs `kb/ontology.py gate` with the frozen checks, the competency queries of the knowledge base and the test suite. Code writes `DIR/iteration-N/measure/measures.json`. A measure that fails gets the value `unavailable`, never 0.
+   Code runs `kb/ontology.py gate` with the frozen checks and the output folder `DIR/iteration-N/measure/`, the competency queries of the knowledge base and the test suite. Code writes `DIR/iteration-N/measure/measures.json`. A measure that fails gets the value `unavailable`, never 0.
 
 
 3. **`findings`**
 
-   Code writes a row of table `kb_finding` for each defect of the measures inside the target. Code updates the row of a finding that an earlier iteration recorded.
+   Code writes a line of `DIR/findings.jsonl` for each defect of the measures inside the target. Code updates the line of a finding that an earlier iteration recorded.
 
 
 4. **`select`**
@@ -99,12 +101,12 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 6. **`content-change`**
 
-   Code runs `kb/build.py --rerun STEP` from the first build step that the selected findings name. The agents of the agent steps get only the items of the input inside the target. A missing record blocks nothing: the build records it as open work.
+   Code runs `kb/build.py --rerun STEP` from the first build step that the selected findings name, with the existing options of `kb/build.py` only. The loop adds no option to `kb/build.py` and writes nothing into the build state or the build folder. The briefs of the agents of the agent steps hold the items of the input inside the target: `kb/improve.py` writes these items into `DIR/iteration-N/content-change/STEP.json`, and the workflow script of the iteration gives each agent this file. A missing record blocks nothing: the build records it as open work.
 
 
 7. **`measure-after`**
 
-   Code runs the measures of step `measure` again, with the same frozen checks.
+   Code runs the measures of step `measure` again, with the same frozen checks and the output folder `DIR/iteration-N/measure-after/`.
 
 
 8. **`close`**
@@ -114,7 +116,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 9. **`report`**
 
-   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). Code commits the database file.
+   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). Code commits the database file. The database holds only the records of the build.
 
 ## Iteration input
 
@@ -147,9 +149,9 @@ Steps `findings` and `select` keep only the defects inside the target. Step `bui
 
 ## Findings
 
-Table `kb_finding` of the database holds the findings. The table holds one row per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding.
+The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding.
 
-Table `kb_iteration` holds one row per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text.
+The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration: the identifier, the knowledge base, the tag, the start time, the end time, the input and the target as JSON text.
 
 ## Benchmark knowledge base
 
@@ -159,7 +161,7 @@ A run builds and measures the benchmark knowledge base only when the user gives 
 
 A generalization check builds a knowledge base with the changed code, skills, scripts, instructions and commands. This knowledge base lies outside the target of the iteration. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction: the key `generalization` of the iteration file.
 
-The key `generalization` holds `targets`, the source files of the check, and `out`, its folder. The user chooses the source files. The command of the check is `uv run python -B kb/benchmark.py run --targets FILE... --out OUT/after --db OUT/after/kb.sqlite3`. The same command on the tag of step `start` writes `OUT/before`. The command `uv run python -B kb/benchmark.py compare OUT/before OUT/after` lists each measure with its value before and after. The check passes when no measure of `M1` to `M5` and no test count moves in its bad direction. A failed check turns each applied change of the iteration into a proposal: code reverts its commit and writes the proposal.
+The key `generalization` holds `targets`, the source files of the check, and `out`, its folder under `DIR`. The user chooses the source files. The command of the check is `uv run python -B kb/benchmark.py run --targets FILE... --out OUT/after --db OUT/after/kb.sqlite3`. The same command on the tag of step `start` writes `OUT/before`. The command `uv run python -B kb/benchmark.py compare OUT/before OUT/after` lists each measure with its value before and after. The check passes when no measure of `M1` to `M5` and no test count moves in its bad direction. A failed check turns each applied change of the iteration into a proposal: code reverts its commit and writes the proposal.
 
 ## Git
 
