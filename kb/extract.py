@@ -40,6 +40,20 @@ Commands (the first argument; the default is extract):
       Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
       Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
       download_url, sha256), the DoclingDocument file and, for a PDF, the key "pdf".
+      Keep rule (kept_entry): the command reads OUT/manifest.json of the earlier run when it exists. An entry with
+      the same id, the same source_sha256 as the file now, the same file and the same class keeps its earlier
+      manifest entry: no metadata read and no conversion. Each non-empty value of title, publisher, edition, url,
+      licence and download_url of the source list entry replaces the value of metadata. An HTML, Markdown or
+      database entry keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that SHA-256;
+      else the command converts the source again. A kept PDF entry keeps the key pdf with the path of the file now,
+      and keeps docling, docling_sha256 and pdf_gaps only when its DoclingDocument file exists with that SHA-256;
+      else docling is null and the assembly of the build writes the file again. A move of OUT/docling/<id>.json
+      aside gives a new conversion of that source. A changed file under an existing id is another edition:
+      register it with a new id. The manifest keys "extracted" (the ids that the run read and converted or listed
+      anew) and "kept" (the ids of the kept entries) follow the order of the source list; each id of "files" is in
+      one of them. With --extractions, the command also copies each kept DoclingDocument file whose source list
+      entry holds no extraction value or names a copy that does not exist. The command prints "N entries listed,
+      K kept".
       Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
       entry that it cannot read, and leaves the entry out of the manifest. The line holds time, id, path,
       "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
@@ -559,19 +573,86 @@ def read_reason(src):
         return f"read failed: {error.strerror or error}", None
 
 
+def docling_file_holds(out_dir, entry):
+    """True when the manifest entry entry names a DoclingDocument file OUT/<docling> that exists and whose SHA-256
+    equals the key docling_sha256 of the entry."""
+    name = entry.get("docling")
+    if not name:
+        return False
+    path = Path(out_dir) / name
+    return path.is_file() and sha256_file(path) == entry.get("docling_sha256")
+
+
+def earlier_entries(out_dir):
+    """{id: entry} of OUT/manifest.json of the earlier run, or {} when the file does not exist."""
+    path = Path(out_dir) / "manifest.json"
+    if not path.is_file():
+        return {}
+    return {entry["id"]: entry for entry in read_json(path).get("files", [])}
+
+
+def kept_entry(earlier, item, src, digest, kind, out_dir):
+    """The manifest entry of the earlier run for the source list entry item, or None when main must extract the
+    source again (module text, command extract, keep rule). earlier is the entry of the earlier manifest with the id
+    of item, or None. The function keeps the entry when it has the same source_sha256 as digest, the same file name
+    and the same class kind. A kept entry gets each non-empty value of METADATA_FIELDS of item in its metadata. An
+    entry of an HTML, Markdown or database file needs its DoclingDocument file with the recorded SHA-256; else the
+    function returns None. A kept PDF entry gets the path of src in the key pdf; without its DoclingDocument file
+    it gets docling null and loses the keys docling_sha256 and pdf_gaps. The function reads no metadata of the
+    file and converts nothing."""
+    if not earlier or earlier.get("source_sha256") != digest or earlier.get("file") != src.name \
+            or earlier.get("class") != kind:
+        return None
+    pdf = src.suffix.lower() == ".pdf"
+    if pdf and not earlier.get("pdf"):
+        return None
+    holds = docling_file_holds(out_dir, earlier)
+    if kind == "docling" and not pdf and not holds:
+        return None
+    entry = copy.deepcopy(earlier)
+    metadata = entry.get("metadata") or {}
+    for key in METADATA_FIELDS:
+        if item.get(key):
+            metadata[key] = item[key]
+    entry["metadata"] = metadata
+    if pdf:
+        entry["pdf"]["path"] = str(src.absolute())
+        if not holds:
+            entry["docling"] = None
+            entry.pop("docling_sha256", None)
+            entry.pop("pdf_gaps", None)
+    return entry
+
+
+def copy_missing(source_list, item):
+    """True when the source list entry item holds no extraction value or names a copy that does not exist."""
+    location = item.get("extraction")
+    return not location or not (Path(source_list).absolute().parent / location).is_file()
+
+
 def main(source_list, out_dir, extractions=None):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
     (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
-    no manifest entry. A sqlite3 error of the read of a database source gives the same line with the reason
-    "read failed: ...". The function then continues with the next entry. A database file without the SQLite header
-    gets class unsupported and the key class_reason."""
+    no manifest entry, also when the earlier manifest holds the entry. A sqlite3 error of the read of a database
+    source gives the same line with the reason "read failed: ...". The function then continues with the next entry.
+    A database file without the SQLite header gets class unsupported and the key class_reason.
+    Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
+    the same id, the same source_sha256, the same file and the same class keeps its earlier manifest entry with no
+    metadata read and no conversion, and, for an HTML, Markdown or database file, when its DoclingDocument file
+    exists with the recorded SHA-256. A kept PDF
+    keeps its key pdf; without its DoclingDocument file it gets docling null. Each other entry goes through the
+    extraction. The manifest key extracted lists the ids that the run read and converted or listed anew; the key
+    kept lists the ids of the kept entries. With extractions, the function also copies each kept DoclingDocument file
+    whose source list entry holds no extraction value or names a copy that does not exist. A changed file under an
+    existing id is another edition: register it with a new id."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
+    earlier = earlier_entries(out_dir)
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
-    files, documents = [], {}
+    files, documents, extracted, kept = [], {}, [], []
     for item in entries:
         src = acquire.entry_path(source_list, item)
         if item.get("status") == acquire.INVALID_SOURCE:
@@ -590,6 +671,13 @@ def main(source_list, out_dir, extractions=None):
         class_reason = None
         if database and not has_database_header(src):
             kind, class_reason = "unsupported", "no SQLite header"
+        entry = kept_entry(earlier.get(item["id"]), item, src, digest, kind, out_dir)
+        if entry is not None:
+            files.append(entry)
+            kept.append(item["id"])
+            if extractions is not None and entry.get("docling") and copy_missing(source_list, item):
+                documents[item["id"]] = out_dir / entry["docling"]
+            continue
         database_record = None
         if database and kind == "docling":
             try:
@@ -629,7 +717,8 @@ def main(source_list, out_dir, extractions=None):
             entry["docling_sha256"] = sha256_file(target)
             documents[item["id"]] = target
         files.append(entry)
-    manifest = {"run_date": date.today().isoformat(), "files": files}
+        extracted.append(item["id"])
+    manifest = {"run_date": date.today().isoformat(), "extracted": extracted, "kept": kept, "files": files}
     write_json(out_dir / "manifest.json", manifest, 2)
     if extractions is not None and documents:
         record_extractions(source_list, documents, extractions)
@@ -1570,7 +1659,7 @@ if __name__ == "__main__":
             if extractions is None:
                 extractions = kb_extractions(Path(args.source_list).absolute().parent)
             result = main(args.source_list, args.out, extractions)
-            print(len(result["files"]), "entries listed")
+            print(f'{len(result["files"])} entries listed, {len(result["kept"])} kept')
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))
     except (OSError, ValueError, KeyError) as error:
