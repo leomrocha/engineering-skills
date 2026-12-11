@@ -1,0 +1,10 @@
+{
+ "source": "fixture source of a definition list; no source document",
+ "items": [
+  {"item_id": "T1", "entity_id": "ex:TermOne", "term": "term one"},
+  {"item_id": "T2", "entity_id": "ex:TermTwo", "term": "term two"},
+  {"item_id": "T3", "iri": "http://example.org/stuff/1.0/TermThree", "term": "term three"},
+  {"item_id": "T4", "term": "Term Four"},
+  {"item_id": "T5", "term": "term five"}
+ ]
+}
