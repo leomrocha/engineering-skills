@@ -1,6 +1,6 @@
 # Building architecture source inventory
 
-Status: source research and queue only; no knowledge-base records were imported. Checked 2026-12-03. Launch selector reported model gpt-6-luna; the worker runtime exposes no separate model identity.
+Status: source research and queue only; no knowledge-base records were imported. Checked 2026-12-03. The launch selector reported one model for this complex task; the worker runtime exposes no separate model identity.
 
 ## 1. Finish building programming before the wider architecture queue
 
