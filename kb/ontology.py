@@ -1911,6 +1911,22 @@ def cq_expect_levels(path):
             if isinstance(entry, dict) and entry.get('id') and entry.get('level') in ('L1', 'L2')}
 
 
+def gate_oops(db, checks):
+    """oops for the gate: each check of kind oops of the checks (the pitfalls of the OOPS! catalogue that an SQL
+    query detects). Result: for each pitfall ID, the rows of its query (count, items), its title and the check ID;
+    status PASS when each query returns no row, else FAIL; not_detectable: the pitfall IDs of the key
+    oops_not_detectable."""
+    out = {}
+    for check in checks.get('checks', []):
+        if check.get('kind') != 'oops':
+            continue
+        out[check['pitfall']] = dict(_items(db.execute(check['sql']).fetchall()), check=check['id'],
+                                     title=check.get('title'))
+    out['status'] = 'PASS' if all(not value['count'] for value in out.values()) else 'FAIL'
+    out['not_detectable'] = list(checks.get('oops_not_detectable', []))
+    return out
+
+
 def gate_cq(db, checks_file, keys, level, inputs):
     """cq for the gate: the blocks of the SQL file of the parameter --cq-file whose question has the level, by the
     questions file of the key cq.questions, and by the key level of the expectation file of the parameter --cq-expect
@@ -2055,6 +2071,8 @@ def gate(db_path, folder, inputs=None):
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
+    Section oops: the checks of kind oops of the checks on the copy without derived facts (gate_oops), with the
+    defect list of each pitfall.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
     of the output holds the path and the SHA-256 of the KB file (file, sha256) and of the generic file (generic_file,
     generic_sha256), the content of the checks after the override, and the record options: checks_file, generic_file,
@@ -2127,6 +2145,7 @@ def gate(db_path, folder, inputs=None):
                 source, checks_file, inputs, 'support', as_of, values['min_words'], values['min_share'])),
             cq=run('source', 'cq', lambda: gate_cq(
                 source, checks_file, _checks_key(checks_file, checks, 'cq'), 'L1', inputs)))
+        out['oops'] = run('oops', 'pitfalls', lambda: gate_oops(source, checks))
         out['open_work'] = run('open_work', 'structure', lambda: {
             name: structure(source, values['declaration'], values['upper'])[name] for name in OPEN_WORK})
 

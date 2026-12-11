@@ -126,10 +126,16 @@ tmp_build_decision_review row, rule decisions excluded) to reader agents, in bat
 The command writes each batch to OUT/work/decision-review/N/batch-K.json (N: the attempt number, K: the batch number)
 and stops: next.inputs.batches holds, for each batch, the batch file (input), the output file of the reader (output,
 OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
-each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null) and the
-DoclingDocument file of the document (or null). The command writes the output file of each batch whose decisions all
-have docling null: one open_work entry per decision with the 4 key values and the reason NO_SOURCE_REASON. The
-command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
+each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null), the
+DoclingDocument file of the document (or null) and sources (function form_locations): the text files that hold the
+written form, each with document_id, file, format (docling or rdf) and the keys of at most SPAN_KEY_LIMIT spans that
+hold it. The text file of a document is its DoclingDocument file, or for class structured its RDF/XML text file
+(review_texts, rdf_text). A decision of a document searches the text file of its document. A decision without
+document (document_id '', a decision of the merged list of all sources) searches the text files of all documents
+and gets at most LOCATION_LIMIT of them. sources is null when the document has no text file, and an empty list when
+no text file holds the written form. The command writes the output file of each batch whose decisions all have
+docling null and no sources: one open_work entry per decision with the 4 key values and the reason NO_SOURCE_REASON
+(sources null) or NO_LOCATION_REASON (sources empty). The command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
 decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
 marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
 file, the command stops with the batches without output file. When each batch has its output file, the command runs
@@ -198,6 +204,7 @@ Dependency order: load needs the span maps, and the span maps need the assembled
 Therefore seed runs before the pdf stop and load runs after pdf-assemble.
 """
 import argparse
+import bisect
 from contextlib import closing
 from datetime import date
 import json
@@ -265,6 +272,12 @@ REVIEW_BATCH_SIZE = 100
 REVIEW_DIR = 'work/decision-review'
 # Reason of the open_work entry of a decision with docling null (skills/knowledge-curation/agents/decision-review.md).
 NO_SOURCE_REASON = 'the decision names no document file: no source text to read'
+NO_LOCATION_REASON = 'no source text of the knowledge base holds the written form'
+# Most text files (documents) of one decision without document, and most span keys of one text file, in sources.
+LOCATION_LIMIT = 3
+SPAN_KEY_LIMIT = 5
+# Word of a written form and of a source text: the lower case letters and digits between other characters.
+WORD = re.compile('[a-z0-9]+')
 # Reason of the open_work entry of OUT/build-state.json for a remaining item (record_open_work).
 OPEN_WORK_REASON = 'the agent step wrote no open_work entry with a reason or the passages read for this item'
 CHECKS_DIR = 'agent-checks'
@@ -735,9 +748,73 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
                 remaining_counts={name: len(rows) for name, rows in remaining.items()})
 
 
-def review_batches(out, db, attempt, rows):
+def review_texts(out, source_list):
+    """The text file of each document of OUT/manifest.json that has one: the DoclingDocument file, or for class
+    structured the RDF/XML text file (rdf_text). Result: document ID to (path, format)."""
+    out = Path(out)
+    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)} if source_list else {}
+    texts = {}
+    for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
+        if item.get('docling') and (out / item['docling']).is_file():
+            texts['doc:' + item['id']] = (out / item['docling'], 'docling')
+        elif item['class'] == 'structured' and item['id'] in entries:
+            try:
+                texts['doc:' + item['id']] = (rdf_text(out, item['id'],
+                                                       acquire.entry_path(source_list, entries[item['id']]))[2], 'rdf')
+            except (OSError, ValueError):
+                continue
+    return texts
+
+
+def form_locations(texts, wanted):
+    """The text files that hold each written form of wanted (a list of (document_id, written_form)): for each item,
+    in the same order, a list of dict(document_id, file, format, span_keys), or None when the document has no text
+    file. A word sequence of the text equal to the word sequence of the form (WORD) is a match, the rule of command
+    READ of the prompt of step decision-review. A document ID '' searches every text file and keeps at most
+    LOCATION_LIMIT of them; span_keys holds at most SPAN_KEY_LIMIT keys."""
+    need = {}
+    for document_id, written_form in wanted:
+        words = tuple(WORD.findall(written_form.lower()))
+        if words:
+            need.setdefault(words, set()).add(document_id)
+    lengths = sorted({len(words) for words in need})
+    hits = {}
+    for document_id, (path, fmt) in sorted(texts.items()):
+        text, items = passages.spans(path, fmt)
+        items = sorted(items, key=lambda item: item['start'])
+        starts = [item['start'] for item in items]
+        found = [(match.group(), match.start()) for match in WORD.finditer(text.lower())]
+        words = [word for word, _ in found]
+        for length in lengths:
+            for index in range(len(words) - length + 1):
+                key = tuple(words[index:index + length])
+                owners = need.get(key)
+                if not owners or ('' not in owners and document_id not in owners):
+                    continue
+                offset = found[index][1]
+                position = bisect.bisect_right(starts, offset) - 1
+                keys = hits.setdefault((key, document_id), [])
+                if position >= 0 and offset < items[position]['end'] and len(keys) < SPAN_KEY_LIMIT \
+                        and items[position]['key'] not in keys:
+                    keys.append(items[position]['key'])
+    result = []
+    for document_id, written_form in wanted:
+        words = tuple(WORD.findall(written_form.lower()))
+        if document_id and document_id not in texts:
+            result.append(None)
+            continue
+        names = [document_id] if document_id else sorted(texts)
+        found = [dict(document_id=name, file=str(texts[name][0]), format=texts[name][1], span_keys=hits[(words, name)])
+                 for name in names if (words, name) in hits]
+        result.append(found[:LOCATION_LIMIT])
+    return result
+
+
+def review_batches(out, db, attempt, rows, source_list=None):
     """Write the batch files of the attempt attempt of step decision-review for rows, the rows of the list
     closure.decision_without_review (key columns, decision, reason). Result: for each batch dict(input, output, count).
+    source_list: the source list of the build, for the text files of the structured sources (review_texts); the key
+    sources of each decision comes from form_locations.
 
     Each decision of a batch file holds candidate (method, occurrences, passage_id and noise of the
     tmp_build_term_candidate row with the same document_id, normalized and language, or null) and docling (the path of
@@ -755,6 +832,10 @@ def review_batches(out, db, attempt, rows):
                               written_form=written_form, decision=decision, reason=reason,
                               candidate=candidates.get((document_id, normalized, language)),
                               docling=str(docling) if docling is not None and docling.is_file() else None))
+    texts = review_texts(out, source_list)
+    for decision, sources in zip(decisions, form_locations(
+            texts, [(d['document_id'], d['written_form']) for d in decisions])):
+        decision['sources'] = sources
     batches = []
     for start in range(0, len(decisions), REVIEW_BATCH_SIZE):
         number = start // REVIEW_BATCH_SIZE + 1
@@ -768,20 +849,21 @@ def review_batches(out, db, attempt, rows):
 
 
 def write_unsourced_outputs(batches):
-    """Write the output file of each batch of batches without output file whose decisions all have docling null. The
-    file holds no review row and one open_work entry per decision: check decision_without_review, item (the 4 key
-    values), reason NO_SOURCE_REASON and passages []. Result: the batches with a new output file."""
+    """Write the output file of each batch of batches without output file whose decisions all have docling null and
+    no sources. The file holds no review row and one open_work entry per decision: check decision_without_review, item
+    (the 4 key values), reason NO_LOCATION_REASON (sources empty) or NO_SOURCE_REASON (sources null) and passages []. Result: the batches with a new output file."""
     written = []
     for batch in batches:
         output = Path(batch['output'])
         if output.is_file():
             continue
         decisions = json.loads(Path(batch['input']).read_text(encoding='utf-8'))['decisions']
-        if not decisions or any(d['docling'] is not None for d in decisions):
+        if not decisions or any(d['docling'] is not None or d.get('sources') for d in decisions):
             continue
         entries = [dict(check='decision_without_review',
                         item=[d['document_id'], d['normalized'], d['language'], d['written_form']],
-                        reason=NO_SOURCE_REASON, passages=[]) for d in decisions]
+                        reason=NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON, passages=[])
+                   for d in decisions]
         output.write_text(json.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
                           + '\n', encoding='utf-8')
         written.append(batch)
@@ -799,7 +881,7 @@ def output_open_work(path):
     return entries if isinstance(entries, list) else []
 
 
-def review_step(out, db, attempts):
+def review_step(out, db, attempts, source_list=None):
     """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
 
     The readers run once: only the first check writes batches. Code writes the output file of each batch whose
@@ -821,9 +903,10 @@ def review_step(out, db, attempts):
     remaining = remaining_items(checked, {'open_work': entries})
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
     if remaining and not attempts:
-        result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'])
+        result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'],
+                                           source_list)
         attempts.append(result)
-        return review_step(out, db, attempts)
+        return review_step(out, db, attempts, source_list)
     attempts.append(result)
     return result.get('batches')
 
@@ -900,7 +983,7 @@ def gate_inputs(out, cq_file=None, cq_expect=None):
 def run_gate(db, out, cq_file=None, cq_expect=None):
     """Step gate (module text, Step gate): run kb/ontology.py gate on db with the inputs of gate_inputs. The command
     writes OUT/gate.json, OUT/gate.ttl and OUT/defects/. Result: dict(file, inputs, status, consistent, violates):
-    status maps each check of gate.json with a status (SECTION.NAME) to its status; consistent is the key consistent of
+    status maps each check of gate.json with a status (SECTION.NAME, open_work and oops) to its status; consistent is the key consistent of
     derived.check_owl (None when the check gives an error); violates is the count of kb:violates facts."""
     arguments = [str(value) for value in gate_inputs(out, cq_file, cq_expect)]
     run_program('ontology.py', '--db', db, *arguments)
@@ -911,8 +994,9 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
         for name, value in (result.get(section) or {}).items():
             if isinstance(value, dict) and 'status' in value:
                 status[f'{section}.{name}'] = value['status']
-    if isinstance(result.get('open_work'), dict) and 'status' in result['open_work']:
-        status['open_work'] = result['open_work']['status']
+    for key in ('open_work', 'oops'):
+        if isinstance(result.get(key), dict) and 'status' in result[key]:
+            status[key] = result[key]['status']
     derived = result.get('derived') or {}
     return dict(file=str(result_file), inputs=arguments[1:], status=status,
                 consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'))
@@ -994,7 +1078,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             continue
         attempts = state.setdefault('step_checks', {}).setdefault(step, [])
         if step == REVIEW_STEP:
-            batches = review_step(out, db, attempts)
+            batches = review_step(out, db, attempts, source_list)
             write_state(out, state)
             if batches is None:
                 finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts'],

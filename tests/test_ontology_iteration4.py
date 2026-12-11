@@ -1489,7 +1489,7 @@ class GateTests(GateFixture, unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         written = json.loads((self.out / 'gate.json').read_text())
         self.assertEqual(json.loads(out.stdout), written)
-        self.assertEqual(sorted(written), ['checks', 'derived', 'open_work', 'source'])
+        self.assertEqual(sorted(written), ['checks', 'derived', 'oops', 'open_work', 'source'])
         self.assertEqual(sorted(written['source']),
                          ['closure', 'coverage', 'cq', 'quote_check', 'structure', 'support'])
         self.assertEqual(sorted(written['derived']), ['check_owl', 'cq', 'reasoning_run', 'structure', 'violates'])
@@ -1526,6 +1526,18 @@ class GateTests(GateFixture, unittest.TestCase):
         db = sqlite3.connect(self.db)
         self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
         db.close()
+
+    def test_the_oops_section_runs_each_pitfall_check_of_the_generic_file(self):
+        out = ontology.gate(self.db, self.out, self.inputs)
+        generic = json.loads((ROOT / 'kb' / 'checks.json').read_text())
+        pitfalls = sorted(c['pitfall'] for c in generic['checks'] if c['kind'] == 'oops')
+        oops = out['oops']
+        self.assertEqual(sorted(k for k in oops if k.startswith('P')), pitfalls)
+        self.assertEqual(oops['not_detectable'], generic['oops_not_detectable'])
+        self.assertEqual(oops['status'], 'PASS' if all(not oops[p]['count'] for p in pitfalls) else 'FAIL')
+        self.assertEqual(oops['P02']['check'], 'oops.P02')
+        lists = json.loads((self.out / 'defects' / 'oops.pitfalls.json').read_text())['lists']
+        self.assertEqual(sorted(lists), pitfalls)
 
     def test_the_expectation_file_gives_the_level_of_a_question_that_the_questions_file_lacks(self):
         expect = self.folder / 'expect.json'

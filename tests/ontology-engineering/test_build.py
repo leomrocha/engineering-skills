@@ -704,6 +704,22 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['next']['inputs']['batches'], [first])
         [entry] = json.loads(Path(second['output']).read_text())['open_work']
         self.assertEqual(entry['item'], ['doc:a', 'valve', 'en', 'valve'])
+        # No text file of doc:a holds valve: sources is empty, and the entry names the missing location.
+        self.assertEqual(batch['decisions'][0]['sources'], [])
+        self.assertEqual(entry['reason'], build.NO_LOCATION_REASON)
+
+    def test_form_locations_search_the_document_or_every_text_file(self):
+        self.build()
+        texts = build.review_texts(self.out, self.listing)
+        self.assertEqual(texts['doc:c'][1], 'rdf')
+        self.assertEqual(texts['doc:a'], (self.out / 'docling' / 'a.json', 'docling'))
+        head, pump, absent, missing = build.form_locations(
+            texts, [('doc:a', 'head'), ('', 'pump'), ('doc:a', 'pump'), ('doc:x', 'pump')])
+        self.assertEqual([entry['document_id'] for entry in head], ['doc:a'])
+        self.assertEqual([(entry['document_id'], entry['format']) for entry in pump], [('doc:c', 'rdf')])
+        self.assertTrue(pump[0]['span_keys'])
+        self.assertEqual(absent, [])
+        self.assertIsNone(missing)
 
     def test_review_entry_without_reason_or_passages_covers_no_decision(self):
         self.build()
