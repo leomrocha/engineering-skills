@@ -321,11 +321,15 @@ CREATE VIEW IF NOT EXISTS untriaged_candidate AS
       WHERE f.normalized=c.normalized)
     AND NOT EXISTS(SELECT 1 FROM tmp_build_form_decision d WHERE d.normalized=c.normalized AND d.language=c.language
       AND d.document_id IN ('',c.document_id));
+-- A lexical node (lexical entry, form, lexical sense, translation node of OntoLex-Lemon) is a fact subject without a
+-- kb_entity row. The view excepts a term with an asserted rdf:type fact of a lexical class.
 CREATE VIEW IF NOT EXISTS fact_unknown_term AS
   SELECT t.fact_id,t.term FROM (SELECT fact_id,subject AS term FROM current_fact UNION SELECT fact_id,predicate FROM current_fact
     UNION SELECT fact_id,object FROM current_fact WHERE object_kind='entity') t
   WHERE NOT EXISTS(SELECT 1 FROM kb_entity e WHERE e.entity_id=t.term)
-    AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb');
+    AND substr(t.term,1,instr(t.term,':')-1) NOT IN ('rdf','rdfs','owl','xsd','kb')
+    AND NOT EXISTS(SELECT 1 FROM current_fact y WHERE y.subject=t.term AND y.predicate='rdf:type' AND y.origin='asserted'
+      AND y.object IN ('ontolex:LexicalEntry','ontolex:Word','ontolex:MultiWordExpression','ontolex:Affix','ontolex:Form','ontolex:LexicalSense','vartrans:Translation'));
 -- Coverage: documents with passages and no recognition result; cited passages without summary.
 CREATE VIEW IF NOT EXISTS document_without_recognition AS
   SELECT e.document_id,count(*) AS passages FROM src_source_passage p JOIN document_section s USING(section_id)

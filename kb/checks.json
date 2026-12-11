@@ -447,6 +447,227 @@
    ],
    "sql": "SELECT entity_id,iri FROM current_entity WHERE iri IS NOT NULL AND (lower(iri) GLOB '*.owl*' OR lower(iri) GLOB '*.rdf*' OR lower(iri) GLOB '*.ttl*' OR lower(iri) GLOB '*.n3*' OR lower(iri) GLOB '*.rdfxml*')",
    "pass_when": "the query returns no row (P22: no row per kind)"
+  },
+  {
+   "id": "source.lexicon.lexicon_namespace",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "lexicon_namespace",
+   "title": "Prefix ontolex, lime or vartrans with another IRI, the IRI of one of the 3 modules with another prefix, or a fact with one of the 3 prefixes and no kb_namespace row",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH fixed(prefix,iri) AS (VALUES('ontolex','http://www.w3.org/ns/lemon/ontolex#'),('lime','http://www.w3.org/ns/lemon/lime#'),('vartrans','http://www.w3.org/ns/lemon/vartrans#')) SELECT prefix,iri,stored_iri,stored_prefix FROM (SELECT x.prefix,x.iri,(SELECT n.iri FROM kb_namespace n WHERE n.prefix=x.prefix) AS stored_iri,(SELECT n.prefix FROM kb_namespace n WHERE n.iri=x.iri) AS stored_prefix,EXISTS(SELECT 1 FROM current_fact f WHERE f.origin='asserted' AND (f.predicate LIKE x.prefix||':%' OR (f.object_kind='entity' AND f.object LIKE x.prefix||':%'))) AS used FROM fixed x) WHERE (stored_iri IS NOT NULL AND stored_iri<>iri) OR (stored_prefix IS NOT NULL AND stored_prefix<>prefix) OR (stored_iri IS NULL AND used) ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.lexicon_language",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "lexicon_language",
+   "title": "Lexicon (lime:Lexicon) whose count of lime:language literals differs from 1",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "SELECT lexicon,languages FROM (SELECT l.subject AS lexicon,(SELECT count(DISTINCT g.object) FROM current_fact g WHERE g.subject=l.subject AND g.predicate='lime:language' AND g.object_kind='literal' AND g.origin='asserted') AS languages FROM current_fact l WHERE l.predicate='rdf:type' AND l.object='lime:Lexicon' AND l.origin='asserted') WHERE languages<>1 ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.entry_in_two_lexicons",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "entry_in_two_lexicons",
+   "title": "Lexical entry that 2 or more lexicons hold (lime:entry)",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "SELECT object AS entry,count(DISTINCT subject) AS lexicons,group_concat(DISTINCT subject) AS lexicon_ids FROM current_fact WHERE predicate='lime:entry' AND object_kind='entity' AND origin='asserted' GROUP BY object HAVING count(DISTINCT subject)>1 ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.entry_canonical_form",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "entry_canonical_form",
+   "title": "Lexical entry whose count of canonical forms (ontolex:canonicalForm) differs from 1",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH entry(id) AS (SELECT object FROM current_fact WHERE predicate='lime:entry' AND object_kind='entity' AND origin='asserted' UNION SELECT subject FROM current_fact WHERE predicate='rdf:type' AND origin='asserted' AND object IN ('ontolex:LexicalEntry','ontolex:Word','ontolex:MultiWordExpression','ontolex:Affix')) SELECT entry,forms FROM (SELECT e.id AS entry,(SELECT count(DISTINCT f.object) FROM current_fact f WHERE f.subject=e.id AND f.predicate='ontolex:canonicalForm' AND f.origin='asserted') AS forms FROM entry e) WHERE forms<>1 ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.form_without_language",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "form_without_language",
+   "title": "Form (ontolex:Form) without a written representation (ontolex:writtenRep) with a language tag, or a written representation without a language tag",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH entry_form(entry,form) AS (SELECT subject,object FROM current_fact WHERE predicate IN ('ontolex:canonicalForm','ontolex:otherForm','ontolex:lexicalForm') AND object_kind='entity' AND origin='asserted'), form(id) AS (SELECT form FROM entry_form UNION SELECT subject FROM current_fact WHERE predicate='rdf:type' AND origin='asserted' AND object='ontolex:Form'), written(form,text,tag) AS (SELECT subject,object,language FROM current_fact WHERE predicate='ontolex:writtenRep' AND object_kind='literal' AND origin='asserted') SELECT f.id AS form,NULL AS written_form FROM form f WHERE NOT EXISTS(SELECT 1 FROM written w WHERE w.form=f.id AND w.tag IS NOT NULL AND w.tag<>'') UNION SELECT w.form,w.text FROM written w WHERE w.tag IS NULL OR w.tag='' ORDER BY 1,2",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.entry_language_differs",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "entry_language_differs",
+   "title": "Lexical entry of a lexicon with a form whose language tag differs from the language of the lexicon (lime:language)",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH entry_form(entry,form) AS (SELECT subject,object FROM current_fact WHERE predicate IN ('ontolex:canonicalForm','ontolex:otherForm','ontolex:lexicalForm') AND object_kind='entity' AND origin='asserted'), written(form,text,tag) AS (SELECT subject,object,language FROM current_fact WHERE predicate='ontolex:writtenRep' AND object_kind='literal' AND origin='asserted') SELECT DISTINCT m.object AS entry,m.subject AS lexicon,w.tag AS form_language,g.object AS lexicon_language FROM current_fact m JOIN current_fact g ON g.subject=m.subject AND g.predicate='lime:language' AND g.object_kind='literal' AND g.origin='asserted' JOIN entry_form f ON f.entry=m.object JOIN written w ON w.form=f.form WHERE m.predicate='lime:entry' AND m.object_kind='entity' AND m.origin='asserted' AND w.tag IS NOT NULL AND w.tag<>'' AND lower(w.tag)<>lower(g.object) AND lower(w.tag) NOT LIKE lower(g.object)||'-%' ORDER BY 1,2,3",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.entry_without_sense",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "entry_without_sense",
+   "title": "Lexical entry without a lexical sense (ontolex:sense)",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH entry(id) AS (SELECT object FROM current_fact WHERE predicate='lime:entry' AND object_kind='entity' AND origin='asserted' UNION SELECT subject FROM current_fact WHERE predicate='rdf:type' AND origin='asserted' AND object IN ('ontolex:LexicalEntry','ontolex:Word','ontolex:MultiWordExpression','ontolex:Affix')), sense_of(entry,sense) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:sense' AND object_kind='entity' AND origin='asserted' UNION SELECT object,subject FROM current_fact WHERE predicate='ontolex:isSenseOf' AND object_kind='entity' AND origin='asserted') SELECT e.id AS entry FROM entry e WHERE NOT EXISTS(SELECT 1 FROM sense_of o WHERE o.entry=e.id) ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.sense_entry",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "sense_entry",
+   "title": "Lexical sense whose count of lexical entries differs from 1",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH sense_of(entry,sense) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:sense' AND object_kind='entity' AND origin='asserted' UNION SELECT object,subject FROM current_fact WHERE predicate='ontolex:isSenseOf' AND object_kind='entity' AND origin='asserted'), reference(sense,entity) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:reference' AND object_kind='entity' AND origin='asserted'), sense(id) AS (SELECT sense FROM sense_of UNION SELECT sense FROM reference UNION SELECT subject FROM current_fact WHERE predicate='rdf:type' AND origin='asserted' AND object='ontolex:LexicalSense') SELECT sense,entries FROM (SELECT s.id AS sense,(SELECT count(DISTINCT o.entry) FROM sense_of o WHERE o.sense=s.id) AS entries FROM sense s) WHERE entries<>1 ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.sense_reference",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "sense_reference",
+   "title": "Lexical sense whose count of references (ontolex:reference) differs from 1",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH sense_of(entry,sense) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:sense' AND object_kind='entity' AND origin='asserted' UNION SELECT object,subject FROM current_fact WHERE predicate='ontolex:isSenseOf' AND object_kind='entity' AND origin='asserted'), reference(sense,entity) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:reference' AND object_kind='entity' AND origin='asserted'), sense(id) AS (SELECT sense FROM sense_of UNION SELECT sense FROM reference UNION SELECT subject FROM current_fact WHERE predicate='rdf:type' AND origin='asserted' AND object='ontolex:LexicalSense') SELECT sense,entities FROM (SELECT s.id AS sense,(SELECT count(DISTINCT r.entity) FROM reference r WHERE r.sense=s.id) AS entities FROM sense s) WHERE entities<>1 ORDER BY 1",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.form_not_attached",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "form_not_attached",
+   "title": "Written representation of a form of a lexical entry that no current meaning of the referenced entity holds as a form of the same language (kb_lexical_form, kb_meaning_form)",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH sense_of(entry,sense) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:sense' AND object_kind='entity' AND origin='asserted' UNION SELECT object,subject FROM current_fact WHERE predicate='ontolex:isSenseOf' AND object_kind='entity' AND origin='asserted'), reference(sense,entity) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:reference' AND object_kind='entity' AND origin='asserted'), entry_form(entry,form) AS (SELECT subject,object FROM current_fact WHERE predicate IN ('ontolex:canonicalForm','ontolex:otherForm','ontolex:lexicalForm') AND object_kind='entity' AND origin='asserted'), written(form,text,tag) AS (SELECT subject,object,language FROM current_fact WHERE predicate='ontolex:writtenRep' AND object_kind='literal' AND origin='asserted') SELECT DISTINCT f.form,o.entry,r.entity,w.text AS written_form,w.tag AS language FROM sense_of o JOIN reference r ON r.sense=o.sense JOIN entry_form f ON f.entry=o.entry JOIN written w ON w.form=f.form WHERE w.tag IS NOT NULL AND w.tag<>'' AND NOT EXISTS(SELECT 1 FROM current_meaning m JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id JOIN kb_lexical_form lf ON lf.form_id=mf.form_id WHERE m.entity_id=r.entity AND lf.written_form=w.text AND lf.language=w.tag) ORDER BY 1,2,3",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.translation_not_between_senses",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "translation_not_between_senses",
+   "title": "Translation (vartrans:translation, or vartrans:Translation with vartrans:source and vartrans:target) whose source or target is no lexical sense with a reference, or a vartrans:Translation node whose count of sources or of targets differs from 1",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH pair(node,a,b) AS (SELECT fact_id,subject,object FROM current_fact WHERE predicate='vartrans:translation' AND object_kind='entity' AND origin='asserted' UNION SELECT s.subject,s.object,t.object FROM current_fact s JOIN current_fact t ON t.subject=s.subject AND t.predicate='vartrans:target' AND t.object_kind='entity' AND t.origin='asserted' WHERE s.predicate='vartrans:source' AND s.object_kind='entity' AND s.origin='asserted'), reference(sense,entity) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:reference' AND object_kind='entity' AND origin='asserted') SELECT p.node,p.a AS source,p.b AS target FROM pair p WHERE NOT EXISTS(SELECT 1 FROM reference r WHERE r.sense=p.a) OR NOT EXISTS(SELECT 1 FROM reference r WHERE r.sense=p.b) UNION SELECT t.subject,NULL,NULL FROM current_fact t WHERE t.predicate='rdf:type' AND t.object='vartrans:Translation' AND t.origin='asserted' AND ((SELECT count(DISTINCT s.object) FROM current_fact s WHERE s.subject=t.subject AND s.predicate='vartrans:source' AND s.origin='asserted')<>1 OR (SELECT count(DISTINCT s.object) FROM current_fact s WHERE s.subject=t.subject AND s.predicate='vartrans:target' AND s.origin='asserted')<>1) ORDER BY 1,2,3",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.translation_between_entities",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "translation_between_entities",
+   "title": "Translation between 2 lexical senses whose references are 2 different entities",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH pair(node,a,b) AS (SELECT fact_id,subject,object FROM current_fact WHERE predicate='vartrans:translation' AND object_kind='entity' AND origin='asserted' UNION SELECT s.subject,s.object,t.object FROM current_fact s JOIN current_fact t ON t.subject=s.subject AND t.predicate='vartrans:target' AND t.object_kind='entity' AND t.origin='asserted' WHERE s.predicate='vartrans:source' AND s.object_kind='entity' AND s.origin='asserted'), reference(sense,entity) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:reference' AND object_kind='entity' AND origin='asserted') SELECT DISTINCT p.node,p.a AS source,p.b AS target,ra.entity AS source_entity,rb.entity AS target_entity FROM pair p JOIN reference ra ON ra.sense=p.a JOIN reference rb ON rb.sense=p.b WHERE ra.entity<>rb.entity ORDER BY 1,2,3,4,5",
+   "pass_when": "the query returns no row"
+  },
+  {
+   "id": "source.lexicon.translation_within_one_language",
+   "section": "source",
+   "kind": "sql",
+   "group": "lexicon",
+   "set": "translation_within_one_language",
+   "title": "Translation between 2 lexical senses whose lexical entries have forms of the same language",
+   "tables": [
+    "current_fact",
+    "current_meaning",
+    "kb_namespace",
+    "kb_lexical_form",
+    "kb_meaning_form"
+   ],
+   "sql": "WITH pair(node,a,b) AS (SELECT fact_id,subject,object FROM current_fact WHERE predicate='vartrans:translation' AND object_kind='entity' AND origin='asserted' UNION SELECT s.subject,s.object,t.object FROM current_fact s JOIN current_fact t ON t.subject=s.subject AND t.predicate='vartrans:target' AND t.object_kind='entity' AND t.origin='asserted' WHERE s.predicate='vartrans:source' AND s.object_kind='entity' AND s.origin='asserted'), sense_of(entry,sense) AS (SELECT subject,object FROM current_fact WHERE predicate='ontolex:sense' AND object_kind='entity' AND origin='asserted' UNION SELECT object,subject FROM current_fact WHERE predicate='ontolex:isSenseOf' AND object_kind='entity' AND origin='asserted'), entry_form(entry,form) AS (SELECT subject,object FROM current_fact WHERE predicate IN ('ontolex:canonicalForm','ontolex:otherForm','ontolex:lexicalForm') AND object_kind='entity' AND origin='asserted'), written(form,text,tag) AS (SELECT subject,object,language FROM current_fact WHERE predicate='ontolex:writtenRep' AND object_kind='literal' AND origin='asserted'), sense_tag(sense,tag) AS (SELECT DISTINCT o.sense,lower(substr(w.tag,1,instr(w.tag||'-','-')-1)) FROM sense_of o JOIN entry_form f ON f.entry=o.entry JOIN written w ON w.form=f.form WHERE w.tag IS NOT NULL AND w.tag<>'') SELECT DISTINCT p.node,p.a AS source,p.b AS target,ta.tag AS language FROM pair p JOIN sense_tag ta ON ta.sense=p.a JOIN sense_tag tb ON tb.sense=p.b AND tb.tag=ta.tag ORDER BY 1,2,3,4",
+   "pass_when": "the query returns no row"
   }
  ],
  "oops_not_detectable": {
