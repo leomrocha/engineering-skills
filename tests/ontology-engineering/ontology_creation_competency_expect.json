@@ -5805,5 +5805,733 @@
         "line": 926
       }
     ]
+  },
+  {
+    "id": "CQ-OC-83",
+    "question": "Which node expression types does the SHACL Advanced Features document define?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Focus Node Expression",
+      "Constant Term Expression",
+      "Function Expression",
+      "Path Expression",
+      "Filter Shape Expression",
+      "Intersection Expression",
+      "Union Expression"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S017.json",
+        "span": "#/texts/792",
+        "passage_id": "psg:OC-S017:0019"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-84",
+    "question": "Which rule types does the SHACL Advanced Features document define?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Triple rules",
+      "SPARQL rules"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S017.json",
+        "span": "#/texts/1228",
+        "passage_id": "psg:OC-S017:0028"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-85",
+    "question": "Which execution order does a SHACL rule or shape have when sh:order is unspecified, according to the SHACL Advanced Features document?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 0,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S017.json",
+        "span": "#/texts/1393",
+        "passage_id": "psg:OC-S017:0032"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-86",
+    "question": "For which properties must each triple rule of the SHACL Advanced Features document have exactly one value?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "sh:subject",
+      "sh:predicate",
+      "sh:object"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S017.json",
+        "span": "#/texts/1586",
+        "passage_id": "psg:OC-S017:0036"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-87",
+    "question": "Into which categories does the PROV-O ontology description group its terms?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Starting Point Terms",
+      "Expanded Terms",
+      "Qualified Terms"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S021.json",
+        "span": "#/texts/377",
+        "passage_id": "psg:OC-S021:0014"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-88",
+    "question": "Which PROV-O expanded classes are subclasses of prov:Agent?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/prov#Person",
+      "http://www.w3.org/ns/prov#SoftwareAgent",
+      "http://www.w3.org/ns/prov#Organization"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S021.json",
+        "span": "#/texts/1450",
+        "passage_id": "psg:OC-S021:0036"
+      },
+      {
+        "file": "{extract_out}/docling/OC-S021.json",
+        "span": "#/texts/1467",
+        "passage_id": "psg:OC-S021:0037"
+      },
+      {
+        "file": "{extract_out}/docling/OC-S021.json",
+        "span": "#/texts/1484",
+        "passage_id": "psg:OC-S021:0038"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-89",
+    "question": "How many terms does the Dublin Core Metadata Element Set contain, according to the DCMI Metadata Terms specification?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 15,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S023.json",
+        "span": "#/texts/252",
+        "passage_id": "psg:OC-S023:0012"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-90",
+    "question": "Which terms does the DCMI Type Vocabulary contain?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Collection",
+      "Dataset",
+      "Event",
+      "Image",
+      "InteractiveResource",
+      "MovingImage",
+      "PhysicalObject",
+      "Service",
+      "Software",
+      "Sound",
+      "StillImage",
+      "Text"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S023.json",
+        "span": "#/texts/234",
+        "passage_id": "psg:OC-S023:0010"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-91",
+    "question": "Which OWL reasoners does Owlready2 include?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "HermiT",
+      "Pellet"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S037.json",
+        "span": "#/texts/34",
+        "passage_id": "psg:OC-S037:0001"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-92",
+    "question": "How many profiles of OWL 2 does the OWL 2 Profiles document describe?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S009.json",
+        "span": "#/texts/173",
+        "passage_id": "psg:OC-S009:0011"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-93",
+    "question": "Which kinds of RDF term can be the subject of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "IRI",
+      "blank node"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S001.json",
+        "span": "#/texts/558",
+        "passage_id": "psg:OC-S001:0017"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-94",
+    "question": "Which kinds of RDF term can be the object of an RDF triple, according to RDF 1.1 Concepts and Abstract Syntax?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "IRI",
+      "literal",
+      "blank node"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S001.json",
+        "span": "#/texts/558",
+        "passage_id": "psg:OC-S001:0017"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-95",
+    "question": "How many default graphs does an RDF dataset comprise, according to RDF 1.1 Concepts and Abstract Syntax?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S001.json",
+        "span": "#/texts/893",
+        "passage_id": "psg:OC-S001:0023"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-96",
+    "question": "How many items does the parser state of Turtle contain, according to RDF 1.1 Turtle?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 5,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S004.json",
+        "span": "#/texts/1505",
+        "passage_id": "psg:OC-S004:0031"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-97",
+    "question": "Which media type does RDF 1.1 Turtle give to Turtle content?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "text/turtle"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S004.json",
+        "span": "#/texts/674",
+        "passage_id": "psg:OC-S004:0023"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-98",
+    "question": "Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "RDF/XML"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006-owl2-overview.json",
+        "span": "#/texts/69",
+        "passage_id": "psg:OC-S006-owl2-overview:0013"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-99",
+    "question": "Which profiles does the OWL 2 Document Overview name as sub-languages of OWL 2?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "OWL 2 EL",
+      "OWL 2 QL",
+      "OWL 2 RL"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006-owl2-overview.json",
+        "span": "#/texts/82",
+        "passage_id": "psg:OC-S006-owl2-overview:0015"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-100",
+    "question": "How many core specification documents define the OWL 2 ontology language normatively, according to the OWL 2 Document Overview?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 5,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006-owl2-overview.json",
+        "span": "#/texts/102",
+        "passage_id": "psg:OC-S006-owl2-overview:0017"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-101",
+    "question": "Which kinds of entities does the OWL 2 Structural Specification name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "classes",
+      "datatypes",
+      "object properties",
+      "data properties",
+      "annotation properties",
+      "named individuals"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S008-owl2-syntax.json",
+        "span": "#/texts/410",
+        "passage_id": "psg:OC-S008-owl2-syntax:0033"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-102",
+    "question": "Which inference problems does the OWL 2 Direct Semantics list?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Ontology Consistency",
+      "Ontology Entailment",
+      "Ontology Equivalence",
+      "Ontology Equisatisfiability",
+      "Class Expression Satisfiability",
+      "Class Expression Subsumption",
+      "Instance Checking",
+      "Boolean Conjunctive Query Answering"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S010-owl2-direct-semantics.json",
+        "span": "#/texts/198",
+        "passage_id": "psg:OC-S010-owl2-direct-semantics:0026"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-103",
+    "question": "Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "RDF/XML"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006.json",
+        "span": "#/texts/132",
+        "passage_id": "psg:OC-S006:0014"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-104",
+    "question": "How many core specification documents normatively define the OWL 2 ontology language, according to the documentation roadmap of the OWL 2 Document Overview?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 5,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006.json",
+        "span": "#/texts/234",
+        "passage_id": "psg:OC-S006:0018"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-105",
+    "question": "Which two semantics give meaning to OWL 2 ontologies, according to the OWL 2 Document Overview?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Direct Semantics",
+      "RDF-Based Semantics"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S006.json",
+        "span": "#/texts/158",
+        "passage_id": "psg:OC-S006:0015"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-106",
+    "question": "Which two parts make up a SWRL rule axiom?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "antecedent",
+      "consequent"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S020.json",
+        "span": "#/texts/155",
+        "passage_id": "psg:OC-S020:0008"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-107",
+    "question": "Which forms can an atom of a SWRL rule have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "C(x)",
+      "P(x,y)",
+      "sameAs(x,y)",
+      "differentFrom(x,y)",
+      "builtIn(r,x,...)"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S020.json",
+        "span": "#/texts/155",
+        "passage_id": "psg:OC-S020:0008"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-108",
+    "question": "Does SWRL treat an empty consequent of a rule as trivially not holding (false)?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S020.json",
+        "span": "#/texts/155",
+        "passage_id": "psg:OC-S020:0008"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-109",
+    "question": "Which items does the table of each SPARQL 1.1 entailment regime describe?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Name",
+      "IRI",
+      "Legal Graphs",
+      "Legal Queries",
+      "Illegal Handling",
+      "Entailment",
+      "Inconsistency",
+      "Query Answers"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S019.json",
+        "span": "#/texts/552",
+        "passage_id": "psg:OC-S019:0021"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-110",
+    "question": "Which compliance levels can the Jena RDFSRuleReasoner work at?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Full",
+      "Default",
+      "Simple"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S039.json",
+        "span": "#/texts/481",
+        "passage_id": "psg:OC-S039:0023"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-111",
+    "question": "Which values does the Jena GenericRuleReasoner parameter PROPruleMode accept?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "forward",
+      "forwardRETE",
+      "backward",
+      "hybrid"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S039.json",
+        "span": "#/texts/1036",
+        "passage_id": "psg:OC-S039:0046"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-112",
+    "question": "Into which two parts does ROBOT divide its code?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "robot-core",
+      "robot-command"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S033.json",
+        "span": "#/texts/173",
+        "passage_id": "psg:OC-S033:0008"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-113",
+    "question": "Which groups of relations does BFO 2.0 distinguish?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Instance-level relations",
+      "Type-level relations",
+      "Instance-type relations"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/75",
+        "passage_id": "psg:OC-S030:0021"
+      },
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/77",
+        "passage_id": "psg:OC-S030:0022"
+      },
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/80",
+        "passage_id": "psg:OC-S030:0023"
+      },
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/83",
+        "passage_id": "psg:OC-S030:0024"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-114",
+    "question": "How many asserted is_a parents can each node of an asserted taxonomy of universals have at most, under the BFO 2.0 monohierarchy principle?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1,
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/133",
+        "passage_id": "psg:OC-S030:0029"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-115",
+    "question": "Which kinds of regions does BFO 2.0 classify as occurrents?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "temporal regions",
+      "spatiotemporal regions"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S030.json",
+        "span": "#/texts/203",
+        "passage_id": "psg:OC-S030:0038"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-116",
+    "question": "Which Docker images provide the Ontology Development Kit (ODK)?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "obolibrary/odklite",
+      "obolibrary/odkfull"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S034.json",
+        "span": "#/texts/88",
+        "passage_id": "psg:OC-S034:0014"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-117",
+    "question": "For which formats does the OWL API include read and write support?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "RDF/XML",
+      "OWL/XML",
+      "Functional syntax",
+      "Manchester syntax",
+      "Turtle",
+      "OBO"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S036.json",
+        "span": "#/texts/2",
+        "passage_id": "psg:OC-S036:0002"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-118",
+    "question": "For which formats does the OWL API include write support only?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "KRSS",
+      "DL syntax",
+      "LaTeX"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S036.json",
+        "span": "#/texts/2",
+        "passage_id": "psg:OC-S036:0002"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-119",
+    "question": "Which SKOS class and which SKOS property define an ordered collection of concepts, according to the SKOS Primer?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "skos:OrderedCollection",
+      "skos:memberList"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S014.json",
+        "span": "#/texts/855",
+        "passage_id": "psg:OC-S014:0027"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-120",
+    "question": "Which terms make up the RDF collection vocabulary in RDF 1.1 Semantics?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdf:List",
+      "rdf:first",
+      "rdf:rest",
+      "rdf:nil"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S003.json",
+        "span": "#/texts/1313",
+        "passage_id": "psg:OC-S003:0037"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-121",
+    "question": "Which classes of containers does the RDF container vocabulary describe in RDF 1.1 Semantics?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "rdf:Seq",
+      "rdf:Bag",
+      "rdf:Alt"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S003.json",
+        "span": "#/texts/1273",
+        "passage_id": "psg:OC-S003:0036"
+      }
+    ]
+  },
+  {
+    "id": "CQ-OC-122",
+    "question": "Which kinds of informal competency questions does the Grüninger and Fox paper give for the activity ontology?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Temporal projection",
+      "Planning and scheduling",
+      "Execution monitoring and external events",
+      "Time-based competition"
+    ],
+    "locators": [
+      {
+        "file": "{extract_out}/docling/OC-S026.json",
+        "span": "#/texts/24",
+        "passage_id": "psg:OC-S026:0005"
+      }
+    ]
   }
 ]
