@@ -4,6 +4,8 @@ files."""
 import json
 from pathlib import Path
 import re
+import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,26 +81,39 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
     def test_tested_prompts_of_the_decision_review_and_the_competency_query_writer(self):
         # Plan item "Keeping the working prompts and testing the new prompts": the PDF and recovery prompts stay,
         # SKILL.md names the 2 tested prompt files, each kb/ontology.py command of the 2 prompts gives --db DB, the
-        # 2 prompts name no untracked folder, and the block lines of cq-writer.md are the lines of `cq`.
+        # 2 prompts name no untracked folder, and kb/ontology.py `competency` reads the block of cq-writer.md.
         for name in ('pdf.md', 'pdf-recovery.md', 'decision-review.md', 'cq-writer.md'):
             self.assertTrue((AGENTS / name).is_file(), name)
         skill = SKILL.read_text(encoding='utf-8')
         for name in ('decision-review.md', 'cq-writer.md'):
             self.assertIn(f'`skills/knowledge-curation/agents/{name}`', skill)
             text = (AGENTS / name).read_text(encoding='utf-8')
-            commands = [line for line in text.splitlines() if 'python -B kb/ontology.py' in line]
+            commands = [line for line in text.splitlines() if 'uv run' in line and 'kb/ontology.py' in line]
             self.assertTrue(commands, name)
             for line in commands:
-                self.assertIn('kb/ontology.py --db DB ', line)
+                self.assertIn('--db DB ', line)
             self.assertNotIn('_local/', text)
             self.assertNotIn('tmp/', text)
         writer = (AGENTS / 'cq-writer.md').read_text(encoding='utf-8')
         section = writer.split('## Output file', 1)[1].split('```')[1]
-        block = [line for line in section.splitlines() if line.startswith('--')]
-        self.assertEqual(len(block), 3)
-        # The patterns of the block lines that kb/ontology.py `competency` reads.
-        for line, pattern in zip(block, (r'--\s*CQ:\s*(\S+)', r'--\s*question:\s*(.+)', r'--\s*expect:\s*(.+)')):
-            self.assertRegex(line, pattern)
+        self.assertEqual(len([line for line in section.splitlines() if line.startswith('--')]), 3)
+        # The template block, filled with fixture values, goes through kb/ontology.py `competency` on a fixture
+        # database. A block without a parsed question line gets a note; a block without a parsed expectation gets
+        # no status.
+        filled = (section.replace('ID', 'CQ-FIXTURE-01').replace('QUESTION TEXT', 'Which fixture number is one?')
+                  .replace('EXPECT AS ONE LINE OF JSON', '[[1]]').replace('SQL QUERY', 'SELECT 1'))
+        sys.path.insert(0, str(ROOT / 'kb'))
+        import ontology
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'cq.sql'
+            path.write_text(filled.lstrip('\n'), encoding='utf-8')
+            db = ontology.open_db(Path(tmp) / 'fixture.sqlite3', 'init')
+            try:
+                results = ontology.competency(db, path)
+            finally:
+                db.close()
+        self.assertEqual([(r['id'], r.get('status'), 'note' in r) for r in results],
+                         [('CQ-FIXTURE-01', 'PASS', False)])
 
     def test_item_schema_file_equals_the_output_of_its_generator(self):
         import sys
