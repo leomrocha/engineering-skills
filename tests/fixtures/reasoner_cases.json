@@ -1,0 +1,60 @@
+{
+ "about": "Fixture of tests/test_reasoner.py. Each case holds asserted triples and the triples that the OWL 2 RL reasoner derives from them, with the rule of the trace. The names of a case occur in no other case. Each asserted fact cites the passage of the OWL 2 RL table that the build step load-owl2rl writes.",
+ "as_of": "2026-12-07",
+ "passage_id": "psg:W3C-OWL2-RL-T7",
+ "cases": {
+  "subclass_chain": {
+   "asserted": [["sc:A", "rdfs:subClassOf", "sc:B"], ["sc:B", "rdfs:subClassOf", "sc:C"], ["sc:C", "rdfs:subClassOf", "sc:D"],
+                ["sc:x", "rdf:type", "sc:A"]],
+   "derived": [["sc:A", "rdfs:subClassOf", "sc:C", "owl2rl:scm-sco"], ["sc:A", "rdfs:subClassOf", "sc:D", "owl2rl:scm-sco"],
+               ["sc:B", "rdfs:subClassOf", "sc:D", "owl2rl:scm-sco"], ["sc:x", "rdf:type", "sc:D", "owl2rl:cax-sco"]]
+  },
+  "subproperty_chain": {
+   "asserted": [["sp:p", "rdfs:subPropertyOf", "sp:q"], ["sp:q", "rdfs:subPropertyOf", "sp:r"], ["sp:a", "sp:p", "sp:b"]],
+   "derived": [["sp:p", "rdfs:subPropertyOf", "sp:r", "owl2rl:scm-spo"], ["sp:a", "sp:q", "sp:b", "owl2rl:prp-spo1"],
+               ["sp:a", "sp:r", "sp:b", "owl2rl:prp-spo1"]]
+  },
+  "domain_and_range": {
+   "asserted": [["dr:p", "rdfs:domain", "dr:Source"], ["dr:p", "rdfs:range", "dr:Target"], ["dr:a", "dr:p", "dr:b"]],
+   "derived": [["dr:a", "rdf:type", "dr:Source", "owl2rl:prp-dom"], ["dr:b", "rdf:type", "dr:Target", "owl2rl:prp-rng"]]
+  },
+  "inverse": {
+   "asserted": [["iv:hasPart", "owl:inverseOf", "iv:partOf"], ["iv:whole", "iv:hasPart", "iv:piece"],
+                ["iv:other", "iv:partOf", "iv:frame"]],
+   "derived": [["iv:piece", "iv:partOf", "iv:whole", "owl2rl:prp-inv1"], ["iv:frame", "iv:hasPart", "iv:other", "owl2rl:prp-inv2"]]
+  },
+  "transitive": {
+   "asserted": [["tr:before", "rdf:type", "owl:TransitiveProperty"], ["tr:a", "tr:before", "tr:b"], ["tr:b", "tr:before", "tr:c"],
+                ["tr:c", "tr:before", "tr:d"]],
+   "derived": [["tr:a", "tr:before", "tr:c", "owl2rl:prp-trp"], ["tr:a", "tr:before", "tr:d", "owl2rl:prp-trp"],
+               ["tr:b", "tr:before", "tr:d", "owl2rl:prp-trp"]]
+  },
+  "symmetric": {
+   "asserted": [["sy:adjacent", "rdf:type", "owl:SymmetricProperty"], ["sy:a", "sy:adjacent", "sy:b"]],
+   "derived": [["sy:b", "sy:adjacent", "sy:a", "owl2rl:prp-symp"]]
+  },
+  "equivalent_classes": {
+   "asserted": [["eq:A", "owl:equivalentClass", "eq:B"], ["eq:x", "rdf:type", "eq:A"], ["eq:y", "rdf:type", "eq:B"]],
+   "derived": [["eq:x", "rdf:type", "eq:B", "owl2rl:cax-eqc1"], ["eq:y", "rdf:type", "eq:A", "owl2rl:cax-eqc2"],
+               ["eq:A", "rdfs:subClassOf", "eq:B", "owl2rl:scm-eqc1"], ["eq:B", "rdfs:subClassOf", "eq:A", "owl2rl:scm-eqc1-inverse"]]
+  },
+  "inconsistency": {
+   "asserted": [["ic:A", "owl:disjointWith", "ic:B"], ["ic:x", "rdf:type", "ic:A"], ["ic:x", "rdf:type", "ic:B"],
+                ["ic:p", "rdf:type", "owl:IrreflexiveProperty"], ["ic:y", "ic:p", "ic:y"]],
+   "derived": [["ic:x", "kb:violates", "owl2rl:cax-dw", "owl2rl:cax-dw"], ["ic:y", "kb:violates", "owl2rl:prp-irp", "owl2rl:prp-irp"]]
+  }
+ },
+ "marks": {
+  "about": "A class sc2:Pump whose meaning has the definition \"\" (an incomplete record, kb/marks.py case definition_missing), under a class sc2:Machine with a definition. The derived type of sc2:p1 depends on sc2:Pump. The derived type of sc2:q1 does not.",
+  "asserted": [["sc2:Pump", "rdfs:subClassOf", "sc2:Machine"], ["sc2:Machine", "rdfs:subClassOf", "sc2:Device"],
+               ["sc2:p1", "rdf:type", "sc2:Pump"], ["sc2:q1", "rdf:type", "sc2:Machine"]],
+  "entities": [{"entity_id": "sc2:Pump", "kind": "class"}, {"entity_id": "sc2:Machine", "kind": "class"},
+               {"entity_id": "sc2:Device", "kind": "class"}],
+  "meanings": [{"meaning_id": "mng:sc2-pump", "entity_id": "sc2:Pump", "definition": ""},
+               {"meaning_id": "mng:sc2-machine", "entity_id": "sc2:Machine", "definition": "A device that applies a force."},
+               {"meaning_id": "mng:sc2-device", "entity_id": "sc2:Device", "definition": "A thing made for a purpose."}],
+  "term": {"entity_id": "obo:IAO_0000123", "iri": "http://purl.obolibrary.org/obo/IAO_0000123", "kind": "class"},
+  "marked": ["sc2:p1", "rdf:type", "sc2:Device"],
+  "unmarked": ["sc2:q1", "rdf:type", "sc2:Device"]
+ }
+}

@@ -292,6 +292,21 @@ CREATE VIEW IF NOT EXISTS entity_without_definition AS
 CREATE VIEW IF NOT EXISTS marked_meaning AS
   SELECT m.* FROM current_meaning m WHERE m.definition_mark IS NOT NULL
     OR EXISTS(SELECT 1 FROM kb_vocabulary_gap g WHERE g.record_table='kb_meaning' AND g.record_id=m.meaning_id);
+-- A derived fact (a fact with a kb_fact_trace row) that depends on an incomplete record: a term of the fact or of a
+-- fact of its derivation tree (the subject, the predicate, or the object of kind entity) has a marked meaning
+-- (view marked_meaning, kb/marks.py). One row for each derived fact, fact of the tree, term and meaning.
+-- definition_mark: the mark of the meaning (the term entity of the case), or null when a kb_vocabulary_gap row
+-- names the case (case_id).
+CREATE VIEW IF NOT EXISTS derived_fact_mark AS
+  WITH RECURSIVE step(root_id,fact_id) AS (
+    SELECT fact_id,fact_id FROM kb_fact_trace
+    UNION
+    SELECT step.root_id,premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+  SELECT DISTINCT step.root_id AS fact_id,f.fact_id AS premise_fact_id,m.entity_id,m.meaning_id,m.definition_mark,
+         g.case_id
+  FROM step JOIN kb_fact f USING(fact_id)
+  JOIN marked_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
+  LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id;
 CREATE VIEW IF NOT EXISTS meaning_without_label AS
   SELECT m.* FROM current_meaning m WHERE NOT EXISTS(SELECT 1 FROM kb_meaning_form mf WHERE mf.meaning_id=m.meaning_id AND mf.form_type='canonical');
 -- One canonical form of two entities in one domain: pattern recognition cannot resolve its occurrences.
