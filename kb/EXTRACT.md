@@ -8,6 +8,8 @@
 
 The command downloads the file only when no file exists at `--path`. It then adds or updates one entry of the JSON Lines source list. Entry keys: `id`, `path`, `title`, `publisher`, `edition`, `url`, `download_url`, `licence`, `sha256`, `extraction`. A relative `path` starts in the folder of the source list. The key `extraction` holds the location of the Docling extraction of the source, relative to the folder of the source list, or null. No side file per source exists.
 
+Invalid source mark: when the download fails (for example HTTP status 404), when the response or the file at `--path` holds no byte, or when the command cannot read the file at `--path`, the command writes the entry with the keys `"status": "invalid-source"` and `"reason"`. The key `reason` holds the cause as text, for example `HTTP status 404` or `empty file`. The key `sha256` then holds null when no readable file exists. The command prints the result and exits with code 2. A later call that reads the file removes both keys. An entry without the mark holds neither key. No database row holds the mark.
+
 2. **Converting the sources**
 
 `uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--extractions DIR]`
@@ -20,6 +22,8 @@ The command reads each file at the `path` of each entry. It never downloads. Wit
 - Other suffixes (`.java`, `.jsp`): the manifest lists the file with class `unsupported`.
 
 The command writes `OUT/manifest.json`.
+
+The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for each entry with a file that code cannot read, and leaves the entry out of `OUT/manifest.json`. The line holds the keys `time`, `id`, `path`, `"status": "invalid-source"` and `reason`. Causes: the entry holds the invalid source mark of `kb/acquire.py` (the line copies its `reason`), the file holds no byte (`empty file`), or a read of the file fails (`read failed: ...`). The command writes the mark into no other file and into no database row. A missing file stops the command.
 
 3. **Planning the PDF sequences**
 

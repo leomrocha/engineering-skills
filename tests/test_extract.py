@@ -179,6 +179,29 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no file"):
             extract.main(listing, out)
 
+    def test_empty_file_gets_the_invalid_source_mark_in_the_source_list_and_the_log(self):
+        listing, out = make_sources(self.tmp, with_pdf=False)
+        empty = self.tmp / "src" / "e.html"
+        empty.write_bytes(b"")
+        with mock.patch.object(acquire.urllib.request, "build_opener", side_effect=AssertionError("network call")):
+            result = acquire.fetch("https://publisher.example/e.html", empty, listing, "e")
+        self.assertEqual((result["entry"]["status"], result["entry"]["reason"]), ("invalid-source", "empty file"))
+        marked = {e["id"]: e for e in acquire.read_source_list(listing)}["e"]
+        self.assertEqual((marked["status"], marked["reason"], marked["sha256"]),
+                         ("invalid-source", "empty file", None))
+        (self.tmp / "src" / "f.md").write_bytes(b"")
+        entries = acquire.read_source_list(listing) + [dict(id="f", path="src/f.md")]
+        acquire.write_source_list(listing, entries)
+        before = listing.read_bytes()
+        with mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network call")):
+            manifest = extract.main(listing, out)
+        self.assertEqual(listing.read_bytes(), before)
+        self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "b", "c"])
+        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        self.assertEqual([(r["id"], r["status"], r["reason"]) for r in lines],
+                         [("e", "invalid-source", "empty file"), ("f", "invalid-source", "empty file")])
+        self.assertEqual(lines[0]["path"], str(empty))
+
     def test_extraction_run_adds_the_location_of_each_extraction_to_its_entry(self):
         listing, out = make_sources(self.tmp, with_pdf=False)
         before = acquire.read_source_list(listing)
