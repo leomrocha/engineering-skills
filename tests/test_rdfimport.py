@@ -248,26 +248,29 @@ ex:Shim a owl:Class .
 
 
 class EntityWithoutDefinition(unittest.TestCase):
-    """An entity with a label and no definition keeps its label: the import writes a pointer meaning."""
+    """An entity with a label and no definition keeps its label: the import writes a meaning with the definition ''.
+    The fixture database holds no IAO term, so the meaning gets a kb_vocabulary_gap row (kb/marks.py)."""
 
-    def test_pointer_meaning_with_label_form(self):
+    def test_meaning_without_definition_with_label_form(self):
         with tempfile.TemporaryDirectory() as d:
             source = Path(d) / 'label.ttl'
             source.write_text(TURTLE_LABEL_ONLY)
             data = rdfimport.records(rdfimport.Parsed(source), 'S1')
-            (pointer,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/Gasket']
-            self.assertEqual((pointer['definition'], pointer['definition_status']), ('', 'pointer'))
+            (empty,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/Gasket']
+            self.assertEqual(empty['definition'], '')
+            self.assertNotIn('definition_status', empty)
             self.assertEqual([(f['written_form'], f['form_type']) for f in data['forms']
-                              if f['meaning_id'] == pointer['meaning_id']], [('Gasket', 'canonical')])
+                              if f['meaning_id'] == empty['meaning_id']], [('Gasket', 'canonical')])
             (defined,) = [m for m in data['meanings'] if m['entity_id'] == 'http://example.org/Part']
-            self.assertNotIn('definition_status', defined)
+            self.assertEqual(defined['definition'], 'A piece of a system.')
             self.assertNotIn('http://example.org/Shim', {m['entity_id'] for m in data['meanings']})
             db_path = schema_db(d)
             rdfimport.write(db_path, source, 'S1')
             db = sqlite3.connect(db_path)
-            self.assertEqual(db.execute("SELECT entity_id FROM kb_meaning WHERE definition_status='pointer' "
-                                        "AND definition=''").fetchall(),
-                             [('http://example.org/Gasket',)])
+            self.assertEqual(db.execute("SELECT m.entity_id,m.definition_mark,g.case_id FROM kb_meaning m "
+                                        "JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' "
+                                        "AND g.record_id=m.meaning_id WHERE m.definition=''").fetchall(),
+                             [('http://example.org/Gasket', None, 'definition_missing')])
             self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='http://example.org/Shim'"
                                         ).fetchone()[0], 'class')
             db.close()
@@ -291,7 +294,7 @@ ex:Part a owl:Class ;
 """
 
 
-class PointerAndDefinedMeaningInTwoFiles(unittest.TestCase):
+class EmptyAndDefinedMeaningInTwoFiles(unittest.TestCase):
     """One file defines an entity, another file gives only its labels. In both import orders the knowledge base holds
     one current meaning of the entity: the defined meaning, with the labels of both files."""
 
@@ -307,24 +310,24 @@ class PointerAndDefinedMeaningInTwoFiles(unittest.TestCase):
             rdfimport.write(db_path, paths[1], 'S2')
             db = sqlite3.connect(db_path)
             ontology.use_as_of(db, rdfimport._as_of(db_path))
-            current = db.execute("SELECT definition_status,definition FROM current_meaning "
+            current = db.execute("SELECT definition_mark,definition FROM current_meaning "
                                  "WHERE entity_id='http://example.org/Part'").fetchall()
             forms = db.execute("SELECT label,form_type FROM entity_label WHERE entity_id='http://example.org/Part' "
                                "ORDER BY label").fetchall()
-            closed = db.execute("SELECT count(*) FROM kb_meaning WHERE definition_status='pointer' "
+            closed = db.execute("SELECT count(*) FROM kb_meaning WHERE definition='' "
                                 "AND valid_until IS NOT NULL").fetchone()[0]
             db.close()
         return current, forms, closed
 
     def test_defined_then_label(self):
         current, forms, closed = self.run_order(('a.ttl', TURTLE_DEFINED), ('b.ttl', TURTLE_LABEL))
-        self.assertEqual(current, [('defined', 'A piece of a system.')])
+        self.assertEqual(current, [(None, 'A piece of a system.')])
         self.assertEqual(forms, [('Component', 'synonym'), ('Part', 'canonical')])
         self.assertEqual(closed, 0)
 
     def test_label_then_defined(self):
         current, forms, closed = self.run_order(('b.ttl', TURTLE_LABEL), ('a.ttl', TURTLE_DEFINED))
-        self.assertEqual(current, [('defined', 'A piece of a system.')])
+        self.assertEqual(current, [(None, 'A piece of a system.')])
         self.assertEqual(forms, [('Component', 'synonym'), ('Part', 'canonical')])
         self.assertEqual(closed, 1)
 

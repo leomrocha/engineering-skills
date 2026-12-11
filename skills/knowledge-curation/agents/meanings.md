@@ -8,10 +8,10 @@ Terms:
 - DoclingDocument file: `OUT/docling/ID.json`. Index file: `OUT/spans/_index.json`. `MAP`: the map file `OUT/spans/maps/NAME.map.json` of the DoclingDocument file `NAME`.
 - Work folder: `OUT/work/meanings/`. Each work file of the step goes into this folder.
 - Marker file: the path that the coordinator gives from `next.marker` (`OUT/agent-done/meanings.json`).
-- Defined meaning: a meaning with `definition_status` `defined` and the defining text of the cited span.
-- Pointer meaning: a meaning with `definition_status` `pointer` and the definition `""`.
+- Defined meaning: a meaning with the defining text of the cited span in `definition`.
+- Meaning without definition: a meaning with the definition `""`. Code gives it a mark: `kb_meaning.definition_mark` holds the term of the case, by default `obo:IAO_0000123` (IAO "metadata incomplete"). When the database holds no term for the case, code writes a `kb_vocabulary_gap` row in place of the mark. Write no mark and no `definition_mark` into a record.
 - Ambiguous occurrence: a row of the `closure` list `ambiguous_occurrence`: `occurrence_id`, `passage_id`, `form_id` and the count of meanings of the form. The form of the occurrence has several current meanings, and the occurrence has no `meaning_id`.
-- Missing definition: a row of the `closure` list `pointer_meaning` (`meaning_id`, `entity_id`) or of the list `entity_without_definition` (`entity_id`).
+- Missing definition: a row of the `closure` list `marked_meaning` (`meaning_id`, `entity_id`, `definition_mark`) or of the list `entity_without_definition` (`entity_id`).
 - Reference work: a published work that defines terms, outside the documents of the source list. Examples: Wikipedia, DBpedia, Wikidata, a dictionary, a published standard, the specification of a vocabulary.
 - Citation of a reference work: the columns `reference_title` (title of the page or of the work), `reference_uri` (URL of the page), `reference_edition` (revision ID of the page, for example the Wikipedia `oldid`, or the date of the page version, `YYYY-MM-DD`) and `reference_locator` (section, anchor or paragraph of the defining text).
 - License record: one record of the work file `OUT/work/meanings/references.json` for each page of a reference work that a meaning cites: `reference_uri`, `reference_edition`, `license` (the license name that the page states, for example `CC BY-SA 4.0`) and `license_uri` (the URL of the license text). For a page that states no license, `license` and `license_uri` hold `null`.
@@ -33,9 +33,9 @@ Run each command from the repository root as `uv run python -B kb/ontology.py --
 For each entity that step `terms` found, write one `kb_entity` record and one meaning per domain. Take the definition from the cited span: first from a passage of the domain source (`authority` `domain_passage`), then from a domain reference (`domain_reference`), then from a general reference (`general_reference`, with title, URI, revision and locator). Load the records with `load` (lists `entities`, `meanings`, `forms`).
 
 
-2. **Pointer to defined**
+2. **Meaning without definition to defined meaning**
 
-When a source gives the definition of a pointer meaning, add a new meaning with a new ID, `definition_status` `defined`, the defining text and its citation. Attach the forms to it. Then set `valid_until` of the pointer meaning and load the records again. Change no `definition_status` in place.
+When a source gives the definition of a meaning without definition, add a new meaning with a new ID, the defining text and its citation. Attach the forms to it. Then set `valid_until` of the meaning without definition and load the records again. Change no definition in place.
 
 
 3. **Several meanings of one form**
@@ -56,7 +56,7 @@ For each missing definition, search for the defining text in this order, and sto
 - A domain reference: a work of the domain that a source names, for example the specification of a vocabulary that a source uses (`authority` `domain_reference`). Write the citation of the domain reference (`reference_title`, `reference_uri`, `reference_edition`, `reference_locator`) and no `passage_id`. A domain reference that the run reads from the web follows the paragraph "Web research" of the section "Inputs".
 - A reference work, by web search (`authority` `general_reference`). Read the page. Copy the defining text of the page into `definition` without a change. Write the citation of the reference work and no `passage_id`. Write the license record of the page.
 
-The found definition must describe the thing that the sources name: the same genus and the same instances. A definition of another thing gives no meaning of this entity. Add the found definition by item 2 "Pointer to defined" for a pointer meaning, or as the first meaning of an entity without definition. A term that no searched source defines keeps its pointer meaning: write one `open_work` entry for it (section "Content not found").
+The found definition must describe the thing that the sources name: the same genus and the same instances. A definition of another thing gives no meaning of this entity. Add the found definition by item 2 "Meaning without definition to defined meaning" for a meaning without definition, or as the first meaning of an entity without definition. A term that no searched source defines keeps its meaning without definition: write one `open_work` entry for it (section "Content not found").
 
 
 6. **Summaries**
@@ -79,7 +79,7 @@ For each DoclingDocument file, run `kb/passages.py support OUT/docling/ID.json -
 Stop when each row of these lists has a correction or a covering `open_work` entry:
 
 - `quote-check` and `support`: each listed meaning.
-- `closure`: `unresolved_occurrence`, `ambiguous_occurrence`, `entity_without_definition`, `pointer_meaning`, `meaning_without_label`.
+- `closure`: `unresolved_occurrence`, `ambiguous_occurrence`, `entity_without_definition`, `marked_meaning`, `meaning_without_label`.
 - `coverage`: `cited_passage_without_summary`.
 - `structure`: `shared_canonical_label`, `entity_with_two_names`.
 
@@ -87,9 +87,9 @@ Then write the marker file. `kb/build.py` runs the `closure`, `coverage` and `st
 
 ## Content not found
 
-Each record that you cannot complete stays in the database: the pointer meaning, the entity without definition, the occurrence without `meaning_id`. Withdraw no such record and force no value into it.
+Each record that you cannot complete stays in the database: the meaning without definition, the entity without definition, the occurrence without `meaning_id`. Withdraw no such record and force no value into it.
 
-- A term that a source names and that no searched source defines: pointer meaning, definition `""`. `closure` keeps it open. Write no filler text and no explanation into a definition. Write one `open_work` entry per meaning: `{"check": "pointer_meaning", "item": MEANING_ID, "passages": [...], "reason": ...}`. The reason names the documents and the reference works that you searched. For an entity without meaning, use the check `entity_without_definition` and the entity ID.
+- A term that a source names and that no searched source defines: meaning without definition, definition `""`. `closure` keeps it open in `marked_meaning`. Write no filler text and no explanation into a definition. Write one `open_work` entry per meaning: `{"check": "marked_meaning", "item": MEANING_ID, "passages": [...], "reason": ...}`. The reason names the documents and the reference works that you searched. For an entity without meaning, use the check `entity_without_definition` and the entity ID.
 - An ambiguous occurrence whose texts select no meaning: one `open_work` entry per occurrence: `{"check": "ambiguous_occurrence", "item": OCCURRENCE_ID, "passages": [the passage IDs that you read], "reason": ...}`.
 - A web search that fails or that the run cannot do: the reason of the entry names the reference works that you could not search.
 - A meaning that `support` or `quote-check` lists and that you cannot correct: one `open_work` entry with the check name (`support` or `quote-check`) and the meaning ID.
@@ -120,29 +120,29 @@ Records:
 {"entities": [{"entity_id": "oc:Class", "kind": "class", "status": "active"}],
  "meanings": [{"meaning_id": "m-oc-class-1", "entity_id": "oc:Class", "domain_id": "ontology-engineering",
                "definition": "A class is a set of individuals that share properties.",
-               "definition_kind": "textual", "definition_status": "defined",
+               "definition_kind": "textual",
                "authority": "domain_passage", "passage_id": "psg:OC-S026:0012"}],
  "forms": [{"meaning_id": "m-oc-class-1", "written_form": "class", "language": "en", "form_type": "canonical"},
            {"meaning_id": "m-oc-class-1", "written_form": "classes", "language": "en", "form_type": "inflection"}]}
 ```
 
-A pointer meaning `m-oc-reasoner-1` of the entity `oc:Reasoner` cites the passage `psg:OC-S031:0007`, which names the term. No passage of the source list defines the term. The coordinator states the web research authorization of the owner. The Wikipedia page "Semantic reasoner" defines the term. The agent reads the page and loads the new meaning with its forms:
+A meaning without definition `m-oc-reasoner-1` of the entity `oc:Reasoner` cites the passage `psg:OC-S031:0007`, which names the term. No passage of the source list defines the term. The coordinator states the web research authorization of the owner. The Wikipedia page "Semantic reasoner" defines the term. The agent reads the page and loads the new meaning with its forms:
 
 ```json
 {"meanings": [{"meaning_id": "m-oc-reasoner-2", "entity_id": "oc:Reasoner", "domain_id": "ontology-engineering",
                "definition": "DEFINING TEXT OF THE PAGE", "definition_kind": "textual",
-               "definition_status": "defined", "authority": "general_reference",
+               "authority": "general_reference",
                "reference_title": "Semantic reasoner", "reference_uri": "https://en.wikipedia.org/wiki/Semantic_reasoner",
                "reference_edition": "REVISION_ID", "reference_locator": "lead section, paragraph 1"}],
  "forms": [{"meaning_id": "m-oc-reasoner-2", "written_form": "reasoner", "language": "en", "form_type": "canonical"},
            {"meaning_id": "m-oc-reasoner-2", "written_form": "reasoners", "language": "en", "form_type": "inflection"}]}
 ```
 
-Then the agent loads the stored record of the pointer meaning with the date in `valid_until`. `load` fills the null `valid_until` and keeps the other columns:
+Then the agent loads the stored record of the meaning without definition with the date in `valid_until`. `load` fills the null `valid_until` and keeps the other columns:
 
 ```json
 {"meanings": [{"meaning_id": "m-oc-reasoner-1", "entity_id": "oc:Reasoner", "domain_id": "ontology-engineering",
-               "definition": "", "definition_kind": "textual", "definition_status": "pointer",
+               "definition": "", "definition_kind": "textual",
                "authority": "domain_passage", "passage_id": "psg:OC-S031:0007", "valid_until": "2026-12-10"}]}
 ```
 

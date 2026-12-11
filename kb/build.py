@@ -197,7 +197,7 @@ STEP_CHECKS = {
               'coverage': ('document_without_term_run', 'document_without_recognition')},
     REVIEW_STEP: {'closure': ('decision_without_review',)},
     'meanings': {'closure': ('unresolved_occurrence', 'ambiguous_occurrence', 'entity_without_definition',
-                             'pointer_meaning', 'meaning_without_label'),
+                             'marked_meaning', 'meaning_without_label'),
                  'coverage': ('cited_passage_without_summary',),
                  'structure': ('shared_canonical_label', 'entity_with_two_names')},
     'facts': {'closure': ('fact_unknown_term',),

@@ -12,7 +12,7 @@
    "section": "source",
    "kind": "gate",
    "function": "closure",
-   "reads": "open occurrences, untriaged candidates, entities, pointer entries, terms, triage rules without valid sample, form decisions without review, shared reason texts"
+   "reads": "open occurrences, untriaged candidates, entities, marked meanings, terms, triage rules without valid sample, form decisions without review, shared reason texts"
   },
   {
    "id": "source.coverage",

@@ -22,11 +22,12 @@ rdflib reads the file into triples. Own code rebuilds from the blank-node triple
   types: one rdf:type fact per type of an entity or of a subject without a kind
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
   meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment); an entity
-            with an rdfs:label and no definition gets a pointer meaning (definition_status 'pointer', definition '')
-            with its labels as forms. write() compares the meanings with the current meanings of the knowledge base in
-            the domain: a pointer meaning of an entity with a current defined meaning gives its forms to the defined
-            meaning and gets no row; a defined meaning closes each current pointer meaning of its entity (valid_until)
-            and takes its forms
+            with an rdfs:label and no definition gets a meaning with the definition '' and its labels as forms; the
+            load gives it the mark of the case definition_missing (kb/marks.py). write() compares the meanings with
+            the current meanings of the knowledge base in the domain: a meaning with the definition '' of an entity
+            with a current meaning with a definition gives its forms to that meaning and gets no row; a meaning with a
+            definition closes each current meaning with the definition '' of its entity (valid_until) and takes its
+            forms
 
 Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
 namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
@@ -489,8 +490,8 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
             row['language'] = f['language']
         facts.append(row)
     meanings, forms = [], []
-    # An entity with a label and no definition gets a pointer meaning: definition_status 'pointer' and the
-    # definition ''. The labels stay as forms, and closure lists the pointer meaning until a source defines it.
+    # An entity with a label and no definition gets a meaning with the definition ''. The labels stay as forms. The
+    # load marks the meaning (kb/marks.py), and closure lists it in marked_meaning until a source defines it.
     labelled = {iri: (None, None) for iri, labels in parsed.labels.items() if labels and iri not in parsed.definitions}
     for iri, (text, _) in sorted({**parsed.definitions, **labelled}.items()):
         entity = parsed.term_name(iri)
@@ -498,8 +499,6 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
         line = parsed.lines.get(iri)
         meaning = dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition=text or '',
                        authority='domain_passage', passage_id=passage(line))
-        if text is None:
-            meaning['definition_status'] = 'pointer'
         meanings.append(meaning)
         canonical_languages = set()
         for label, language in sorted(set(parsed.labels[iri]), key=lambda item: (item[1], item[0])):
@@ -513,23 +512,24 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
 
 
 def _as_of(db_path):
-    """As-of date of the merge of pointer meanings: the key as_of of the checks.json of the KB folder of db_path, else
+    """As-of date of the merge of the meanings without definition: the key as_of of the checks.json of the KB folder of db_path, else
     the date of today."""
     return passages.checks_as_of(passages.kb_checks(db_path)) or date.today().isoformat()
 
 
-def _merge_pointers(db, data, domain_id, as_of):
+def _merge_empty_definitions(db, data, domain_id, as_of):
     """Compare the new meanings of data with the meanings of db that are current at as_of in domain_id.
 
-    A new pointer meaning of an entity with a current defined meaning gets no row: its forms go to each current
-    defined meaning of the entity. A new defined meaning takes the forms of each current pointer meaning of its entity,
-    and the pointer meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
+    A meaning without definition: a meaning with the definition ''. A meaning with a definition: any other meaning.
+    A new meaning without definition of an entity with a current meaning with a definition gets no row: its forms go
+    to each current meaning with a definition of the entity. A new meaning with a definition takes the forms of each
+    current meaning without definition of its entity, and that meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
     canonical form of one language becomes a synonym."""
     ontology.use_as_of(db, as_of)
     current = defaultdict(list)
-    for mid, entity, status in db.execute('SELECT meaning_id,entity_id,definition_status FROM current_meaning '
-                                          'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
-        current[entity].append((mid, status))
+    for mid, entity, definition in db.execute('SELECT meaning_id,entity_id,definition FROM current_meaning '
+                                              'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
+        current[entity].append((mid, definition == ''))
 
     def attach(mid, labels):
         held = {r[0] for r in db.execute('SELECT form_id FROM kb_meaning_form WHERE meaning_id=?', (mid,))}
@@ -553,8 +553,8 @@ def _merge_pointers(db, data, domain_id, as_of):
     kept, closed = [], []
     for m in data['meanings']:
         stored = current.get(m['entity_id'], [])
-        if m.get('definition_status') == 'pointer':
-            defined = [mid for mid, status in stored if status == 'defined']
+        if m['definition'] == '':
+            defined = [mid for mid, empty in stored if not empty]
             if defined:
                 labels = [(f['written_form'], f['language'], f['passage_id']) for f in data['forms']
                           if f['meaning_id'] == m['meaning_id']]
@@ -563,8 +563,8 @@ def _merge_pointers(db, data, domain_id, as_of):
                     attach(mid, labels)
                 continue
         else:
-            for mid, status in stored:
-                if status == 'pointer' and mid not in closed:
+            for mid, empty in stored:
+                if empty and mid not in closed:
                     attach(m['meaning_id'], db.execute(
                         'SELECT f.written_form,f.language,mf.passage_id FROM kb_meaning_form mf JOIN kb_lexical_form f '
                         'USING(form_id) WHERE mf.meaning_id=? ORDER BY f.language,f.written_form', (mid,)).fetchall())
@@ -582,8 +582,8 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
 
     A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
-    a skipped meaning. _merge_pointers compares the pointer meanings and the defined meanings with the current meanings
-    of the knowledge base. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs
+    a skipped meaning. _merge_empty_definitions compares the meanings without definition and the meanings with a
+    definition with the current meanings of the knowledge base. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs
     (see compact)."""
     db = ontology.open_db(db_path, 'update' if update else 'load')
     try:
@@ -602,7 +602,7 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
         meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
         data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
         data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
-        _merge_pointers(db, data, domain_id, _as_of(db_path))
+        _merge_empty_definitions(db, data, domain_id, _as_of(db_path))
         cited ={r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
         data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
         result = ontology.load(db, data)

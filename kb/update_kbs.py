@@ -26,6 +26,12 @@ update-kbs deletes no row. A package table that the user database does not hold:
 column that a user table does not hold: update-kbs adds it. A package index or view that the user database does not
 hold: update-kbs creates it after the tables and the columns.
 
+Ontology layer of an earlier package: a user table kb_meaning with the column definition_status gets the current layer
+after the merge (ontology.create): the column definition_status goes, the column definition_mark gets its foreign key
+to kb_entity, and each meaning with the definition '' gets the mark of the case definition_missing or a
+kb_vocabulary_gap row (kb/marks.py). The step deletes no meaning. The result key marks_upgrade is true when the step
+ran.
+
 Next install time (next_installed_at): the result gives the next whole UTC second after the merge. update-kbs sets
 _last_updated_at of each user row that the user changed since the install to this time. The caller writes it as
 installed_at of the binding file. The next update-kbs then reads these rows as changed rows, and reads the rows of
@@ -182,6 +188,16 @@ def _rebuild_indexes(db):
     return rebuilt
 
 
+def _upgrade_marks(db):
+    """Run ontology.create on a user database whose table kb_meaning holds the column definition_status (see the
+    module text). Return True when the step ran."""
+    if 'definition_status' not in [r[1] for r in db.execute('PRAGMA main.table_info(kb_meaning)')]:
+        return False
+    import ontology
+    ontology.create(db)
+    return True
+
+
 def update(user_db, package_db, installed_at, output=None, now=None):
     """Merge the package database into the user database (see the module text). Return the result record.
 
@@ -222,6 +238,8 @@ def update(user_db, package_db, installed_at, output=None, now=None):
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
                                           for r in db.execute('PRAGMA main.foreign_key_check')]
         db.execute('DETACH DATABASE package')
+        if _upgrade_marks(db):
+            result['marks_upgrade'] = True
     except BaseException:
         db.close()
         if output is not None:

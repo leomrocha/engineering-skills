@@ -96,7 +96,7 @@ Stop when `closure` lists no `untriaged_candidate` and no `triage_rule_unchecked
 
 ## Content not found
 
-- A term that a source names and that no source defines gets a meaning with `definition_status` `pointer` and the definition `""`.
+- A term that a source names and that no source defines gets a meaning with the definition `""`. Code gives the meaning the mark `obo:IAO_0000123` (IAO "metadata incomplete") in `definition_mark`, or a `kb_vocabulary_gap` row when the database holds no term for the case.
 - An entry of the document list with `text` `null`: one `open_work` entry with the check name `coverage`, the document ID and the value `reason` of the entry.
 - A document whose term run gives no candidate: `coverage` lists it in `document_without_term_run`, because the database records a term run only as candidate rows. Write one `open_work` entry with the check name `document_without_term_run`, the document ID and a reason that names the commands of the run and the count of candidates. Do the same with the check name `document_without_recognition` for a document whose `find` gives no occurrence.
 
