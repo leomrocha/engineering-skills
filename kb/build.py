@@ -16,7 +16,8 @@ repository. With --extractions, steps extract and pdf-assemble copy each Docling
 DIR/<id>.json and write the location of the copy into the key extraction of the entry of the source list
 (kb/extract.py record_extractions). Without --extractions, the steps write no copy and leave the source list
 unchanged. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
-kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR.
+kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR. The command writes both files into
+OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file or --cq-expect takes the stored value.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -159,12 +160,14 @@ Step gate. The last step runs kb/ontology.py --db DB gate --out OUT --maps-index
 OUT/gate.json, OUT/gate.ttl and the defect lists OUT/defects/. It changes nothing in the database. The record of the
 step holds the file gate.json, the arguments and the status of each check (SECTION.NAME). A failed check of the gate
 leaves the step finished; the step fails only when the gate command fails (for example without checks.json in the
-KB folder).
+KB folder). When a later run gives another --cq-file or --cq-expect than the stored value, the command stores the new
+value and runs step gate again with it.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work) and the options of the run
-(db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions). A later run reads the file,
+(db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
+Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
 step spans as finished and the map index OUT/spans/maps/_index.json does not exist (span files of an earlier
 version), the command runs step spans again. A state with status complete also runs each step that it does not list
@@ -202,6 +205,9 @@ import triage  # noqa: E402
 STATE_FILE = 'build-state.json'
 # Options that the state file stores. A later run with the same --out gives the same values.
 RUN_OPTIONS = ('db', 'source_list', 'max_ocr_agents', 'short_pdf_pages', 'domain', 'domain_label', 'extractions')
+# Inputs of step gate that the state file stores. A later run without the option takes the stored value; a later run
+# with another value stores it and runs step gate again (module text, Step gate).
+GATE_OPTIONS = ('cq_file', 'cq_expect')
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
@@ -811,7 +817,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
-    competency query file and its expectation file of the step gate, or None."""
+    competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
+    (GATE_OPTIONS)."""
     if max_ocr_agents < 1:
         raise ValueError('--max-ocr-agents must be 1 or more')
     if short_pdf_pages < 1:
@@ -833,6 +840,14 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
                          + '; the finished steps belong to the stored values; use another --out')
     state.update(options, out=str(out))
     state.pop('next', None)
+    for key, value in (('cq_file', cq_file), ('cq_expect', cq_expect)):
+        if value is None:
+            continue
+        if state.get(key) != str(value) and GATE_STEP in state['finished']:
+            # Another gate input than the input of the finished gate: step gate runs again.
+            state['finished'].remove(GATE_STEP)
+        state[key] = str(value)
+    cq_file, cq_expect = (state.get(key) for key in GATE_OPTIONS)
     if 'spans' in state['finished'] and not (out / load_sources.MAP_INDEX).is_file():
         # Span files of an earlier format: step spans runs again and writes the map index of the gate.
         state['finished'].remove('spans')

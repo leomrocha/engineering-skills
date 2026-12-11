@@ -820,20 +820,48 @@ class GateStepTest(unittest.TestCase):
         self.assertEqual(quote['documents']['b']['documents'], ['doc:b'])
         self.assertEqual(quote['map_index'], str(maps / '_index.json'))
 
-    def test_gate_is_the_last_step_of_the_build(self):
+    def finish_agent_steps(self, **gate_options):
+        """Write the marker file of each agent step and run the build after each marker. Only the first run after
+        the step spans gets gate_options. Returns the last state."""
         build.build(self.db, self.listing, self.out, 1)
-        for step in ('terms', 'meanings', 'facts', 'checks'):
+        for number, step in enumerate(('terms', 'meanings', 'facts', 'checks')):
             (self.out / 'agent-done').mkdir(exist_ok=True)
             (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': []}))
-            state = build.build(self.db, self.listing, self.out, 1, cq_file=self.cq)
+            state = build.build(self.db, self.listing, self.out, 1, **(gate_options if number == 0 else {}))
+        return state
+
+    def test_gate_is_the_last_step_of_the_build(self):
+        expect = self.tmp / 'cq-expect.json'
+        expect.write_text(json.dumps({'CQ-B-01': [[1]], 'CQ-B-02': [[0]]}))
+        # The later runs give no --cq-file and no --cq-expect: the build takes the values of build-state.json.
+        state = self.finish_agent_steps(cq_file=self.cq, cq_expect=expect)
         self.assertEqual(state['status'], 'complete')
         self.assertEqual(state['finished'][-4:], ['checks', 'load-owl2rl', 'reason', 'gate'])
+        self.assertEqual((state['cq_file'], state['cq_expect']), (str(self.cq), str(expect)))
+        record = state['records']['gate']
+        self.assertEqual(record['inputs'][record['inputs'].index('--cq-file') + 1], str(self.cq))
+        self.assertEqual(record['inputs'][record['inputs'].index('--cq-expect') + 1], str(expect))
+        self.assertEqual(record['status']['source.cq'], 'PASS')
+        gate = json.loads((self.out / 'gate.json').read_text())
+        self.assertEqual(gate['source']['cq']['expect'], str(expect))
+        with mock.patch.object(build, 'run_gate', side_effect=AssertionError('the gate ran again')):
+            self.assertEqual(build.build(self.db, self.listing, self.out, 1)['status'], 'complete')
+            self.assertEqual(build.build(self.db, self.listing, self.out, 1, cq_file=self.cq)['status'], 'complete')
+
+    def test_later_run_with_another_cq_file_runs_the_gate_again(self):
+        state = self.finish_agent_steps()
+        self.assertEqual(state['finished'][-1], 'gate')
+        self.assertEqual(state['records']['gate']['status']['source.cq'], 'ERROR')
+        self.assertNotIn('--cq-file', state['records']['gate']['inputs'])
+        state = build.build(self.db, self.listing, self.out, 1, cq_file=self.cq)
+        self.assertEqual(state['status'], 'complete')
+        self.assertEqual(state['finished'].count('gate'), 1)
+        self.assertEqual(state['finished'][-1], 'gate')
+        self.assertEqual(state['cq_file'], str(self.cq))
         record = state['records']['gate']
         self.assertEqual(record['inputs'][record['inputs'].index('--cq-file') + 1], str(self.cq))
         self.assertEqual(record['status']['source.cq'], 'PASS')
-        self.assertTrue((self.out / 'gate.json').is_file())
-        with mock.patch.object(build, 'run_gate', side_effect=AssertionError('the gate ran again')):
-            self.assertEqual(build.build(self.db, self.listing, self.out, 1)['status'], 'complete')
+
 
 if __name__ == '__main__':
     unittest.main()
