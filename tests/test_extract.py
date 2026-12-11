@@ -208,6 +208,27 @@ class ExtractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no entry with the id x"):
             extract.record_extractions(listing, {"x": document}, folder)
 
+    def test_assembly_of_a_pdf_adds_the_location_of_its_extraction_to_its_entry(self):
+        out = self.tmp / "out"
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, "Page one"), (612, 792, "Page two")])
+        write_pdf_state(out, pdf, 2, 2)
+        window = extract.next_windows(out, 2)[0]
+        write_output(window, [text_item("A.", 1), text_item("B.", 2)], {"page": 2, "text": "B."}, sequence_end=True)
+        self.assertEqual(extract.check_output(window), [])
+        extract.record_result(window, [])
+        extract.stitch(out, "p")
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="p", path="p.pdf", title="PDF P"), dict(id="q", path="q.md")])
+        folder = self.tmp / "sources" / "kb-a"
+        extract.assemble(out, "p", listing, folder)
+        entries = {e["id"]: e for e in acquire.read_source_list(listing)}
+        self.assertEqual(entries["p"]["extraction"], "sources/kb-a/p.json")
+        self.assertIsNone(entries["q"]["extraction"])
+        self.assertEqual(entries["p"]["title"], "PDF P")
+        self.assertEqual((folder / "p.json").read_bytes(), (out / "docling" / "p.json").read_bytes())
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["p.json"])
+
     def test_metadata_step_of_a_pdf(self):
         listing, out = make_sources(self.tmp)
         pdf = self.tmp / "src" / "p.pdf"
