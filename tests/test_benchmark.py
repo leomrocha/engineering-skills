@@ -1,6 +1,7 @@
 """Benchmark code kb/benchmark.py: runs without a model. Agent calls go to a stub."""
 import json
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -240,6 +241,95 @@ class DrawTests(unittest.TestCase):
     def test_upper_bound_of_the_defect_share(self):
         self.assertAlmostEqual(benchmark.clopper_pearson_upper(0, 30), 1 - 0.05 ** (1 / 30), places=3)
         self.assertEqual(benchmark.clopper_pearson_upper(30, 30), 1.0)
+
+
+
+class CompareTests(unittest.TestCase):
+    """Command compare BEFORE AFTER: the generalization check of kb/IMPROVEMENT-LOOP.md on fixture run folders."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def write_run(self, side, run, values, tests=None):
+        run_dir = self.dir / side / 'p' / run
+        run_dir.mkdir(parents=True)
+        (run_dir / 'result.json').write_text(json.dumps(dict(run=run, measures={
+            code: dict(code=code, value=value) for code, value in values.items()})))
+        if tests is not None:
+            (self.dir / side / 'tests.json').write_text(json.dumps(tests))
+
+    def call(self):
+        import contextlib
+        import io
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = benchmark.main(['compare', str(self.dir / 'before'), str(self.dir / 'after')])
+        return code, json.loads(output.getvalue())
+
+    def test_one_measure_in_its_bad_direction_fails_the_check(self):
+        before = dict(M1=4, M2=0.5, M3=0.5, M4=2, M5=0.4, M10=1.0)
+        self.write_run('before', '20261201T000000', before)
+        self.write_run('after', '20261202T000000', dict(before, M1=3, M3=0.4, M10=0.5))
+        code, result = self.call()
+        self.assertEqual(code, 1)
+        self.assertEqual((result['passed'], result['worse']), (False, ['M3']))
+        rows = {entry['code']: (entry['before'], entry['after'], entry['move']) for entry in result['measures']}
+        self.assertEqual(rows, dict(M1=(4, 3, 'better'), M2=(0.5, 0.5, 'same'), M3=(0.5, 0.4, 'worse'),
+                                    M4=(2, 2, 'same'), M5=(0.4, 0.4, 'same'), M10=(1.0, 0.5, 'not checked')))
+        self.assertEqual([entry['move'] for entry in result['tests']], ['unavailable', 'unavailable'])
+
+    def test_each_bad_direction_and_the_test_counts(self):
+        for code, after in (('M1', 5), ('M2', 0.4), ('M4', 3), ('M5', 0.3)):
+            with self.subTest(code=code):
+                shutil.rmtree(self.dir / 'before', ignore_errors=True)
+                shutil.rmtree(self.dir / 'after', ignore_errors=True)
+                before = dict(M1=4, M2=0.5, M4=2, M5=0.4)
+                self.write_run('before', 'r1', before)
+                self.write_run('after', 'r2', dict(before, **{code: after}))
+                self.assertEqual(benchmark.compare(self.dir / 'before', self.dir / 'after')['worse'], [code])
+        shutil.rmtree(self.dir / 'before')
+        shutil.rmtree(self.dir / 'after')
+        self.write_run('before', 'r1', dict(M1=4), tests=dict(ran=10, failures=0, errors=1))
+        self.write_run('after', 'r2', dict(M1=4), tests=dict(ran=10, failures=1, errors=0))
+        result = benchmark.compare(self.dir / 'before', self.dir / 'after')
+        self.assertEqual((result['passed'], result['worse']), (False, ['tests.failures']))
+        self.assertEqual({entry['code']: entry['move'] for entry in result['tests']},
+                         {'tests.failures': 'worse', 'tests.errors': 'better'})
+
+    def test_absent_measure_is_unavailable_and_the_last_run_of_a_folder_counts(self):
+        self.write_run('before', '20261201T000000', dict(M1=4, M2=0.5))
+        self.write_run('after', '20261201T000000', dict(M1=9))
+        self.write_run('after', '20261202T000000', dict(M1=4))
+        code, result = self.call()
+        self.assertEqual(code, benchmark.COMPARE_NO_RESULT)
+        self.assertEqual((result['passed'], result['worse'], result['unavailable']),
+                         (None, [], ['M2', 'M3', 'M4', 'M5']))
+        self.assertTrue(result['after'].endswith('20261202T000000/result.json'))
+        moves = {entry['code']: entry['move'] for entry in result['measures']}
+        self.assertEqual(moves, dict(M1='same', M2='unavailable', M3='unavailable', M4='unavailable',
+                                     M5='unavailable'))
+
+    def test_worse_move_fails_and_each_measure_of_the_check_passes(self):
+        self.write_run('before', 'r1', dict(M1=4))
+        self.write_run('after', 'r2', dict(M1=5))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']),
+                         (1, False, ['M1'], ['M2', 'M3', 'M4', 'M5']))
+        shutil.rmtree(self.dir / 'before')
+        shutil.rmtree(self.dir / 'after')
+        values = dict(M1=4, M2=0.5, M3=0.5, M4=2, M5=0.4)
+        self.write_run('before', 'r1', values)
+        self.write_run('after', 'r2', values)
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']), (0, True, [], []))
+
+    def test_folder_without_result_file_is_an_error(self):
+        self.write_run('before', 'r1', dict(M1=4))
+        (self.dir / 'after').mkdir()
+        with self.assertRaises(ValueError):
+            benchmark.compare(self.dir / 'before', self.dir / 'after')
 
 
 if __name__ == '__main__':
