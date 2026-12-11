@@ -67,8 +67,8 @@ class QueryFileTests(unittest.TestCase):
 
 
 class BuiltDatabaseTests(unittest.TestCase):
-    """The queries on the knowledge base of the repository. A failed comparison names a question that the knowledge
-    base does not answer yet."""
+    """The queries on the knowledge base of the repository. A failed comparison names a question that the query and
+    the knowledge base do not answer."""
 
     @classmethod
     def setUpClass(cls):
