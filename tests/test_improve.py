@@ -915,6 +915,75 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').exists())
         self.assertEqual(digests(build_out), build_files)
 
+    def test_build_state_with_other_build_folder_fails_the_step(self):
+        build_out = write_build_state(self.repo)
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['out'] = str(self.repo.root / '_local' / 'original-build')
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        build_files = digests(build_out)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'failed')
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn('the iteration file names the build folder', review)
+        self.assertIn('the iteration runs in place', review)
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').exists())
+        self.assertEqual(digests(build_out), build_files)
+
+    def test_build_state_with_same_build_folder_runs_the_build(self):
+        build_out = write_build_state(self.repo)
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['out'] = str(build_out)
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual(summary['command'][-4:], ['--out', str(build_out), '--rerun', 'facts'])
+        self.assertTrue((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').is_file())
+
+    def assert_other_build_folder_fails(self, build_out, path):
+        build_files = digests(build_out)
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertEqual(self.status()[(1, 'content-change')], 'failed')
+        review = (self.repo.root / 'tmp/loop/iteration-1/to-review.md').read_text(encoding='utf-8')
+        self.assertIn(f'names the path {path} of another build folder', review)
+        self.assertIn('the iteration runs in place', review)
+        self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').exists())
+        self.assertEqual(digests(build_out), build_files)
+
+    def test_copied_build_folder_with_original_paths_fails_the_step(self):
+        # A copy after one run of kb/build.py --out COPY: key out names the copy, key records names the original.
+        build_out = write_build_state(self.repo)
+        (build_out / 'agent-checks').mkdir()
+        (build_out / 'agent-checks' / 'facts.1.json').write_text('{}\n', encoding='utf-8')
+        original = str(self.repo.root / '_local' / 'original-build' / 'agent-checks' / 'facts.1.json')
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['out'] = str(build_out)
+        state['records'] = {'facts': {'checks': original}}
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        self.assert_other_build_folder_fails(build_out, original)
+
+    def test_option_out_of_another_build_folder_fails_the_step(self):
+        build_out = write_build_state(self.repo)
+        original = str(self.repo.root / '_local' / 'original-build')
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['out'] = str(build_out)
+        state['reruns'] = [{'step': 'facts', 'records': {'gate': {'inputs': ['--out', original]}}}]
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        self.assert_other_build_folder_fails(build_out, original)
+
+    def test_path_outside_build_folder_without_copy_runs_the_build(self):
+        build_out = write_build_state(self.repo)
+        state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
+        state['out'] = str(build_out)
+        state['records'] = {'gate': {'inputs': ['--out', str(build_out), '--cq-file',
+                                                str(self.repo.root / 'tests' / 'demo' / 'queries.sql')]}}
+        (build_out / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
+        code, _, err = self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        self.assertEqual(code, 3, err)
+        self.assertTrue((self.repo.root / 'tmp/loop/iteration-1/content-change/build-rerun.txt').is_file())
+
     def test_failed_build_run_fails_the_step_after_the_agent_step_files(self):
         build_out = write_build_state(self.repo)
         state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))

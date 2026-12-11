@@ -1799,9 +1799,55 @@ def first_build_step(findings):
     return min(steps, key=order.index) if steps else None
 
 
+# Keys of the build state whose values name files of the build folder (kb/build.py).
+BUILD_PATH_KEYS = ('reruns', 'step_checks', 'step_checks_before_rerun', 'records')
+
+
+def build_state_strings(value):
+    """Each string inside value (a value of the build state), with the string that comes before it in its list."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(item, str):
+                yield item, key
+            else:
+                yield from build_state_strings(item)
+    elif isinstance(value, list):
+        before = None
+        for item in value:
+            if isinstance(item, str):
+                yield item, before
+            else:
+                yield from build_state_strings(item)
+            before = item if isinstance(item, str) else None
+
+
+def other_build_folder(build_state, build_out):
+    """The first path of the keys BUILD_PATH_KEYS of the build state build_state that names another build folder than
+    build_out, or None. A path names another build folder when it is the value of a key out, of an option --out or of
+    a prefix out=, or when it lies outside build_out and build_out holds the same file under the same last 2 or more
+    parts of the path (a copy of a build folder after a run of kb/build.py --out COPY)."""
+    out = Path(build_out).resolve()
+    for key in BUILD_PATH_KEYS:
+        for text, before in build_state_strings(build_state.get(key)):
+            if text.startswith('out='):
+                text, before = text[len('out='):], 'out'
+            if not Path(text).is_absolute():
+                continue
+            path = Path(text).resolve()
+            if path == out or out in path.parents:
+                continue
+            if before in ('out', '--out'):
+                return text
+            parts = path.parts
+            if any(out.joinpath(*parts[start:]).exists() for start in range(1, len(parts) - 1)):
+                return text
+    return None
+
+
 def build_rerun_command(build_state, build_out, db, step):
     """The command kb/build.py --rerun STEP with the options of the build state build_state (BUILD_OPTIONS); step None
-    gives no option --rerun. ValueError for a missing option or for a database other than db."""
+    gives no option --rerun. ValueError for a missing option, for a database other than db, for a build folder (key
+    out) other than build_out, or for a path of another build folder (other_build_folder)."""
     missing = [key for key, _ in BUILD_OPTIONS if build_state.get(key) in (None, '')]
     if missing:
         raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds no value of {", ".join(missing)}; kb/build.py '
@@ -1809,6 +1855,17 @@ def build_rerun_command(build_state, build_out, db, step):
     if Path(build_state['db']).resolve() != Path(db).resolve():
         raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds the database {build_state["db"]}; the iteration '
                          f'file names the database {db}')
+    if build_state.get('out') not in (None, '') and Path(build_state['out']).resolve() != Path(build_out).resolve():
+        # The iteration runs in place (kb/IMPROVEMENT-LOOP.md, section "Improvement in place"): a copy of a build
+        # folder keeps the paths of its original folder in its build state.
+        raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds the build folder {build_state["out"]}; the '
+                         f'iteration file names the build folder {build_out}; the iteration runs in place on the '
+                         f'build folder of the build state')
+    other = other_build_folder(build_state, build_out)
+    if other is not None:
+        raise ValueError(f'{Path(build_out) / build.STATE_FILE} names the path {other} of another build folder; the '
+                         f'iteration file names the build folder {build_out}; the iteration runs in place on the '
+                         f'build folder of the build state')
     command = [sys.executable, '-B', str(Path(build.__file__).resolve())]
     for key, option in BUILD_OPTIONS:
         command += [option, str(build_state[key])]
