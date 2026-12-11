@@ -1,9 +1,12 @@
 """Section "Creating a knowledge base" of skills/knowledge-curation/SKILL.md: the 10 items, the 3 JSON examples with
 the readers of the code, a local file as a source, the licence sentence, the licence condition of the section
-"Observe an existing source in place", and the file list of kb/ONTOLOGY.md. Fixtures lie in a tempfile folder."""
+"Observe an existing source in place", and the file list of kb/ONTOLOGY.md. Section "Build inputs", item 1: the
+suffixes and classes of kb/extract.py and the row locator of a database source. Section "Building an ontology",
+item 1: the options --extractions and --rerun. Fixtures lie in a tempfile folder."""
 import json
 from pathlib import Path
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -17,6 +20,7 @@ LICENCE_SENTENCE = ('No step of the acquisition, of the build or of the improvem
 sys.path.insert(0, str(ROOT / 'kb'))
 
 import acquire  # noqa: E402
+import build  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
@@ -140,6 +144,106 @@ class CreatingKnowledgeBaseSectionTests(unittest.TestCase):
 
     def test_skillcheck_gives_no_finding_for_the_curation_skill(self):
         self.assertEqual(skillcheck.check_text(self.text), [])
+
+
+
+def build_inputs_item(text, number):
+    """The line of item number of the subsection "### Build inputs"."""
+    lines = text.splitlines()
+    start = lines.index('### Build inputs')
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith('#'))
+    return next(line for line in lines[start + 1:end] if line.startswith(f'{number}. **'))
+
+
+def build_item(text, number):
+    """The line of item number of the section "## Building an ontology"."""
+    return next(line for line in section(text, '## Building an ontology') if line.startswith(f'{number}. **'))
+
+
+class SourceClassAndSourceAdditionTests(unittest.TestCase):
+    def setUp(self):
+        self.text = SKILL.read_text(encoding='utf-8')
+        self.source_item = build_inputs_item(self.text, 1)
+
+    def test_suffix_classes_of_the_source_item_equal_the_classes_of_the_code(self):
+        pairs = ([(suffix, 'docling') for suffix in extract.DOCLING_SUFFIXES]
+                 + [(suffix, 'structured') for suffix in extract.STRUCTURED]
+                 + [(suffix, 'docling') for suffix in extract.DATABASE_SUFFIXES])
+        for suffix, kind in pairs:
+            self.assertEqual(extract.entry_class(Path('x' + suffix)), kind, suffix)
+            self.assertIn(f'`{suffix}`', self.source_item)
+        stated = {}
+        for kind, names in re.findall(r'Class `(\w+)`, suffix(?:es)? ([^:]+):', self.source_item):
+            for suffix in re.findall(r'`(\.[\w]+)`', names):
+                self.assertNotIn(suffix, stated, suffix)
+                stated[suffix] = kind
+        self.assertEqual(stated, dict(pairs))
+        self.assertEqual(extract.entry_class(Path('x.java')), 'unsupported')
+        self.assertIn('Class `unsupported`: each other suffix.', self.source_item)
+
+    def test_database_source_gives_the_row_locator_of_the_source_item(self):
+        self.assertIn('`TABLE {"KEY":VALUE}`', self.source_item)
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            database = folder / 'fixture.sqlite3'
+            connection = sqlite3.connect(database)
+            try:
+                connection.executescript(
+                    'CREATE TABLE zorbel (zorbel_nr INTEGER PRIMARY KEY, quab TEXT);'
+                    "INSERT INTO zorbel VALUES (7, 'first'), (8, 'second');"
+                    'CREATE TABLE flonk (glim TEXT);'
+                    "INSERT INTO flonk VALUES ('only');"
+                    'CREATE TABLE plimb (snar TEXT PRIMARY KEY, quab TEXT);'
+                    "INSERT INTO plimb VALUES (NULL, 'empty key');")
+                connection.commit()
+            finally:
+                connection.close()
+            source_list = folder / 'sources.jsonl'
+            result = acquire.fetch('local file: fixture', database, source_list, 'fixture')
+            self.assertFalse(result['downloaded'])
+            manifest = extract.main(source_list, folder / 'out')
+            entry = manifest['files'][0]
+            self.assertEqual(entry['class'], 'docling')
+            _, spans = passages.spans(folder / 'out' / entry['docling'], 'docling')
+        locators = [span['locator'] for span in spans]
+        row = 'zorbel ' + json.dumps({'zorbel_nr': 7}, separators=(',', ':'))
+        self.assertIn(row, locators)
+        self.assertIn('flonk ' + json.dumps({'rowid': 1}, separators=(',', ':')), locators)
+        self.assertIn('plimb ' + json.dumps({'snar': None, 'rowid': 1}, separators=(',', ':')), locators)
+        self.assertIn('the key of that table also takes the first free row number name', self.source_item)
+        self.assertIn('plimb', entry['database_gaps']['tables_with_null_key'])
+        for key in entry['database_gaps']:
+            self.assertIn(f'`{key}`', self.source_item)
+        self.assertEqual(locators[0], extract.DATABASE_LOCATOR)
+        self.assertIn(f'`{extract.DATABASE_LOCATOR}`', self.source_item)
+
+    def test_build_command_names_the_options_extractions_and_rerun(self):
+        command = build_item(self.text, 1)
+        for option in ('[--extractions DIR]', '[--rerun STEP]'):
+            self.assertIn(option, command)
+        build_source = (ROOT / 'kb' / 'build.py').read_text(encoding='utf-8')
+        for option in ("'--extractions'", "'--rerun'"):
+            self.assertIn(option, build_source)
+        addition = next(line for line in section(self.text, '## Building an ontology')
+                        if line.startswith('Addition of a source to a built knowledge base'))
+        self.assertIn('`--rerun extract`', addition)
+        self.assertIn('Step `extract` is the first step that reads the source list.', addition)
+        with tempfile.TemporaryDirectory() as folder:
+            order = build.FIRST_STEPS + list(build.AGENT_STEPS) + build.REASONING_STEPS + [build.GATE_STEP]
+            state = {'finished': list(order)}
+            entry = build.rerun_from(folder, state, 'extract')
+        self.assertEqual(entry['steps'][0], 'extract')
+        self.assertIn('load', entry['steps'])
+        self.assertNotIn('init', entry['steps'])
+        self.assertEqual(state['finished'], ['init'])
+        self.assertEqual(skillcheck.check_text(self.text), [])
+
+    def test_ontology_text_names_the_class_and_the_file_of_a_database_source(self):
+        build_text = '\n'.join(section(ONTOLOGY_TEXT.read_text(encoding='utf-8'), '## Build from a source list'))
+        for suffix in extract.DATABASE_SUFFIXES:
+            self.assertIn(f'`{suffix}`', build_text)
+        self.assertIn('database source of the class `docling`', build_text)
+        self.assertIn('`docling/<id>.json`', build_text)
 
 
 if __name__ == '__main__':
