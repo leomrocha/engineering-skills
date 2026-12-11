@@ -385,6 +385,35 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(self.open_work(state, 'terms'),
                          {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
 
+    def test_rerun_moves_the_records_of_the_step_aside_and_waits_at_the_step(self):
+        self.build()
+        self.write_marker('terms', [])
+        self.assertIn('terms', self.build()['finished'])
+        state = build.build(self.db, self.listing, self.out, 3, rerun='terms')
+        self.assertEqual(state['next']['step'], 'terms')
+        self.assertNotIn('terms', state['finished'])
+        self.assertEqual(state['finished'][-1], 'clear-derived')
+        [entry] = state['reruns']
+        self.assertEqual(entry['steps'][:2], ['clear-derived', 'terms'])
+        self.assertEqual(len(entry['step_checks']['terms']), 1)
+        self.assertEqual(state['step_checks']['terms'], [])
+        self.assertFalse((self.out / 'agent-done' / 'terms.json').exists())
+        self.assertTrue((self.out / 'agent-done' / 'terms.before-rerun-1.json').is_file())
+        self.assertTrue((self.out / 'agent-checks' / 'terms.1.before-rerun-1.json').is_file())
+        self.assertEqual(self.open_work(state, 'terms'), {})
+
+    def test_rerun_of_an_unknown_step_or_onto_an_existing_path_moves_nothing(self):
+        self.build()
+        self.write_marker('terms', [])
+        self.build()
+        with self.assertRaisesRegex(ValueError, 'no such step'):
+            build.build(self.db, self.listing, self.out, 3, rerun='nothing')
+        (self.out / 'agent-done' / 'terms.before-rerun-1.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'target paths exist'):
+            build.build(self.db, self.listing, self.out, 3, rerun='terms')
+        self.assertTrue((self.out / 'agent-done' / 'terms.json').is_file())
+        self.assertIn('terms', json.loads((self.out / 'build-state.json').read_text())['finished'])
+
     def test_state_of_an_earlier_version_with_a_rejected_check_finishes_the_step(self):
         self.build()
         self.write_marker('terms', [])

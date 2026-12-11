@@ -2,10 +2,11 @@
 
 The query file tests/ontology-engineering/ontology_creation_competency_queries.sql holds one block for each question
 of ontology_creation_competency_expect.json, in the format that `kb/ontology.py cq` reads. The tests run each block
-on the knowledge base kb/ontology-engineering/ontology.sqlite3, read-only, at the as-of date of
-kb/ontology-engineering/checks.json, and compare the rows with the answer of the expectation file. The questions on
-derived facts (DERIVED) run on a copy of the knowledge base after the build steps load-owl2rl and reason of
-kb/build.py."""
+on a copy of the knowledge base kb/ontology-engineering/ontology.sqlite3, at the as-of date of
+kb/ontology-engineering/checks.json, and compare the rows with the answer of the expectation file. The tests use the
+inputs of `kb/ontology.py gate`: the questions of level L1 run on a copy without derived facts (section source of the
+gate), the questions of level L2 run on a copy after the build steps load-owl2rl and reason of kb/build.py (section
+derived of the gate). The knowledge base of the repository stays unchanged."""
 import json
 import re
 import shutil
@@ -24,8 +25,14 @@ QUERIES = FOLDER / 'ontology_creation_competency_queries.sql'
 EXPECT = FOLDER / 'ontology_creation_competency_expect.json'
 KB = ROOT / 'kb' / 'ontology-engineering'
 DB = KB / 'ontology.sqlite3'
-# Questions on derived facts (section "Derived facts" of ontology_creation_competency_questions.md).
-DERIVED = ('CQ-OC-81', 'CQ-OC-82')
+
+
+def copy_database(folder):
+    """Copy of the knowledge base and its checks.json in folder. Result: the path of the copy."""
+    copy = Path(folder) / DB.name
+    shutil.copyfile(DB, copy)
+    shutil.copyfile(KB / 'checks.json', Path(folder) / 'checks.json')
+    return copy
 
 
 def expected_rows(entry):
@@ -74,25 +81,26 @@ class QueryFileTests(unittest.TestCase):
 
 
 class BuiltDatabaseTests(unittest.TestCase):
-    """The queries on the knowledge base of the repository. A failed comparison names a question that the query and
-    the knowledge base do not answer."""
+    """The queries of level L1 on a copy of the knowledge base without derived facts (build step clear-derived), as in
+    section source of the gate. A failed comparison names a question that the query and the knowledge base do not
+    answer."""
 
     @classmethod
     def setUpClass(cls):
-        cls.db = ontology.open_db(DB, 'read')
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        copy = copy_database(folder.name)
+        build.clear_derived_facts(copy)
+        cls.db = ontology.open_db(copy, 'read')
+        cls.addClassCleanup(cls.db.close)
         ontology.use_as_of(cls.db, json.loads((KB / 'checks.json').read_text())['as_of'])
         cls.expect = json.loads(EXPECT.read_text())
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.db.close()
-
     def test_each_query_returns_the_expected_answer(self):
-        """The questions of DERIVED ask for derived facts. The knowledge base of the repository holds asserted facts
-        only, so DerivedFactQueryTests tests these questions on a copy after the reasoning steps."""
+        """DerivedFactQueryTests tests the questions of level L2."""
         results = {result['id']: result for result in ontology.competency(self.db, QUERIES)}
         for entry in self.expect:
-            if entry['id'] in DERIVED:
+            if entry['level'] == 'L2':
                 continue
             with self.subTest(question=entry['id']):
                 self.assertEqual(results[entry['id']]['rows'], expected_rows(entry))
@@ -108,16 +116,15 @@ class BuiltDatabaseTests(unittest.TestCase):
 
 
 class DerivedFactQueryTests(unittest.TestCase):
-    """The queries of DERIVED on a copy of the knowledge base, with its checks.json, after the build steps
-    load-owl2rl and reason. The knowledge base of the repository stays unchanged."""
+    """The queries of level L2 on a copy of the knowledge base, with its checks.json, after the build steps
+    load-owl2rl and reason, as in section derived of the gate. The knowledge base of the repository stays
+    unchanged."""
 
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        copy = Path(folder.name) / DB.name
-        shutil.copyfile(DB, copy)
-        shutil.copyfile(KB / 'checks.json', Path(folder.name) / 'checks.json')
+        copy = copy_database(folder.name)
         for step in build.REASONING_STEPS:
             build.run_step(step, copy, None, folder.name, None)
         cls.db = ontology.open_db(copy, 'read')
@@ -127,9 +134,8 @@ class DerivedFactQueryTests(unittest.TestCase):
 
     def test_each_question_on_derived_facts_returns_the_expected_answer(self):
         results = {result['id']: result for result in ontology.competency(self.db, QUERIES)}
-        for question in DERIVED:
+        for question in [key for key, entry in self.expect.items() if entry['level'] == 'L2']:
             with self.subTest(question=question):
-                self.assertEqual(self.expect[question]['level'], 'L2')
                 self.assertEqual(results[question]['rows'], expected_rows(self.expect[question]))
                 self.assertEqual(results[question]['status'], 'PASS')
 
