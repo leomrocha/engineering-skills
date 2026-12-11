@@ -78,7 +78,10 @@ Formats:
             the local name; the span text is the literal values of the resource
   docling   DoclingDocument JSON (.json, written by kb/extract.py): a section header or a title starts a span.
             anchor is the document item reference of the header (for example '#/texts/12'); locator is that
-            reference plus ' p.N' with the page N. Each span of the output also holds `page`.
+            reference plus ' p.N' with the page N. Each span of the output also holds `page`. When the header
+            item holds the meta key source__locator (LOCATOR_META) with a non-empty string, that string is the
+            locator; anchor, page and key stay the document item reference (kb/extract.py writes the key for a
+            database source).
 PDF and scanned sources: kb/extract.py converts them to DoclingDocument JSON; use the docling format.
 
 Normalized text: one line per block element (HTML line breaks outside <pre> count as spaces), runs of white
@@ -131,6 +134,8 @@ BLOCK = {'p', 'li', 'tr', 'dt', 'dd', 'br', 'div', 'pre', 'section', 'table', 'u
          'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th', 'caption', 'figcaption'}
 HEADINGS = {'h1': 1, 'h2': 2, 'h3': 3, 'h4': 4, 'h5': 5, 'h6': 6}
 NUMBERED = r'^(\d+(\.\d+)*\.?)\s+[A-Z]\S*'
+# Item meta key of a title or section header of a DoclingDocument: the locator of the span of the header.
+LOCATOR_META = 'source__locator'
 SKIPPED = {'script', 'style'}
 
 
@@ -262,7 +267,8 @@ def normalize_docling(source):
     """Return (text, heading marks) of a DoclingDocument JSON text. One line per item (a table gives one line per
     row, cells joined by ' | '). A title starts a span of level 1; a section header of Docling level L starts a span of level L + 1. A mark has level, anchor (the document
     item reference, for example '#/texts/12'), line, locator (the reference plus ' p.N' with the page N, when the
-    item has a page) and page."""
+    item has a page) and page. A header with a non-empty string in the meta key LOCATOR_META takes that string as
+    locator."""
     from docling_core.types.doc import TableItem
     lines, marks = [], []
     for item, page in _docling_items(source):
@@ -276,8 +282,11 @@ def normalize_docling(source):
             continue
         if item.label.value in ('section_header', 'title'):
             level = 1 if item.label.value == 'title' else max(int(getattr(item, 'level', 1) or 1), 1) + 1
+            locator = getattr(item.meta, LOCATOR_META, None) if item.meta is not None else None
+            if not isinstance(locator, str) or not locator.strip():
+                locator = f'{item.self_ref} p.{page}' if page else item.self_ref
             marks.append(dict(level=level, anchor=item.self_ref, line=len(lines), page=page or None,
-                              locator=f'{item.self_ref} p.{page}' if page else item.self_ref))
+                              locator=locator))
         lines += body
     return '\n'.join(lines) + '\n', marks
 

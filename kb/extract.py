@@ -22,6 +22,21 @@ Commands (the first argument; the default is extract):
         PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of the PDF.
       .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
         They are not converted.
+      .sqlite3, .sqlite, .db: database sources (database_document). A file with the 16 bytes of the SQLite header
+        gets class `docling`: the reader writes one DoclingDocument JSON file OUT/docling/<id>.json and the manifest
+        keys "database" and "database_gaps". A file without the header gets class `unsupported` and the key
+        class_reason "no SQLite header". Rules of the reader: read-only open (URI mode=ro and immutable=1,
+        query_only ON, trusted_schema OFF, no extension); each object of type table of PRAGMA table_list of the
+        schema main whose name does not start with sqlite_, in name order; no row of a virtual table, a shadow
+        table, a view or an internal table (the title item lists each of them with its reason); the columns of
+        PRAGMA table_xinfo with hidden 0; row key: the declared primary key, else the first free name of rowid,
+        _rowid_, oid; a rowid table with a NULL value in its declared key adds the free name to its key; rows in
+        key order, at most DATABASE_MAX_ROWS rows per table; row locator: the table name,
+        one space and the JSON object of the row key, in the item meta key source__locator. One title item for
+        the database, one section header of level 1 per table with the schema text and the row counts, one
+        section header of level 2 per row with one line COLUMN: VALUE per column with a value. A binary value
+        becomes <binary value: N bytes, SHA-256 HEX>; a NULL value gives no line. A sqlite3 error of the read
+        gives the invalid source mark with the reason "read failed: ...".
       Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
       Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
       download_url, sha256), the DoclingDocument file and, for a PDF, the key "pdf".
@@ -54,10 +69,12 @@ Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--
 """
 import argparse
 import copy
+import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 from datetime import date, datetime, timezone
 from html.parser import HTMLParser
@@ -74,6 +91,16 @@ PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
 STRUCTURED = (".ttl", ".owl", ".rdf")
+DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_document)
+DATABASE_HEADER = b"SQLite format 3\x00"  # first 16 bytes of a SQLite database file
+# Row limit per table of a database source: the reader reads the first rows in key order. Reason: kb/EXTRACT.md,
+# section "Database sources".
+DATABASE_MAX_ROWS = 10000
+# Media type of the origin of the DoclingDocument of a database source: DocumentOrigin of docling-core 2.110.0
+# refuses application/vnd.sqlite3 and application/x-sqlite3.
+DATABASE_MIMETYPE = "application/octet-stream"
+LOCATOR_META = "source__locator"  # item meta key of a header: the span locator (kb/passages.py LOCATOR_META)
+DATABASE_LOCATOR = "(database)"  # locator of the title item of a database source
 METADATA_FIELDS = ("title", "publisher", "edition", "url", "licence", "download_url")
 SHORT_PDF_PAGES = 4  # default of --short-pdf-pages: page count of a short PDF and maximum page count of a window
 KB_FILE = "kb.json"  # file of the keys of a knowledge base in the KB folder (kb/load_sources.py KB_FILE)
@@ -331,10 +358,145 @@ def source_metadata(src, entry, errors=None, digest=None):
 
 
 def entry_class(src):
+    """Class of the source file src from its suffix only. The function reads no file."""
     suffix = src.suffix.lower()
-    if suffix in DOCLING_SUFFIXES:
+    if suffix in DOCLING_SUFFIXES or suffix in DATABASE_SUFFIXES:
         return "docling"
     return "structured" if suffix in STRUCTURED else "unsupported"
+
+
+def has_database_header(src):
+    """True when the first 16 bytes of the file src equal DATABASE_HEADER."""
+    with open(src, "rb") as stream:
+        return stream.read(len(DATABASE_HEADER)) == DATABASE_HEADER
+
+
+def _quote(name):
+    """SQL identifier of name in double quotes."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _value_text(value):
+    """Text of a database value: str() of an integer or a real number, the text of a text value,
+    <binary value: N bytes, SHA-256 HEX> of a binary value."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        data = bytes(value)
+        return f"<binary value: {len(data)} bytes, SHA-256 {hashlib.sha256(data).hexdigest()}>"
+    return value if isinstance(value, str) else str(value)
+
+
+def _row_locator(table, key, values):
+    """Row locator: the table name, one space, then the JSON object from each key column name to its value. A binary
+    key value takes its value text."""
+    record = {name: _value_text(value) if isinstance(value, (bytes, bytearray, memoryview)) else value
+              for name, value in zip(key, values)}
+    return f"{table} {json.dumps(record, ensure_ascii=False, separators=(',', ':'))}"
+
+
+NOT_READ_REASONS = {"virtual": "the rows come from a module", "shadow": "index data of a virtual table",
+                    "view": "the rows repeat rows of tables"}  # reason of each object type that the reader skips
+INTERNAL_REASON = "internal table"  # reason of an object whose name starts with sqlite_
+ROW_NUMBER_NAMES = ("rowid", "_rowid_", "oid")  # names of the SQLite row number, in order of choice
+
+
+def database_document(src, source_id, max_rows=None):
+    """DoclingDocument of the SQLite database file src and the records of the manifest keys database and
+    database_gaps. Returns (document, database, database_gaps). max_rows None takes DATABASE_MAX_ROWS at call time.
+    The function opens the file read-only (URI mode=ro and immutable=1, query_only ON, trusted_schema OFF), loads no
+    extension, writes no file and closes the connection. It reads each object of type table of PRAGMA table_list of
+    the schema main whose name does not start with sqlite_, in name order, and lists each other object in
+    database["not_read"] with its reason. Row key: the declared primary key in key order, else the first name of
+    ROW_NUMBER_NAMES that is no column name; a table with no free name gives no row (database_gaps
+    tables_without_row_key). SQLite accepts a NULL value in a declared key column of a rowid table: when a row
+    holds one, the key of that table also takes the free row number name, so that each row locator stays unique
+    (database_gaps tables_with_null_key). Rows in key order, at most max_rows rows per table. sqlite3.Error for a
+    damaged file. ValueError for a SQLite library before 3.37 (PRAGMA table_list)."""
+    from docling_core.types.doc import DoclingDocument
+    from docling_core.types.doc.document import DocumentOrigin
+    if max_rows is None:
+        max_rows = DATABASE_MAX_ROWS
+    if sqlite3.sqlite_version_info < (3, 37, 0):
+        raise ValueError(f"PRAGMA table_list needs SQLite 3.37 or later; the library is {sqlite3.sqlite_version}")
+    src = Path(src)
+    connection = sqlite3.connect(src.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        connection.text_factory = lambda data: data.decode("utf-8", errors="replace")
+        connection.execute("PRAGMA query_only=ON")
+        connection.execute("PRAGMA trusted_schema=OFF")
+        listing = [row for row in connection.execute("PRAGMA table_list") if row[0] == "main"]
+        objects = [(row[1], row[2]) for row in listing]
+        without_rowid = {row[1] for row in listing if row[4]}
+        names = sorted(name for name, kind in objects if kind == "table" and not name.startswith("sqlite_"))
+        not_read = [{"name": name, "type": kind,
+                     "reason": INTERNAL_REASON if name.startswith("sqlite_") else NOT_READ_REASONS.get(kind, kind)}
+                    for name, kind in sorted(objects) if name not in names]
+        tables, without_key, null_key = [], [], []
+        for name in names:
+            info = list(connection.execute(f"PRAGMA main.table_xinfo({_quote(name)})"))
+            columns = [row[1] for row in info if row[6] == 0]
+            key = [row[1] for row in sorted((row for row in info if row[5] > 0), key=lambda row: row[5])]
+            key_sql = [_quote(column) for column in key]
+            free = [n for n in ROW_NUMBER_NAMES if n not in {row[1].casefold() for row in info}]
+            if not key:
+                key, key_sql = free[:1], free[:1]
+            elif name not in without_rowid and connection.execute(
+                    f"SELECT 1 FROM main.{_quote(name)} WHERE {' OR '.join(c + ' IS NULL' for c in key_sql)} LIMIT 1"
+            ).fetchone():
+                null_key.append(name)
+                key, key_sql = key + free[:1], key_sql + free[:1]
+            sql = connection.execute("SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?",
+                                     (name,)).fetchone()
+            count = connection.execute(f"SELECT count(*) FROM main.{_quote(name)}").fetchone()[0]
+            rows = []
+            if key:
+                select = ", ".join(key_sql + [_quote(column) for column in columns])
+                rows = connection.execute(f"SELECT {select} FROM main.{_quote(name)} ORDER BY {', '.join(key_sql)} "
+                                          "LIMIT ?", (max_rows,)).fetchall()
+            else:
+                without_key.append(name)
+            tables.append({"table": name, "rows": count, "read": len(rows), "key": key,
+                           "sql": sql[0] if sql else "", "columns": columns, "data": rows})
+    finally:
+        connection.close()
+    items = []
+
+    def add(label, text, locator=None, level=None):
+        item = {"self_ref": f"#/texts/{len(items)}", "parent": {"$ref": "#/body"}, "children": [],
+                "content_layer": "body", "label": label, "prov": [], "orig": text, "text": text}
+        if locator is not None:
+            item["meta"] = {LOCATOR_META: locator}
+        if level is not None:
+            item["level"] = level
+        items.append(item)
+
+    add("title", src.name, DATABASE_LOCATOR)
+    add("text", "\n".join([f"tables: {len(tables)}"]
+                          + [f"table {t['table']}: rows {t['rows']}, rows read {t['read']}" for t in tables]
+                          + [f"not read: {o['type']} {o['name']} ({o['reason']})" for o in not_read]))
+    for table in tables:
+        add("section_header", f"table {table['table']}", table["table"], 1)
+        add("text", "\n".join([table["sql"], f"rows: {table['rows']}", f"rows read: {table['read']}"]))
+        width = len(table["key"])
+        for row in table["data"]:
+            locator = _row_locator(table["table"], table["key"], row[:width])
+            add("section_header", locator, locator, 2)
+            lines = [f"{column}: {_value_text(value)}" for column, value in zip(table["columns"], row[width:])
+                     if value is not None]
+            if lines:
+                add("text", "\n".join(lines))
+    digest = sha256_file(src)
+    document = DoclingDocument(name=source_id, origin=DocumentOrigin(
+        mimetype=DATABASE_MIMETYPE, binary_hash=int(digest[:16], 16), filename=src.name))
+    body = document.model_dump(mode="json", by_alias=True)
+    body["texts"] = items
+    body["body"]["children"] = [{"$ref": item["self_ref"]} for item in items]
+    document = DoclingDocument.model_validate(body)
+    database = {"tables": [{key: t[key] for key in ("table", "rows", "read", "key")} for t in tables],
+                "not_read": not_read}
+    gaps = {"truncated_tables": [{key: t[key] for key in ("table", "rows", "read")} for t in tables
+                                 if t["read"] < t["rows"]],
+            "tables_without_row_key": without_key, "tables_with_null_key": null_key}
+    return document, database, gaps
 
 
 def kb_extractions(folder):
@@ -402,7 +564,9 @@ def main(source_list, out_dir, extractions=None):
     DoclingDocument file that the run writes to that folder and write its location into the source list
     (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
-    no manifest entry. The function then continues with the next entry."""
+    no manifest entry. A sqlite3 error of the read of a database source gives the same line with the reason
+    "read failed: ...". The function then continues with the next entry. A database file without the SQLite header
+    gets class unsupported and the key class_reason."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
@@ -422,12 +586,35 @@ def main(source_list, out_dir, extractions=None):
             continue
         errors = []
         kind = entry_class(src)
+        database = src.suffix.lower() in DATABASE_SUFFIXES
+        class_reason = None
+        if database and not has_database_header(src):
+            kind, class_reason = "unsupported", "no SQLite header"
+        database_record = None
+        if database and kind == "docling":
+            try:
+                database_record = database_document(src, item["id"])
+            except sqlite3.Error as error:
+                log_invalid_source(out_dir, item["id"], src, f"read failed: {error}")
+                continue
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
                  "metadata": source_metadata(src, item, errors, digest)}
         if errors:
             entry["metadata_error"] = "; ".join(errors)
+        if class_reason is not None:
+            entry["class_reason"] = class_reason
         entry["docling"] = None
-        if kind == "structured":
+        if database_record is not None:
+            document, record, gaps = database_record
+            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
+            document.save_as_json(target)
+            entry["tools"] = {"sqlite3": sqlite3.sqlite_version, "docling-core": version("docling-core")}
+            entry["docling"] = str(target.relative_to(out_dir))
+            entry["docling_sha256"] = sha256_file(target)
+            entry["database"] = record
+            entry["database_gaps"] = gaps
+            documents[item["id"]] = target
+        elif kind == "structured":
             entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
         elif kind == "unsupported":
             entry["tools"] = {}
