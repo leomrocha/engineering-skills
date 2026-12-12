@@ -39,6 +39,8 @@ def promote(targets_path, name, maximum, budget, domain=None, ids=None):
     rows = []
     for entry in staged:
         path = (staging.parent / entry['path']).resolve()
+        if not (path.is_relative_to((ROOT / kb['files_dir']).resolve()) or path.is_relative_to(staging.parent.resolve())):
+            raise ValueError(f'staged source {entry["id"]} lies outside the source directory')
         if path.is_file():
             rows.append((entry, path, pages(path)))
     if ids:
