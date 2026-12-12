@@ -27,6 +27,8 @@ coverage/
 .env.*
 !.env.example
 /_local/
+/tmp/
+/sources/
 /.codex/
 /.aws/
 
