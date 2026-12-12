@@ -846,6 +846,57 @@ class ImportedSubjectsTest(MeasureRepoTestCase):
             index.close()
 
 
+class CleanupTest(unittest.TestCase):
+    def test_cleanup_keeps_the_last_3_iterations_the_sources_and_the_database(self):
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            out, build_out = root / 'tmp' / 'loop', root / '_local' / 'build'
+            db = root / 'kb' / 'demo' / 'demo.sqlite3'
+            source = root / '_local' / 'sources' / 's1.pdf'
+            for path in (db, source):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'x')
+            (build_out / 'agent-done').mkdir(parents=True)
+            (build_out / 'build-state.json').write_text(json.dumps(dict(reruns=[{}] * 5)), encoding='utf-8')
+            for number in range(1, 6):
+                marker = build_out / 'agent-done' / f'facts.before-rerun-{number}.json'
+                marker.write_text('{}', encoding='utf-8')
+            (build_out / 'agent-done' / 'facts.json').write_text('{}', encoding='utf-8')
+            store = out / improve.MEASURE_CACHE
+            store.mkdir(parents=True)
+            work = build_out / 'work' / 'facts'
+            work.mkdir(parents=True)
+            for number in range(1, 6):
+                iteration = out / f'iteration-{number}'
+                for name in ('start', 'measure', 'proposals', 'report'):
+                    (iteration / name).mkdir(parents=True)
+                for name in (improve.REPORT_FILE, improve.REPORT_TEXT, improve.TASKS_FILE):
+                    (iteration / name).write_text('{}', encoding='utf-8')
+                (store / f'tests-{number}.json').write_text('{}', encoding='utf-8')
+                (work / f'rerun-{number}').mkdir()
+                (work / f'rerun-{number}' / 'a.json').write_text('{}', encoding='utf-8')
+                stamp = 1_000_000 + number * 1000
+                for path in [iteration / 'start', store / f'tests-{number}.json', work / f'rerun-{number}',
+                             work / f'rerun-{number}' / 'a.json']:
+                    os.utime(path, (stamp, stamp))
+            context = dict(root=root, out=str(out), iteration=5, round=None,
+                           entry=dict(db='kb/demo/demo.sqlite3', build_out='_local/build'))
+            result = improve.cleanup_iteration(context)
+            self.assertEqual(sorted(path.name for path in (out / 'iteration-1').iterdir()),
+                             sorted(['proposals', improve.REPORT_FILE, improve.REPORT_TEXT, improve.TASKS_FILE]))
+            self.assertTrue((out / 'iteration-3' / 'measure').is_dir())
+            self.assertEqual(sorted(path.name for path in store.iterdir()), ['tests-3.json', 'tests-4.json',
+                                                                              'tests-5.json'])
+            self.assertEqual(sorted(path.name for path in work.iterdir()), ['rerun-3', 'rerun-4', 'rerun-5'])
+            self.assertEqual(sorted(path.name for path in (build_out / 'agent-done').iterdir()),
+                             ['facts.before-rerun-3.json', 'facts.before-rerun-4.json', 'facts.before-rerun-5.json',
+                              'facts.json'])
+            self.assertTrue(db.is_file() and source.is_file())
+            self.assertEqual(result['errors'], [])
+            self.assertTrue((out / 'iteration-5' / 'report' / improve.CLEANUP_FILE).is_file())
+
+
 class ContentChangeTest(MeasureRepoTestCase):
     def items(self, step):
         data = self.repo.read(f'tmp/loop/iteration-1/content-change/{step}.json')
