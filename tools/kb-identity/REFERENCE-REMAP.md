@@ -56,3 +56,25 @@ All original 24,039 held edges have a source table, source field, target table, 
 The 16 file-IRI facts are in Ontology Engineering. Twelve are derived and four are asserted. The assertions have two recorded source contexts, the SWRL document and the supporting example file. These source bindings stay in the ledger. The Turtle exporter currently recognizes a restricted set of absolute URI schemes. Treating the imported file identifiers as ordinary public IRIs during remap would change the current export and source-base contract. This case needs an explicit named-identifier and base-URI decision before it can qualify.
 
 The read-only check does not resolve all retained-data admission decisions, source history or consumer changes. It keeps the canonical-write gate closed.
+
+## Further qualification
+
+The two remaining Engineering definition anchors reproduce the reviewed text against NASA-STD-8739.8B, approved 2022-09-08. Safe State uses §3.2, printed and PDF page 15, Docling `#/texts/285`. System Safety uses §3.2, page 18, Docling `#/texts/312`. The projection records these anchors alongside the exact shared historical locator and span. It leaves the historical passage intact.
+
+The [finite-proof check](FINITE-PROOF.md) contributes separately qualified occurrences after the named-edge check. The engine projects the versioned conclusion and all earlier premises without changing a stored assertion or its historical trace.
+
+An IRI-less ontology entity with an already exported scoped QName can have a stable named identity. The projection checks the existing prefix contract and uniqueness in the owning KB, requires each attached meaning to retain a located, pinned source citation, and plans the exact named IRI for the target. It does not merge entities across KBs with a shared namespace or collapse any of their meanings. The target must carry the emitted IRI explicitly if the storage ID changes. Otherwise Turtle export will derive a different IRI from the new key. [RDF 1.1 Concepts §3.2](https://www.w3.org/TR/2014/REC-rdf11-concepts-20140225/#section-IRIs)
+
+A separate read-only check of the existing Turtle selector finds one Ontology Engineering entity and language for which sorting canonical forms by the proposed meaning *version* keys changes the preferred label. The current exporter picks the first canonical form by meaning ID and does not have a separate priority field. The identity-key order retained the existing preferred label for the checked corpus. A target that stores version keys needs a precedence-preserving qualification before applying that rekey. The named-entity projection alone does not authorize a change to preferred labels.
+
+| Canonical alias | Current rows | Holds before this stage | Projected references now | Holds now |
+| --- | ---: | ---: | ---: | ---: |
+| Engineering | 67,107 | 2 | 127,218 | 0 |
+| Engineering Resources | 313,788 | 0 | 598,164 | 0 |
+| Controlled Language | 102,610 | 5,240 | 204,383 | 292 |
+| Ontology Engineering | 297,493 | 3,112 | 655,541 | 1,077 |
+| Total | 780,998 | 8,354 | 1,585,306 | 1,369 |
+
+The 6,985 newly projected references include 354 from the NASA and named-edge checks, 6,031 from finite witnesses, and 600 from 500 curated named entity anchors. The remaining 1,369 include 565 fact-source links, 420 trace links, 357 premise links and 27 meaning-to-entity links. The ontology source-graph tally counts 658 held positions. Of these, 181 still reach historical cycles without a qualified replacement, 126 have unresolved duplicate source occurrences, 253 depend on unresolved asserted occurrences, 81 have multiple qualified direct origins, 15 retain a mismatched DCAT digest and two lack an RDF extraction pin. These counts use different units.
+
+The 27 meaning links represent 24 local entities and eight source documents. Twenty-six meanings lack a recorded span digest. The other meaning belongs to a named entity with a second, unresolved source citation. The preflight keeps both meanings. The canonical projection covers 780,998 rows. The preservation inventory contains 30,389,201 input occurrences, including overlapping and historical groups. The 75 observed difference groups still require explicit retained-state decisions before there is a complete target map. The two independent PROV-O and OntoLex citations remain a separately represented pending case.

@@ -1,6 +1,7 @@
 """Inventory stored premise producers and qualify exact version transitions."""
 from argparse import ArgumentParser
 from contextlib import closing
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -13,7 +14,9 @@ from preflight import fact_context, hash_file, json_bytes, read_rules
 from remap_review import ivv_bindings, material, verified_db, verified_occurrences
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'kb'))
+from ontology import _owl2rl_changes, owl2rl_passages
 from owl2rl import transitive_sql
+from reasoning import read_only, rule_record
 from reasoning import ACTIVE_FACT
 
 
@@ -52,6 +55,33 @@ def inventory(db):
         dispositions.append(row)
     return dispositions
 
+
+
+def dated_upgrades(db, start):
+    """Build the exact loader transition plan without invoking its writer."""
+    start = date.fromisoformat(start).isoformat()
+    current = db.execute('SELECT max(as_of) FROM kb_reasoning_run').fetchone()[0]
+    if current and start <= current:
+        raise ValueError('candidate transition must follow all recorded reasoning dates')
+    prior = {r['rule_id']: r for r in inventory(db) if r['disposition'] == 'version-upgrade-required'}
+    db.set_authorizer(read_only)
+    try:
+        changes = [rule_record(r) for r in _owl2rl_changes(db, owl2rl_passages(db))]
+    finally:
+        db.set_authorizer(None)
+    if {r['rule_id'] for r in changes} != set(prior):
+        raise ValueError('actual loader changes differ from the reviewed transitions')
+    plan = []
+    for row in changes:
+        old = prior[row['rule_id']]
+        if (row['version'] != old['proposed_version'] or sha(row['body_sql']) != old['proposed_body_sha256']
+                or old['valid_from'] is not None and start <= old['valid_from']):
+            raise ValueError('loader transition version, body or effective date differs')
+        plan.append({'rule_id': row['rule_id'], 'recorded_version': old['version'],
+                     'recorded_body_sha256': old['sha256'], 'close_recorded_at': start,
+                     'new_version': row['version'], 'new_body_sha256': old['proposed_body_sha256'],
+                     'valid_from': start, 'source_passage_id': row['passage_id']})
+    return plan
 
 def projected_ids(archive, manifest, alias, source_proof=None):
     groups = [source for source in manifest['input_groups'].values() if source.get('canonical_bytes_for') == alias]
@@ -116,7 +146,7 @@ def qualify_sql(db, ids):
     return {'recorded_as_of':as_of, 'visible_projected_fact_versions':len(facts), 'rules':results}
 
 
-def read_inventory(root, manifest, archive=None, source_proof=None):
+def read_inventory(root, manifest, archive=None, source_proof=None, candidate_date=None):
     owners = {}
     for alias, pin in sorted(manifest['baseline']['tracked'].items()):
         path = verified_db(root, pin)
@@ -125,6 +155,8 @@ def read_inventory(root, manifest, archive=None, source_proof=None):
             db.execute('PRAGMA trusted_schema=OFF')
             exists = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone()
             owners[alias] = {'stored_rules':inventory(db) if exists else []}
+            if exists and candidate_date is not None:
+                owners[alias]['candidate_loader_transitions'] = dated_upgrades(db, candidate_date)
         if exists and archive is not None:
             proof = source_proof['databases'][alias] if source_proof is not None else None
             ids = projected_ids(archive, manifest, alias, proof)
@@ -144,6 +176,7 @@ def main():
     parser.add_argument('--archive-sha256')
     parser.add_argument('--source-proof', type=Path)
     parser.add_argument('--source-proof-sha256')
+    parser.add_argument('--candidate-date', help='exercise the loader plan at a hypothetical effective date')
     args = parser.parse_args()
     manifest = json.loads(args.inventory.read_text())
     root=args.checkout.resolve(strict=True)
@@ -156,10 +189,10 @@ def main():
         if not args.archive_sha256 or hash_file(args.archive)!=args.archive_sha256:
             raise ValueError('projection requires the pinned preservation archive')
         with ZipFile(args.archive) as archive:
-            result=read_inventory(root,manifest,archive,proof)
+            result=read_inventory(root,manifest,archive,proof,args.candidate_date)
         result['archive_sha256']=args.archive_sha256
     else:
-        result=read_inventory(root,manifest)
+        result=read_inventory(root,manifest,candidate_date=args.candidate_date)
     if proof is not None:
         result['source_proof_sha256']=args.source_proof_sha256
     with args.output.open('xb') as stream:
