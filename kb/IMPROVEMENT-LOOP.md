@@ -44,7 +44,7 @@
 
 9. **Run configuration**
 
-   The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files.
+   The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files. The optional key `iteration_tests` sets the tests of steps `measure` and `measure-after`: `suite` (the default) runs the full test suite, and `kb` runs the tests of the folder `tests/NAME/` of the knowledge base of the iteration (section "Reuse of measures"). `kb/improve.py` refuses each other value with the exit code 2.
 
 
 10. **Target name**
@@ -135,7 +135,7 @@ No agent and no brief names an earlier or a later target. The order lies only in
 Records of a round:
 
 - `RDIR/rounds.jsonl`: one line per round.
-- `RDIR/round-N/round.json`: the round, the launch, the seed, the block, the row, the sorted targets, the order, `boundary_rule`, the commit of `HEAD` at the start, the start, the end and the check.
+- `RDIR/round-N/round.json`: the round, the launch, the seed, the block, the row, the sorted targets, the order, `boundary_rule`, the commit of `HEAD` at the start, the content fingerprint at the start (`fingerprint`), the start, the end, the check and the stored result of the full test suite of the start (`start_tests`, section "Reuse of measures").
 - `RDIR/round-N/progress.jsonl`: one line per finished position: the position, the target, the status (`done` or `skipped`), the knowledge base, the folder `DIR`, the iteration, the path of the report of the iteration, the reason and the time.
 - `RDIR/round-N/report.json` and `report.md`: the round, the launch, the seed, the block, the row, `boundary_rule`, the order, the commits at the start and at the end, the check and, per position, the target, the status, the knowledge base, the folder, the iteration, the path of its report and the measures, finding counts and proposals of its `report.json`.
 
@@ -150,7 +150,11 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 2. **`measure`**
 
-   Code runs `kb/ontology.py gate` with the frozen checks and the output folder `DIR/iteration-N/measure/`, the competency queries of the knowledge base and the test suite. Code writes `DIR/iteration-N/measure/measures.json`. A measure that fails gets the value `unavailable`, never 0.
+   Code runs `kb/ontology.py gate` with the frozen checks and the output folder `DIR/iteration-N/measure/`, the competency queries of the knowledge base and the tests. Code writes `DIR/iteration-N/measure/measures.json`. A measure that fails gets the value `unavailable`, never 0.
+
+   The key `iteration_tests` of the run configuration sets the scope of the tests. With `suite`, code runs `python -B -m unittest discover -s tests`. With `kb`, code runs `python -B -m unittest discover -s tests/NAME -t tests` for the folder name `NAME` of the knowledge base. Without the folder `tests/NAME/`, code runs no test, and the measure of the tests holds `ran` 0 and a note. The key `tests.scope` of `measures.json` holds `suite` or `kb`.
+
+   Code takes a stored result of the tests or of the gate when the store holds a result with the same key (section "Reuse of measures"). The key `reused` of `measures.json` holds the path of the stored file for `tests` and for `gate`, or `null`. The key `seconds` holds the seconds of this step for `gate`, `held_out` and `tests`. The outputs of the step hold both keys.
 
 
 3. **`findings`**
@@ -179,7 +183,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 7. **`measure-after`**
 
-   Code runs the measures of step `measure` again, with the same frozen checks and the output folder `DIR/iteration-N/measure-after/`.
+   Code runs the measures of step `measure` again, with the same frozen checks, the same scope of the tests and the output folder `DIR/iteration-N/measure-after/`. When the iteration changed no file and no database, the keys of the tests and of the gate equal the keys of step `measure`: code then takes both stored results and runs no gate and no test (section "Reuse of measures"). The keys `reused` and `seconds` of `measures.json` record the reuse and the seconds.
 
 
 8. **`close`**
@@ -189,7 +193,22 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 9. **`report`**
 
-   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds). The section of the findings lists the key `reopened_other_target`: the findings of another target that step `findings` reopened, with their suspects, and the findings of another target that step `close` reopened, with the key `against`. The section of the changes and proposals holds the count `reopened_against`: the findings of another target that step `close` reopened. Code commits the database file. The database holds only the records of the build.
+   Code writes `DIR/iteration-N/report.md` and `report.json`. Each iteration writes the same sections in the same order: identity (knowledge base, iteration, tag, commit at the end), input and target, measures before and after, findings opened, closed and reopened, changes and proposals, failed checks, missing inputs, tasks with their task difficulty levels, task sizes and actual sizes, cost (agent calls, seconds, and for steps `measure` and `measure-after` the keys `seconds` and `reused`). The section of the findings lists the key `reopened_other_target`: the findings of another target that step `findings` reopened, with their suspects, and the findings of another target that step `close` reopened, with the key `against`. The section of the changes and proposals holds the count `reopened_against`: the findings of another target that step `close` reopened. Code commits the database file. The database holds only the records of the build.
+
+## Reuse of measures
+
+The content fingerprint is the SHA-256 of the sorted lines "path, blob hash" of each tracked file and of each untracked file that Git does not ignore, with the content of the working tree. Code reads `git ls-files -s` and `git status --porcelain -z --untracked-files=all`, runs `git hash-object` for each changed or untracked file and leaves out a removed file. A commit of an unchanged content keeps the fingerprint. A commit of a removal also keeps the fingerprint. A change of a file that Git ignores keeps the fingerprint. Without Git, no fingerprint exists.
+
+Code stores each result of the tests and of the gate with a key of its inputs:
+
+- Key of the tests: the SHA-256 of the content fingerprint and of the scope of the tests (`suite`, or `kb` with the folder name of the knowledge base). The stored file is `tests-KEY.json`.
+- Key of the gate: the SHA-256 of the content fingerprint without the database files (suffix `.sqlite3`), of the SHA-256 of the database file, of both frozen checks files, of `BUILD_OUT/build-state.json`, of the map index and of the files `cq_file` and `cq_expect` of the build state. A missing file gives the text `absent`. The stored file is `gate-KEY.json`.
+
+The store is `RDIR/measure-cache/` for an iteration of a round (key `round` of the iteration file), else `DIR/measure-cache/`. An equal key means equal inputs. With a stored file for the key, code takes the stored result and runs nothing. A stored result of the tests gets the key `reused_from`. A stored result of the gate holds the paths of the first folder, and code takes it only while that folder still holds `gate.json`. Else code runs the measure and writes the stored file. A gate result with a check of the status `ERROR` gets no stored file. A run of the tests without the line "Ran N tests" writes no stored file. Without a fingerprint, code runs each measure and stores nothing.
+
+Step `measure` of an iteration takes the results of step `measure-after` of the iteration before when the iteration before committed its database and changed nothing else. Step `measure-after` of an iteration without a change takes the results of step `measure`. The suite and the gate then run 1 time per iteration and not 2 times.
+
+With the key `iteration_tests` `kb`, steps `measure` and `measure-after` run only the tests of the knowledge base. General test files can read a database file of a knowledge base, so the full suite still runs 1 time per round: when the command `round` starts a new round, it writes the content fingerprint into `RDIR/round-N/round.json` (key `fingerprint`). When the store holds no result of the full suite for this fingerprint, the command runs the full suite 1 time, writes its output into `RDIR/round-N/start-tests.txt` and stores the result (key `start_tests` of `round.json`). With the key `iteration_tests` `suite`, step `measure` of the first iteration of the round takes this stored result.
 
 ## Iteration input
 

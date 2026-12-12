@@ -7,7 +7,8 @@ Command: uv run python -B kb/improve.py round --round-file FILE --run-config FIL
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
-findings_per_iteration. --out is the output folder of the loop. DIR lies under tmp/ or _local/ of the repository, and
+findings_per_iteration and the optional key iteration_tests (suite, the default, or kb; check_run_config refuses each
+other value). --out is the output folder of the loop. DIR lies under tmp/ or _local/ of the repository, and
 Git ignores DIR (git check-ignore). --apply-changes sets apply_changes to true for the run. Without the option, the
 command takes the key APPLY_CHANGES of .env (kb/settings.py), else the value false.
 
@@ -47,8 +48,12 @@ when the rounds of the key launch reached the key rounds. The command starts a n
 round before has a value in the key check: the next row of the block when the seed and the sorted targets equal the
 values of the round before, else row 0 of the next block (a changed seed or set takes the next even block). A launch
 below the launch of an earlier round gives the exit code 2. Records: RDIR/rounds.jsonl and RDIR/round-N/round.json
-(round, launch, seed, block, row, targets, order, boundary_rule, commit of HEAD, start, end, check) and
-RDIR/round-N/progress.jsonl (position, target, status done or skipped, kb, out, iteration, report, reason, at). --skip
+(round, launch, seed, block, row, targets, order, boundary_rule, commit of HEAD, fingerprint, start, end, check,
+start_tests) and RDIR/round-N/progress.jsonl (position, target, status done or skipped, kb, out, iteration, report,
+reason, at). A new round gets the key fingerprint (tree_fingerprint of the repository). When the store
+RDIR/measure-cache/ holds no result of the full test suite for this fingerprint, the command runs the full suite 1 time
+(output RDIR/round-N/start-tests.txt, round_start_tests) and stores the result; the key start_tests holds the path of
+the stored file, or null. --skip
 TEXT writes the progress line skipped with the reason for the current position. --close TEXT sets check to
 {"status": "not run", "reason": TEXT} and end when each position has a progress line, and writes the report of the
 round (round_report: RDIR/round-N/report.json and report.md with the seed, the order, the commits at the start and at
@@ -99,12 +104,34 @@ Step measure (step_measure, function measure): the command runs kb/ontology.py g
 database of the key db with the frozen checks of step start, the output folder DIR/iteration-N/measure/, the
 competency query file and the expectation file of BUILD_OUT/build-state.json (keys cq_file and cq_expect) and the map
 index BUILD_OUT/spans/maps/_index.json with the map root out=BUILD_OUT. The command runs the held-out competency
-questions of the key held_out (a competency question SQL file, function ontology.competency) and the test suite
-(python -B -m unittest discover -s tests in the repository). The command copies the open_work entries of
-BUILD_OUT/build-state.json to DIR/iteration-N/measure/open-work.json and writes DIR/iteration-N/measure/measures.json.
-A measure that fails gets the value unavailable, never 0, and the key errors holds the cause. The command writes each
-failed measure into DIR/iteration-N/to-review.md at the moment of the failure. The loop reads the build folder and the
-database and writes into neither.
+questions of the key held_out (a competency question SQL file, function ontology.competency) and the tests
+(test_command): with iteration_tests suite the test suite (python -B -m unittest discover -s tests in the repository),
+with iteration_tests kb the tests of the knowledge base (python -B -m unittest discover -s tests/NAME -t tests for the
+folder name NAME of the knowledge base). Without the folder tests/NAME, the measure of the tests holds ran 0 and a
+note, and the command runs no test. The key tests.scope of measures.json holds suite or kb. The command copies the
+open_work entries of BUILD_OUT/build-state.json to DIR/iteration-N/measure/open-work.json and writes
+DIR/iteration-N/measure/measures.json. A measure that fails gets the value unavailable, never 0, and the key errors
+holds the cause. The command writes each failed measure into DIR/iteration-N/to-review.md at the moment of the
+failure. The loop reads the build folder and the database and writes into neither.
+
+Reuse of measures (section "Reuse of measures" of kb/IMPROVEMENT-LOOP.md): the command stores each result of the tests
+and of the gate in the store RDIR/measure-cache/ (an iteration of a round, key round of the iteration file), else
+DIR/measure-cache/ (measure_store). tree_fingerprint(root, skip_suffixes) gives the content fingerprint of the working
+tree: the SHA-256 of the sorted lines "PATH HASH" of each tracked file and of each untracked file that Git does not
+ignore (git ls-files -s, git status --porcelain -z --untracked-files=all, git hash-object for each changed or untracked
+file; a removed file gives no line), without the files with a suffix of skip_suffixes. A commit of an unchanged
+content keeps the value, also a commit of a removal. Without Git the value is None. Key of the tests (tests_key): the SHA-256 of the fingerprint
+and of the scope (suite, or kb with the folder name). With the stored file tests-KEY.json, the command takes its
+value, adds reused_from (the path of the stored file) and runs no test; else it runs the tests and writes the file. A
+run without the line "Ran N tests" writes no file. Without a fingerprint, the command runs the tests and stores
+nothing. Key of the gate (gate_key): the SHA-256 of tree_fingerprint(root, ('.sqlite3',)), of the SHA-256 of the
+database file, of both frozen checks files, of BUILD_OUT/build-state.json, of the map index and of the files cq_file
+and cq_expect (the text absent for a missing file). With the stored file gate-KEY.json whose first folder still holds
+gate.json, the command takes the stored values of gate and competency_queries (their paths name the first folder) and
+runs no gate; else it runs the gate and writes the file. A gate result with a check of the status ERROR gets
+no stored file (gate_storable). An equal key means equal inputs. measures.json holds the key
+reused (the paths of the stored files for tests and gate, or null) and the key seconds (gate, held_out, tests: the
+seconds of this step, null for a measure that the step did not run). The outputs of the step hold both keys.
 
 Step findings (step_findings): each row of a defect list of the gate (defect_lists), each failing test and each
 open_work entry of the build state gives a defect. A finding groups the defects with the same check name and the same
@@ -296,7 +323,8 @@ REPORT_SECTIONS in this order: identity (knowledge base, iteration, tag, commit 
 commit), input and target, measures before and after, findings opened, closed and reopened, changes and proposals,
 failed checks, missing inputs (refusals, unavailable measures, steps failed or not done), tasks (lines of
 DIR/iteration-N/tasks.jsonl), cost (agent calls: the tasks of agents; seconds of the tasks and of the
-iteration). The section findings holds the key reopened_other_target: findings (the list of findings.json, with
+iteration; key measures: per step measure and measure-after the keys seconds and reused of its outputs). The section
+findings holds the key reopened_other_target: findings (the list of findings.json, with
 suspects) and close (the list of close.json, each with the key against). The section changes and proposals holds the
 count reopened_against (the reopened lines of another target of step close). The step needs no other step: a section
 of a step without output holds empty values.
@@ -350,6 +378,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 
 import build
 import ontology
@@ -409,6 +438,8 @@ TARGET_KINDS = {
     'files': (('paths',), ()),
 }
 RUN_CONFIG_KEYS = ('difficulty_levels', 'agents_per_step', 'findings_per_iteration')
+RUN_CONFIG_OPTIONAL = ('iteration_tests',)
+ITERATION_TESTS = ('suite', 'kb')
 DIFFICULTY_LEVELS = ('1', '2', '3', '4')
 CHECK_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$')
 CQ_ID = re.compile(r'^\|\s*(CQ-[\w-]+)\s*\|', re.M)
@@ -461,6 +492,53 @@ def git(root, *args):
     return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True)
 
 
+def tree_fingerprint(root, skip_suffixes=()):
+    """The content fingerprint of the working tree of root (module text, "Reuse of measures"): the SHA-256 of the
+    sorted lines "PATH HASH" of each tracked file and of each untracked file that Git does not ignore, with the content
+    of the working tree, without the files with a suffix of skip_suffixes. A removed file gives no line, so a commit
+    of the removal keeps the value. None without Git."""
+    def run_git(*args, data=None):
+        result = subprocess.run(['git', '-C', str(root), *args], capture_output=True, input=data)
+        if result.returncode != 0:
+            raise OSError(result.stderr.decode('utf-8', 'replace').strip())
+        return result.stdout
+
+    try:
+        listed = run_git('ls-files', '-s', '-z')
+        status = run_git('--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all')
+    except OSError:
+        return None
+    hashes = {}
+    for record in listed.split(b'\0'):
+        if record:
+            meta, _, path = record.partition(b'\t')
+            hashes[path] = meta.split()[1]
+    changed, tokens = [], iter(status.split(b'\0'))
+    for token in tokens:
+        if len(token) < 4:
+            continue
+        code, path = token[:2], token[3:]
+        if b'R' in code or b'C' in code:
+            next(tokens, None)  # the source path of a rename or a copy
+        full = Path(root) / os.fsdecode(path)
+        if os.path.lexists(full) and not full.is_dir():
+            changed.append(path)
+        elif not os.path.lexists(full):
+            hashes.pop(path, None)
+    if changed:
+        try:
+            out = run_git('hash-object', '--stdin-paths', data=b'\n'.join(changed) + b'\n')
+        except OSError:
+            return None
+        values = out.split()
+        if len(values) != len(changed):
+            return None
+        hashes.update(zip(changed, values))
+    suffixes = tuple(suffix.encode('utf-8') for suffix in skip_suffixes)
+    lines = sorted(path + b' ' + value for path, value in hashes.items() if not (suffixes and path.endswith(suffixes)))
+    return hashlib.sha256(b'\n'.join(lines)).hexdigest()
+
+
 def out_dir(root, value):
     """The output folder DIR as an absolute path. Refusal when DIR lies outside tmp/ and _local/ of root or when Git
     does not ignore DIR (git check-ignore)."""
@@ -501,10 +579,12 @@ def text_list(value):
 def check_run_config(config):
     """The refusal texts of the run configuration: the keys difficulty_levels (object with keys 1 to 4, each value a
     non-empty JSON object), agents_per_step (object with a step of STEPS as key and a positive integer as value) and
-    findings_per_iteration (positive integer). Each key is required. Another key is refused."""
+    findings_per_iteration (positive integer). Each key is required. The optional key iteration_tests takes a value of
+    ITERATION_TESTS. Another key is refused."""
     if not isinstance(config, dict):
         return ['run configuration: no JSON object']
-    errors = [f'run configuration: key {key} unknown' for key in config if key not in RUN_CONFIG_KEYS]
+    errors = [f'run configuration: key {key} unknown' for key in config
+              if key not in RUN_CONFIG_KEYS + RUN_CONFIG_OPTIONAL]
     errors += [f'run configuration: key {key} missing' for key in RUN_CONFIG_KEYS if key not in config]
     levels = config.get('difficulty_levels')
     if 'difficulty_levels' in config:
@@ -528,6 +608,8 @@ def check_run_config(config):
                     errors.append(f'run configuration: agents_per_step {step} is no positive integer')
     if 'findings_per_iteration' in config and not positive_int(config['findings_per_iteration']):
         errors.append('run configuration: findings_per_iteration is no positive integer')
+    if 'iteration_tests' in config and config['iteration_tests'] not in ITERATION_TESTS:
+        errors.append(f'run configuration: iteration_tests is no value of {", ".join(ITERATION_TESTS)}')
     return errors
 
 
@@ -907,7 +989,7 @@ def target_name_of(entry):
 
 def step_context(root, out, state, entry, config, iteration, step, done, round_info=None):
     """The context of one step. round_info: null, or the round of an iteration of a round (round, seed, position,
-    positions); it holds no order."""
+    positions, rdir: the folder of the store of the measures); it holds no order."""
     folder = Path(out) / f'iteration-{iteration}' / step
     return dict(root=Path(root), out=Path(out), iteration=iteration, entry=entry, run_config=config,
                 kb_name=Path(entry['kb']).name, apply_changes=state['options']['apply_changes'], step=step,
@@ -1232,13 +1314,28 @@ def test_id(name, inner):
     return inner if inner.endswith(f'.{name}') or inner == name else f'{inner}.{name}'
 
 
-def test_measures(root, folder):
-    """Run the test suite of the repository root (python -B -m unittest discover -s tests) and write its output to
-    folder/tests.txt. Result: ran, failures, errors, failed (a list of [kind, test identifier], kind failure or
-    error). ValueError when the output holds no line Ran N tests."""
-    result = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests'], cwd=root,
-                            capture_output=True, text=True)
-    (folder / 'tests.txt').write_text(result.stdout + result.stderr, encoding='utf-8')
+MEASURE_CACHE = 'measure-cache'
+START_TESTS = 'start-tests.txt'
+
+
+def test_command(scope, name=None):
+    """The test command of the scope: suite, the test suite (python -B -m unittest discover -s tests); kb, the tests of
+    the folder tests/NAME of the knowledge base (python -B -m unittest discover -s tests/NAME -t tests)."""
+    command = [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests']
+    if scope == 'kb':
+        command[-1] = f'tests/{name}'
+        command += ['-t', 'tests']
+    return command
+
+
+def test_measures(root, output, command):
+    """Run the test command command in the repository root and write its output to the file output. Result: ran,
+    failures, errors, failed (a list of [kind, test identifier], kind failure or error). ValueError when the output
+    holds no line Ran N tests."""
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    output.write_text(result.stdout + result.stderr, encoding='utf-8')
     ran = RAN_TESTS.search(result.stderr)
     if ran is None:
         raise ValueError(f'the test suite gave no line "Ran N tests" (exit code {result.returncode})')
@@ -1252,7 +1349,72 @@ def test_measures(root, folder):
               for kind, name, inner in FAILED_TEST.findall(result.stderr)]
     return dict(ran=int(ran.group(1)), failures=counts.get('failures', 0), errors=counts.get('errors', 0),
                 skipped=counts.get('skipped', 0), failed=failed, returncode=result.returncode,
-                output=str(folder / 'tests.txt'))
+                output=str(output))
+
+
+def store_key(*parts):
+    return hashlib.sha256('\n'.join(str(part) for part in parts).encode('utf-8')).hexdigest()
+
+
+def tests_key(fingerprint, scope, name=None):
+    """The key of a stored result of the tests: the SHA-256 of the content fingerprint and of the scope (suite, or kb
+    with the folder name of the knowledge base)."""
+    return store_key('tests', fingerprint, scope if scope == 'suite' else f'{scope}:{name}')
+
+
+def measure_store(context):
+    """The store of the measures: RDIR/measure-cache/ for an iteration of a round, else DIR/measure-cache/."""
+    rdir = (context.get('round') or {}).get('rdir')
+    return Path(rdir if rdir else context['out']) / MEASURE_CACHE
+
+
+def stored_value(path):
+    """The JSON object of the stored file path, or None for an absent file or a file without a JSON object."""
+    try:
+        value = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def file_digest(path):
+    """The SHA-256 of the file path, or the text absent for no path or a missing file."""
+    return sha256(path) if path and Path(path).is_file() else 'absent'
+
+
+def tests_result(root, output, store, scope, name):
+    """The measure of the tests (module text, "Reuse of measures"). Result: (value, path of the stored file that the
+    value reuses, or None)."""
+    if scope == 'kb' and not (Path(root) / 'tests' / name).is_dir():
+        return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], returncode=None, output=None, scope=scope,
+                    note=f'no folder tests/{name}: the command ran no test'), None
+    fingerprint = tree_fingerprint(root)
+    path = None if fingerprint is None else Path(store) / f'tests-{tests_key(fingerprint, scope, name)}.json'
+    stored = stored_value(path) if path else None
+    if stored is not None and isinstance(stored.get('tests'), dict):
+        return dict(stored['tests'], reused_from=str(path)), path
+    value = dict(test_measures(root, output, test_command(scope, name)), scope=scope)
+    if path is not None:
+        write_json(path, dict(fingerprint=fingerprint, scope=scope, kb=name if scope == 'kb' else None, tests=value,
+                              at=now()))
+    return value, None
+
+
+def gate_key(root, db, start, build_out, inputs):
+    """The key of a stored result of the gate (module text, "Reuse of measures"), or None without a fingerprint."""
+    fingerprint = tree_fingerprint(root, ('.sqlite3',))
+    if fingerprint is None:
+        return None
+    files = [db, start['checks'][GENERIC_CHECKS]['file'], start['checks'][KB_CHECKS]['file'],
+             Path(build_out) / build.STATE_FILE, inputs['maps_index'],
+             *(repo_path(root, inputs[key]) if inputs.get(key) else None for key in ('cq_file', 'cq_expect'))]
+    return store_key('gate', fingerprint, *(file_digest(file) for file in files))
+
+
+def gate_storable(gate):
+    """True when no check of the gate measures gate has the status ERROR: a stored file keeps no failure of a cause
+    outside the key, for example a lock of the database file (module text, "Reuse of measures")."""
+    return not any(value.get('status') == 'ERROR' for value in (gate.get('checks') or {}).values())
 
 
 def measure(context):
@@ -1285,16 +1447,33 @@ def measure(context):
                   map_roots={build.load_sources.MAP_ROOT: str(build_out)},
                   cq_file=(build_state or {}).get('cq_file'), cq_expect=(build_state or {}).get('cq_expect'))
     measures['gate_inputs'] = inputs
+    store = measure_store(context)
+    reused = measures['reused'] = dict(tests=None, gate=None)
+    seconds = measures['seconds'] = dict(gate=None, held_out=None, tests=None)
+    clock = time.monotonic()
     try:
-        gate = gate_measures(run_gate(db, folder, start['checks'][GENERIC_CHECKS]['file'],
-                                      start['checks'][KB_CHECKS]['file'], inputs))
-        measures['gate'] = dict(file=str(folder / 'gate.json'), checks=gate['checks'], violates=gate['violates'],
-                                options=gate['options'])
-        measures['competency_queries'] = gate['competency_queries']
+        key = gate_key(root, db, start, build_out, inputs)
+        path = None if key is None else store / f'gate-{key}.json'
+        stored = stored_value(path) if path else None
+        if (stored is not None and isinstance(stored.get('gate'), dict) and stored.get('folder')
+                and (Path(stored['folder']) / 'gate.json').is_file()):
+            measures['gate'], measures['competency_queries'] = stored['gate'], stored['competency_queries']
+            reused['gate'] = str(path)
+        else:
+            gate = gate_measures(run_gate(db, folder, start['checks'][GENERIC_CHECKS]['file'],
+                                          start['checks'][KB_CHECKS]['file'], inputs))
+            measures['gate'] = dict(file=str(folder / 'gate.json'), checks=gate['checks'], violates=gate['violates'],
+                                    options=gate['options'])
+            measures['competency_queries'] = gate['competency_queries']
+            if path is not None and gate_storable(measures['gate']):
+                write_json(path, dict(folder=str(folder), gate=measures['gate'],
+                                      competency_queries=measures['competency_queries'], at=now()))
     except Exception as error:  # a measure that fails gets the value unavailable
         measures['gate'] = measures['competency_queries'] = UNAVAILABLE
         failed('gate', error, db)
+    seconds['gate'] = round(time.monotonic() - clock, 3)
     if entry.get('held_out'):
+        clock = time.monotonic()
         try:
             as_of = frozen_checks(start).get('as_of')
             if as_of is None:
@@ -1303,11 +1482,17 @@ def measure(context):
         except Exception as error:
             measures['held_out'] = UNAVAILABLE
             failed('held_out', error, repo_path(root, entry['held_out']))
+        seconds['held_out'] = round(time.monotonic() - clock, 3)
+    clock = time.monotonic()
     try:
-        measures['tests'] = test_measures(root, folder)
+        scope = (context.get('run_config') or {}).get('iteration_tests', 'suite')
+        measures['tests'], path = tests_result(root, folder / 'tests.txt', store, scope, context.get('kb_name')
+                                               or Path(entry['kb']).name)
+        reused['tests'] = None if path is None else str(path)
     except Exception as error:
         measures['tests'] = UNAVAILABLE
         failed('tests', error, folder / 'tests.txt')
+    seconds['tests'] = round(time.monotonic() - clock, 3)
     if build_state is None:
         measures['build_open_work'] = UNAVAILABLE
     else:
@@ -1317,7 +1502,7 @@ def measure(context):
     write_json(folder / 'measures.json', measures)
     return dict(measures=str(folder / 'measures.json'),
                 unavailable=sorted(key for key in ('gate', 'competency_queries', 'held_out', 'tests', 'build_open_work')
-                                   if measures.get(key) == UNAVAILABLE))
+                                   if measures.get(key) == UNAVAILABLE), reused=reused, seconds=seconds)
 
 
 def step_measure(context):
@@ -3795,7 +3980,9 @@ def step_report(context):
         cost=dict(agent_calls=sum(task.get('rounds') or 1 for task in tasks
                                   if task.get('agent') and task.get('origin') != 'code'),
                   task_seconds=sum(task['seconds'] for task in tasks if isinstance(task.get('seconds'), (int, float))),
-                  iteration_seconds=seconds_between((line or {}).get('start'), end)))
+                  iteration_seconds=seconds_between((line or {}).get('start'), end),
+                  measures={name: {key: (outputs.get(name) or {}).get(key) for key in ('seconds', 'reused')}
+                            for name in ('measure', 'measure-after')}))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
@@ -3937,8 +4124,32 @@ def new_round(root, rounds, data):
     previous_last = rounds[start - 1]['order'][-1] if start else None
     order, boundary_rule = latin_order(targets, data['seed'], block, row, previous_last)
     return dict(round=len(rounds) + 1, launch=data['launch'], seed=data['seed'], block=block, row=row,
-                targets=targets, order=order, boundary_rule=boundary_rule, commit=head_commit(root), start=now(),
-                end=None, check=None)
+                targets=targets, order=order, boundary_rule=boundary_rule, commit=head_commit(root),
+                fingerprint=tree_fingerprint(root), start=now(), end=None, check=None, start_tests=None)
+
+
+def round_start_tests(root, rdir, record):
+    """The full test suite 1 time at the start of a round (module text): without a stored result of the suite for the
+    key fingerprint of the round record in RDIR/measure-cache/, run the suite (output RDIR/round-N/start-tests.txt)
+    and store the result. Result: the path of the stored file, or None without a fingerprint or without the line Ran N
+    tests (the cause goes to the error output)."""
+    fingerprint = record.get('fingerprint')
+    if not fingerprint:
+        print(f'round {record["round"]}: no content fingerprint (Git not available); the command runs no test suite',
+              file=sys.stderr)
+        return None
+    path = Path(rdir) / MEASURE_CACHE / f'tests-{tests_key(fingerprint, "suite")}.json'
+    stored = stored_value(path)
+    if stored is not None and isinstance(stored.get('tests'), dict):
+        return str(path)
+    output = round_folder(rdir, record['round']) / START_TESTS
+    try:
+        value = dict(test_measures(root, output, test_command('suite')), scope='suite')
+    except (OSError, ValueError) as error:
+        print(f'round {record["round"]}: the test suite gave no result ({error}); output {output}', file=sys.stderr)
+        return None
+    write_json(path, dict(fingerprint=fingerprint, scope='suite', kb=None, tests=value, at=now()))
+    return str(path)
 
 
 def next_line(record, progress):
@@ -4029,6 +4240,8 @@ def round_state(root, rdir, data, skip=None, close=None):
             return dict(next='launch-complete', launch=data['launch'], rounds=count)
         last = new_round(root, rounds, data)
         rounds.append(last)
+        write_round(rdir, rounds)
+        last['start_tests'] = round_start_tests(root, rdir, last)
         write_round(rdir, rounds)
     progress_path = round_folder(rdir, last['round']) / PROGRESS_FILE
     progress = read_records(progress_path, 'progress file')
@@ -4159,8 +4372,9 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     print(f'maximum agent count: {counts["agents"]} ({counts["iterations"]} iterations x {counts["agents_per_round"]} '
           f'agents per round x {counts["rounds"]} rounds); round count: {counts["rounds"]} per step '
           f'(one work round, one review, one fix)')
-    round_info = None if position is None else {key: position[key] for key in ('round', 'seed', 'position',
-                                                                               'positions')}
+    round_info = None if position is None else dict({key: position[key] for key in ('round', 'seed', 'position',
+                                                                                    'positions')},
+                                                    rdir=str(position['rdir']))
     code = run(root, out, state, data['iterations'], config, steps, round_info)
     if code == 0 and position is not None:
         finish_position(position, data['iterations'][0], out, state['first_iteration'])
