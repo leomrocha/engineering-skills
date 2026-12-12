@@ -39,6 +39,22 @@ class FiniteProofTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM kb_fact ORDER BY fact_id').fetchall(), before)
             self.assertEqual(frozen_rounds(db, keys[:1], values, producers, [rule], lambda *_: True), {})
 
+    def test_three_ontology_owners_rehearse_nine_versioned_transitions(self):
+        count = 0
+        for owner in ('engineering', 'ontology-engineering', 'controlled-language'):
+            with self.subTest(owner=owner), closing(new_db()) as db:
+                retro_version(db)
+                schedule = dated_upgrades(db, AS_OF)
+                old = db.execute('SELECT rule_id,body_sql FROM kb_inference_rule WHERE version=1').fetchall()
+                result = ontology.load_owl2rl(db, valid_from=AS_OF)
+                self.assertEqual(len(result['added']), len(schedule))
+                self.assertEqual(db.execute('SELECT rule_id,body_sql FROM kb_inference_rule WHERE version=1').fetchall(),
+                                 old)
+                self.assertEqual(db.execute('SELECT count(*) FROM kb_inference_rule WHERE version=2 AND valid_from=?',
+                                            (AS_OF,)).fetchone()[0], 3)
+                count += len(schedule)
+        self.assertEqual(count, 9)
+
     def test_plan_matches_loader_at_the_exact_effective_date(self):
         with closing(new_db()) as db:
             retro_version(db)
