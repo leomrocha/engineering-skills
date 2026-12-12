@@ -52,7 +52,7 @@ class InstalledProcedures(unittest.TestCase):
         facts['procedure_approved'] = True
         self.assertEqual(self.resource('evaluate', **pin, scope=hit['scope'], facts=facts)['outcome'], 'PASS')
         self.assertIn('5.3.1.2.1', procedure['citation']['locator'])
-        md = ROOT / 'kb/rework/markdown' / (pin['id'] + '-v1.md')
+        md = ROOT / 'kb/engineering/markdown' / (pin['id'] + '-v1.md')
         self.assertIn(procedure['checklist'][-1]['criterion'], md.read_text())
         original = self.resource('source', **pin)
         self.assertEqual(original['citation']['edition_id'], decision['source']['edition_id'])

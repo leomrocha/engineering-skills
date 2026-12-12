@@ -81,7 +81,7 @@ class CivilAndHeritage(unittest.TestCase):
     def test_curzon_drawings_and_signatures(self):
         snapshot = 'curzon-drawings'
         root = Path(__file__).resolve().parents[2]
-        path = root/'kb/rework/depth'/snapshot/'cases.jsonl'
+        path = root/'kb/engineering/depth'/snapshot/'cases.jsonl'
         rows = {row['id']:row for line in path.read_text().splitlines() if (row:=json.loads(line))}
         for number, feature in [(1,'basement walls'),(6,'roof trusses')]:
             case = rows[f'curzon-{number}-complete']

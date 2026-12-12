@@ -9,7 +9,7 @@ def main():
     parser.add_argument('requirement')
     parser.add_argument('product')
     args = parser.parse_args()
-    path = Path(__file__).parent / 'rework/continuation/table72-addresses.jsonl'
+    path = Path(__file__).parent / 'engineering/table72-addresses.jsonl'
     with path.open(encoding='utf-8') as stream:
         for line in stream:
             row = json.loads(line)

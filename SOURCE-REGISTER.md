@@ -17,7 +17,7 @@ Keep the repository's MIT LICENSE and copyright notice with the software. The se
 
 The authored relationship from glossary entries to NASA-VR is a discovery aid. It carries no authority. Restricted material remains subject to the publisher's terms. The initial archive's license is retained verbatim.
 
-The rework edition register is generated from each indexed source document and edition in `kb/rework/coverage/publication-register.jsonl`. The source statements retain individual scope, limits, status, acquisition notes and section locators. Engineering Skills distributes original paraphrases, local review steps, synthetic case inputs and citation metadata. Access to a source or availability of an acquisition digest grants no separate right to redistribute the publisher file.
+The rework edition register is generated from each indexed source document and edition in `kb/engineering/coverage/publication-register.jsonl`. The source statements retain individual scope, limits, status, acquisition notes and section locators. Engineering Skills distributes original paraphrases, local review steps, synthetic case inputs and citation metadata. Access to a source or availability of an acquisition digest grants no separate right to redistribute the publisher file.
 
 The NASA *Systems Engineering Handbook*, NASA/SP-2016-6105 Rev 2, supplied the selected procedures in the source-depth increments. The edition retains its original section-page receipt and an additional whole-book receipt. The ESA BSSC guides *Guide to the software requirements definition phase* and *Guide to the software architectural design phase*, PSS-05-03 and PSS-05-04 Issue 1 Revision 1, March 1995, supplied the historical software methods. The acquisition record identifies the inspected reference copy. The workflow requires an explicit historical-method scope. A publication date alone does not establish current project applicability. Redistribution excludes the manuals, page scans and mirror text.
 
@@ -51,7 +51,7 @@ Property 1321, *The Architectural Work of Le Corbusier, an Outstanding Contribut
 
 ### Complete edition register
 
-The [0.5.20 edition register](kb/rework/continuation/complete-source-register-0520.md) lists every indexed publication and edition, publisher links, the number of cited sections and statements, and the number of resource revisions with both executable checks and fixture coverage. [SQLite table counts](kb/rework/continuation/table-counts-0520.json) include derived search tables separately by name and type.
+The [0.5.20 edition register](kb/engineering/registers/complete-source-register-0520.md) lists every indexed publication and edition, publisher links, the number of cited sections and statements, and the number of resource revisions with both executable checks and fixture coverage. [SQLite table counts](kb/engineering/registers/table-counts-0520.json) include derived search tables separately by name and type.
 
 ### European heritage and the Canadian Register
 
@@ -62,7 +62,7 @@ The Völklingen and Curzon entries preserve the distinction between published de
 
 ## 0.5.21 source additions
 
-The [complete edition register](kb/rework/continuation/complete-source-register-0521.md) identifies each publisher, edition and locator. The [table report](kb/rework/continuation/table-counts-0521.json) records exact SQLite counts.
+The [complete edition register](kb/engineering/registers/complete-source-register-0521.md) identifies each publisher, edition and locator. The [table report](kb/engineering/registers/table-counts-0521.json) records exact SQLite counts.
 
 1. The US survey workflow uses the program description and item-specific catalog metadata. Consult the rights advisory before using collection images or separately credited materials. [National Park Service](https://www.nps.gov/subjects/heritagedocumentation/collection.htm) · [Library of Congress, Emil Bach House](https://www.loc.gov/pictures/item/il0088/)
 
@@ -78,7 +78,7 @@ The European Commission Joint Research Centre's 2014 worked example for footing 
 
 ## 0.5.23 structural and simulation references
 
-The JRC floor calculations use the 2014 report, chapters 1 and 3, printed pages 21 and 89–90. Each simulation resource identifies its publisher, version or dated web representation, input and output scope, and access or reuse limits. Consult the [full edition register](kb/rework/continuation/complete-source-register-0523.md) and the software worklist. The benchmark scripts and observations in benchmarks/ are separate synthetic exercises. Solver executables and third-party packages are supplied by their respective publishers. The separate bibliography manifest records the basis for including or omitting original source files.
+The JRC floor calculations use the 2014 report, chapters 1 and 3, printed pages 21 and 89–90. Each simulation resource identifies its publisher, version or dated web representation, input and output scope, and access or reuse limits. Consult the [full edition register](kb/engineering/registers/complete-source-register-0523.md) and the software worklist. The benchmark scripts and observations in benchmarks/ are separate synthetic exercises. Solver executables and third-party packages are supplied by their respective publishers. The separate bibliography manifest records the basis for including or omitting original source files.
 
 ## ASD-STE100 Simplified Technical English, Issue 9
 

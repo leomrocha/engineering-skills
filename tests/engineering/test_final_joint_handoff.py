@@ -54,7 +54,7 @@ class FinalJointHandoff(unittest.TestCase):
         self.check(defer,dict(condition='fixture cold weather',deferred_test_scheduled=False),'FAIL')
         guide=(ROOT/'skills/engineering-discussion/references/building-programming.md').read_text()
         self.assertIn('leaves the functional test open',guide)
-        md=ROOT/'kb/rework/markdown/R-CX-SEASONAL-DEFER-v1.md'
+        md=ROOT/'kb/engineering/markdown/R-CX-SEASONAL-DEFER-v1.md'
         self.assertIn(defer['checklist'][0]['criterion'],md.read_text())
 
     @needs_old_schema

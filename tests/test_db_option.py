@@ -1,4 +1,4 @@
-"""The option --db of kb/resources.py, kb/rework/compare_sources.py, kb/rework/run_depth_cases.py and
+"""The option --db of kb/resources.py, kb/compare_sources.py, kb/run_depth_cases.py and
 skills/knowledge-search/c4_review.py: each script stops with exit code 2 when --db is absent."""
 from pathlib import Path
 import re
@@ -7,7 +7,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ('kb/resources.py', 'kb/rework/compare_sources.py', 'kb/rework/run_depth_cases.py',
+SCRIPTS = ('kb/resources.py', 'kb/compare_sources.py', 'kb/run_depth_cases.py',
            'skills/knowledge-search/c4_review.py')
 
 

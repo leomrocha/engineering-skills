@@ -99,7 +99,7 @@ Extract the ZIP into a local directory. Run the commands below from that directo
 
 2. Consult `kb/RESOURCES.md` for local resource lookup and evaluation commands. Preserve each selected revision, source edition and locator in the decision record.
 
-3. Review `kb/rework/continuation/complete-source-register-0523.md` for publication coverage and `kb/rework/continuation/table-counts-0523.json` for table counts.
+3. Review `kb/engineering/registers/complete-source-register-0523.md` for publication coverage and `kb/engineering/registers/table-counts-0523.json` for table counts.
 
 4. Keep project observations and owner approvals in project-local storage. A passing source-attribution check establishes agreement with the cited record within its stated scope.
 

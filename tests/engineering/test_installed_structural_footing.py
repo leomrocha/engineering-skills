@@ -16,7 +16,7 @@ class StructuralFooting(unittest.TestCase):
     def test_worked_quantities_and_limits(self):
         role = call('scripts/package.py','route','structural-engineer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
-        folder = ROOT / 'kb/rework/depth' / SNAPSHOT
+        folder = ROOT / 'kb/engineering/depth' / SNAPSHOT
         cases = [json.loads(line) for line in (folder / 'cases.jsonl').read_text().splitlines()]
         outputs = {'PRESSURE':(1.05,'MPa'), 'ROTATION':(8.5/6000,'1'), 'ELASTIC':(2.772,'mm')}
         for kind, (number, unit) in outputs.items():

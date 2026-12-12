@@ -23,12 +23,12 @@
 Place the publisher summaries, edition and section locators in an additive source seed. Place the new protocol and checklist revisions in a separate JSON Lines file. Review both files for content, redistribution rights and common dependencies. Pin the seed digest as `source_seed_sha256` alongside the resource, parent-file and snapshot pins in the review. Run the command below against an unused destination path. A failed build leaves the parent available.
 
 ```sh
-uv run python -B kb/rework/add_depth.py prior.sqlite3 next.sqlite3 records.jsonl source-seed.json review.json
+uv run python -B kb/add_depth.py prior.sqlite3 next.sqlite3 records.jsonl source-seed.json review.json
 ```
 
 ## Compare source authority
 
-Use `uv run python -B kb/rework/compare_sources.py --db RESOURCE_DB` with an array of pinned resource IDs and record revisions. The comparison groups by stable document identity. It returns a distinct-document count and leaves independent origin unknown across multiple documents. For a reviewed interpretation, inspect a reference with a typed `agrees_with`, `differs_in_scope`, `shares_lineage` or `contradicts` link. Each link applies to its stated proposition and scope. A retrieval result or a count does not set authority or establish a new rule.
+Use `uv run python -B kb/compare_sources.py --db RESOURCE_DB` with an array of pinned resource IDs and record revisions. The comparison groups by stable document identity. It returns a distinct-document count and leaves independent origin unknown across multiple documents. For a reviewed interpretation, inspect a reference with a typed `agrees_with`, `differs_in_scope`, `shares_lineage` or `contradicts` link. Each link applies to its stated proposition and scope. A retrieval result or a count does not set authority or establish a new rule.
 
 The source fallback returns the source section, historical edition and indexed paraphrase. For a separately pinned PDF or source file it also returns the matching edition representation and digest. A historical snapshot keeps the source pointer used by its resource revision. Use the source ledger to identify newer locator corrections before making a new decision.
 

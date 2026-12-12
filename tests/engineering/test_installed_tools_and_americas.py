@@ -69,7 +69,7 @@ class ToolsAndAmericas(unittest.TestCase):
             with self.subTest(snapshot=snapshot):
                 citation, check = self.assessment('architect',snapshot,resource)
                 self.assertTrue(citation['locator'])
-                path = root / 'kb/rework/depth' / snapshot / 'cases.jsonl'
+                path = root / 'kb/engineering/depth' / snapshot / 'cases.jsonl'
                 cases = [json.loads(line) for line in path.read_text().splitlines()]
                 selected = [case for case in cases if case['resource_id']==resource]
                 self.assertTrue({'PASS','FAIL','UNKNOWN'} <= {case['expected'] for case in selected})
