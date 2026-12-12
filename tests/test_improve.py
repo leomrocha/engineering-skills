@@ -826,6 +826,26 @@ def content_change_steps():
     return steps
 
 
+class ImportedSubjectsTest(MeasureRepoTestCase):
+    def test_subject_with_facts_of_a_structured_source_only_is_imported(self):
+        with contextlib.closing(sqlite3.connect(self.repo.db)) as con, con:
+            for edition, arguments in (('ed:S-1', 'cut --format docling'), ('ed:S-2', improve.build.RDF_CUT)):
+                con.execute('INSERT INTO src_extraction_record(edition_id, tool, tool_version, arguments, heading, '
+                            'text_sha256, extracted_on, verified_on, span_count) VALUES (?,?,?,?,?,?,?,?,?)',
+                            (edition, 'kb/passages.py', '1', arguments, 'h', '0' * 64, '2026-12-12', '2026-12-12', 1))
+            facts = [('ex:Beta', 'psg:S-2:0001'), ('ex:Delta', 'psg:S-2:0001'), ('ex:Alpha', 'psg:S-1:0001'),
+                     ('ex:Gamma', 'psg:S-2:0001'), ('ex:Gamma', 'psg:S-1:0001')]
+            for number, (subject, passage) in enumerate(facts):
+                con.execute('INSERT INTO kb_fact(fact_id, subject, predicate, object, object_kind, origin, '
+                            'passage_id) VALUES (?,?,?,?,?,?,?)',
+                            (f'f{number}', subject, 'rdf:type', 'owl:Class', 'entity', 'asserted', passage))
+        index = improve.RecordIndex(self.repo.db)
+        try:
+            self.assertEqual(index.imported_subjects(), {'ex:Beta', 'ex:Delta'})
+        finally:
+            index.close()
+
+
 class ContentChangeTest(MeasureRepoTestCase):
     def items(self, step):
         data = self.repo.read(f'tmp/loop/iteration-1/content-change/{step}.json')
@@ -2200,6 +2220,7 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                           (('start', 'done'), ('measure', 'done'), ('findings', 'done'), ('select', 'failed'))])
         self.assertEqual(lines[2]['actual_size'],
                          {'findings': findings['count'], 'inside_target': findings['inside_target'],
+                          'imported': findings['imported'],
                           'opened': findings['opened'] if isinstance(findings['opened'], int)
                           else len(findings['opened']),
                           'reopened': findings['reopened'] if isinstance(findings['reopened'], int)

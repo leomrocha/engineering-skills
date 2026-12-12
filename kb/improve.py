@@ -187,8 +187,12 @@ file. The check name of a gate defect is SECTION.NAME.LIST (for example
 source.closure.decision_without_review), of a failing test tests.failure or tests.error, of an open_work entry
 build.COMMAND.LIST. The cause is content for a gate defect and an open_work entry, unclassified for a competency
 question, builder for a failing test. Each message of the list errors of the check derived.check_owl with consistent
-false gives a defect with the check name derived.check_owl.errors, the message as item key and the cause content. The
-command keeps the findings inside the target (in_target), writes a line of
+false gives a defect with the check name derived.check_owl.errors, the message as item key and the cause content. A
+finding of the cause content whose item key is the subject of an imported entity (RecordIndex.imported_subjects: each
+asserted fact of the subject cites a passage of a structured source, extraction record build.RDF_CUT, and no meaning
+of its entity cites another passage) gets the cause imported (IMPORTED_CAUSE): no agent of the build fixes the content
+of a structured source. findings.json and the outputs of the step hold the count imported of these findings inside the
+target. The command keeps the findings inside the target (in_target), writes a line of
 DIR/findings.jsonl for each and updates the line of a finding that an earlier iteration recorded: last iteration,
 count of affected records, and the target name of the iteration in the key targets. A finding line holds the keys
 targets (the sorted target names), reopened_by (null, or iteration, step and target_name of the last reopening) and
@@ -203,7 +207,7 @@ commit of step start; an empty list when a commit is absent). The outputs of the
 reopened_other_target.
 
 Step select (step_select): the command keeps the open and reopened findings of DIR/iteration-N/findings/findings.json
-that the input reaches (reached_by), orders them by the count of affected records (descending), then by the check
+without the cause imported that the input reaches (reached_by), orders them by the count of affected records (descending), then by the check
 name and the item key, and keeps the first findings_per_iteration findings. An input entry of kind sources reaches a
 finding whose records name a document of a source of the entry (RecordIndex.source_documents). An input entry of kind
 pages reaches a finding whose records name a passage psg:ID:* with a locator page p.N inside a page or a range of the
@@ -1728,6 +1732,26 @@ DIGEST_COLUMNS = {'src_extraction_record': ('text_sha256',)}
 RECORDS_START_FILE = 'records-start.json'
 
 
+# The cause of a finding on an imported entity (module text, step findings): no agent of the build fixes the content of
+# a structured source, so step select and step content-change skip these findings.
+IMPORTED_CAUSE = 'imported'
+IMPORTED_SUBJECTS_SQL = """
+WITH rdf_passage AS (
+  SELECT p.passage_id FROM src_source_passage p
+  JOIN document_section s ON s.section_id = p.section_id
+  JOIN src_extraction_record x ON x.edition_id = s.edition_id
+  WHERE x.arguments = ?),
+subject_origin AS (
+  SELECT subject,
+         MAX(passage_id IN (SELECT passage_id FROM rdf_passage)) AS structured,
+         MAX(passage_id IS NOT NULL AND passage_id NOT IN (SELECT passage_id FROM rdf_passage)) AS other
+  FROM kb_fact WHERE origin = 'asserted' GROUP BY subject)
+SELECT subject FROM subject_origin WHERE structured = 1 AND other = 0
+  AND NOT EXISTS (SELECT 1 FROM kb_entity e JOIN kb_meaning m ON m.entity_id = e.entity_id
+                  WHERE subject IN (e.iri, e.entity_id) AND m.passage_id IS NOT NULL
+                    AND m.passage_id NOT IN (SELECT passage_id FROM rdf_passage))"""
+
+
 class RecordIndex:
     """The records of the database db (read-only) that a text of a defect row names: the domains, the documents and
     the written forms of a meaning, an entity, a lexical form, an occurrence, a passage, a section, an edition or a
@@ -1740,6 +1764,14 @@ class RecordIndex:
 
     def close(self):
         self.con.close()
+
+    def imported_subjects(self):
+        """The subjects of the imported entities (module text, step findings): each subject of an asserted fact whose
+        asserted facts all cite a passage of a structured source (extraction record build.RDF_CUT), and whose
+        entity has no meaning that cites another passage."""
+        tables = ('kb_fact', 'kb_entity', 'kb_meaning', 'src_source_passage', 'document_section',
+                  'src_extraction_record')
+        return self.values(tables, IMPORTED_SUBJECTS_SQL, (build.RDF_CUT,))
 
     def values(self, tables, sql, args):
         if not set(tables) <= self.tables:
@@ -1996,9 +2028,13 @@ def step_findings(context):
         domains = {number: index.domain_tree(target['domain_id']) for number, target in enumerate(entry['target'])
                    if target['kind'] == 'domain'}
         inside, outside = [], []
+        imported = index.imported_subjects()
         for finding in found.values():
             refs = index.row_refs(finding['rows'])
-            record = dict(check=finding['check'], item=finding['item'], cause=finding['cause'],
+            cause = finding['cause']
+            if cause == 'content' and isinstance(finding['item'], str) and finding['item'] in imported:
+                cause = IMPORTED_CAUSE
+            record = dict(check=finding['check'], item=finding['item'], cause=cause,
                           measure=finding['measure'], affected=len(finding['rows']),
                           refs={key: sorted(value) for key, value in refs.items()})
             record['target'] = in_target(record, entry['target'], domains)
@@ -2042,12 +2078,13 @@ def step_findings(context):
                           closed_by=line['closed_by'],
                           suspects=suspect_commits(root, context['out'], line['closed_by'], commit)))
     write_jsonl(path, lines)
+    imported_count = sum(1 for record in inside if record['cause'] == IMPORTED_CAUSE)
     write_json(folder / 'findings.json', dict(iteration=iteration, kb=entry['kb'], measured=measured,
                                               defects=sum(len(f['rows']) for f in found.values()),
                                               findings=len(found), inside_target=len(inside), records=inside,
-                                              reopened_other_target=other))
+                                              imported=imported_count, reopened_other_target=other))
     return dict(findings=str(folder / 'findings.json'), file=str(path), count=len(found), inside_target=len(inside),
-                opened=opened, reopened=reopened, reopened_other_target=len(other))
+                opened=opened, reopened=reopened, imported=imported_count, reopened_other_target=len(other))
 
 
 def input_scope(db, inputs):
@@ -2078,6 +2115,8 @@ def step_select(context):
     candidates, reached = [], []
     for record in data['records']:
         if status.get(finding_key(entry['kb'], record['check'], record['item'])) not in OPEN_STATUSES:
+            continue
+        if record['cause'] == IMPORTED_CAUSE:
             continue
         candidates.append(record)
         record = dict(record, status=status[finding_key(entry['kb'], record['check'], record['item'])],
@@ -2637,7 +2676,7 @@ def step_content_change(context):
     for record in data['records']:
         key = finding_key(entry['kb'], record['check'], record['item'])
         step = build_step_of(record)
-        if status.get(key) not in OPEN_STATUSES or step not in items:
+        if status.get(key) not in OPEN_STATUSES or step not in items or record['cause'] == IMPORTED_CAUSE:
             continue
         reached = reached_by(record, entry['input'], scope)
         if not reached:
@@ -4157,6 +4196,8 @@ def step_report(context):
                       no_record=(close or {}).get('no_record', []),
                       no_iteration_record=(close or {}).get('no_iteration_record', []),
                       unmeasured=(close or {}).get('unmeasured', []),
+                      imported_open=sum(1 for record in all_lines if record.get('cause') == IMPORTED_CAUSE
+                                        and record['status'] in OPEN_STATUSES),
                       reopened_other_target=dict(
                           findings=(findings or {}).get('reopened_other_target', []),
                           close=[dict(item, against=(close or {}).get('against'))
