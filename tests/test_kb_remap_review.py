@@ -13,9 +13,26 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/kb-identity"), str(ROOT / "kb")]
 
 from preflight import identifiers, json_bytes, read_rules, record_id  # noqa: E402
-from owl2rl import transitive_sql  # noqa: E402
+from ontology import _iri  # noqa: E402
 from reasoning import compile_pattern, fact_id  # noqa: E402
-from remap_review import declared_links, qualify, rewrite_rule_pattern, rewrite_target  # noqa: E402
+from remap_review import (  # noqa: E402
+    bind_fact_occurrences, declared_links, fact_activity, ivv_fact_anchor, qualify, rewrite_rule_pattern,
+    rewrite_target, statement_entity_binding,
+)
+
+
+# Stored pre-migration OWL2 RL transitive query shape, with the predicate bound as a parameter.
+LEGACY_TRANSITIVE_SQL = """WITH RECURSIVE tp(p) AS (SELECT ?),
+edge(x,p,y) AS (
+    SELECT f.subject,f.predicate,f.object FROM active_fact f JOIN tp ON f.predicate=tp.p
+    WHERE f.object_kind='entity'
+),
+reach(x,p,z,y) AS (
+    SELECT x,p,y,y FROM edge
+    UNION SELECT e.x,e.p,r.z,e.y FROM edge e JOIN reach r ON r.x=e.y AND r.p=e.p
+)
+SELECT x,p,z,'entity',json_array(fact_id(x,p,min(y),'entity'),fact_id(min(y),p,z,'entity'))
+FROM reach GROUP BY x,p,z"""
 
 
 class ReferenceRemapTest(unittest.TestCase):
@@ -115,7 +132,7 @@ class ReferenceRemapTest(unittest.TestCase):
             db.executemany("INSERT INTO active_fact VALUES (?,?,?,?,?)", facts)
 
             def premises_for_pair():
-                return next(json.loads(row[4]) for row in db.execute(transitive_sql(predicate))
+                return next(json.loads(row[4]) for row in db.execute(LEGACY_TRANSITIVE_SQL, (predicate,))
                             if (row[0], row[2]) == ("test:a", "test:c"))
 
             self.assertEqual(set(premises_for_pair()), old_ids)
@@ -142,3 +159,55 @@ class ReferenceRemapTest(unittest.TestCase):
             self.assertEqual(db.execute(command).fetchall(), [])
             db.execute("UPDATE statement_fts SET version_id=?", (version,))
             self.assertEqual(db.execute(command).fetchall(), [(version,)])
+
+    def test_exact_statement_bridge_requires_the_own_passage_and_namespace(self):
+        entity = {"kind": "concept", "iri": None, "status": "active",
+                  "replaced_by": None, "entity_id": "kb:claim"}
+        statement = {"statement_id": "claim", "statement_text": "same label", "section_id": "section-one"}
+        meaning = {"meaning_id": "mng:claim", "entity_id": "kb:claim", "definition_kind": "textual",
+                   "authority": "domain_passage", "definition": "same label", "passage_id": "psg:claim"}
+        passage = {"passage_id": "psg:claim", "statement_id": "claim", "section_id": "section-one"}
+        prefixes = {"kb": "urn:engineering-skills:kb:"}
+        self.assertTrue(statement_entity_binding(entity, statement, meaning, passage, prefixes))
+        self.assertFalse(statement_entity_binding(entity, statement, meaning,
+                                                dict(passage, section_id="different-section"), prefixes))
+        self.assertFalse(statement_entity_binding(entity, statement, meaning, passage, {"kb": "urn:unrelated:"}))
+        self.assertFalse(statement_entity_binding(entity, statement, meaning, dict(passage, statement_id="other"), prefixes))
+
+    def test_graph_projection_requires_exact_slot_and_keeps_literal_identity(self):
+        node = "expr-" + "b" * 24
+        fact = {"subject": node, "predicate": "urn:test:predicate", "object": node,
+                "object_kind": "literal", "datatype": None, "language": "fr", "origin": "asserted",
+                "passage_id": "passage-one", "run_id": None, "valid_from": None, "valid_until": None}
+        binding = {"legacy_term": node, "occurrence_id": "occurrence-one", "origin": "asserted",
+                   "source_passage_id": "passage-one"}
+        context = ({}, {"passage-one": ("document", "edition")})
+        terms, _ = bind_fact_occurrences(fact, {"subject": binding}, context)
+        self.assertEqual(terms[0], ("source-graph-occurrence", "occurrence-one"))
+        self.assertEqual(terms[2], ("literal", node, None, "fr"))
+        self.assertIsNone(bind_fact_occurrences(dict(fact, object_kind="entity"), {"subject": binding}, context))
+        with self.assertRaisesRegex(ValueError, "exact fact slot"):
+            bind_fact_occurrences(fact, {"subject": dict(binding, source_passage_id="passage-two")}, context)
+        with self.assertRaisesRegex(ValueError, "exact fact slot"):
+            bind_fact_occurrences(fact, {"object": binding}, context)
+
+    def test_check_date_keeps_assertion_and_derived_proof_roles_separate(self):
+        self.assertEqual(fact_activity("asserted", "2026-12-01", "2026-12-13", "2026-12-12"),
+                         "asserted-in-check-date")
+        self.assertEqual(fact_activity("derived", None, "2026-12-12", "2026-12-12"),
+                         "derived-outside-check-date")
+        self.assertEqual(fact_activity("derived", None, None, None), "derived-without-check-date")
+
+    def test_ivv_anchor_keeps_existing_exporter_iris(self):
+        prefixes = {"kb": "urn:engineering-skills:kb:"}
+        subject = "engineering.nasa.independent-verification-and-validation"
+        target = "engineering.nasa.ivv-validation"
+        fact = {"subject": subject, "predicate": "kb:ivvPrimaryActivity", "object": target,
+                "object_kind": "entity", "datatype": None, "language": None,
+                "origin": "asserted", "passage_id": "exact-passage", "run_id": None,
+                "valid_from": None, "valid_until": None}
+        terms, evidence = ivv_fact_anchor(fact, (prefixes, {}))
+        self.assertEqual(terms[0], ("iri", _iri(subject, prefixes)[1:-1]))
+        self.assertEqual(terms[2], ("iri", _iri(target, prefixes)[1:-1]))
+        self.assertEqual(terms[1], ("iri", prefixes["kb"] + "ivvPrimaryActivity"))
+        self.assertEqual(evidence, ("asserted", "exact-passage", None, None, None))
