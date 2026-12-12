@@ -64,12 +64,17 @@
 
 13. **Round folder (`RDIR`)**
 
-    The folder of the option `--out` of the command `round`. It lies under `./tmp/` or `_local/`, and Git ignores it. It holds the records of each round.
+    The folder of the option `--out` of the commands `round` and `round-check`. It lies under `./tmp/` or `_local/`, and Git ignores it. It holds the records of each round.
 
 
 14. **Launch**
 
     One start of the driver of the loop by the user. The key `launch` of the round file numbers it.
+
+
+15. **Probe set**
+
+    A fixed list of 1 to 5 source identifiers of one knowledge base, with a name. The key `probes` of the round file holds the probe sets. The generalization check of a round builds one small knowledge base per probe set and side (section "Benchmark knowledge base").
 
 ## Improvement in place
 
@@ -112,7 +117,8 @@ The round file holds these keys:
 - `launch`: an integer from 1. A new launch needs a higher value than the launch of each earlier round.
 - `rounds`: the fixed count of rounds of the launch, 1 to 3.
 - `targets`: a list of 1 to 9 different target names.
-- `probes` and `tolerance`: optional. The generalization check of a round reads them.
+- `probes`: optional. A list of probe sets. Each probe set holds `name` (a target name), `kb` (a knowledge base folder with a file `kb.json`) and `sources` (1 to 5 different identifiers of the file `sources.jsonl` of that folder).
+- `tolerance`: optional. A number from 0 to 1, default 0. The generalization check of a round passes it to `kb/benchmark.py compare --tolerance`.
 
 `kb/improve.py` refuses each other key and each wrong value with the exit code 2.
 
@@ -124,7 +130,7 @@ The command `uv run python -B kb/improve.py round --round-file FILE --run-config
 - `round-check`, with `round`: each position of the round has a progress line, and the key `check` of the round is `null`.
 - `launch-complete`: the count of rounds of the launch reached the key `rounds`. The command starts no other round in this launch.
 
-The command starts a new round only when the round before has a value in the key `check`. The option `--skip TEXT` writes the progress line `skipped` with the reason `TEXT` for the current position. The option `--close TEXT` sets the key `check` to `{"status": "not run", "reason": TEXT}` and sets the key `end`, when each position has a progress line. `--close` also writes the report of the round.
+The command `uv run python -B kb/improve.py round-check --round-file FILE --out RDIR` ends a round: it runs the generalization check of the round and sets the keys `check` and `end` (section "Benchmark knowledge base"). The command starts a new round only when the round before has a value in the key `check`. The option `--skip TEXT` writes the progress line `skipped` with the reason `TEXT` for the current position. The option `--close TEXT` sets the key `check` to `{"status": "not run", "reason": TEXT}` and sets the key `end`, when each position has a progress line. `--close` also writes the report of the round.
 
 The option `--skip` changes nothing in `DIR/state.json`. A skipped position can leave an unfinished run in its output folder `DIR`, for example a step that waits for the files of its agents (exit code 3). The command refuses each other iteration file in that `DIR` (exit code 2). The user therefore runs the next iteration of the round in another output folder `DIR`. A call with the options of the unfinished run continues that run.
 
@@ -263,9 +269,43 @@ A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds fro
 
 A run builds and measures the benchmark knowledge base only when the user gives the instruction.
 
-A generalization check builds a knowledge base with the changed code and scripts: the code steps of `kb/build.py` only. The check measures no change of a skill, an instruction or a prompt file, until the owner decides the entry "loop-L1, writer of G5: side builds of the generalization check stop before the agent steps" of `to-review.md`. The file `generalization.json` lists the measures without a value in both runs in the key `not_measured`. This knowledge base lies outside the target of the iteration. The generalization check shows the effect of a change outside the target. A run starts the generalization check only when the user gives the instruction: the key `generalization` of the iteration file.
+### Generalization check of a round
 
-The key `generalization` holds `targets`, the source files of the check, and `out`, its folder under `DIR`. The user chooses the source files. The command of the check is `uv run python -B kb/benchmark.py run --targets FILE... --out OUT/after --db OUT/after/kb.sqlite3 --no-agents`. The same command on the tag of step `start` writes `OUT/before`. The option `--no-agents` keeps the measures that code computes: the check starts no agent. The file `OUT/SIDE/kb.sqlite3` does not exist before the command, and its path lies below the folder of `--out`: `kb/benchmark.py run` builds it from the source files with the code steps of `kb/build.py` of the same tree, in the folder `OUT/SIDE/build`. This build stops before the first agent step. `kb/benchmark.py run` builds no database at a path outside the folder of `--out`. Code moves an earlier folder `OUT/SIDE` aside before the command. The command `uv run python -B kb/benchmark.py compare OUT/before OUT/after` lists each measure with its value before and after. The check passes when no measure of `M1` to `M5` and no test count moves in its bad direction. A measure without a value in one of the two folders gives no result. A measure without an entry in both folders has no inputs in both runs and blocks no result. A check without a measure of `M1` to `M5` with a value in both folders gives no result. A failed check turns each applied change of the iteration into a proposal: code reverts its commit and writes the proposal.
+The generalization check shows the effect of a change outside the target of an iteration. The command `uv run python -B kb/improve.py round-check --round-file FILE --out RDIR` runs the check 1 time per round, after the last iteration of the round. The check covers all generic changes of the round: the commits from the commit of the round start to `HEAD` that change a file of scope `generic` (section "Changes to code, skills, scripts, instructions and commands"). The command skips its own revert commits and the commits that they revert. A commit that changes only the folders of one knowledge base is no generic change, and the check never reverts it.
+
+A probe set is a fixed list of 1 to 5 sources of one knowledge base (key `probes` of the round file). The user chooses the sources. The check builds one small knowledge base per probe set and side, in the folder `G` = `RDIR/round-N/generalization/`.
+
+A check has 2 sides:
+
+- `before`: the commit of the round start. Only check 1 makes this side. A later check of the round takes the side `before` of check 1.
+- `after`: `HEAD` at the start of the check.
+
+For each side, code computes `code_fingerprint`: the SHA-256 of the lines of `git ls-tree -r COMMIT` without the files `.sqlite3`. A side takes the folders of an earlier side of this round or of an earlier round with the same `code_fingerprint`, the same SHA-256 of the key `probes` and each build `complete`. The key `reused_from` names the file `builds.json` of that side. The side `after` of a passed check of round N then serves as the side `before` of round N+1, when no code changed in between.
+
+For a side without reuse, code copies the tracked files of the commit to `G/check-K/trees/SIDE` and prepares the folder `G/check-K/SIDE/NAME/kb/` for each probe set: the tracked files of the knowledge base folder of the copy without `.sqlite3` files, `kb.json` without the key `extractions`, and `sources.jsonl` with only the entries of the probe set, each with the absolute path of its source file and `extraction` `null`. The build command of a probe build runs from the repository root: the Python of the process, `-B`, `TREE/kb/build.py`, `--db G/check-K/SIDE/NAME/kb/kb.sqlite3`, `--source-list` of the prepared file, `--out G/check-K/SIDE/NAME/build` and `--max-ocr-agents 1`. The command runs each build command 1 time and writes `G/check-K/builds.json`. The probe builds run the agent steps of `kb/build.py`, as each other build: a change of a prompt file shows its effect only in a build with agents. While a build state has another status than `complete` and `G/check-K/end-wait.json` does not exist, the command stops with the exit code 3 and names the waiting builds. The driver gives the agent steps to agents, runs each build again and calls the command again. The file `end-wait.json` ends the wait: a probe set without 2 complete builds then gets the status `unavailable`.
+
+Code measures each complete probe build with the `kb/benchmark.py` of the repository root, so both sides get the same measure code: `kb/benchmark.py run` with a profile file (name, targets, domain, database, `agents` `false`, and the key `maps` when the map index of the build folder exists), `--no-agents` and `--out G/check-K/SIDE/NAME/benchmark`. Then code runs `kb/benchmark.py compare --tolerance X` for each probe set. The test counts compare the stored result of the full test suite at the round start (key `fingerprint` of `round.json`, section "Reuse of measures") with the full suite on the working tree of the check.
+
+Pass rule:
+
+- A measure of `M1` to `M5` of one probe set or a count of failed tests or test errors moves in its bad direction: the check fails.
+- A measure without value on both sides (move `absent`) or without entry on both sides (move `not measured`) blocks nothing.
+- A measure with a value on one side only gives the probe set the status `unavailable`.
+- The key `tolerance` of the round file (0 to 1, default 0) gives the share of the absolute value before that a move in the bad direction can reach and still count as `same`. 2 builds with agents of the same code give different records. The user sets the value; code holds no hidden limit.
+
+Statuses of a check: `failed` with a move `worse` in one probe set or in the test counts; else `passed` when one probe set gave a compare result; else `unavailable`. A check with the status `unavailable` reverts nothing, and the command writes one entry into `RDIR/round-N/to-review.md`.
+
+A round holds at most 3 checks. On a failed check below check 3, code reverts the newest generic change that still stands and runs the check again with a new side `after`, also when no generic change stands after the revert. On a failed check 3, code reverts each remaining generic change, newest first, and runs no other check. Code reverts one change at a time: the reverse diff of its commit, and a commit with an explicit path list and the message `revert(SCOPE): round N, the generalization check failed, SUBJECT`. Each reverted change becomes a proposal `RDIR/round-N/proposals/P-K.json` with `P-K.patch`: the diff of the commit, the subject as the reason, the test modules of its files and the scope keys. A revert that fails goes into `to-review.md`, and code goes on with the next change. The key `reverts_done` of a check records the end of its revert step. A new call after a stop of the process first runs the open revert step of the last failed check, ends the command after a check with the status `passed` or `unavailable`, and prepares no check above check 3.
+
+Statuses of the round check: `no generic change` (no build), `passed`, `failed` or `unavailable` (no key `probes`, or no compared probe set). At the end, the command removes the folders `trees`, writes `G/generalization.json` (the status, the checks with their sides, fingerprints, probe results and test counts, the generic changes, the reverted changes and the proposals), sets the keys `check` and `end` of the round and writes the report of the round with a section for the check. A call after the end prints the stored result.
+
+An iteration of a round takes no key `generalization`.
+
+### Generalization check of one iteration
+
+A run outside a round can start the generalization check of one iteration: the key `generalization` of the iteration file. This check builds a knowledge base with the changed code and scripts: the code steps of `kb/build.py` only. The check measures no change of a skill, an instruction or a prompt file, until the owner decides the entry "loop-L1, writer of G5: side builds of the generalization check stop before the agent steps" of `to-review.md`. The file `generalization.json` lists the measures without a value or without an entry in both runs in the key `not_measured`.
+
+The key `generalization` holds `targets`, the source files of the check, and `out`, its folder under `DIR`. The user chooses the source files. The command of the check is `uv run python -B kb/benchmark.py run --targets FILE... --out OUT/after --db OUT/after/kb.sqlite3 --no-agents`. The same command on the tag of step `start` writes `OUT/before`. The option `--no-agents` keeps the measures that code computes: the check starts no agent. The file `OUT/SIDE/kb.sqlite3` does not exist before the command, and its path lies below the folder of `--out`: `kb/benchmark.py run` builds it from the source files with the code steps of `kb/build.py` of the same tree, in the folder `OUT/SIDE/build`. This build stops before the first agent step. `kb/benchmark.py run` builds no database at a path outside the folder of `--out`. Code moves an earlier folder `OUT/SIDE` aside before the command. The command `uv run python -B kb/benchmark.py compare OUT/before OUT/after` lists each measure with its value before and after. The pass rule of the round check applies, with the tolerance 0. A failed check turns each applied change of the iteration into a proposal: code reverts its commit and writes the proposal.
 
 ## Git
 

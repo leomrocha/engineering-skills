@@ -4,6 +4,7 @@ Command: uv run python -B kb/improve.py --iteration FILE --run-config FILE --out
 Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE]...
 Command: uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...
 Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
+Command: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
@@ -59,6 +60,52 @@ TEXT writes the progress line skipped with the reason for the current position. 
 round (round_report: RDIR/round-N/report.json and report.md with the seed, the order, the commits at the start and at
 the end and per position the target, the status, the folder, the iteration and the measures, finding counts and
 proposals of its report.json). The output of the command names no target other than the next target.
+
+Generalization check of a round (command round-check, round_check; section "Benchmark knowledge base" of
+kb/IMPROVEMENT-LOOP.md): the command works on the last round of RDIR/rounds.jsonl. It refuses (exit code 2) a round
+with a position without a progress line. Folder G: RDIR/round-N/generalization/. The round file holds the optional keys
+probes (check_probes: a list of probe sets, each with name, kb (a folder with kb.json) and sources (1 to
+MAX_PROBE_SOURCES identifiers of its sources.jsonl)) and tolerance (a number from 0 to 1, default 0). Generic changes
+(generic_changes): the commits of git rev-list --reverse START..HEAD (START: the key commit of the round) that change a
+file whose path_scope is None, without the revert commits of this command and the commits that they revert. Without a
+generic change, the status is no generic change, and the command builds nothing. Without probe sets, the status is
+unavailable: the command reverts nothing and writes one entry into RDIR/round-N/to-review.md. Check K (from 1, at most
+ROUND_CHECKS) has 2 sides: before (the commit START, made only in check 1; a later check takes the side before of check
+1) and after (HEAD at the start of the check). code_fingerprint of a side: the SHA-256 of the lines of git ls-tree -r
+COMMIT without the files .sqlite3. A side takes the build entries of an earlier side of a round of RDIR with the same
+code_fingerprint, the same SHA-256 of the key probes and each build complete (reusable_side, key reused_from). Else the
+command copies the tracked files of the commit to G/check-K/trees/SIDE (copy_tracked) and prepares for each probe set
+the folder G/check-K/SIDE/NAME/kb/ (prepare_probe): the tracked files of the knowledge base folder without .sqlite3
+files, kb.json without the key extractions, and sources.jsonl with the entries of the key sources, each with the
+absolute path of its source file and extraction null. Build command, from the repository root: the Python of the
+process, -B, TREE/kb/build.py, --db G/check-K/SIDE/NAME/kb/kb.sqlite3, --source-list of the prepared file, --out
+G/check-K/SIDE/NAME/build, --max-ocr-agents 1. The command runs each build command 1 time (run_probe_build) and
+writes G/check-K/builds.json (sides, and per build the side, the probe set, the tree, the command, the database, the
+build folder and the state file). While a build state has another status than complete and G/check-K/end-wait.json
+does not exist, the command stops with the exit code ROUND_CHECK_WAIT (3) and names the waiting builds. The driver gives
+the agent steps to agents, runs each build again and calls the command again. With end-wait.json, a probe set without 2
+complete builds gets the status unavailable. Measures: for each probe set and side, the command writes the profile file
+G/check-K/SIDE/NAME/profile.json (name, targets, domain, db, agents false, and the key maps when the map index of the
+build folder exists) and runs kb/benchmark.py run of the repository root with --no-agents and --out
+G/check-K/SIDE/NAME/benchmark (run_probe_benchmark), then kb/benchmark.py compare --tolerance (compare_runs). Test
+counts (round_test_counts): before, the stored result of the full test suite for the key fingerprint of the round
+(RDIR/measure-cache/), or none; after, the full suite on the working tree through the same store. A count of failures
+or errors that moves up fails the check. Status of a check: failed with a probe set with the move worse or worse test
+counts; else passed when one probe set passed; else unavailable (no revert, one entry in to-review.md). A failed check
+K below ROUND_CHECKS reverts the newest generic change that still stands (revert_generic_change: the reverse diff of
+its commit, apply_to_repo under COMMIT_LOCK with an explicit path list, message revert(SCOPE): round N, the
+generalization check failed, SUBJECT), writes the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of
+the commit, the subject as the reason, the test modules of its files in the key tests, the scope keys, the round, the
+check, the commit and the revert commit) and starts check K+1 with a new side after. A failed check ROUND_CHECKS
+reverts each remaining generic change, newest first, and runs no other check. A failed check below ROUND_CHECKS
+after which no generic change stands also starts check K+1. The key reverts_done of a check records the end of its
+revert step. A new call after a stop of the process runs the open revert step of the last failed check first, ends the
+command after a check with the status passed or unavailable, and prepares no check above ROUND_CHECKS. A revert that
+fails goes into to-review.md, and the command goes on with the next change. End (finish_round_check): the command removes the folders trees, writes G/generalization.json (status, checks
+with their sides, fingerprints, probe results and test counts, the generic changes, the reverted changes, the
+proposals), sets the keys check and end of the round in rounds.jsonl and round.json and writes the report of the round
+(round_report, section "Generalization check"). A call after the end prints the stored result. An iteration of a round
+takes no key generalization; the key generalization of a run outside a round stays.
 
 Iteration of a round: the iteration file holds the top-level key round (an object with the only key dir: RDIR) and 1
 entry with the key target_name and without the key generalization (check_iteration_file). The command refuses with
@@ -268,10 +315,10 @@ OUT/SIDE/kb.sqlite3 anew with the code steps of kb/build.py of the copy (kb/benc
 build stops before the first agent step and starts no agent. The command writes the
 test counts (ran, failures, errors) of step measure into OUT/before/tests.json and of step measure-after into
 OUT/after/tests.json, then runs python -B kb/benchmark.py compare OUT/before OUT/after. The check fails when a
-measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 without value in one of
-the run folders, or no measure of M1 to M5 with a value in both run folders, gives the status unavailable. A measure
-without entry in both run folders (move not measured: no run had its inputs) blocks no result; the key not_measured
-of OUT/generalization.json lists these measures. Else the check passes. The side builds run the code steps of
+measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 with a value in one of
+the run folders only, or no measure of M1 to M5 with a value in both run folders, gives the status unavailable. A
+measure without entry in both run folders (move not measured: no run had its inputs) or without value in both run
+folders (move absent) blocks no result; the key not_measured of OUT/generalization.json lists these measures. Else the check passes. The side builds run the code steps of
 kb/build.py only: the check measures no change of a skill, an instruction or a prompt file.
 A failed check turns each applied change of the
 iteration into a proposal (revert_applied_changes), from the newest commit to the oldest commit: the command applies the reverse diff of the commit of the change
@@ -3346,6 +3393,8 @@ COMPARE_NO_RESULT = 3
 
 # Move of a measure without an entry in both result files of kb/benchmark.py compare (benchmark.NOT_MEASURED).
 NOT_MEASURED = 'not measured'
+# Move of a measure with an entry but without a number value in both result files (benchmark.ABSENT).
+ABSENT = 'absent'
 
 
 def benchmark_command(tree, targets, folder):
@@ -3382,12 +3431,12 @@ def run_benchmark(tree, targets, folder):
     return dict(command=command, returncode=done.returncode, output=str(folder / 'benchmark.txt'))
 
 
-def compare_runs(before, after):
-    """Run kb/benchmark.py compare before after (BENCHMARK). Result: the JSON result of the command. ValueError for an
-    exit code other than 0 (check passed), 1 (check failed) and COMPARE_NO_RESULT (check without result: passed null)
-    or for an output without JSON."""
-    done = subprocess.run([sys.executable, '-B', str(BENCHMARK), 'compare', str(before), str(after)],
-                          capture_output=True, text=True)
+def compare_runs(before, after, tolerance=0):
+    """Run kb/benchmark.py compare --tolerance TOLERANCE before after (BENCHMARK). Result: the JSON result of the
+    command. ValueError for an exit code other than 0 (check passed), 1 (check failed) and COMPARE_NO_RESULT (check
+    without result: passed null) or for an output without JSON."""
+    done = subprocess.run([sys.executable, '-B', str(BENCHMARK), 'compare', '--tolerance', str(tolerance), str(before),
+                           str(after)], capture_output=True, text=True)
     if done.returncode not in (0, 1, COMPARE_NO_RESULT):
         raise ValueError(f'kb/benchmark.py compare: exit code {done.returncode}: {done.stderr.strip()}')
     try:
@@ -3570,7 +3619,7 @@ def generalization_check(context, outputs):
         check['worse'] = check['compare'].get('worse', [])
         check['unavailable'] = check['compare'].get('unavailable', [])
         check['not_measured'] = [entry['code'] for entry in check['compare'].get('measures', [])
-                                 if entry.get('move') == NOT_MEASURED]
+                                 if entry.get('move') in (NOT_MEASURED, ABSENT)]
         if check['compare'].get('passed') is None and not check['worse']:
             check['errors'].append(f'compare: no result; the measures {", ".join(check["unavailable"])} have no value '
                                    f'in one of the run folders' if check['unavailable'] else
@@ -3996,10 +4045,11 @@ STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings':
                        'close': step_close, 'report': step_report})
 
 
-def check_round_file(data):
+def check_round_file(data, root=ROOT):
     """The refusal texts of the round file: a JSON object with the keys seed (integer), launch (integer from 1),
     rounds (1 to MAX_LAUNCH_ROUNDS) and targets (a list of 1 to MAX_ROUND_TARGETS different target names) and the
-    optional keys probes and tolerance. Another key is refused. Item D2-5 checks the content of probes and tolerance."""
+    optional keys probes (check_probes; the folders start at root) and tolerance (a number from 0 to 1). Another key is
+    refused."""
     if not isinstance(data, dict):
         return ['round file: no JSON object']
     errors = [f'round file: key {key} unknown' for key in data
@@ -4021,6 +4071,12 @@ def check_round_file(data):
             errors += [f'round file: targets[{index}] is no target name ({TARGET_NAME.pattern})' for index in bad]
             if not bad and len(set(targets)) != len(targets):
                 errors.append('round file: targets holds a target name 2 times')
+    if 'probes' in data:
+        errors += check_probes(data['probes'], root)
+    if 'tolerance' in data:
+        value = data['tolerance']
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            errors.append('round file: tolerance is no number from 0 to 1')
     return errors
 
 
@@ -4191,7 +4247,8 @@ def round_report(root, rdir, number):
     report = dict(round=record['round'], launch=record['launch'], seed=record['seed'], block=record['block'],
                   row=record['row'], boundary_rule=record['boundary_rule'], order=record['order'],
                   commit_at_start=record.get('commit'), commit_at_end=head_commit(root), start=record.get('start'),
-                  end=record.get('end'), check=record.get('check'), positions=positions)
+                  end=record.get('end'), check=record.get('check'), positions=positions,
+                  generalization=generalization_summary(folder / GENERALIZATION_DIR / GENERALIZATION_FILE))
     write_json(folder / ROUND_REPORT_FILE, report)
     lines = [f'# Report of round {report["round"]}', '', '## 1. Identity', '']
     lines += [f'- `{key}`: {report_value(report[key])}' for key in ('round', 'launch', 'seed', 'block', 'row',
@@ -4203,8 +4260,39 @@ def round_report(root, rdir, number):
         lines += [f'- `{key}`: {report_value(value)}' for key, value in entry.items()
                   if key not in ('position', 'target')]
         lines.append('')
+    summary = report['generalization']
+    lines += ['## 3. Generalization check', '']
+    if summary is None:
+        lines += ['- `status`: no record of the command round-check', '']
+    else:
+        lines += [f'- `{key}`: {report_value(summary[key])}' for key in ('status', 'file', 'tolerance',
+                                                                          'generic_changes', 'reverted', 'proposals')]
+        lines.append('')
+        for check in summary['checks']:
+            lines += [f'### Check {check["check"]}', '']
+            lines += [f'- `{key}`: {report_value(value)}' for key, value in check.items() if key != 'check']
+            lines.append('')
     (folder / ROUND_REPORT_TEXT).write_text('\n'.join(lines), encoding='utf-8')
     return dict(report_json=str(folder / ROUND_REPORT_FILE), report=str(folder / ROUND_REPORT_TEXT))
+
+
+def generalization_summary(path):
+    """The summary of the file generalization.json of the command round-check for the report of a round: the status,
+    the file, the tolerance, the generic changes (commit and subject), the reverted changes, the proposals and per
+    check the sides (commit, code fingerprint, reused_from), the status of each probe set, the test counts and the
+    status. None without the file."""
+    state = read_json_file(path)
+    if not isinstance(state, dict):
+        return None
+    checks = [dict(check=check.get('check'), status=check.get('status'), sides=check.get('sides'),
+                   probes={name: result.get('status') for name, result in (check.get('probe_results') or {}).items()},
+                   tests=check.get('tests'), reverted=check.get('reverted'))
+              for check in state.get('checks') or []]
+    return dict(status=state.get('status'), file=str(path), tolerance=state.get('tolerance'),
+                generic_changes=[dict(commit=change['commit'], subject=change['subject'],
+                                      reverted=change.get('reverted'))
+                                 for change in state.get('generic_changes') or []],
+                reverted=state.get('reverted'), proposals=state.get('proposals'), checks=checks)
 
 
 def round_counts(data, config):
@@ -4272,7 +4360,7 @@ def main_round(argv, root):
         rdir = out_dir(root, a.out)
         data = read_json(a.round_file, 'round file')
         config = read_json(a.run_config, 'run configuration')
-        errors = check_round_file(data) + check_run_config(config)
+        errors = check_round_file(data, root) + check_run_config(config)
         if errors:
             raise Refusal(errors)
         counts = round_counts(data, config)
@@ -4322,12 +4410,523 @@ def finish_position(position, entry, out, iteration):
     write_jsonl(path, progress)
 
 
+# Generalization check of a round: command round-check (section "Benchmark knowledge base" of kb/IMPROVEMENT-LOOP.md)
+ROUND_CHECKS = 3
+MAX_PROBE_SOURCES = 5
+PROBE_KEYS = ('name', 'kb', 'sources')
+GENERALIZATION_DIR = 'generalization'
+BUILDS_FILE = 'builds.json'
+END_WAIT_FILE = 'end-wait.json'
+PROBE_PROFILE = 'profile.json'
+NO_GENERIC_CHANGE = 'no generic change'
+ROUND_CHECK_WAIT = 3  # exit code of round-check while a probe build waits
+ROUND_REVIEW = 'to-review.md'
+ROUND_REVERT = re.compile(r'^revert\([^)]*\): round (\d+), ' + re.escape(GENERALIZATION_REASON) + r', (.*)$')
+
+
+def check_probes(value, root):
+    """The refusal texts of the key probes of the round file: a list of probe sets, each a JSON object with the keys
+    name (a target name, different in each probe set), kb (a folder of the repository root with a file kb.json) and
+    sources (1 to MAX_PROBE_SOURCES different identifiers of the file sources.jsonl of the folder kb)."""
+    if not isinstance(value, list):
+        return ['round file: probes is no list of probe sets']
+    errors, names = [], set()
+    for index, probe in enumerate(value):
+        at = f'round file: probes[{index}]'
+        if not isinstance(probe, dict):
+            errors.append(f'{at}: no JSON object')
+            continue
+        errors += [f'{at}: key {key} unknown' for key in probe if key not in PROBE_KEYS]
+        errors += [f'{at}: key {key} missing' for key in PROBE_KEYS if key not in probe]
+        name = probe.get('name')
+        if 'name' in probe and (not isinstance(name, str) or not TARGET_NAME.match(name)):
+            errors.append(f'{at}: name is no target name ({TARGET_NAME.pattern})')
+        elif name in names:
+            errors.append(f'{at}: the name {name} names 2 probe sets')
+        names.add(name if isinstance(name, str) else None)
+        ids = None
+        if 'kb' in probe:
+            kb = probe['kb']
+            folder = repo_path(root, kb) if isinstance(kb, str) and kb else None
+            inside = folder is not None and folder.resolve().is_relative_to(Path(root).resolve())
+            if not inside or not (folder / 'kb.json').is_file():
+                errors.append(f'{at}: kb {kb} is no folder of the repository with a file kb.json')
+            else:
+                try:
+                    ids = source_ids(folder)
+                except Refusal as refusal:
+                    errors += [f'{at}: {message}' for message in refusal.messages]
+        if 'sources' in probe:
+            sources = probe['sources']
+            if (not text_list(sources) or not 1 <= len(sources) <= MAX_PROBE_SOURCES
+                    or len(set(sources)) != len(sources)):
+                errors.append(f'{at}: sources is no list of 1 to {MAX_PROBE_SOURCES} different source identifiers')
+            elif ids is not None:
+                errors += [f'{at}: source {source} is no identifier of {probe["kb"]}/sources.jsonl'
+                           for source in sources if source not in ids]
+    return errors
+
+
+def code_fingerprint(root, commit):
+    """The code fingerprint of the commit commit: the SHA-256 of the lines of git ls-tree -r COMMIT without the lines
+    of the files .sqlite3. ValueError for a failed git command."""
+    listed = git(root, 'ls-tree', '-r', commit)
+    if listed.returncode != 0:
+        raise ValueError(f'git ls-tree -r {commit}: {listed.stderr.strip()}')
+    lines = [line for line in listed.stdout.splitlines() if not line.split('\t', 1)[-1].endswith('.sqlite3')]
+    return hash_text('\n'.join(lines))
+
+
+def commit_files(root, commit):
+    """The files that the commit commit changes (git diff-tree), sorted."""
+    listed = git(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit)
+    if listed.returncode != 0:
+        raise ValueError(f'git diff-tree {commit}: {listed.stderr.strip()}')
+    return sorted(name for name in listed.stdout.split('\0') if name)
+
+
+def generic_changes(root, start, number):
+    """The generic changes of round number: the commits of git rev-list --reverse START..HEAD that change a file whose
+    path_scope is None, oldest first. Code skips a revert commit of the command round-check of the round (message
+    revert(SCOPE): round N, the generalization check failed, SUBJECT) and the newest earlier commit with the subject
+    SUBJECT. Code compares SUBJECT with the title of message_parts of the subject of the earlier commit, without its final full
+    stop. Result: one record per change (commit, subject, files, generic_files)."""
+    listed = git(root, 'rev-list', '--reverse', f'{start}..HEAD' if start else 'HEAD')
+    if listed.returncode != 0:
+        raise ValueError(f'git rev-list: {listed.stderr.strip()}')
+    folders = kb_folders(root)
+    changes = []
+    for commit in listed.stdout.split():
+        subject = git(root, 'log', '-1', '--format=%s', commit).stdout.strip()
+        match = ROUND_REVERT.match(subject)
+        if match and int(match.group(1)) == number:
+            reverted = next((change for change in reversed(changes)
+                             if message_parts([], change['subject'])[1] == match.group(2)), None)
+            if reverted is not None:
+                changes.remove(reverted)
+            continue
+        files = commit_files(root, commit)
+        generic = [name for name in files if path_scope(root, name, folders) is None]
+        if generic:
+            changes.append(dict(commit=commit, subject=subject, files=files, generic_files=generic, reverted=False,
+                                revert_commit=None, proposal=None, revert_error=None))
+    return changes
+
+
+def read_builds(path):
+    value = read_json_file(path)
+    return value if isinstance(value, dict) else dict(builds=[], sides={})
+
+
+def build_status(entry):
+    """The key status of the build state file of the probe build entry, or None without the file."""
+    state = read_json_file(entry['state']) if entry and entry.get('state') else None
+    return state.get('status') if isinstance(state, dict) else None
+
+
+def reusable_side(rdir, fingerprint, probes_sha):
+    """The side record of an earlier check of a round of RDIR with the code fingerprint fingerprint, the SHA-256 of
+    the key probes probes_sha and each probe build complete, else None. Result: the side record with the key
+    reused_from (the file builds.json of the earlier check)."""
+    for path in sorted(Path(rdir).glob(f'round-*/{GENERALIZATION_DIR}/check-*/{BUILDS_FILE}')):
+        sides = read_builds(path).get('sides') or {}
+        for record in sides.values():
+            if (record.get('code_fingerprint') == fingerprint and record.get('probes_sha') == probes_sha
+                    and record.get('builds')
+                    and all(build_status(entry) == 'complete' for entry in record['builds'])):
+                return dict(record, reused_from=record.get('reused_from') or str(path))
+    return None
+
+
+def tracked_kb_files(root, commit, kb):
+    """The tracked files of the knowledge base folder kb (relative to root) in the commit commit, without the files
+    .sqlite3."""
+    listed = git(root, 'ls-tree', '-r', '--name-only', '-z', commit, '--', kb)
+    if listed.returncode != 0:
+        raise ValueError(f'git ls-tree {commit} -- {kb}: {listed.stderr.strip()}')
+    return [name for name in listed.stdout.split('\0') if name and not name.endswith('.sqlite3')]
+
+
+def probe_kb(root, probe):
+    """The knowledge base folder of the probe set probe, relative to root."""
+    return repo_path(root, probe['kb']).resolve().relative_to(Path(root).resolve())
+
+
+def probe_sources(root, probe):
+    """The entries of the sources of the probe set probe in the file sources.jsonl of its knowledge base folder in the
+    working tree of root, in the order of the key sources: each entry with the absolute path of its source file and
+    extraction null."""
+    folder = Path(root) / probe_kb(root, probe)
+    entries = {}
+    for line in (folder / 'sources.jsonl').read_text(encoding='utf-8').splitlines():
+        if line.strip():
+            entry = json.loads(line)
+            if isinstance(entry, dict) and entry.get('id'):
+                entries[entry['id']] = entry
+    result = []
+    for source in probe['sources']:
+        if source not in entries:
+            raise ValueError(f'probe set {probe["name"]}: source {source} is no entry of {folder / "sources.jsonl"}')
+        path = Path(entries[source].get('path') or '')
+        result.append(dict(entries[source], path=str(path if path.is_absolute() else (folder / path).resolve()),
+                           extraction=None))
+    return result
+
+
+def prepare_probe(root, commit, tree, folder, probe, side):
+    """Prepare the probe build of the probe set probe for one side: the folder FOLDER/kb with the tracked files of the
+    knowledge base folder of the copy tree without the files .sqlite3, kb.json without the key extractions and
+    sources.jsonl with the entries of probe_sources. Result: the build entry (side, probe, tree, command, db, build,
+    state, output)."""
+    folder = Path(folder)
+    if folder.exists():
+        aside = folder.parent / 'moved-aside' / f'{folder.name}-{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")}'
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(folder), str(aside))
+    kb = probe_kb(root, probe)
+    target = folder / 'kb'
+    target.mkdir(parents=True)
+    for name in tracked_kb_files(root, commit, str(kb)):
+        relative = Path(name).relative_to(kb)
+        (target / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(Path(tree) / name, target / relative)
+    kb_json = Path(tree) / kb / 'kb.json'
+    config = read_json(kb_json if kb_json.is_file() else Path(root) / kb / 'kb.json', 'kb.json')
+    config.pop('extractions', None)
+    write_json(target / 'kb.json', config)
+    write_jsonl(target / 'sources.jsonl', probe_sources(root, probe))
+    build_out = folder / 'build'
+    command = [sys.executable, '-B', str(Path(tree) / 'kb' / 'build.py'), '--db', str(target / 'kb.sqlite3'),
+               '--source-list', str(target / 'sources.jsonl'), '--out', str(build_out), '--max-ocr-agents', '1']
+    return dict(side=side, probe=probe['name'], tree=str(tree), command=command, db=str(target / 'kb.sqlite3'),
+                build=str(build_out), state=str(build_out / build.STATE_FILE), output=str(folder / 'build.txt'),
+                returncode=None)
+
+
+def run_probe_build(entry, root):
+    """Run the build command of the probe build entry 1 time from the repository root and write its output into the
+    file of the key output. Result: the exit code."""
+    done = subprocess.run(entry['command'], cwd=root, capture_output=True, text=True)
+    Path(entry['output']).write_text(done.stdout + done.stderr, encoding='utf-8')
+    return done.returncode
+
+
+def make_side(root, rdir, check_folder, side, commit, probes, probes_sha):
+    """The side record of side side (before or after) on the commit commit: the commit, code_fingerprint, probes_sha,
+    reused_from and the build entries. A side takes the build entries of an earlier side with the same code
+    fingerprint, the same probes_sha and each build complete (reusable_side). Else the command copies the tracked files
+    of the commit to CHECK/trees/SIDE (copy_tracked), prepares each probe set (prepare_probe) and runs each build
+    command 1 time (run_probe_build)."""
+    fingerprint = code_fingerprint(root, commit)
+    found = reusable_side(rdir, fingerprint, probes_sha)
+    if found is not None:
+        return dict(side=side, commit=commit, code_fingerprint=fingerprint, probes_sha=probes_sha,
+                    reused_from=found['reused_from'], builds=[dict(entry, side=side) for entry in found['builds']])
+    tree = Path(check_folder) / 'trees' / side
+    if tree.exists():
+        shutil.rmtree(tree)
+    copy_tracked(root, tree, commit)
+    builds = [prepare_probe(root, commit, tree, Path(check_folder) / side / probe['name'], probe, side)
+              for probe in probes]
+    for entry in builds:
+        entry['returncode'] = run_probe_build(entry, root)
+    return dict(side=side, commit=commit, code_fingerprint=fingerprint, probes_sha=probes_sha, reused_from=None,
+                builds=builds)
+
+
+def prepare_check(root, rdir, state, number):
+    """Prepare check number of the generalization check of a round: the side before (the commit of the round start,
+    made only in check 1; a later check takes the side before of check 1) and the side after (HEAD). Write
+    CHECK/builds.json. Result: the check record."""
+    folder = Path(state['folder']) / f'check-{number}'
+    folder.mkdir(parents=True, exist_ok=True)
+    if number == 1:
+        before = make_side(root, rdir, folder, 'before', state['start'], state['probes'], state['probes_sha'])
+    else:
+        first = read_builds(Path(state['checks'][0]['builds']))['sides']['before']
+        before = dict(first, reused_from=first.get('reused_from') or state['checks'][0]['builds'])
+    after = make_side(root, rdir, folder, 'after', head_commit(root), state['probes'], state['probes_sha'])
+    write_json(folder / BUILDS_FILE, dict(round=state['round'], check=number, sides=dict(before=before, after=after),
+                                          builds=before['builds'] + after['builds']))
+    return dict(check=number, folder=str(folder), builds=str(folder / BUILDS_FILE),
+                sides={side: {key: record[key] for key in ('commit', 'code_fingerprint', 'reused_from')}
+                       for side, record in (('before', before), ('after', after))},
+                probe_results={}, tests=None, status=None, reverted=[], at=now())
+
+
+def waiting_builds(check):
+    """The probe builds of the check whose build state has another status than complete."""
+    return [dict(side=entry['side'], probe=entry['probe'], status=build_status(entry), state=entry['state'],
+                 command=entry['command']) for entry in read_builds(check['builds'])['builds']
+            if build_status(entry) != 'complete']
+
+
+def probe_profile(root, entry, probe, path):
+    """Write the profile file path of kb/benchmark.py run for the probe build entry: name, targets (the source files of
+    the probe set), domain (kb.json of the knowledge base folder), db, agents false and the key maps when the map index
+    BUILD/spans/maps/_index.json exists."""
+    config = read_json_file(Path(entry['db']).parent / 'kb.json') or {}
+    profile = dict(name=probe['name'], targets=[source['path'] for source in probe_sources(root, probe)],
+                   db=entry['db'], agents=False)
+    if config.get('domain'):
+        profile['domain'] = config['domain']
+    index = Path(entry['build']) / 'spans' / 'maps' / '_index.json'
+    if index.is_file():
+        profile['maps'] = dict(index=str(index), source_dir=entry['build'])
+    write_json(path, profile)
+    return path
+
+
+def run_probe_benchmark(root, profile, out, db):
+    """Run kb/benchmark.py run of the repository root (BENCHMARK) with --profile profile, --db db, --out out and
+    --no-agents, and write its output into OUT/benchmark.txt. Result: command, returncode, output."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, '-B', str(BENCHMARK), 'run', '--profile', str(profile), '--db', str(db), '--out',
+               str(out), '--no-agents']
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    (out / 'benchmark.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
+    return dict(command=command, returncode=done.returncode, output=str(out / 'benchmark.txt'))
+
+
+def probe_result(root, check, probe, tolerance):
+    """The result of one probe set in the check: status unavailable without 2 complete builds, for a failed benchmark
+    run or for a compare without result; else passed or failed from kb/benchmark.py compare --tolerance."""
+    entries = {entry['side']: entry for entry in read_builds(check['builds'])['builds']
+               if entry['probe'] == probe['name']}
+    result = dict(status=UNAVAILABLE, runs={}, compare=None, error=None)
+    if any(build_status(entries.get(side)) != 'complete' for side in ('before', 'after')):
+        result['error'] = 'the probe set has no complete build on both sides'
+        return result
+    folders = {}
+    for side in ('before', 'after'):
+        folder = Path(check['folder']) / side / probe['name']
+        folder.mkdir(parents=True, exist_ok=True)
+        profile = probe_profile(root, entries[side], probe, folder / PROBE_PROFILE)
+        try:
+            run = run_probe_benchmark(root, profile, folder / 'benchmark', entries[side]['db'])
+        except Exception as error:
+            run = dict(returncode=None, output=None, error=f'{type(error).__name__}: {error}')
+        result['runs'][side] = run
+        if run.get('returncode') != 0:
+            result['error'] = f'{side}: kb/benchmark.py run exit code {run.get("returncode")} ({run.get("output")})'
+            return result
+        folders[side] = folder / 'benchmark'
+    try:
+        result['compare'] = compare_runs(folders['before'], folders['after'], tolerance)
+    except Exception as error:
+        result['error'] = f'compare: {type(error).__name__}: {error}'
+        return result
+    passed = result['compare'].get('passed')
+    result['status'] = {True: 'passed', False: 'failed'}.get(passed, UNAVAILABLE)
+    return result
+
+
+def round_test_counts(root, rdir, state, check):
+    """The test counts of the check: before, the stored result of the full test suite for the key fingerprint of the
+    round record (RDIR/measure-cache/), or None; after, the full suite on the working tree (tests_result, the same
+    store). A count of failures or errors that moves up gives worse true."""
+    def counts(value):
+        return {key: value.get(key) for key in ('ran', 'failures', 'errors')} if isinstance(value, dict) else None
+
+    store = Path(rdir) / MEASURE_CACHE
+    stored = stored_value(store / f'tests-{tests_key(state["fingerprint"], "suite")}.json') \
+        if state.get('fingerprint') else None
+    record = dict(before=counts((stored or {}).get('tests')), after=None, moves={}, worse=False, error=None)
+    try:
+        value, _ = tests_result(root, Path(check['folder']) / 'tests.txt', store, 'suite', None)
+        record['after'] = counts(value)
+    except (OSError, ValueError) as error:
+        record['error'] = f'{type(error).__name__}: {error}'
+    for key in ('failures', 'errors'):
+        old, new = ((record[side] or {}).get(key) for side in ('before', 'after'))
+        if not isinstance(old, int) or not isinstance(new, int):
+            record['moves'][key] = UNAVAILABLE
+        else:
+            record['moves'][key] = 'worse' if new > old else ('same' if new == old else 'better')
+    record['worse'] = 'worse' in record['moves'].values()
+    return record
+
+
+def revert_generic_change(root, rdir, state, change, check_number):
+    """Revert the generic change change: the reverse diff of its commit (revert_patch on a failure), a commit under
+    COMMIT_LOCK with an explicit path list and the message revert(SCOPE): round N, the generalization check failed,
+    SUBJECT (apply_to_repo). Then write the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of the
+    commit, write_proposal: the subject as the reason, the test modules of its files in the key tests, the scope keys).
+    Result: the change with the keys reverted, revert_commit and proposal."""
+    number, commit, files = state['round'], change['commit'], change['files']
+    scope, title = message_parts(files, change['subject'])
+    message = f'revert({scope}): round {number}, {GENERALIZATION_REASON}, {title}'
+    forward = git(root, 'diff', '--binary', f'{commit}^', commit, '--', *files)
+    reverse = git(root, 'diff', '--binary', commit, f'{commit}^', '--', *files)
+    if reverse.returncode != 0 or not reverse.stdout or forward.returncode != 0:
+        raise ValueError(f'git diff of commit {commit}: {reverse.stderr.strip() or "no difference"}')
+    patch = Path(state['folder']) / 'reverts' / f'revert-{commit[:12]}.patch'
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    patch.write_text(reverse.stdout, encoding='utf-8')
+    revert = apply_to_repo(root, patch, files, message)
+    proposals = round_folder(rdir, number) / 'proposals'
+    proposal_number = len(list(proposals.glob('P-*.json'))) + 1 if proposals.is_dir() else 1
+    record = dict(finding=[], tests=[], reason=change['subject'], evidence=[state['file']], cause=None)
+    path = write_proposal(proposals, proposal_number, None, record, files, forward.stdout, None, root, None, [])
+    proposal = read_json(path, 'proposal')
+    proposal.update(tests=change_tests(root, files, []), round=number, check=check_number, commit=commit,
+                    revert_commit=revert, generic_files=change['generic_files'])
+    write_json(path, proposal)
+    change.update(reverted=True, revert_commit=revert, proposal=str(path), revert_error=None)
+    return change
+
+
+def revert_standing(root, rdir, state, check, count=None):
+    """Revert the generic changes that still stand, newest first: count changes, or each change without count. A
+    revert that fails goes into RDIR/round-N/to-review.md, and the command goes on with the next change."""
+    done = 0
+    for change in reversed(state['generic_changes']):
+        if change['reverted'] or change.get('revert_error') or (count is not None and done >= count):
+            continue
+        try:
+            revert_generic_change(root, rdir, state, change, check['check'])
+            check['reverted'].append(change['commit'])
+            state['reverted'].append(dict(commit=change['commit'], revert_commit=change['revert_commit'],
+                                          check=check['check']))
+            state['proposals'].append(change['proposal'])
+            done += 1
+        except Exception as error:  # a failure of one revert stops no other revert
+            change['revert_error'] = f'{type(error).__name__}: {error}'
+            append_review(round_folder(rdir, state['round']) / ROUND_REVIEW,
+                          f'Command round-check: revert of commit {change["commit"][:12]}',
+                          f'Round {state["round"]}, check {check["check"]}: the revert of commit `{change["commit"]}` '
+                          f'failed: {change["revert_error"]}. The change stays. File: `{state["file"]}`.')
+        write_json(state['file'], state)
+    return done
+
+
+def finish_round_check(root, rdir, rounds, state, status):
+    """End of the command round-check: remove the folders trees, write G/generalization.json with the status, set the
+    keys check and end of the round in rounds.jsonl and round.json and write the report of the round."""
+    for tree in Path(state['folder']).glob('check-*/trees'):
+        shutil.rmtree(tree)
+    state.update(status=status, end=now())
+    write_json(state['file'], state)
+    rounds[-1].update(check=dict(status=status, file=state['file'], checks=len(state['checks']),
+                                 reverted=[record['commit'] for record in state['reverted']],
+                                 proposals=list(state['proposals'])), end=now())
+    write_round(rdir, rounds)
+    round_report(root, rdir, state['round'])
+    return state
+
+
+def round_check(root, rdir, data):
+    """Command round-check (module text). Result: (exit code, the JSON value to print)."""
+    rounds = read_records(Path(rdir) / ROUNDS_FILE, 'rounds file')
+    if not rounds:
+        raise Refusal(['round-check: the round folder holds no round; call the command round'])
+    last = rounds[-1]
+    number = last['round']
+    folder = round_folder(rdir, number) / GENERALIZATION_DIR
+    if last.get('check') is not None:
+        stored = read_json_file(folder / GENERALIZATION_FILE)
+        return 0, stored if isinstance(stored, dict) else dict(round=number, check=last['check'])
+    if open_position(last, read_records(round_folder(rdir, number) / PROGRESS_FILE, 'progress file')):
+        raise Refusal([f'round-check: round {number} holds a position without a progress line'])
+    state = read_json_file(folder / GENERALIZATION_FILE)
+    if not isinstance(state, dict) or state.get('round') != number:
+        probes = data.get('probes') or []
+        state = dict(round=number, status=None, start=last.get('commit'), fingerprint=last.get('fingerprint'),
+                     probes=probes, probes_sha=hash_text(json.dumps(probes, sort_keys=True, ensure_ascii=False)),
+                     tolerance=data.get('tolerance', 0), generic_changes=generic_changes(root, last.get('commit'),
+                                                                                         number),
+                     checks=[], reverted=[], proposals=[], folder=str(folder),
+                     file=str(folder / GENERALIZATION_FILE), start_at=now(), end=None)
+        write_json(state['file'], state)
+    review = round_folder(rdir, number) / ROUND_REVIEW
+    if not state['generic_changes']:
+        return 0, finish_round_check(root, rdir, rounds, state, NO_GENERIC_CHANGE)
+    if not state['probes']:
+        append_review(review, 'Command round-check: no probe set',
+                      f'Round {number}: the round file holds no key probes. The generalization check is unavailable, '
+                      f'and the command reverts no change. File: `{state["file"]}`.')
+        return 0, finish_round_check(root, rdir, rounds, state, UNAVAILABLE)
+    while True:
+        check = state['checks'][-1] if state['checks'] else None
+        if check is not None and check['status'] == 'failed':
+            if not check.get('reverts_done'):
+                # A new call after a stop of the process runs the open revert step of the failed check first.
+                count = None if check['check'] >= ROUND_CHECKS else (0 if check['reverted'] else 1)
+                revert_standing(root, rdir, state, check, count)
+                check['reverts_done'] = True
+                write_json(state['file'], state)
+            if check['check'] >= ROUND_CHECKS:
+                return 0, finish_round_check(root, rdir, rounds, state, 'failed')
+            check = None
+        elif check is not None and check['status'] is not None:
+            return 0, finish_round_check(root, rdir, rounds, state, check['status'])
+        if check is None:
+            try:
+                check = prepare_check(root, rdir, state, len(state['checks']) + 1)
+            except Exception as error:
+                append_review(review, 'Command round-check: probe builds not prepared',
+                              f'Round {number}, check {len(state["checks"]) + 1}: {type(error).__name__}: {error}. '
+                              f'The command reverts no change. File: `{state["file"]}`.')
+                return 0, finish_round_check(root, rdir, rounds, state, UNAVAILABLE)
+            state['checks'].append(check)
+            write_json(state['file'], state)
+        waiting = waiting_builds(check)
+        if waiting and not (Path(check['folder']) / END_WAIT_FILE).exists():
+            return ROUND_CHECK_WAIT, dict(round=number, check=check['check'], waiting=waiting, builds=check['builds'],
+                                          end_wait=str(Path(check['folder']) / END_WAIT_FILE))
+        check['probe_results'] = {probe['name']: probe_result(root, check, probe, state['tolerance'])
+                                  for probe in state['probes']}
+        check['tests'] = round_test_counts(root, rdir, state, check)
+        statuses = [result['status'] for result in check['probe_results'].values()]
+        if 'failed' in statuses or check['tests']['worse']:
+            check['status'] = 'failed'
+        elif 'passed' in statuses:
+            check['status'] = 'passed'
+        else:
+            check['status'] = UNAVAILABLE
+            append_review(review, f'Command round-check: check {check["check"]} unavailable',
+                          f'Round {number}: no probe set gave a compare result ('
+                          f'{"; ".join(f"{name}: {result["error"]}" for name, result in check["probe_results"].items())}'
+                          f'). The command reverts no change. File: `{state["file"]}`.')
+        check['end'] = now()
+        write_json(state['file'], state)
+
+
+def main_round_check(argv, root):
+    """Command round-check: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR."""
+    parser = argparse.ArgumentParser(prog='improve.py round-check', description='Generalization check of a round '
+                                     '(section "Benchmark knowledge base" of kb/IMPROVEMENT-LOOP.md).')
+    parser.add_argument('--round-file', type=Path, required=True, metavar='FILE', help='round file')
+    parser.add_argument('--out', type=Path, required=True, metavar='RDIR',
+                        help='round folder under tmp/ or _local/ that Git ignores')
+    a = parser.parse_args(argv)
+    try:
+        rdir = out_dir(root, a.out)
+        data = read_json(a.round_file, 'round file')
+        errors = check_round_file(data, root)
+        if errors:
+            raise Refusal(errors)
+        code, value = round_check(root, rdir, data)
+    except Refusal as refusal:
+        print('\n'.join(refusal.messages), file=sys.stderr)
+        return 2
+    if code == ROUND_CHECK_WAIT:
+        print('round-check: the probe builds wait: ' + ', '.join(f'{entry["side"]}/{entry["probe"]} '
+                                                                 f'({entry["status"]})' for entry in value['waiting']),
+              file=sys.stderr)
+    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
+    return code
+
+
 def main(argv=None, root=ROOT, steps=None, env=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['apply']:
         return main_apply(argv[1:], root)
     if argv[:1] == ['round']:
         return main_round(argv[1:], root)
+    if argv[:1] == ['round-check']:
+        return main_round_check(argv[1:], root)
     if argv[:1] == ['evidence']:
         return main_evidence(argv[1:], root)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
