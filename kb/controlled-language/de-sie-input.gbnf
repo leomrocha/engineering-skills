@@ -1,0 +1,2 @@
+root ::= "Geben Sie " object " ein"
+object ::= "eine Beschreibung für die Markierung" | "den neuen Ordnernamen"

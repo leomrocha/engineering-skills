@@ -1,6 +1,6 @@
 # Engineering Skills multi-client project setup
 
-The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight skills and the 0.5.23 common SQLite database. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
+The Engineering Skills 0.5.24 controlled-language candidate 3 includes eight skills. The setup adapter copies the selected skill folders with Python, stores a versioned runtime in the project, and adds guidance to the selected client's project instruction file. See [client compatibility](adapter/COMPATIBILITY.md) for the surfaces and evidence.
 
 ## Build the runtime
 
@@ -11,7 +11,7 @@ uv run python scripts/package.py build /path/to/engineering-skills-0.5.24-contro
 unzip -q /path/to/engineering-skills-0.5.24-controlled-language-candidate.3.zip -d /path/to/engineering-skills-runtime
 ```
 
-The packaged runtime includes one common database. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Knowledge procedures require the project runtime and its pinned SQLite database. Keep project and private observations in separate files.
+The installer takes code from the runtime manifest. Engineering Writing is text-only. Engineering Format and Feature Tolerances use Python standard-library tools. Retrieval reads the designated checkout through the [project catalog](../../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server). Keep project and private observations in separate files.
 
 For the controlled-language candidate, follow the [controlled-language operator guide](../../docs/controlled-language.md). Use the client-specific skill directory for direct Format. Use the project-root helper for local checks, audit and private retrieval. The setup client ID selects the skill directory and instruction file. No controlled-language hook adapter is included.
 
@@ -25,7 +25,7 @@ uv run python installers/multiclient/adapter/project_setup.py stage \
   --runtime /path/to/engineering-skills-runtime --skill engineering-discussion
 ```
 
-Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime and SQLite hashes. After approving the exact plan, use its ID:
+Omit `--skill` to install all eight skills. Inspect the printed plan and `plan.json` for the target paths, current file hashes, selected skills, and runtime code digest. After approving the exact plan, use its ID:
 
 ```sh
 uv run python installers/multiclient/adapter/project_setup.py apply \
@@ -40,15 +40,7 @@ Open a fresh client session and start with the engineering task. The installed g
 
 ## Update or roll back an installed project
 
-The project upgrade adapter stages a replacement for all registered clients. It also recognizes the project installed by the preceding [Codex CLI adapter](../codex-cli/README.md). Select a packaged runtime with a `major.minor.patch` version. The new version is the same version or a newer version. A same-version update can adopt a new runtime tree or migrate the legacy Codex setup.
-
-The upgrade compares the database of the current runtime folder with the checksum `installed_kb_sha256` of the binding file. On a difference, the upgrade writes the INFO line `database changed since install` and selects the database of the new runtime folder:
-
-- `update`: the command `update-kbs` (`kb/update_kbs.py`) writes the current database with the new package rows into the new runtime folder. It adds each package row that is new since `installed_at`, updates each row that the user did not change since `installed_at`, keeps each row that the user changed and lists it as a conflict in an INFO line, and adds back no row that the user deleted. The merge deletes no row. After the merge, `update-kbs` checks the table `kb_meaning` of the database with `ontology.marks_upgrade_needed`. For a table `kb_meaning` of an earlier ontology layer, `update-kbs` runs `ontology.create`, and the database gets the current layer. This step deletes no meaning. This step can delete rows of the earlier layer: `drop_removed_tables` drops each table that left the layer. `upgrade_decisions` deletes each lexical form of a form decision that no meaning uses, and each occurrence without a meaning of such a form. `marks.apply` deletes each `kb_vocabulary_gap` row of a record that a term now marks or that left the condition of its case. `hist_record_withdrawal` keeps a copy of each row of a dropped table and of each deleted occurrence. A deleted lexical form gets no copy: the form decision keeps its written form, its normalized form and its language. The binding then records the checksum of the merged database and the next install time that `update-kbs` gives. The upgrade uses `update` when no terminal and no option `--database` give an answer.
-- `override`: the new runtime folder gets the package database.
-- `leave`: the new runtime folder gets a copy of the current database.
-
-The option `--database update|override|leave` of `stage` gives the answer. Without the option, a run in a terminal asks the user. When the database of the current runtime folder changes after `stage`, `apply` gives the new runtime folder the current database for the choices `update` and `leave`. For the other choices, `apply` writes an INFO line, and the previous runtime folder keeps the current database. When the installed runtime helper `.engineering-skills/run.py` differs from the current runtime helper, the setup and the upgrade install the current runtime helper and write an INFO line.
+The project upgrade adapter stages code and managed instructions for the registered clients. The new package version must equal or exceed the installed version. The adapter accepts code-only bindings. For a binding from a data-bearing installer, use the legacy transition below. The project owner retains `.engineering-skills/data.json` and additional KB catalogs through code upgrades and rollback.
 
 ```sh
 uv run python installers/multiclient/adapter/project_upgrade.py stage \
@@ -58,9 +50,30 @@ uv run python installers/multiclient/adapter/project_upgrade.py apply \
   --stage-dir /path/to/update-stage --approval PLAN_ID
 ```
 
-Review `plan.json` before applying. It lists the before and after fingerprints for the managed paths and the old and new runtime and database versions. The preview runs the setup in a disposable copy of the project. The apply operation stops if a reviewed file changed. Keep the stage directory for recovery and rollback.
+Review `plan.json` before applying. It lists the before and after fingerprints for the managed paths and the old and new code versions. The preview runs the setup against a disposable set of managed project files. The apply operation stops if a reviewed file changed. Keep the stage directory for recovery and rollback.
 
 Run `rollback` with the same stage and approval arguments to restore a completed update. Run `recover` with those arguments to restore an interrupted update before retrying. These commands preserve edits that conflict with the reviewed state and report the path. A legacy Codex installation recorded no original instruction-file bytes. Migration preserves the owner text prefix as stored by that installer, including its newline normalization.
+
+## Transition a legacy project binding
+
+Use the matching upgrade adapter and code release. Supply the existing data checkout explicitly. The preview reports each canonical file as present or missing. The MCP reader checks schemas when the owner starts it. The preview reports the old DB path and checks its filesystem metadata. Even an unchanged installation checksum leaves the contents and ownership of the old records unknown.
+
+```sh
+uv run python installers/multiclient/adapter/project_upgrade.py stage-transition \
+  --project /path/to/project --runtime /path/to/code-release \
+  --data-root /absolute/path/to/data-checkout --stage-dir /path/to/transition-stage
+```
+
+Review `plan.json`. If the old file may hold project records, keep its path for separate owner reconciliation. To select the designated checkout now and retain the previous files, give both the plan ID and the explicit retention option.
+
+```sh
+uv run python installers/multiclient/adapter/project_upgrade.py apply \
+  --stage-dir /path/to/transition-stage --approval PLAN_ID --retain-legacy-data
+```
+
+The transition keeps the old runtime and DB at their existing paths. It preserves the project catalog setting. A conflicting owner data root, modified managed skill, unsafe path or unfamiliar legacy layout requires separate review. A disabled project retains its disabled state. The transition manages local code, binding and instructions. It leaves client MCP registration with the owner.
+
+Keep the stage for `rollback` or `recover`. Rollback restores the previous binding, launcher and owner configuration. The previous launcher again uses its prior data selection. If the retained runtime or a managed path changes after preview, the adapter stops before applying or rolling back that plan. Separate reconciliation requires a decision about the old records and their permitted destination.
 
 ## Disable one project
 
@@ -75,12 +88,12 @@ Inspect the disable plan before applying. The adapter removes unchanged managed 
 
 ## Run the installer fixtures
 
-The tests build the package runtime with `scripts/package.py build` in a temporary folder. The variable `ENGINEERING_SKILLS_TEST_RUNTIME` selects a different runtime folder. Set `ENGINEERING_SKILLS_TEST_BASELINE` to an extracted 0.5.23 runtime to exercise an upgrade from 0.5.23. The class `ProjectUpgradeTests` installs the legacy project with the [Codex CLI adapter](../codex-cli/README.md), which uses the pinned Skills CLI. Set `SKILLS_CLI_PATH` to that CLI file for this class. Run from the repository root:
+The fixtures stage manifest-listed code in temporary projects. Set `ENGINEERING_SKILLS_TEST_RUNTIME` to select a different code source. Upgrade tests use the Python project installer and a distinct code baseline. Run from the repository root.
 
 ```sh
 uv run python -B -m unittest discover -s installers/multiclient/tests -v
 ```
 
-The fixtures exercise disposable projects. They cover installation paths, reinstall after disable, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.
+The fixtures exercise disposable projects. After integration, open a fresh opted-in project session with the selected client. Check a writing request with no data root, then enable the catalog and retrieve a cited record through each authorized alias. The file-layout checks cover the client targets in `adapter/clients.json`. A fresh session provides separate evidence for client discovery and tool use. They cover installation paths, reinstall after disable, project isolation, collisions, CRLF instruction preservation, update, rollback, and recovery. [Candidate design and manifest metadata](CANDIDATE.json) records the source version and pins.
 
 The installer metadata names the external candidate SHA-256 receipt alongside the archive. From the archive directory run `sha256sum -c engineering-skills-0.5.24-controlled-language-candidate.3.zip.sha256` before extracting. Earlier hashes are labeled in `CANDIDATE.json`.

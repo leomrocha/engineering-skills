@@ -1,0 +1,5 @@
+root ::= target-lines "." | scope "."
+target-lines ::= "Read the target lines before " repeat-form " a finding of an agent"
+repeat-form ::= "you repeat" | "repeating"
+scope ::= "Read the scope before " select-form " one"
+select-form ::= "you select" | "selecting"

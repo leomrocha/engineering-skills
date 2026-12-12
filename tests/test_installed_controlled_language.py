@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -81,7 +80,7 @@ class ControlledLanguageTests(unittest.TestCase):
             self.assertIn('Summaries and other non-engineering tasks do not activate', fragment)
             self.assertIn('A role-only request waits without reviewing a deliverable.', fragment)
             self.assertIn('For answer, audit, or plan, do not write files', fragment)
-            self.assertIn('Text-only skills remain available.', fragment)
+            self.assertIn('Writing and role selection require no database.', fragment)
         paragraphs = [next(p for p in f.split('\n\n') if p.startswith('For engineering answers'))
                       for f in fragments]
         self.assertEqual(paragraphs[0], paragraphs[1])
@@ -116,22 +115,7 @@ class ControlledLanguageTests(unittest.TestCase):
         startup = project / 'AGENTS.md'
         owner_text = '# Owner instructions\nKeep this heading.\n'
         startup.write_text(owner_text)
-        archive = self.work / 'release.zip'
-        run(project, sys.executable, '-B', ROOT / 'scripts/package.py', 'build', archive)
-        runtime = self.work / 'runtime'
-        # Exercise the real package and installer with a reduced runtime and
-        # a synthetic common database. No source corpus is needed for routing.
-        with ZipFile(archive) as release:
-            for path in release.namelist():
-                if path in ('engineering-package.json', 'scripts/package.py') or path.startswith(
-                    ('profiles/', 'skills/')
-                ):
-                    release.extract(path, runtime)
-        database = runtime / 'kb/engineering/engineering.sqlite3'
-        database.parent.mkdir(parents=True)
-        with sqlite3.connect(database) as connection:
-            connection.execute('CREATE TABLE fixture (label TEXT)')
-        connection.close()
+        runtime = ROOT
 
         # The owner copied the writing skill into the project before the setup.
         installed = project / '.agents/skills'
@@ -204,9 +188,9 @@ class ControlledLanguageTests(unittest.TestCase):
         self.verify_delivery([FORMAT, SHARED], rendered, rendered)
         self.verify_delivery([WRITING, FORMAT, SHARED], rendered, rendered)
 
-        # The B3 package contains no private lookup. A missing helper target leaves
+        # A missing helper target leaves
         # text drafting intact. A missing binding then blocks the runtime itself.
-        diagnostic = run(nested, sys.executable, '-B', helper, 'kb/controlled_language.py',
+        diagnostic = run(nested, sys.executable, '-B', helper, 'kb/missing-fixture.py',
                          'lookup', status=2)
         self.assertIn('runtime command missing', diagnostic)
         self.verify_delivery([WRITING, SHARED], ANSWER, ANSWER)

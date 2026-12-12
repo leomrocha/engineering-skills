@@ -1,0 +1,2 @@
+root ::= "Drücken Sie die Eingabetaste" ending
+ending ::= "." | " zur Ausführung der Transformation"

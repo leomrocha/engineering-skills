@@ -273,6 +273,49 @@ def import_reviewed(db,data,review,base_hash):
     return dict(snapshot=name,members=len(membership),input_records=len(resources))
 
 
+def source_representation_pin(db, resource):
+    details = resource['details']
+    digest = details.get('source_representation_sha256') or details.get('official_pdf_sha256')
+    url = details.get('source_representation_url') or details.get('official_representation_url')
+    if url and not digest:
+        for link in resource['links']:
+            if link['relation'] == 'uses':
+                props = dict(db.execute('SELECT property_name,property_value FROM resource_detail WHERE resource_id=? AND revision=?',
+                                        (link['target'], link['rev'])))
+                if props.get('official_representation_url') == url:
+                    digest = props.get('official_pdf_sha256')
+                    if digest:
+                        break
+    return url, digest
+
+
+def verify_provenance(db, snapshot=None):
+    require(db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='resource_revision'").fetchone(),
+            'verify-provenance requires a resource database')
+    if snapshot is None:
+        resources = db.execute('SELECT resource_id,MAX(revision) FROM resource_revision GROUP BY resource_id ORDER BY resource_id')
+    else:
+        require(db.execute('SELECT 1 FROM resource_snapshot WHERE snapshot_id=?', (snapshot,)).fetchone(),
+                'unknown resource snapshot')
+        resources = db.execute('SELECT resource_id,revision FROM snapshot_member WHERE snapshot_id=? ORDER BY resource_id',
+                               (snapshot,))
+    checked_pins = 0
+    missing = []
+    for id_, rev in resources:
+        resource = get(db, id_, rev)
+        citation = resource['citation']
+        if 'representations' in citation:
+            checked_pins += 1
+            continue
+        url, digest = source_representation_pin(db, resource)
+        if digest:
+            checked_pins += 1
+            missing.append(dict(id=id_, rev=rev, statement_id=citation['statement_id'],
+                                edition_id=citation['edition_id'], url=url, sha256=digest,
+                                reason='missing_edition_representation' if url else 'missing_representation_url'))
+    return dict(snapshot=snapshot, checked_pins=checked_pins, missing=missing)
+
+
 def get(db,id_,rev=None,snapshot=None):
     args=[id_]
     sql='SELECT r.* FROM resource_revision r '
@@ -320,16 +363,7 @@ def get(db,id_,rev=None,snapshot=None):
           ORDER BY c.field''',(id_,rev,step['id']))]
     rec['branches']=dict((r['outcome'],r['action']) for r in rows('protocol_branch','outcome,action','outcome'))
     rec['details']=dict((r['property_name'],r['property_value']) for r in rows('resource_detail','property_name,property_value','property_name'))
-    representation=rec['details'].get('source_representation_sha256') or rec['details'].get('official_pdf_sha256')
-    source_url=rec['details'].get('source_representation_url') or rec['details'].get('official_representation_url')
-    if source_url and not representation:
-        for link in rec['links']:
-            if link['relation']=='uses':
-                props=dict(db.execute('SELECT property_name,property_value FROM resource_detail WHERE resource_id=? AND revision=?',
-                                      (link['target'],link['rev'])))
-                if props.get('official_representation_url')==source_url:
-                    representation=props.get('official_pdf_sha256')
-                    if representation:break
+    source_url,representation=source_representation_pin(db,rec)
     if representation and has_representations(db):
         original=db.execute('SELECT url,sha256,bytes,content_type,retrieved FROM source_representation '
                             'WHERE edition_id=? AND url=? AND sha256=?',

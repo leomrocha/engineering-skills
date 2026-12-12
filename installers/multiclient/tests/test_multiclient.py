@@ -13,34 +13,23 @@ import unittest.mock
 import shutil
 import sqlite3
 import atexit
-import zipfile
-
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / 'adapter' / 'project_setup.py'
 PACKAGE = ROOT.parents[1]
-sys.path.insert(0, str(PACKAGE / 'tests'))
-from old_schema import add_runtime_database, needs_old_schema  # noqa: E402
+sys.path.insert(0, str(ROOT / 'adapter'))
+from bind_runtime import read_manifest, stage_runtime
 
 
 def build_runtime():
-    """Build the package archive with scripts/package.py build in a temporary folder and extract it.
-    The package holds no database: add_runtime_database adds the database file of the old schema that
-    KB_TEST_DB names, else a synthetic database."""
+    """Project the manifest's code files into a disposable installer fixture."""
+    source = Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME', PACKAGE)).resolve()
     folder = Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
     atexit.register(shutil.rmtree, folder, True)
-    archive = folder / 'engineering-skills.zip'
-    subprocess.run([sys.executable, '-B', str(PACKAGE / 'scripts' / 'package.py'), 'build', str(archive)],
-                   cwd=PACKAGE, text=True, check=True)
-    runtime = folder / 'engineering-skills'
-    with zipfile.ZipFile(archive) as package:
-        package.extractall(runtime)
-    archive.unlink()
-    add_runtime_database(runtime)
-    return runtime.resolve()
+    stage_runtime(source, read_manifest(source)[1], folder)
+    return folder
 
 
-RUNTIME = (Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve()
-           if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime())
+RUNTIME = build_runtime()
 CLIENTS = json.loads((ROOT / 'adapter' / 'clients.json').read_text())['clients']
 
 
@@ -329,169 +318,16 @@ class MultiClientSetup(unittest.TestCase):
             self.assertEqual(p.read_bytes(), before[p.relative_to(project).as_posix()])
 
 
-    def test_runner_runs_command_and_logs_info_on_database_change(self):
-        # This test copies the runner script and the runtime without the setup.
-        project = self.project('runner')
-        helper = project / '.engineering-skills'
-        version = json.loads((RUNTIME / 'engineering-package.json').read_text())['version']
-        runtime = helper / 'runtime' / version
-        shutil.copytree(RUNTIME, runtime)
-        shutil.copy(ROOT / 'adapter' / 'run.py', helper / 'run.py')
-        db = runtime / 'kb' / 'engineering' / 'engineering.sqlite3'
-        command = [sys.executable, str(helper / 'run.py'), 'scripts/package.py', 'route', 'architect']
-        # The key database_sha256 is the key of a binding that an installer wrote before installed_kb_sha256 existed.
-        for key in ('database_sha256', 'installed_kb_sha256'):
-            binding = {'runtime_path': f'.engineering-skills/runtime/{version}', 'package_version': version,
-                       key: hashlib.sha256(db.read_bytes()).hexdigest()}
-            (helper / 'binding.json').write_text(json.dumps(binding))
-            same = run(command, cwd=project, ok=False)
-            self.assertEqual(same.returncode, 0, same.stderr)
-            self.assertNotIn('database changed since install', same.stderr)
-        with db.open('ab') as f:
-            f.write(b'fixture-change')
-        changed = run(command, cwd=project, ok=False)
-        self.assertEqual(changed.returncode, 0, changed.stderr)
-        self.assertIn('INFO database changed since install', changed.stderr)
-        self.assertEqual(json.loads(changed.stdout)['role'], 'architect')
+    def test_code_only_project_routes_without_a_database(self):
+        project = self.project('code-only')
+        result, _ = self.install('codex-cli', project, 'code-only-stage', ['engineering-writing'])
+        runtime = project / result['runtime']
+        self.assertFalse(list(runtime.rglob('*.sqlite3')))
+        helper = project / '.engineering-skills/run.py'
+        route = run([sys.executable, '-B', str(helper), 'scripts/package.py', 'route', 'architect'])
+        self.assertEqual(json.loads(route.stdout)['mode'], 'wait')
+        self.assertFalse((helper.parent/'data.json').exists())
 
-    def test_tree_hash_leaves_out_database(self):
-        project_setup, _ = project_modules()
-        runtime = self.root / 'runtime'
-        shutil.copytree(RUNTIME, runtime)
-        before = project_setup.tree_hash(runtime)
-        before_with_database = project_setup.tree_hash(runtime, with_database=True)
-        with (runtime / project_setup.DATABASE).open('ab') as f:
-            f.write(b'fixture-change')
-        self.assertEqual(project_setup.tree_hash(runtime), before)
-        self.assertNotEqual(project_setup.tree_hash(runtime, with_database=True), before_with_database)
-        (runtime / 'README.md').write_text('changed')
-        self.assertNotEqual(project_setup.tree_hash(runtime), before)
-
-    def stage_and_apply(self, project, client, name):
-        folder = self.root / name
-        staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
-                      '--stage-dir', str(folder), '--runtime', str(RUNTIME),
-                      '--skill', 'knowledge-search'])
-        plan = json.loads(staged.stdout)
-        applied = run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
-                       '--approval', plan['plan_id']], cwd=project)
-        return plan, staged.stderr + applied.stderr
-
-    @needs_old_schema
-    def test_skill_command_runs_and_logs_info_after_database_record_write(self):
-        project = self.project('record-write')
-        self.stage_and_apply(project, 'claude-code', 'record-write-stage')
-        binding = json.loads((project / '.engineering-skills' / 'binding.json').read_text())
-        db = project / binding['runtime_path'] / 'kb' / 'engineering' / 'engineering.sqlite3'
-        query = json.dumps({'term': 'R-SEH-NTRS-C4-ORDERED', 'method': 'exact', 'kind': 'checklist',
-                            'snapshot': 'nasa-tolerance-22'})
-        command = [sys.executable, str(project / '.engineering-skills' / 'run.py'),
-                   'kb/resources.py', '--db', str(db), 'discover']
-        env = dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1')
-        before = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, input=query)
-        self.assertEqual(before.returncode, 0, before.stderr)
-        self.assertNotIn('database changed since install', before.stderr)
-        # The table namespace is outside the reviewed snapshot digest, so the command accepts the database with the new record.
-        with contextlib.closing(sqlite3.connect(db)) as con, con:
-            con.execute('INSERT INTO namespace(prefix, iri) VALUES(?, ?)', ('fixture', 'https://example.org/fixture#'))
-        self.assertNotEqual(hashlib.sha256(db.read_bytes()).hexdigest(), binding['installed_kb_sha256'])
-        after = subprocess.run(command, cwd=project, env=env, text=True, capture_output=True, input=query)
-        self.assertEqual(after.returncode, 0, after.stderr)
-        self.assertEqual(after.stderr.count('INFO database changed since install'), 1, after.stderr)
-        self.assertEqual([hit['id'] for hit in json.loads(after.stdout)], ['R-SEH-NTRS-C4-ORDERED'])
-
-    def test_setup_logs_info_on_database_change_and_records_install(self):
-        project = self.project('database-change')
-        info = 'INFO database changed since install'
-
-        def stage(client, name):
-            folder = self.root / name
-            staged = run([sys.executable, str(SETUP), 'stage', '--client', client, '--project', str(project),
-                          '--stage-dir', str(folder), '--runtime', str(RUNTIME),
-                          '--skill', 'knowledge-search'])
-            return folder, json.loads(staged.stdout), staged.stderr
-
-        def apply(folder, plan):
-            return run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(folder),
-                        '--approval', plan['plan_id']], cwd=project, ok=False)
-
-        folder, plan, _ = stage('claude-code', 'first-stage')
-        self.assertNotIn('database_sha256', plan)
-        with (folder / 'runtime' / 'kb' / 'engineering' / 'engineering.sqlite3').open('ab') as f:
-            f.write(b'staged-change')
-        applied = apply(folder, plan)
-        self.assertEqual(applied.returncode, 0, applied.stderr)
-        self.assertIn(info, applied.stderr)
-        binding_path = project / '.engineering-skills' / 'binding.json'
-        binding = json.loads(binding_path.read_text())
-        db = project / binding['runtime_path'] / 'kb' / 'engineering' / 'engineering.sqlite3'
-        self.assertNotIn('database_sha256', binding)
-        self.assertEqual(binding['installed_kb_sha256'], hashlib.sha256(db.read_bytes()).hexdigest())
-        self.assertNotEqual(binding['installed_kb_sha256'], plan['installed_kb_sha256'])
-        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-        entry = json.loads((project / '.engineering-skills' / 'registry.json').read_text())['clients']['claude-code']
-        self.assertEqual((entry['installed_kb_sha256'], entry['installed_at']),
-                         (binding['installed_kb_sha256'], binding['installed_at']))
-        self.assertNotIn('database_sha256', entry)
-        with db.open('ab') as f:
-            f.write(b'project-change')
-        folder, plan, staged_err = stage('codex-cli', 'second-stage')
-        self.assertIn(info, staged_err)
-        self.assertEqual(plan['runtime_relative'], binding['runtime_path'])
-        applied = apply(folder, plan)
-        self.assertEqual(applied.returncode, 0, applied.stderr)
-        self.assertIn(info, applied.stderr)
-        second = json.loads(binding_path.read_text())
-        self.assertEqual((second['installed_kb_sha256'], second['installed_at']),
-                         (binding['installed_kb_sha256'], binding['installed_at']))
-        self.assertEqual(second['clients'], ['claude-code', 'codex-cli'])
-        # Each registry entry records the install of the binding.
-        clients = json.loads((project / '.engineering-skills' / 'registry.json').read_text())['clients']
-        for name in ('claude-code', 'codex-cli'):
-            self.assertEqual((clients[name]['installed_kb_sha256'], clients[name]['installed_at']),
-                             (second['installed_kb_sha256'], second['installed_at']))
-        _, project_upgrade = project_modules()
-        self.assertEqual(sorted(project_upgrade.installed_clients(project, second, Path(second['runtime_path']))),
-                         ['claude-code', 'codex-cli'])
-
-    def test_setup_keeps_runtime_name_of_binding_with_database_checksum(self):
-        # A binding written before the runtime folder checksum left out the database names the runtime
-        # folder with the checksum with the database and holds the key database_sha256.
-        project_setup, project_upgrade = project_modules()
-        project = self.project('legacy-binding')
-        self.stage_and_apply(project, 'claude-code', 'first-stage')
-        state = project / '.engineering-skills'
-        binding = json.loads((state / 'binding.json').read_text())
-        runtime = project / binding['runtime_path']
-        legacy_tree = project_setup.tree_hash(runtime, with_database=True)
-        legacy = runtime.with_name(binding['package_version'] + '-' + legacy_tree[:12])
-        self.assertNotEqual(legacy, runtime)
-        runtime.rename(legacy)
-        legacy_rel = legacy.relative_to(project).as_posix()
-        database = binding.pop('installed_kb_sha256')
-        binding.pop('installed_at')
-        binding.update(runtime_path=legacy_rel, database_sha256=database)
-        (state / 'binding.json').write_text(json.dumps(binding, indent=2) + '\n')
-        registry = json.loads((state / 'registry.json').read_text())
-        entry = registry['clients']['claude-code']
-        entry.pop('installed_kb_sha256'); entry.pop('installed_at')
-        entry.update(runtime_tree_sha256=legacy_tree, database_sha256=database)
-        (state / 'registry.json').write_text(json.dumps(registry, indent=2) + '\n')
-        before = project_setup.utc_now()
-        plan, log = self.stage_and_apply(project, 'codex-cli', 'second-stage')
-        self.assertEqual(plan['runtime_relative'], legacy_rel)
-        self.assertNotIn('database changed since install', log)
-        self.assertEqual(sorted(p.name for p in (state / 'runtime').iterdir()), [legacy.name])
-        migrated = json.loads((state / 'binding.json').read_text())
-        self.assertNotIn('database_sha256', migrated)
-        self.assertEqual(migrated['installed_kb_sha256'], database)
-        # The migrated binding has no install time, so installed_at gives the time of the migration.
-        self.assertGreaterEqual(migrated['installed_at'], before)
-        codex = json.loads((state / 'registry.json').read_text())['clients']['codex-cli']
-        self.assertEqual((codex['installed_kb_sha256'], codex['installed_at']),
-                         (migrated['installed_kb_sha256'], migrated['installed_at']))
-        self.assertEqual(sorted(project_upgrade.installed_clients(project, migrated, Path(legacy_rel))),
-                         ['claude-code', 'codex-cli'])
 
 if __name__ == '__main__':
-    unittest.main(verbosity=2)
+    unittest.main()

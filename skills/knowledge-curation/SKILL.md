@@ -18,7 +18,7 @@ Version 0.4 imports 0.3 records read-only with migrate-03 into a new SQLite path
 
 ## Select the knowledge base of a question
 
-Each knowledge base (KB) has one folder `kb/NAME/` under the bound runtime. The file `kb.json` of the folder holds the keys `domain` and `domain_label`. `kb/build.py` builds the database file `kb/NAME/ontology.sqlite3`. This skill queries that file with the commands of `kb/ontology.py` and with `kb/benchmark.py run`. Select the KB folder from the subject of the question before the first command that opens a database.
+Each knowledge base (KB) has one folder `kb/NAME/` under the designated data checkout. The file `kb.json` of the folder holds the keys `domain` and `domain_label`. `kb/build.py` builds the database file `kb/NAME/ontology.sqlite3`. This skill queries that file with the commands of `kb/ontology.py` and with `kb/benchmark.py run`. Select the KB folder from the subject of the question before the first command that opens a database.
 
 1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its database file is `kb/engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the engineering KB as unavailable.
 2. **Ontology question.** Send a question about ontology engineering to the ontology KB in `kb/ontology-engineering/`. Its database file is `kb/ontology-engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the ontology KB as unavailable.
@@ -33,7 +33,7 @@ Each knowledge base (KB) has one folder `kb/NAME/` under the bound runtime. The 
 
 ## Bind the project runtime after a Skills CLI install
 
-A Skills CLI install (`npx skills add`) copies only the skill directory. The `kb/` commands, their tests and the SQLite database stay in the package runtime. The project helper `$PROJECT_ROOT/.engineering-skills/run.py` runs them from a bound runtime.
+A Skills CLI install (`npx skills add`) copies only the skill directory. The bound runtime supplies the `kb/` commands and their tests. The project owner selects the data checkout. The project helper `$PROJECT_ROOT/.engineering-skills/run.py` runs them from a bound runtime.
 
 1. Check for `$PROJECT_ROOT/.engineering-skills/binding.json`. If it exists, use the helper.
 2. If it is missing, ask the project owner to authorize a project write. The binding adds the runtime files and the SQLite database under `.engineering-skills/`.
