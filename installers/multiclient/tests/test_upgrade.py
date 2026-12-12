@@ -1,23 +1,15 @@
 """Upgrade regressions of the multi-client setup. The Python installer of the multi-client setup installs each test project."""
-from contextlib import closing
-import hashlib
-import io
 import json
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from types import SimpleNamespace
-from unittest import mock
 
-from test_multiclient import ROOT, RUNTIME, needs_old_schema, project_modules
+from test_multiclient import ROOT, RUNTIME, project_modules
 
-sys.path.insert(0, str(ROOT.parent.parent / 'kb'))
-import row_write  # noqa: E402
 
 UPGRADE = ROOT / 'adapter/project_upgrade.py'
 BASELINE = Path(os.environ.get('ENGINEERING_SKILLS_TEST_BASELINE', RUNTIME)).resolve()
@@ -81,12 +73,15 @@ class ProjectUpgradeTests(unittest.TestCase):
         return self.call(UPGRADE, action, '--stage-dir', self.stage,
                          '--approval', plan['plan_id'], ok=ok)
 
-    def test_legacy_upgrade_restore_lock_and_rollback(self):
+    def test_upgrade_restore_lock_and_rollback(self):
         before = {p: p.read_bytes() for p in (self.binding, self.lock, self.skill, self.project / 'AGENTS.md')}
+        owner_file = self.project/'.engineering-skills/data.json'
+        owner_file.write_bytes(b'{"data_root":"/fixture/first"}')
         old_version = json.loads(before[self.binding])['package_version']
         unrelated = json.loads(self.lock.read_text())['skills']['owner-unrelated']
         self.preview()
         self.assertEqual(before[self.binding], self.binding.read_bytes())
+        owner_file.write_bytes(b'{"data_root":"/fixture/second"}')
         self.update('apply')
         binding = json.loads(self.binding.read_text())
         self.assertEqual(['codex-cli'], binding['clients'])
@@ -106,6 +101,7 @@ class ProjectUpgradeTests(unittest.TestCase):
                         isolated / '.agents/skills/engineering-discussion')
         self.assertEqual(self.skill.read_bytes(), (isolated / self.skill.relative_to(self.project)).read_bytes())
         self.update('rollback')
+        self.assertEqual(owner_file.read_bytes(), b'{"data_root":"/fixture/second"}')
         for path, data in before.items():
             self.assertEqual(data, path.read_bytes())
         self.assertEqual(b'owner file\r\n', (self.project / 'private.txt').read_bytes())
@@ -170,334 +166,171 @@ class ProjectUpgradeTests(unittest.TestCase):
 
 
 SETUP = ROOT / 'adapter/project_setup.py'
-# OLD_RUNNER: the runtime helper run.py that the installers wrote before the runner wrote an INFO line on a database change.
-OLD_RUNNER = ROOT / 'tests/fixtures/run-before-info-log.py'
-INFO_DATABASE = 'INFO database changed since install'
 
 
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-class DatabaseChoiceUpgradeTests(unittest.TestCase):
-    """Upgrade tests of the database choice. The setup copies the skill folders with Python."""
-
+class LegacyTransition(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='engineering-database-choice-')
+        temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
-        self.binding = None
+        self.root = Path(temp.name)
+        self.project = self.root/'project'
+        self.project.mkdir()
+        self.state = self.project/'.engineering-skills'
+        self.source = self.root/'source'
+        repo = ROOT.parents[1]
+        files = ['engineering-package.json', 'installers/multiclient/adapter/run.py',
+                 'kb/resources.py', 'kb/mcp_catalog.py', 'kb/mcp-catalog.json',
+                 'skills/engineering-writing/SKILL.md']
+        files += sorted(str(p.relative_to(repo)) for p in (repo/'kb').glob('*.py')
+                        if str(p.relative_to(repo)) not in files)
+        for name in files:
+            path = self.source/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(repo/name, path)
+        (self.source/'engineering-package.json').write_text(json.dumps(dict(version='1.0.0', files=files)))
+        self.stage = self.root/'transition'
+        stage = self.root/'install'
+        self.run_tool(SETUP, 'stage', '--client', 'codex-cli', '--project', self.project,
+                      '--stage-dir', stage, '--runtime', self.source, '--skill', 'engineering-writing')
+        self.run_tool(SETUP, 'apply', '--stage-dir', stage, '--approval', json.loads((stage/'plan.json').read_text())['plan_id'])
+        self.binding = self.state/'binding.json'
+        old = json.loads(self.binding.read_text())
+        del old['code_binding_version']
+        old['installed_kb_sha256'] = '0'*64
+        self.binding.write_text(json.dumps(old))
+        self.old = self.project/old['runtime_path']
+        self.local = self.old/'kb/engineering/engineering.sqlite3'
+        self.local.parent.mkdir()
+        self.local.write_bytes(b'owner-only fixture')
+        self.config = self.state/'data.json'
+        self.config.write_text('{"catalog":"local-permissions.json"}\n')
+        (self.project/'local-permissions.json').write_text('{"owner":"explicit-private.db"}')
+        self.data = self.root/'checkout'
+        (self.data/'.git').mkdir(parents=True)
+        (self.data/'kb/engineering').mkdir(parents=True)
+        (self.data/'kb/engineering/engineering.sqlite3').write_bytes(b'canonical fixture')
+        (self.source/'skills/engineering-writing/SKILL.md').write_text('new fixture code')
 
-    def call(self, tool, *args, ok=True):
-        # stdin is not a terminal, so the upgrade asks no question.
-        result = subprocess.run([sys.executable, str(tool), *map(str, args)], cwd=self.root,
-                                capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                env=dict(os.environ, DISABLE_TELEMETRY='1', DO_NOT_TRACK='1'))
-        self.assertEqual(result.returncode == 0, ok, result.stderr + result.stdout)
+    def run_tool(self, tool, *args, error=None):
+        result = subprocess.run([sys.executable, '-B', tool, *map(str, args)], text=True, capture_output=True)
+        if error:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
-    def install(self, project, client, name):
-        stage = self.root / name
-        staged = self.call(SETUP, 'stage', '--client', client, '--project', project, '--stage-dir', stage,
-                           '--runtime', RUNTIME, '--skill', 'knowledge-search')
-        plan = json.loads(staged.stdout)
-        applied = self.call(SETUP, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-        return staged.stderr + applied.stderr
+    def preview(self, root=None, error=None):
+        return self.run_tool(UPGRADE, 'stage-transition', '--project', self.project, '--runtime', self.source,
+                             '--data-root', root or self.data, '--stage-dir', self.stage, error=error)
 
-    def installed_project(self, name):
-        project = self.root / name
-        project.mkdir()
-        self.install(project, 'codex-cli', name + '-setup')
-        return project
+    def apply(self, action, *extra, error=None):
+        token = json.loads((self.stage/'plan.json').read_text())['plan_id']
+        return self.run_tool(UPGRADE, action, '--stage-dir', self.stage, '--approval', token, *extra, error=error)
 
-    def new_runtime(self):
-        """Copy the package runtime with the next patch version and another package database."""
-        runtime = self.root / 'new-runtime'
-        if not runtime.exists():
-            shutil.copytree(RUNTIME, runtime)
-            manifest = runtime / 'engineering-package.json'
-            package = json.loads(manifest.read_text())
-            major, minor, patch = (int(part) for part in VERSION.split('.'))
-            package['version'] = f'{major}.{minor}.{patch + 1}'
-            manifest.write_text(json.dumps(package))
-            with (runtime / 'kb/engineering/engineering.sqlite3').open('ab') as f:
-                f.write(b'new-package-rows')
-        return runtime
+    def test_enabled_retain_data_and_restore_owner_settings(self):
+        before = [p.read_bytes() for p in (self.binding, self.config)]
+        os.utime(self.local, ns=(1, self.local.stat().st_mtime_ns))
+        st = self.local.stat()
+        preview = json.loads(self.preview().stdout)
+        self.assertIn('possible owner-only', preview['transition']['legacy_data'])
+        self.assertNotIn('owner-only fixture', str(preview))
+        self.assertFalse(list(self.stage.rglob('*.sqlite3')))
+        self.assertEqual(before, [p.read_bytes() for p in (self.binding, self.config)])
+        self.apply('apply', error='--retain-legacy-data')
+        self.apply('apply', '--retain-legacy-data')
+        self.assertEqual(json.loads(self.config.read_text()), dict(catalog='local-permissions.json', data_root=str(self.data)))
+        self.assertEqual(json.loads(self.binding.read_text())['clients'], ['codex-cli'])
+        # The explicitly authorized additional KB remains usable through the new helper.
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.project/'explicit-private.db')) as db:
+            db.executescript((ROOT.parents[1]/'kb/schema.sql').read_text())
+        request = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call',
+                   'params':{'name':'list_kbs', 'arguments':{}}}
+        initialize = {'jsonrpc':'2.0', 'id':0, 'method':'initialize',
+                      'params':{'protocolVersion':'2025-06-18','capabilities':{},
+                                'clientInfo':{'name':'transition-test','version':'1'}}}
+        initialized = {'jsonrpc':'2.0', 'method':'notifications/initialized'}
+        messages = ''.join(json.dumps(row)+'\n' for row in (initialize, initialized, request))
+        response = subprocess.run([sys.executable, '-B', self.state/'run.py', 'kb/resources.py', 'mcp'],
+                                  input=messages, capture_output=True, text=True, check=True)
+        entries = json.loads(response.stdout.splitlines()[-1])['result']['structuredContent']['result']
+        statuses = {row['kb']: row for row in entries}
+        self.assertIn('statements', statuses['owner']['tools'])
+        self.assertIn('error', statuses['engineering-resources'])
+        self.apply('rollback')
+        self.assertEqual(before, [p.read_bytes() for p in (self.binding, self.config)])
+        self.assertEqual(st.st_atime_ns, self.local.stat().st_atime_ns)
+        self.assertEqual((st.st_ino, st.st_ctime_ns), (self.local.stat().st_ino, self.local.stat().st_ctime_ns))
 
-    def runtime_db(self, project):
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        return project / binding['runtime_path'] / 'kb/engineering/engineering.sqlite3'
+    def test_disabled_missing_db_and_stale_data_selection(self):
+        self.local.unlink()
+        stage = self.root/'disable'
+        self.run_tool(SETUP, 'stage-disable', '--client', 'codex-cli', '--project', self.project, '--stage-dir', stage)
+        self.run_tool(SETUP, 'apply-disable', '--stage-dir', stage, '--approval', json.loads((stage/'plan.json').read_text())['plan_id'])
+        plan = json.loads(self.preview().stdout)
+        self.assertIn('missing', plan['transition']['legacy_data'])
+        self.assertEqual(plan['clients'], [])
+        self.config.write_text('{"catalog":"owner-edited.json"}')
+        self.apply('apply', '--retain-legacy-data', error='changed since')
+        self.config.write_text('{"catalog":"local-permissions.json"}\n')
+        self.apply('apply', '--retain-legacy-data')
+        self.assertFalse((self.project/'.agents/skills/engineering-writing').exists())
+        self.assertEqual(json.loads(self.binding.read_text())['clients'], [])
+        self.apply('rollback')
+        self.assertFalse(self.local.exists())
 
-    def upgrade(self, project, name, *options):
-        stage = self.root / name
-        staged = self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage,
-                           '--runtime', self.new_runtime(), *options)
-        plan = json.loads(staged.stdout)
-        self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-        return plan, staged.stderr
+    def test_reject_conflicting_config_and_unsafe_paths(self):
+        self.config.write_text('{"data_root":"/another/checkout"}')
+        self.preview(error='different root')
+        self.config.unlink()
+        self.config.symlink_to(self.project/'local-permissions.json')
+        self.preview(error='symlink')
+        self.config.unlink()
+        self.preview(root=self.old, error='outside installed runtime')
+        canonical = self.data/'kb/engineering/ontology.sqlite3'
+        canonical.hardlink_to(self.local)
+        self.preview(error='shares the retained legacy file')
+        canonical.unlink()
+        canonical.symlink_to(self.local)
+        self.preview(error='symlink')
+        self.assertFalse(self.stage.exists())
 
-    def changed_project(self, name):
-        """Install a project, then change its database as a user does."""
-        project = self.installed_project(name)
-        before = json.loads((project / '.engineering-skills/binding.json').read_text())
-        with self.runtime_db(project).open('ab') as f:
-            f.write(b'user-change')
-        return project, before, self.runtime_db(project).read_bytes()
+    def test_changed_legacy_file_and_existing_owner_selection(self):
+        self.config.write_text(json.dumps(dict(data_root=str(self.data), catalog='allowed.json'), indent=4))
+        before = self.config.read_bytes()
+        self.preview()
+        self.local.write_bytes(b'new owner records')
+        self.apply('apply', '--retain-legacy-data', error='previous runtime changed')
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.local.read_bytes(), b'new owner records')
 
-    def test_override_gives_new_runtime_the_package_database(self):
-        project, before, _ = self.changed_project('override')
-        plan, log = self.upgrade(project, 'override-update', '--database', 'override')
-        self.assertIn(INFO_DATABASE, log)
-        self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'override'))
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        package_db = sha(self.new_runtime() / 'kb/engineering/engineering.sqlite3')
-        self.assertEqual(sha(self.runtime_db(project)), package_db)
-        self.assertEqual(binding['installed_kb_sha256'], package_db)
-        self.assertNotEqual(binding['runtime_path'], before['runtime_path'])
-        # The previous runtime folder keeps the database of the user.
-        self.assertTrue((project / before['runtime_path'] / 'kb/engineering/engineering.sqlite3').is_file())
+    def test_matching_install_checksum_still_requires_reconciliation(self):
+        import hashlib
+        old = json.loads(self.binding.read_text())
+        old['database_sha256'] = hashlib.sha256(self.local.read_bytes()).hexdigest()
+        del old['installed_kb_sha256']
+        self.binding.write_text(json.dumps(old))
+        plan = json.loads(self.preview().stdout)
+        self.assertIn('possible owner-only records', plan['transition']['legacy_data'])
 
-    def test_leave_gives_new_runtime_the_current_database(self):
-        project, before, user_db = self.changed_project('leave')
-        plan, log = self.upgrade(project, 'leave-update', '--database', 'leave')
-        self.assertIn(INFO_DATABASE, log)
-        self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'leave'))
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertNotEqual(binding['runtime_path'], before['runtime_path'])
-        self.assertEqual(self.runtime_db(project).read_bytes(), user_db)
-        self.assertEqual(plan['runtime_database_sha256'], sha(self.runtime_db(project)))
-        self.assertEqual((binding['installed_kb_sha256'], binding['installed_at']),
-                         (before['installed_kb_sha256'], before['installed_at']))
-        registry = json.loads((project / '.engineering-skills/registry.json').read_text())
-        self.assertEqual({(e['installed_kb_sha256'], e['installed_at']) for e in registry['clients'].values()},
-                         {(before['installed_kb_sha256'], before['installed_at'])})
-
-    def test_update_choice_calls_update_kbs(self):
-        project, before, user_db = self.changed_project('update')
-        plan, log = self.upgrade(project, 'update-update', '--database', 'update')
-        self.assertIn(INFO_DATABASE, log)
-        self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'update'))
-        self.assertIn('INFO update-kbs: ', log)
-        self.assertEqual(plan['runtime_database_sha256'], sha(self.runtime_db(project)))
-        # The binding records the merged database and the next install time of update-kbs.
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertEqual(binding['installed_kb_sha256'], sha(self.runtime_db(project)))
-        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-        self.assertGreater(binding['installed_at'], before['installed_at'])
-
-    def document_keys(self, project):
-        with closing(sqlite3.connect(self.runtime_db(project))) as db:
-            return [r[0] for r in db.execute('SELECT document_id FROM source_document ORDER BY document_id LIMIT 2')]
-
-    @staticmethod
-    def set_title(path, key, title):
-        with closing(sqlite3.connect(path)) as db, db:
-            row_write.write(db, 'source_document', changes={'title': title}, where='document_id=?', params=(key,))
-
-    def row_runtime(self, name, key):
-        """Copy the package runtime with the next patch version. The package database gets the new row
-        DOC-NEW-PACKAGE and the title 'Package title' in the row key."""
-        runtime = self.root / name
-        shutil.copytree(RUNTIME, runtime)
-        manifest = runtime / 'engineering-package.json'
-        package = json.loads(manifest.read_text())
-        major, minor, patch = (int(part) for part in VERSION.split('.'))
-        package['version'] = f'{major}.{minor}.{patch + 1}'
-        manifest.write_text(json.dumps(package))
-        with closing(sqlite3.connect(runtime / 'kb/engineering/engineering.sqlite3')) as db, db:
-            row_write.write(db, 'source_document', ('DOC-NEW-PACKAGE', 'Issuer', 'New package document'))
-        self.set_title(runtime / 'kb/engineering/engineering.sqlite3', key, 'Package title')
-        return runtime
-
-    @needs_old_schema
-    def test_default_without_answer_runs_update_kbs(self):
-        """No option --database and no terminal: the upgrade runs update-kbs on the changed database."""
-        project = self.installed_project('default')
-        before = json.loads((project / '.engineering-skills/binding.json').read_text())
-        key = self.document_keys(project)[0]
-        self.set_title(self.runtime_db(project), key, 'User title')
-        runtime = self.row_runtime('default-runtime', key)
-        stage, plan, log = self.stage_only(project, 'default-update', runtime=runtime)
-        self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-        self.assertEqual((plan['database_changed'], plan['database_choice']), (True, 'update'))
-        self.assertIn('INFO update-kbs: 1 rows added, 0 rows updated, 1 rows that the user changed kept, 1 conflicts', log)
-        self.assertIn(f'INFO update-kbs conflict: source_document {{"document_id": "{key}"}}', log)
-        with closing(sqlite3.connect(self.runtime_db(project))) as db:
-            titles = dict(db.execute('SELECT document_id,title FROM source_document WHERE document_id IN (?,?)',
-                                     (key, 'DOC-NEW-PACKAGE')))
-        self.assertEqual(titles, {key: 'User title', 'DOC-NEW-PACKAGE': 'New package document'})
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertNotEqual(binding['runtime_path'], before['runtime_path'])
-        self.assertEqual(binding['installed_kb_sha256'], sha(self.runtime_db(project)))
-        self.assertGreater(binding['installed_at'], before['installed_at'])
-
-    def test_unchanged_database_asks_nothing_and_takes_package_database(self):
-        project = self.installed_project('unchanged')
-        plan, log = self.upgrade(project, 'unchanged-update')
-        self.assertNotIn(INFO_DATABASE, log)
-        self.assertEqual((plan['database_changed'], plan['database_choice']), (False, None))
-        self.assertEqual(sha(self.runtime_db(project)), sha(self.new_runtime() / 'kb/engineering/engineering.sqlite3'))
-
-    def test_question_maps_answers_to_choices(self):
-        from test_multiclient import project_modules
-        _, project_upgrade = project_modules()
-
-        class Terminal(io.StringIO):
-            def isatty(self):
-                return True
-
-        cases = {'1\n': 'update', '2\n': 'override', '3\n': 'leave', 'leave\n': 'leave',
-                 '\n': 'update', '': 'update', 'x\n2\n': 'override'}
-        for answer, choice in cases.items():
-            with self.subTest(answer=answer):
-                question = io.StringIO()
-                with mock.patch.object(sys, 'stdin', Terminal(answer)), mock.patch.object(sys, 'stderr', question):
-                    self.assertEqual(project_upgrade.ask_database_choice(SimpleNamespace(database=None)), choice)
-                self.assertIn('The database changed since install', question.getvalue())
-        with mock.patch.object(sys, 'stdin', io.StringIO('2\n')):
-            self.assertEqual(project_upgrade.ask_database_choice(SimpleNamespace(database=None)), 'update')
-        self.assertEqual(project_upgrade.ask_database_choice(SimpleNamespace(database='leave')), 'leave')
-
-    def old_runner_project(self, name, record_helper):
-        """Install a project, then put the runtime helper of before the INFO line in place.
-
-        record_helper True: the binding records the checksum of that helper, as its install wrote it.
-        record_helper False: the binding has no helper checksum, so the scripts compare with the current helper.
-        """
-        project = self.installed_project(name)
-        state = project / '.engineering-skills'
-        shutil.copy(OLD_RUNNER, state / 'run.py')
-        binding = json.loads((state / 'binding.json').read_text())
-        if record_helper:
-            binding['runtime_helper_sha256'] = sha(OLD_RUNNER)
-        else:
-            binding.pop('runtime_helper_sha256')
-        (state / 'binding.json').write_text(json.dumps(binding, indent=2) + '\n')
-        return project
-
-    def test_setup_and_upgrade_replace_runner_of_before_info_line(self):
-        current = sha(ROOT / 'adapter/run.py')
-        self.assertNotEqual(sha(OLD_RUNNER), current)
-        for record_helper in (True, False):
-            with self.subTest(record_helper=record_helper):
-                project = self.old_runner_project(f'setup-runner-{record_helper}', record_helper)
-                log = self.install(project, 'claude-code', f'setup-runner-{record_helper}-second')
-                self.assertIn('INFO runtime helper replaced with the current version', log)
-                self.assertEqual(sha(project / '.engineering-skills/run.py'), current)
-                binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-                self.assertEqual(binding['runtime_helper_sha256'], current)
-                project = self.old_runner_project(f'upgrade-runner-{record_helper}', record_helper)
-                _, log = self.upgrade(project, f'upgrade-runner-{record_helper}-update')
-                self.assertIn('INFO runtime helper differs from the current version', log)
-                self.assertEqual(sha(project / '.engineering-skills/run.py'), current)
-
-    def runtime_copy(self, name, version, file_change):
-        """Copy the package runtime with the version, another package database and one more changed file."""
-        runtime = self.root / name
-        shutil.copytree(RUNTIME, runtime)
-        manifest = runtime / 'engineering-package.json'
-        package = json.loads(manifest.read_text())
-        package['version'] = version
-        manifest.write_text(json.dumps(package))
-        with (runtime / 'kb/engineering/engineering.sqlite3').open('ab') as f:
-            f.write(b'other-package-rows')
-        if file_change:
-            with (runtime / 'installers/multiclient/README.md').open('ab') as f:
-                f.write(b'\nChanged runtime file.\n')
-        return runtime
-
-    def stage_only(self, project, name, *options, runtime=None, ok=True):
-        stage = self.root / name
-        staged = self.call(UPGRADE, 'stage', '--project', project, '--stage-dir', stage,
-                           '--runtime', runtime or self.new_runtime(), *options, ok=ok)
-        return stage, (json.loads(staged.stdout) if ok else None), staged.stderr
-
-    def test_registry_entry_with_other_database_checksum_writes_info_line(self):
-        project = self.installed_project('registry')
-        registry_path = project / '.engineering-skills/registry.json'
-        registry = json.loads(registry_path.read_text())
-        registry['clients']['codex-cli']['installed_kb_sha256'] = '0' * 64
-        registry_path.write_text(json.dumps(registry, indent=2) + '\n')
-        _, log = self.upgrade(project, 'registry-update')
-        self.assertIn('INFO database changed since install: registry entry codex-cli records another database checksum', log)
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertEqual(binding['package_version'], json.loads((self.new_runtime() / 'engineering-package.json').read_text())['version'])
-
-    def test_same_version_with_other_package_database_updates(self):
-        project = self.installed_project('same-version')
-        before = json.loads((project / '.engineering-skills/binding.json').read_text())
-        runtime = self.runtime_copy('same-version-runtime', VERSION, file_change=True)
-        stage, plan, _ = self.stage_only(project, 'same-version-update', runtime=runtime)
-        self.assertNotEqual(plan['old_database_sha256'], plan['new_database_sha256'])
-        self.assertEqual((plan['old_version'], plan['new_version']), (VERSION, VERSION))
-        self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertNotEqual(binding['runtime_path'], before['runtime_path'])
-        self.assertEqual(sha(self.runtime_db(project)), sha(runtime / 'kb/engineering/engineering.sqlite3'))
-
-    def test_validation_stop_comes_before_database_question(self):
-        project, _, _ = self.changed_project('older')
-        runtime = self.runtime_copy('older-runtime', '0.0.0', file_change=False)
-        _, _, log = self.stage_only(project, 'older-update', runtime=runtime, ok=False)
-        self.assertIn('update requires the same or a newer package version', log)
-        self.assertNotIn('database choice for the new runtime folder', log)
-
-    @needs_old_schema
-    def test_database_write_between_stage_and_apply_reaches_new_runtime(self):
-        for choice in ('leave', 'update'):
-            with self.subTest(choice=choice):
-                if choice == 'leave':
-                    project, _, _ = self.changed_project('late-' + choice)
-                    stage, plan, _ = self.stage_only(project, f'late-{choice}-update', '--database', choice)
-                    with self.runtime_db(project).open('ab') as f:
-                        f.write(b'write-after-stage')
-                else:
-                    # update: a user row change before stage, a package database with new rows, and a second user
-                    # row change after stage.
-                    project = self.installed_project('late-' + choice)
-                    key, late_key = self.document_keys(project)
-                    self.set_title(self.runtime_db(project), key, 'User title')
-                    runtime = self.row_runtime(f'late-{choice}-runtime', key)
-                    stage, plan, _ = self.stage_only(project, f'late-{choice}-update', '--database', choice,
-                                                     runtime=runtime)
-                    self.set_title(self.runtime_db(project), late_key, 'Title after stage')
-                current = self.runtime_db(project).read_bytes()
-                applied = self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-                self.assertIn('INFO database changed since stage; the new runtime folder gets the current database',
-                              applied.stderr)
-                if choice == 'leave':
-                    self.assertEqual(self.runtime_db(project).read_bytes(), current)
-                else:
-                    # update: apply runs update-kbs again on the current database.
-                    self.assertIn('INFO update-kbs: 1 rows added', applied.stderr)
-                    with closing(sqlite3.connect(self.runtime_db(project))) as db:
-                        titles = dict(db.execute('SELECT document_id,title FROM source_document WHERE document_id '
-                                                 'IN (?,?,?)', (key, late_key, 'DOC-NEW-PACKAGE')))
-                    self.assertEqual(titles, {key: 'User title', late_key: 'Title after stage',
-                                              'DOC-NEW-PACKAGE': 'New package document'})
-                self.call(UPGRADE, 'rollback', '--stage-dir', stage, '--approval', plan['plan_id'])
-                self.assertEqual(self.runtime_db(project).read_bytes(), current)
-
-    def test_database_write_between_stage_and_apply_with_package_database_writes_info_line(self):
-        project = self.installed_project('late-package')
-        before = json.loads((project / '.engineering-skills/binding.json').read_text())
-        stage, plan, _ = self.stage_only(project, 'late-package-update')
-        old_db = self.runtime_db(project)
-        with old_db.open('ab') as f:
-            f.write(b'write-after-stage')
-        current = old_db.read_bytes()
-        applied = self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'])
-        self.assertIn('INFO database changed since stage; the previous runtime folder', applied.stderr)
-        self.assertEqual(sha(self.runtime_db(project)), sha(self.new_runtime() / 'kb/engineering/engineering.sqlite3'))
-        self.assertEqual((project / before['runtime_path'] / 'kb/engineering/engineering.sqlite3').read_bytes(), current)
-
-    def test_apply_stops_on_changed_staged_database(self):
-        project, _, _ = self.changed_project('tampered')
-        stage, plan, _ = self.stage_only(project, 'tampered-update', '--database', 'leave')
-        new_runtime = next(row['path'] for row in plan['paths'] if row['path'].startswith('.engineering-skills/runtime/'))
-        with (stage / 'after' / new_runtime / 'kb/engineering/engineering.sqlite3').open('ab') as f:
-            f.write(b'edit-after-review')
-        applied = self.call(UPGRADE, 'apply', '--stage-dir', stage, '--approval', plan['plan_id'], ok=False)
-        self.assertIn('update snapshot differs', applied.stderr)
-        binding = json.loads((project / '.engineering-skills/binding.json').read_text())
-        self.assertEqual(binding['runtime_path'], plan['old_runtime'])
+    def test_disabled_legacy_codex(self):
+        old = json.loads(self.binding.read_text())
+        previous = self.old
+        self.old = previous.with_name(old['package_version'])
+        previous.rename(self.old)
+        old['runtime_path'] = str(self.old.relative_to(self.project))
+        old['client'] = 'codex'
+        del old['clients']
+        self.binding.write_text(json.dumps(old))
+        (self.state/'registry.json').unlink()
+        (self.project/'AGENTS.md').write_text('owner instructions\n')
+        shutil.rmtree(self.project/'.agents/skills/engineering-writing')
+        (self.project/'skills-lock.json').write_text('{"version":2,"skills":{}}')
+        self.preview()
+        self.apply('apply', '--retain-legacy-data')
+        self.assertEqual(json.loads(self.binding.read_text())['clients'], [])
+        self.assertEqual((self.project/'AGENTS.md').read_text(), 'owner instructions\n')
+        self.apply('rollback')
+        self.assertEqual(json.loads(self.binding.read_text()), old)

@@ -12,7 +12,7 @@ import tempfile
 from resource_rules import contract, replay
 from resource_model import evaluate
 from resource_private import run as private_run
-from resource_store import ROOT, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common
+from resource_store import ROOT, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common, verify_provenance
 
 
 def checked_args(args,allowed):
@@ -148,26 +148,41 @@ def build(source,dest,input_path,review_path,source_seed=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,required=True)
+    parser.add_argument('--db',type=Path,required=sys.argv[1:2] != ['mcp'])
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build')
     for name in ('destination','input','review'):make.add_argument(name,type=Path)
     make.add_argument('--source-seed',type=Path,help='Append reviewed source records to the new snapshot before linking resources')
     sub.add_parser('markdown').add_argument('destination',type=Path)
+    sub.add_parser('verify-provenance').add_argument('--snapshot', help='Check resource revision source pins')
     for name in ('private-init','private-add','private-list','private-impact'):
         sub.add_parser(name).add_argument('private_file',type=Path)
-    for name in ('discover','get','evaluate','select','source','mcp'):sub.add_parser(name)
+    for name in ('discover','get','evaluate','select','source'):sub.add_parser(name)
+    mcp=sub.add_parser('mcp')
+    mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
+    mcp.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases')
     a=parser.parse_args()
+    if a.op=='mcp' and a.db is None:
+        from mcp_catalog import serve_catalog
+        serve_catalog(a.config,query,a.data_root)
+        return
+    if a.op=='mcp' and os.environ.get('ENGINEERING_SKILLS_BINDING'):
+        parser.error('bound MCP uses project data.json and catalog aliases')
+    if a.op=='mcp' and (a.config is not None or a.data_root is not None):
+        parser.error('choose a single --db or an MCP --config')
     if a.op=='build':
         result=build(a.db,a.destination,a.input,a.review,a.source_seed)
     else:
         with contextlib.closing(dbopen(a.db)) as db:
             verify_common(db)
             if a.op=='mcp':
+                require(db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='resource_revision'").fetchone(),
+                        'single --db mcp requires a resource database; use mcp --config for other KBs')
                 from resource_mcp import serve
                 serve(db,query)
                 return
             if a.op=='markdown':result=render(db,a.destination)
+            elif a.op=='verify-provenance':result=verify_provenance(db,a.snapshot)
             elif a.op.startswith('private-'):
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
             else:result=query(db,a.op,parse_json(sys.stdin.read()))

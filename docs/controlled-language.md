@@ -253,3 +253,143 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 2. For each section use `"grouping":{"action":"section","section":"section-1"}` with the full original document and evidence. Only that section's rows, character mapping and checks are returned. Add `source_byte_base` to a local span offset to locate its original byte. Attach the receipts for a section under `grouping.section_receipts["section-1"]`. The section review basis includes the document basis; editing another section invalidates the receipt.
 3. For final reconciliation set `grouping.action` to `reconcile` and include the keyed raw section receipts. The tool verifies one section at a time and returns its digest, status and byte range. Submit a cross-section review with `basis` from `cross_section_basis`, ordered `sections`, authorized `reviewer`, `state` (pass or violation), `reason` and evidence IDs. Relay terminology conflicts across sections in that review. The output remains incomplete for missing receipts, a missing cross-section judgment or budget exhaustion. Count and layout constraints that require a whole-document check explicitly fall back to the flat audit.
 4. For a batched role-based corpus request, include an item with its own ID, role, domain, context and `"rules_for_role":true` alongside ordinary term requests. Only matching curated rule roles are selected. An unindexed role returns absent. An ambiguous term still returns all senses for judgment. A curator encodes the role labels in each applicable rule's data.roles array. The role query refuses a result larger than 64 rule IDs.
+
+## English imperative sentence fixture
+
+The [GBNF grammar](../kb/controlled-language/en-imperative.gbnf) describes one English sentence pattern. The writing skill and the audit keep their existing entry points.
+
+| Evidence | Scope |
+| --- | --- |
+| Observed project usage | The [meanings procedure](../skills/knowledge-curation/agents/meanings.md) uses “Read the page.” and “Read the page of the reference work.” The [illustrative committed-cost record](../kb/engineering/markdown/R-SEH-NTRS-DETAIL-ILLUSTRATIVE-COMMITTED-v1.md) uses “Check the denominator.” |
+| Writing recommendation | The controlled-language [competency question CQ-CL-18](../tests/controlled-language/controlled_language_competency_questions.md) records the use of the imperative in procedural text and cites the ASD-STE100 FAQ, lines 373 and 380. |
+| Formal grammar references | The [source register](../kb/controlled-language/sources.jsonl) identifies Kaljurand and Kuhn's 2013 study of multilingual controlled English as `CL-1-ACE-GF-WIKI` and the Attempto grammar repository as `CL-1-ACE-IN-GF`. Both references concern Grammatical Framework. This fixture uses its own GBNF rules. |
+| Profile choice | The root accepts one capitalized base-form verb, the definite article, a singular noun phrase and a period. The noun *page* can take the modifier *of the reference work*. The noun *denominator* occurs alone in this profile. Both verbs can take either form of *page*, giving six sentences in total. “Check the page of the reference work.” is a generated example. The fixture assigns no engineering meaning to a combination. |
+
+From the repository root, run `python -B -m unittest discover -s tests -p test_english_imperative_gbnf.py`. The test expands every alternative in this finite grammar and checks the complete sentence set.
+
+## French infinitive instruction fixture
+
+[Richard Ryan’s 2009 study](https://shs.hal.science/halshs-00598892v1) describes the use of the present infinitive to give a command in GIFAS Rationalized French maintenance instructions. The rule appears on PDF page 10, numbered page 9, in the list for GIFAS maintenance manuals, under *verbes*. The [source register](../kb/controlled-language/sources.jsonl) identifies the edition and licence under `CL-2-FR-RYAN-LANGUES-CONTROLEES-2009`. The inspected PDF matches its registered SHA-256, `c025f0c7aa06aa2b388d6035194659d6965cbb2d3b4f2ee0fe708a42dafdd6d7`.
+
+The [French fixture](../kb/controlled-language/fr-infinitive-instruction.gbnf) selects two present infinitives and two singular objects. The object rule pairs each noun with its article. The four sentences are original test examples. Ryan supplies the reported usage of the infinitive. The fixture supplies the vocabulary, article choices, capitalization, spaces and final period. It tests sentence structure only.
+
+The [native test cases](../tests/test_instruction_gbnf_native.py) include four accepted French sentences, eight rejected French inputs, and the original ten English regression cases. The validator gives its verdict on the first output line and returns exit code zero for both verdicts. The test checks the line as bytes so UTF-8 diagnostic rendering cannot change a verdict.
+
+Verification used the [llama.cpp validator source](https://github.com/ggml-org/llama.cpp/blob/0528f5a21c8410eeccc66fa0b998c06f1f02d169/tests/test-gbnf-validator.cpp) at commit `0528f5a21c8410eeccc66fa0b998c06f1f02d169`. Set `GBNF_VALIDATOR` to the absolute path of the built executable. From the repository root run `python -B -m unittest discover -s tests -p '*gbnf*.py'`. With the validator set, both tests passed, including all 22 native verdicts. Without it, unittest reports the native check as skipped.
+
+## French present indicative statement fixture
+
+Richard Ryan lists the present indicative among the verb forms used in GIFAS Rationalized French maintenance manuals. He also lists the future indicative. The source is PDF page 10, numbered page 9, under *verbes*, in [Ryan, 2009](https://shs.hal.science/halshs-00598892v1). The preceding section identifies the exact PDF revision.
+
+French present indicative verbs agree with their subject in person and number. The [statement fixture](../kb/controlled-language/fr-present-statement.gbnf) tests third-person singular and plural forms of *vérifier* with the corresponding forms of *le lecteur*. Each subject and verb pair takes either of the two objects from the infinitive fixture. These four sentences are original examples. The fixture selects affirmative statements in the present tense. A future-tense sentence can follow ordinary French grammar and still fall outside this fixture.
+
+Use the statement grammar as its own GBNF entry point. The [native cases](../tests/test_instruction_gbnf_native.py) check all four accepted statements and ten rejections, including subject–verb disagreement, article–noun disagreement, the future indicative, and an infinitive instruction. The same validator command also checks the 12 French instruction cases and the original ten English instruction cases.
+
+## French future indicative statement fixture
+
+The same *verbes* list on PDF page 10, numbered page 9, includes the future indicative in Ryan’s account of GIFAS maintenance language. [Ryan, 2009, HAL version 1](https://shs.hal.science/halshs-00598892v1).
+
+The [future statement grammar](../kb/controlled-language/fr-future-statement.gbnf) selects the simple future of *vérifier*. The third-person forms are *vérifiera* for the singular subject and *vérifieront* for the plural subject. The fixture reuses the two subjects and two objects from the present statement grammar. The sentences are original examples. A French speaker can also express a future action with *aller* and an infinitive. This entry point checks only the simple future.
+
+The [native cases](../tests/test_instruction_gbnf_native.py) cover all four accepted future statements and eight rejections. The rejections include subject–verb disagreement, a present form, a conditional form, and a future construction with *aller*. Run the validator command in the French infinitive section for all four grammar entry points.
+
+## French instruction with coordinated objects
+
+Ryan reports a GIFAS recommendation against coordinating a noun phrase with a verbal clause in the same sentence. His list of maintenance writing rules gives this recommendation immediately after the entry on verb forms. [Ryan, 2009, PDF page 10, numbered page 9](https://shs.hal.science/halshs-00598892v1).
+
+The [coordinated-object grammar](../kb/controlled-language/fr-coordinated-objects.gbnf) selects one construction consistent with that recommendation. A single infinitive, *Vérifier*, takes two noun phrases joined by *et*. The fixture uses *la page* and *le dénominateur* once each, in either order. These restrictions on vocabulary, repetition and word order are profile choices. Ryan supplies the coordination recommendation. The fixture supplies both example sentences.
+
+The [native cases](../tests/test_instruction_gbnf_native.py) check both orders, mixed noun-phrase and clause inputs, the repeated object, the article, the conjunction and accented letters. The grammar takes literal UTF-8 input with precomposed accents. Its Unicode normalization choice applies to the fixture only.
+
+The five current entry points accept distinct sentence sets. The native test also submits each of their 20 accepted sentences to the other four grammars. It expects 80 rejections. This checks the boundaries between the existing fixtures. Future profiles can deliberately overlap and must state which sentences they share.
+
+The finite-grammar coverage test independently expands the literals, alternatives and rule references in each of the five fixtures. It compares each complete expansion with that fixture’s accepted examples. It checks six English imperatives, four French infinitive instructions, four French present statements, four French future statements and two French coordinated-object instructions. This check detects a new unlisted sentence or a duplicate derivation even when every existing native test case still receives its expected verdict.
+
+Each grammar root consumes one complete sentence. The native boundary check joins every ordered pair of accepted sentences from the same fixture with one space. It includes a sentence followed by itself. All 88 two-sentence inputs receive an invalid verdict: 36 for English, 16 for each of the three French fixtures with four sentences, and four for the coordinated-object fixture. This limit applies to one grammar invocation. It places no limit on the number of sentences in an English or French document.
+
+The English procedure supplies *Read the page.* The French instruction fixture supplies *Lire la page.* as an original profile example of the command infinitive that Ryan describes. A native test exchanges the verbs between these examples. Both entry points reject *Read la page.* and *Lire the page.* This checks the lexical boundary of these two monolingual fixtures.
+
+## English instructions with a before clause
+
+The European Commission uses **before + subject + finite verb** in the heading “Think before you write” (Hint 1, p. 3). The ASD-STE100 FAQ uses **before + an -ing form** in “before doing the work step” (archived HTML, line 365). The [source register](../kb/controlled-language/sources.jsonl) records the verified revisions under `CL-1-EC-CLEAR-EN` and `CL-1-STE100-FAQ`. These publications illustrate the two constructions separately. [European Commission, *How to write clearly*](https://op.europa.eu/en/publication-detail/-/publication/c2dab20c-0414-408d-87b5-dd3c6e5dd9a5/language-en) · [ASD-STE100 FAQ](https://www.asd-ste100.org/STE_faq.html)
+
+The [discussion procedure](../skills/engineering-discussion/SKILL.md) uses “Read the target lines before you repeat a finding of an agent.” The [search procedure](../skills/knowledge-search/SKILL.md) uses “Read the scope before selecting one.” In each instruction the reader performs both actions.
+
+The separate [before-clause entry point](../kb/controlled-language/en-before-instruction.gbnf) accepts these two project sentences and two constructed counterparts: *before repeating a finding of an agent* and *before you select one*. Its four negative controls use either a bare verb without the subject or an explicit *you* followed directly by the -ing form. The fixture checks only these two instructions, each with the addressed reader as the actor in both actions.
+
+## French instruction with avant de
+
+The European Commission uses *avant de rédiger* in Conseil n° 3 on PDF page 5. Luxembourg’s accessibility guide uses *avant de le publier* on PDF page 11. Both instructions address the person who carries out the two actions. The [source register](../kb/controlled-language/sources.jsonl) pins the editions as `CL-1-EC-CLEAR-FR` and `CL-2-FR-LU-OSAPS-LANGAGE-CLAIR-2025`. [European Commission guide](https://op.europa.eu/en/publication-detail/-/publication/c2dab20c-0414-408d-87b5-dd3c6e5dd9a5/language-fr) · [Luxembourg accessibility service](https://accessibilite-produits-services.public.lu/)
+
+The separate [avant de entry point](../kb/controlled-language/fr-avant-de-instruction.gbnf) accepts the constructed sentence *Vérifier la page avant de la publier.* The established instruction fixture supplies *Vérifier la page*. The temporal group places the object pronoun *la* before the infinitive *publier*. The grammar checks this exact wording. It performs no actor identification.
+
+The [native controls](../tests/test_instruction_gbnf_native.py) reject omission of *de*, the finite form *publie* in the infinitive position, and the bare baseline instruction. The valid French comparison *Vérifier la page avant que le responsable ne la publie* also falls outside this entry point. Warnier and Condamines use a finite *avant que* clause in their research prose on PDF page 4. Ryan reports that the GIFAS maintenance profile excludes the subjunctive on PDF page 10. These references establish separate uses. [Warnier and Condamines](https://shs.hal.science/halshs-01379542v1) · [Ryan](https://shs.hal.science/halshs-00598892v1)
+
+## German key-press directive fixtures
+
+The [formal-address grammar](../kb/controlled-language/de-sie-keypress.gbnf) selects a verb-first directive with explicit *Sie*. The [infinitive grammar](../kb/controlled-language/de-infinitive-keypress.gbnf) places the key before *drücken* and leaves the addressee implicit. IDS describes the formal *Distanzform* under “Aufforderungsformen”. The HHU entry “Direktiv:S.inf” describes the directive infinitive. The two fixtures select their own vocabulary and punctuation. They check syntax and make no inference about who presses the key. [IDS grammis](https://grammis.ids-mannheim.de/systematische-grammatik/290) · [HHU Constructicon](https://gsw.phil.hhu.de/constructicon/construction?id=1147)
+
+The composed pair is *Drücken Sie die Eingabetaste.* and *Bitte die Eingabetaste drücken.* Each entry point also accepts one exact German catalogue value. For formal address, the GIMP entry for `Press ENTER to commit the transform` adds the purpose phrase *zur Ausführung der Transformation* and has no final period (German `gimp30.mo`, Debian `gimp-data` version `3.0.4-3+deb13u11`). For the infinitive, the GnuPG entry for `Push ACK button on card/token.` uses *Bestätigungstaste des Tokens* and a final period (German `gnupg2.mo`, Debian `gnupg-l10n` version `2.4.7-21+deb13u1`). This infinitive fixture selects *Bitte* for its two sentences. The valid informal directive *Drück die Eingabetaste.* falls outside both fixtures.
+
+## German data-entry instructions with a separable verb
+
+The [data-entry grammar](../kb/controlled-language/de-sie-input.gbnf) covers two formal-address prompts. Each places *Geben* first, *Sie* second, the object next and the particle *ein* last. The audit’s [IDS formal-address reference](https://grammis.ids-mannheim.de/systematische-grammatik/290) supports the explicit *Sie* construction. The following technical prompts supply evidence for the placement of *ein* in this fixture:
+
+| Installed German catalogue | Source message | Exact translated prompt |
+| --- | --- | --- |
+| GIMP, `gimp30.mo` | `Enter a description for the marker` | `Geben Sie eine Beschreibung für die Markierung ein` |
+| GTK, `gtk30.mo` | `Type name of new folder` | `Geben Sie den neuen Ordnernamen ein` |
+
+Both catalogue entries omit terminal punctuation. The fixture follows those two prompts. Its controls move the particle before the object or leave it attached to the opening verb. Its vocabulary covers only the two observed objects. The [HHU directive infinitive entry](https://gsw.phil.hhu.de/constructicon/construction?id=1147) describes a separate construction.
+
+## English technical prohibitions
+
+The [prohibition fixture](../kb/controlled-language/en-prohibition.gbnf) accepts two project instructions verbatim. The [engineering format procedure](../skills/engineering-format/SKILL.md) says “Do not claim acceptance from a calculation.” The [systems review procedure](../skills/knowledge-search/references/systems-review.md) says “Do not infer project acceptance from the count of passing items.”
+
+The European Commission’s *How to write clearly* uses the uncontracted negative imperative in the phrase “so do not complain unless” and the contracted form in the instruction “Don’t bury important information in the middle of the sentence.” Both appear on PDF page 7 of source `CL-1-EC-CLEAR-EN` in the [source register](../kb/controlled-language/sources.jsonl). The project fixture selects *Do not* followed by a base-form verb and the remainder of the corresponding project instruction. Its exclusion of contractions is a fixture choice. It checks wording only. [Commission writing guide](https://op.europa.eu/en/publication-detail/-/publication/c2dab20c-0414-408d-87b5-dd3c6e5dd9a5/language-en)
+
+## English condition-first evidence instructions
+
+The ASD-STE100 FAQ recommends stating a condition first when a reader needs to know it before acting. The pinned HTML gives this guidance at line 365, source record `CL-1-STE100-FAQ`. The comma, uppercase status and request wording in this fixture follow the project examples. [ASD-STE100 FAQ](https://www.asd-ste100.org/STE_faq.html)
+
+The [knowledge-search procedure](../skills/knowledge-search/SKILL.md) gives two instructions in its ITS review and Table 7-2 equipment examples. One begins *If the method record is missing* and requests the observation. The other begins *If assignment evidence is missing* and requests it. Both direct the reader to report UNKNOWN.
+
+The separate [condition-first grammar](../kb/controlled-language/en-conditional-evidence.gbnf) combines an explicit finite condition with a comma and a common two-part imperative. Each condition has its own permitted request objects. The method branch accepts *the observation*, *the method record* or *it*. The assignment branch accepts *assignment evidence* or *it*. In either branch the condition explicitly names the missing item before the pronoun can occur. The [native test](../tests/test_instruction_gbnf_native.py) checks the two source sentences and three constructed variants absent from that procedure. Acceptance checks the wording only. The project review must establish whether a record is missing and whether the status applies.
+
+## English minimum dimensions in millimetres
+
+In its footing reinforcement example, the European Commission Joint Research Centre gives a minimum bar diameter of 8 mm. It compares a clear distance of 98 mm between bars with a minimum of 25 mm. The locator is JRC89037 (2014), §4.2.1.2, PDF page 122, printed page 110. The inspected PDF has SHA-256 `06f6106355fb737bee2cb98870d2f3b7d80c3cded5b37400c8eb81dfbbbe954a`. [JRC publisher record](https://publications.jrc.ec.europa.eu/repository/handle/JRC89037)
+
+The [minimum-dimension grammar](../kb/controlled-language/en-minimum-dimension.gbnf) uses the authored wording *The minimum … is … mm.* Two test sentences restate the source bounds: *The minimum bar diameter is 8 mm.* and *The minimum clear distance between bars is 25 mm.* The test uses *The minimum guard clearance is 25 mm.* as a held-out writing example. The JRC example supplies no guard-clearance requirement.
+
+The grammar accepts unsigned ASCII numbers. The integer part is `0` or one to three digits with a nonzero first digit. An optional decimal point takes one or two following digits. For example, the authored sentence *The minimum guard clearance is 12.5 mm.* follows the fixture. These digit limits define a writing profile. The [engineering format procedure](../skills/engineering-format/SKILL.md) calls for explicit units. It requires the lower-bound word *minimum*, one space before lowercase `mm` and a final period. Its [native controls](../tests/test_instruction_gbnf_native.py) check the comparator, unit and number spelling. Acceptance checks wording. A project must supply its own applicable limit and measurement to assess compliance.
+
+## Two-sentence evidence review procedure
+
+The [procedure grammar](../kb/controlled-language/en-evidence-review-procedure.gbnf) places a condition-first evidence instruction before an acceptance prohibition. It uses the productions of the two standalone English fixtures and separates the complete sentences with one space. The [knowledge-search procedure](../skills/knowledge-search/SKILL.md) supplies the missing-evidence response. The [systems review procedure](../skills/knowledge-search/references/systems-review.md) and [engineering format procedure](../skills/engineering-format/SKILL.md) supply the two prohibitions. Their pairing is a fixture choice. The grammar checks the text, and the reviewer checks the evidence.
+
+Example composed passage: *If assignment evidence is missing, report UNKNOWN and request it. Do not infer project acceptance from the count of passing items.*
+
+The targeted test compares the complete document language against the five evidence sentences paired with the two prohibitions. It checks each combination with the native validator and checks the reported character position of a verb-form error in the second sentence.
+
+## Two-sentence dimension check
+
+The [dimension-check passage](../kb/controlled-language/en-dimension-check-passage.gbnf) asks the reader to check one dimension, then states a minimum for the same dimension. It takes the *Check the* wording from the English imperative fixture and the dimension names, millimetre notation and number spelling from the minimum-dimension fixture. The two choices are *bar diameter* and *clear distance between bars*. For example: *Check the bar diameter. The minimum bar diameter is 8 mm.* This is an authored passage using the footing example in JRC89037, §4.2.1.2, PDF page 122 (printed page 110). [JRC publisher record](https://publications.jrc.ec.europa.eu/repository/handle/JRC89037)
+
+The fixture repeats the same dimension name across the sentence boundary. Its one-to-three-digit integer part and optional one- or two-digit fractional part are local spelling limits. A reviewer supplies the actual measurement and the applicable minimum before making a compliance decision.
+
+## English requirement and recommendation wording
+
+NASA-STD-8739.8B defines its modal convention on PDF page 6, immediately before §1.2: *shall* marks a mandatory action within the standard; *should* marks recommended good practice. Section 1.2 separately defines applicability. The engineering [source register](../kb/engineering/sources.jsonl) records the inspected edition (8 September 2022) as `ENG-2-NASA-STD-8739-8B`, SHA-256 `7f8924651c7ef1fedc3e5ee285830dfd34fdf286ffd436fb8a0c8ea44310c2b9`. [NASA standard record](https://standards.nasa.gov/standard/NASA/NASA-STD-87398)
+
+The [shall entry point](../kb/controlled-language/en-shall-record.gbnf) and the [should entry point](../kb/controlled-language/en-should-record.gbnf) use the same authored subject and action: *The project manager shall maintain the classification records.* and *The project manager should maintain the classification records.* The action draws on the longer recordkeeping example in the standard's software requirements table, row 3.5.2, SWE-176. The second sentence changes only the modal for comparison. Neither authored sentence serves as a quotation or substitute for the source requirement. The native checks identify the selected word. Legal force, applicability, obligation and compliance require separate review.
+
+## Modal wording for a footing lower bound
+
+The [shall lower-bound profile](../kb/controlled-language/en-shall-minimum-footing.gbnf) and [should lower-bound profile](../kb/controlled-language/en-should-minimum-footing.gbnf) accept parallel authored sentences. Both require *be at least*, the unit *mm*, and one of two dimension–value pairs: *bar diameter* with *8*, or *clear distance between bars* with *25*. For example, the former accepts *The bar diameter shall be at least 8 mm.* The latter uses *should* in the same position.
+
+JRC89037, §4.2.1.2, printed page 110 (PDF page 122), supplies the two minima for its worked footing. The example's clear distance is 98 mm. NASA-STD-8739.8B, PDF page 6, supplies the modal-writing convention for its own standard. The paired sentences are fixture examples. A successful parse establishes neither adoption of a structural requirement nor compliance of a footing. [JRC worked example](https://publications.jrc.ec.europa.eu/repository/handle/JRC89037) · [NASA software assurance standard](https://standards.nasa.gov/standard/NASA/NASA-STD-87398)
+
+## Footing check with a stated lower-bound requirement
+
+The [two-sentence profile](../kb/controlled-language/en-footing-check-requirement.gbnf) pairs the instruction from the dimension-check passage with the matching *shall be at least* sentence from the footing profile. Example: *Check the bar diameter. The bar diameter shall be at least 8 mm.* Its other passage checks the clear distance between bars and states the 25 mm bound. The [native test](../tests/test_instruction_gbnf_native.py) compares the complete passage set with those earlier rules. The profile preserves the two JRC worked-example dimension–value pairs. It checks that the wording uses the same dimension twice. Assessing applicability and the actual measurement remains the reviewer’s task.

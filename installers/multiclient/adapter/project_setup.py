@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse, datetime, fcntl, hashlib, json, logging, os, re, shutil, sys
 from pathlib import Path
 
+from bind_runtime import read_manifest, stage_runtime, tree_hash, digest_files, sha_file
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 RUNTIME_DEFAULT = ROOT / 'release' / 'engineering-skills'
@@ -11,8 +13,6 @@ MAP = json.loads((HERE / 'clients.json').read_text())
 FRAGMENT = (HERE / 'AGENTS.fragment.md').read_text()
 MARKER_PREFIX = '<!-- Engineering Skills managed block: '
 MARKER_SUFFIX = ' -->'
-# DATABASE: the path of the common SQLite database file inside a runtime folder.
-DATABASE = 'kb/engineering/engineering.sqlite3'
 # LOCK_VERSION: the format version of the lockfile skills-lock.json. The format of the Skills CLI 1.10.0 has the
 # same version, so a lockfile of that CLI stays readable.
 LOCK_VERSION = 2
@@ -28,48 +28,8 @@ def log_info(message: str) -> None:
 def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
-def installed_kb_sha256(record: dict):
-    """Return the installed database checksum of a binding or a registry entry.
-
-    A binding or a registry entry that an installer wrote before the key
-    installed_kb_sha256 existed holds the checksum in the key database_sha256.
-    apply_stage moves the checksum of such a binding to installed_kb_sha256.
-    The binding then has no install time, so apply_stage sets installed_at to
-    the time of this move.
-    """
-    return record.get('installed_kb_sha256', record.get('database_sha256'))
-
 def sha_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-def sha_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open('rb') as f:
-        for b in iter(lambda: f.read(1024 * 1024), b''):
-            h.update(b)
-    return h.hexdigest()
-
-def tree_hash(root: Path, with_database: bool = False) -> str:
-    """Return the checksum of a folder tree.
-
-    The checksum leaves out the file DATABASE, so a change of the database
-    does not change the runtime folder checksum. with_database=True gives the
-    checksum that installers wrote before this rule.
-    """
-    h = hashlib.sha256()
-    for p in sorted(root.rglob('*')):
-        if p.is_symlink():
-            raise ValueError(f'symlink in package tree: {p}')
-        if not (p.is_file() or p.is_dir()):
-            raise ValueError(f'unsupported entry in package tree: {p}')
-        if p.is_file():
-            if not with_database and p.relative_to(root).as_posix() == DATABASE:
-                continue
-            rel = p.relative_to(root).as_posix().encode()
-            data = p.read_bytes()
-            h.update(len(rel).to_bytes(4, 'big')); h.update(rel)
-            h.update(len(data).to_bytes(8, 'big')); h.update(data)
-    return h.hexdigest()
 
 def copy_tree_checked(src: Path, dst: Path) -> None:
     for p in src.rglob('*'):
@@ -178,15 +138,12 @@ def plan_stage(args) -> None:
     manifest = json.loads((runtime / 'engineering-package.json').read_text())
     if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.get('version'))):
         raise ValueError('runtime version must be a major.minor.patch package version')
-    db = runtime / 'kb' / 'engineering' / 'engineering.sqlite3'
-    if not db.is_file():
-        raise ValueError('common SQLite database is missing')
     known = available_skills(runtime)
     selected = args.skill or sorted(known)
     if len(selected) != len(set(selected)) or set(selected) - known:
         raise ValueError('unknown or repeated selected skill')
-    runtime_sha = tree_hash(runtime)
-    db_sha = sha_file(db)
+    _, files = read_manifest(runtime)
+    runtime_sha = digest_files(runtime, files)
     runtime_rel = Path('.engineering-skills') / 'runtime' / f"{manifest['version']}-{runtime_sha[:12]}"
     binding = project / '.engineering-skills' / 'binding.json'
     ensure_no_symlink_ancestors(project, Path('.engineering-skills/binding.json'))
@@ -196,11 +153,6 @@ def plan_stage(args) -> None:
             existing = json.loads(binding.read_text())
         except Exception as e:
             raise ValueError(f'existing runtime binding is invalid: {e}')
-        # A binding written before the runtime folder checksum left out the database
-        # names the runtime folder with the checksum with the database.
-        legacy_rel = runtime_rel.with_name(f"{manifest['version']}-{tree_hash(runtime, with_database=True)[:12]}")
-        if existing.get('runtime_path') == legacy_rel.as_posix():
-            runtime_rel = legacy_rel
     instruction_rel = checked_relative(client['instruction_file'])
     skills_dir_rel = checked_relative(client['skills_dir'])
     lock_path = project / 'skills-lock.json'
@@ -260,8 +212,8 @@ def plan_stage(args) -> None:
         if (existing.get('package_version') != manifest['version']
                 or existing.get('runtime_path') != runtime_rel.as_posix()):
             raise ValueError('existing runtime binding differs; stage a separate versioned runtime')
-        if installed_kb_sha256(existing) != db_sha:
-            log_info('database changed since install')
+        if existing.get('code_binding_version') != 1:
+            raise ValueError('legacy binding requires a separately reviewed transition')
     helper = project / '.engineering-skills' / 'run.py'
     helper_sha = sha_file(HERE / 'run.py')
     if helper.exists() and not helper.is_file():
@@ -269,14 +221,14 @@ def plan_stage(args) -> None:
     if helper.is_file() and sha_file(helper) != helper_sha:
         log_info('runtime helper differs from the current version; apply installs the current runtime helper')
     stage_dir.mkdir(parents=True)
-    copy_tree_checked(runtime, stage_dir / 'runtime')
+    stage_runtime(runtime, files, stage_dir / 'runtime')
     adopted_entries = {name: lock_entry(runtime, runtime_rel, name) for name in adopted}
     plan = {
         'status': 'STAGED', 'client': args.client,
         'client_label': client['label'], 'project': str(project), 'stage_dir': str(stage_dir),
         'runtime_source': str(runtime), 'runtime_relative': runtime_rel.as_posix(),
         'runtime_tree_sha256': runtime_sha, 'package_version': manifest['version'],
-        'installed_kb_sha256': db_sha, 'selected_skills': selected,
+        'code_binding_version': 1, 'selected_skills': selected,
         'skills_dir': skills_dir_rel.as_posix(), 'instruction_file': instruction_rel.as_posix(),
         'existing_instruction_sha256': old_instruction_hash,
         'existing_registry_sha256': registry_hash,
@@ -314,8 +266,8 @@ def apply_stage(args) -> None:
     source, runtime = stage / 'runtime', project / plan['runtime_relative']
     if tree_hash(source) != plan['runtime_tree_sha256']:
         raise ValueError('staged runtime digest changed')
-    if sha_file(source / DATABASE) != plan['installed_kb_sha256']:
-        log_info('database changed since install')
+    if plan.get('code_binding_version') != 1:
+        raise ValueError('stage a code-only install with this adapter')
     instruction_rel = checked_relative(plan['instruction_file'])
     skills_rel = checked_relative(plan['skills_dir'])
     registry_rel = Path('.engineering-skills/registry.json')
@@ -382,28 +334,19 @@ def apply_stage(args) -> None:
             dest = project / skills_rel / name
             if not dest.is_dir() or dest.is_symlink() or tree_hash(dest) != tree_hash(runtime / 'skills' / name):
                 raise RuntimeError(f'installed skill failed exact tree verification: {dest}')
-        installed_sha = sha_file(runtime / DATABASE)
         installed_at = utc_now()
         binding = json.loads(binding_path.read_text()) if binding_path.exists() else {
             'package_version': plan['package_version'], 'runtime_path': plan['runtime_relative'],
-            'installed_kb_sha256': installed_sha, 'installed_at': installed_at, 'scope': 'project', 'clients': []
+            'code_binding_version': 1, 'installed_at': installed_at, 'scope': 'project', 'clients': []
         }
         if binding.get('package_version') != plan['package_version']:
             raise RuntimeError('existing binding changed during apply')
-        if 'database_sha256' in binding:
-            binding['installed_kb_sha256'] = installed_kb_sha256(binding)
-            binding.pop('database_sha256')
-            binding.setdefault('installed_at', installed_at)
-        if installed_kb_sha256(binding) != installed_sha:
-            log_info('database changed since install')
         registry = json.loads(reg.read_text()) if reg.exists() else {'schema': 1, 'clients': {}}
         registry['clients'][plan['client']] = {
             'label': plan['client_label'],
             'skills_dir': plan['skills_dir'], 'instruction_file': plan['instruction_file'],
             'selected_skills': plan['selected_skills'], 'package_version': plan['package_version'],
             'runtime_tree_sha256': plan['runtime_tree_sha256'],
-            # The registry entry records the install of the binding, so the upgrade finds one database checksum.
-            'installed_kb_sha256': installed_kb_sha256(binding), 'installed_at': binding.get('installed_at', installed_at),
             'prior_instruction_present': plan['existing_instruction_sha256'] is not None,
             'prior_instruction_bytes': len(instruction_before),
             'prior_instruction_sha256': plan['existing_instruction_sha256'],

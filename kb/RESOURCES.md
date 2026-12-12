@@ -18,6 +18,8 @@
 
 9. For an explicitly authorized private record, `private-init NEW_PRIVATE_FILE` creates an owner-only SQLite file. `private-add PRIVATE_FILE` accepts id, rev, access_scope (PRIVATE or PROJECT), kind (note, observation, rule, decision or improvement), content and optional references [{id,rev,snapshot}]. `private-list PRIVATE_FILE` requires the selected access_scope. `private-impact PRIVATE_FILE` takes access_scope and the proposed common snapshot, compares pinned direct and linked dependencies and identifies decisions to reopen. Earlier revisions are retained. Access scope labels organize records inside an owner-controlled file; protect file access with the operating system. These operations are local commands and consume no model context or network access. Common export rejects project databases. Review candidates through verified-improvement before preparing any separately reviewed COMMON subset.
 
+Run `python -B kb/resources.py --db RESOURCE_DB verify-provenance` to check the current resource revisions. Use `--snapshot SNAPSHOT_ID` to inspect one historical set. The read-only command reports missing source-representation URLs and missing edition-and-digest matches. Advisory findings do not change the existing source review gate.
+
 ## Add a reviewed source section to an issued snapshot
 
 Place the publisher summaries, edition and section locators in an additive source seed. Place the new protocol and checklist revisions in a separate JSON Lines file. Review both files for content, redistribution rights and common dependencies. Pin the seed digest as `source_seed_sha256` alongside the resource, parent-file and snapshot pins in the review. Run the command below against an unused destination path. A failed build leaves the parent available.
@@ -45,3 +47,52 @@ Two historical ESA records use named operations on explicitly scoped observation
 The scope-specific records retain the ESAC source edition, exact locator and PDF digest. For the PSS-05-04 straight-path example the printed arithmetic conflicts with the prose formula. Preserve that difference when reporting the calculated result.
 
 The sum operation accepts distinct numeric observations in one declared unit. Each input and the output must use that same unit. A conflicting, missing, or incompatible observation prevents a numeric result.
+
+## Query several knowledge bases through one MCP server
+
+
+1. **Start the stdio server.**
+
+   From the runtime root, launch `uv run python -B kb/resources.py mcp`. A client sends `initialize`, then `notifications/initialized`, then `tools/list`. Call `list_kbs` with `{}` to read the name, schema layers and tools of each KB. Each subsequent call takes a `kb` name. Two calls can select different KBs in the same process. The reply contains the selected name and the query result in `structuredContent.result`. The text content carries the same JSON.
+
+
+2. **Select the database files at launch.**
+
+   The [canonical catalog](mcp-catalog.json) identifies four files relative to one designated checkout. The alias `engineering-resources` selects `kb/engineering/engineering.sqlite3`. The aliases `engineering`, `ontology-engineering` and `controlled-language` select `kb/ALIAS/ontology.sqlite3`. The reader checks for the required schema at each path. Each missing or incompatible file gets its own status in `list_kbs`.
+
+   In an installed project the owner selects data by creating `.engineering-skills/data.json`. Setup, code upgrade, disable and rollback leave this file with the owner. Example:
+
+   ```json
+   {"data_root": "/absolute/path/to/engineering-skills-checkout", "catalog": "project-kbs.json"}
+   ```
+
+   Both keys are optional. A relative value starts at the project root. The additional catalog contains only explicitly permitted project KBs, for example `{"my-design":"data/design.sqlite3"}`. Relative database paths start at the catalog's folder. Give direct regular file paths. Each additional name must differ from the four reserved names.
+
+   Configure the selected project client to launch `uv run python -B /absolute/path/to/project/.engineering-skills/run.py kb/resources.py mcp` over stdio. For a single Codex CLI session, open the project and pass the command overrides below. Appending `mcp get engineering_kb --json` displays the parsed registration. Tool invocation requires a client session.
+
+   ```sh
+   codex -c 'mcp_servers.engineering_kb.command="uv"' \
+     -c 'mcp_servers.engineering_kb.args=["run","python","-B","/absolute/path/to/project/.engineering-skills/run.py","kb/resources.py","mcp"]'
+   ```
+
+   Direct checkout launch uses the code checkout as the data root by default. Use `mcp --data-root CHECKOUT` to designate another checkout. The optional `--config FILE` takes precedence over the direct runtime's `MCP_CATALOG` setting in `.env`; both add project aliases only. Bound launch reads the project's `data.json`. Missing data leaves writing and routing available. Close the stdio session before replacing data or when a writer needs the read transaction to end.
+
+
+3. **Query statements and ontology facts.**
+
+   Call `statements` with `{"kb":"engineering","term":"verification","limit":10}`. Call `statement_source` with the same `kb` and the returned `statement_id` as `id`. The source row identifies the statement, scope, limits, section locator, issuer, document, edition and URL. The ontology layer also provides `facts`, `passages` and `passage_source`. For example, call `facts` with `{"kb":"engineering","term":"subClassOf","limit":10}`. An asserted fact cites its `passage_id`. Pass this ID to `passage_source` in the same KB. The passage identifies its locator within the source, section, edition and stored summary or span digest. A derived fact identifies its reasoning run. A null passage ID means the fact has no direct passage citation. The query includes stored historical facts and returns their validity dates. Statement, passage and fact searches take a literal substring, an optional `limit` from 1 to 100 (default 20), and a nonnegative `offset` (default 0). SQLite orders the results by record ID.
+
+
+4. **Query reviewed resources.**
+
+   Select `engineering-resources` for `discover`, `select`, `get`, `evaluate` or `source`. For example, call `discover` with `{"kb":"engineering-resources","method":"exact","term":"R-FHWA-METHOD"}`. Give `source` the same KB name, resource ID and revision from the result. The resource reader checks the common snapshot seal before advertising these tools. The single-file command `uv run python -B kb/resources.py --db RESOURCE_DB mcp` retains the five resource tools and their existing result format.
+
+
+5. **Identify an unavailable KB.**
+
+   A duplicate name or malformed catalog stops startup. For a missing, corrupt or unsupported database, `list_kbs` reports the error beside its name. Other valid KBs continue to answer calls. The server accepts KB names and fixed tool arguments. Only the operator's launch configuration can add a file. The package manifest includes the reader and catalog. A package installation opens the designated data in place. The helper runs the requested command after checking the code binding.
+
+
+6. **Add a schema adapter.**
+
+   The [catalog reader](mcp_catalog.py) checks the statement tables, the ontology tables and their query columns, or the reviewed resource tables and seal. A new schema needs a capability check, fixed read-only queries, source attribution and a stdio test with a local fixture. Private decision stores, controlled-language edition stores with lookup grants, project inference runs and version 0.3 evidence stores use separate interfaces. JSON and JSON Lines supply configuration, records and exchanges. RDF files supply import data. The catalog exposes SQLite snapshots with the supported schema layers.

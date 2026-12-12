@@ -21,7 +21,7 @@ git clone https://github.com/leomrocha/engineering-skills.git PACKAGE_ROOT
 uv run python -B .claude/skills/knowledge-curation/scripts/bind_runtime.py --runtime PACKAGE_ROOT
 ```
 
-Replace `.claude/skills` with the skill directory of the selected agent. `PACKAGE_ROOT` is the path of the cloned repository or of an extracted package. The script reads the package root at this path. The script runs no `git` command.
+Replace `.claude/skills` with the skill directory of the selected agent. `PACKAGE_ROOT` is the path of the cloned repository or of an extracted package. The script reads the package root at this path. The script binds code only. For project KB retrieval, designate the checked-out data root and enable the read-only stdio server for the selected client. [Project catalog configuration](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server).
 
 ## Setup
 

@@ -1,0 +1,236 @@
+"""Exercise the stdio catalog against shipped snapshots and operator-created KBs."""
+from contextlib import ExitStack, closing, contextmanager
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+
+KB = Path(__file__).resolve().parents[1] / 'kb'
+sys.path.insert(0, str(KB))
+from mcp_catalog import has_subject_forms, open_catalog, records
+
+
+def digest(path):
+    with path.open('rb') as file:
+        return hashlib.file_digest(file, 'sha256').hexdigest()
+
+
+@contextmanager
+def client(*args, runtime=KB, launcher=None):
+    command = [launcher, "kb/resources.py"] if launcher else [runtime/"resources.py"]
+    with subprocess.Popen([sys.executable, '-B', *command, *args],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        ident = 0
+
+        def send(method, params=None, notify=False):
+            nonlocal ident
+            request = dict(jsonrpc='2.0', method=method, params=params or {})
+            if not notify:
+                ident += 1
+                request['id'] = ident
+            print(json.dumps(request), file=process.stdin, flush=True)
+            if not notify:
+                reply = json.loads(process.stdout.readline())
+                if reply['id'] != ident:
+                    raise AssertionError('mismatched response ID')
+                return reply['result']
+
+        try:
+            result = send('initialize', dict(protocolVersion='2025-06-18', capabilities={},
+                                            clientInfo=dict(name='catalog-test', version='1')))
+            assert result['protocolVersion'] == '2025-06-18'
+            send('notifications/initialized', notify=True)
+            yield send
+        finally:
+            process.stdin.close()
+            if process.wait(timeout=10):
+                raise AssertionError('stdio server failed')
+
+
+class Catalog(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.config = self.root/'catalog.json'
+
+    def call(self, send, name, **args):
+        reply = send('tools/call', dict(name=name, arguments=args))
+        self.assertFalse(reply['isError'], reply['content'])
+        result = reply['structuredContent']['result']
+        self.assertEqual(result, json.loads(reply['content'][0]['text']))
+        if name == 'list_kbs':
+            return result
+        self.assertEqual(result['kb'], args['kb'])
+        return result['result']
+
+    def test_fact_search_without_form_tables_keeps_matching_fact_fields(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript((KB/'ontology.sql').read_text())
+            db.execute('DROP TABLE kb_meaning_form')
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) "
+                       "VALUES('f','sample-subject','p','o','asserted','source')")
+            self.assertEqual([row['fact_id'] for row in records(db,'facts',{'term':'sample-subject'})], ['f'])
+            self.assertEqual(records(db,'facts',{'term':'sample subject'}), [])
+            db.execute("CREATE VIEW kb_meaning_form AS SELECT 'm' AS meaning_id, 'label' AS form_id")
+            self.assertFalse(has_subject_forms(db))
+            self.assertEqual([row['fact_id'] for row in records(db,'facts',{'term':'sample-subject'})], ['f'])
+
+    def test_shipped_snapshots(self):
+        files = {k: KB.parent/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}
+        if any(not path.is_file() for path in files.values()):
+            self.skipTest('requires the four source checkout snapshots')
+        before = {p: digest(p) for p in files.values()}
+        binder = KB.parent/'installers/multiclient/adapter/bind_runtime.py'
+        subprocess.run([sys.executable, '-B', binder, '--project', self.root, '--runtime', KB.parent],
+                       check=True, capture_output=True)
+        helper = self.root/'.engineering-skills/run.py'
+        self.assertFalse(list(self.root.rglob('*.sqlite3')))
+        with client('mcp', launcher=helper) as send:
+            for row in self.call(send, 'list_kbs'):
+                self.assertIn('no designated', row['error'])
+        data = self.root/'data'
+        (data/'.git').mkdir(parents=True)
+        wrong = data/'kb/engineering/ontology.sqlite3'
+        wrong.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(wrong)) as db:
+            db.executescript((KB/'schema.sql').read_text())
+        owner_file = helper.parent/'data.json'
+        owner_file.write_text(json.dumps(dict(data_root=str(data))))
+        with client('mcp', launcher=helper) as send:
+            rows = {row['kb']: row for row in self.call(send, 'list_kbs')}
+            self.assertIn('expected ontology', rows['engineering']['error'])
+            self.assertIn('missing file', rows['controlled-language']['error'])
+        self.config.write_text(json.dumps(dict(project=str(wrong))))
+        owner_file.write_text(json.dumps(dict(data_root=str(KB.parent), catalog=self.config.name)))
+        deny = subprocess.run([sys.executable, '-B', helper, 'kb/resources.py', '--db',
+                               files['engineering-resources'], 'mcp'], capture_output=True, text=True)
+        self.assertNotEqual(deny.returncode, 0)
+        self.assertIn('bound MCP', deny.stderr)
+        private_digest = digest(wrong)
+        with client('mcp', launcher=helper) as send:
+            tools = send('tools/list')['tools']
+            self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
+            listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
+            self.assertEqual(set(listed), {'project', 'engineering', 'ontology-engineering', 'controlled-language', 'engineering-resources'})
+            self.assertEqual(self.call(send, 'statements', kb='project'), [])
+            self.assertEqual(digest(wrong), private_digest)
+            for alias, path in files.items():
+                with self.subTest(alias=alias), closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
+                    self.assertNotIn('error', listed[alias])
+                    if alias == 'engineering-resources':
+                        hit, = self.call(send, 'discover', kb=alias, term='R-FHWA-METHOD', method='exact')
+                        pins = dict(kb=alias, id=hit['id'], rev=hit['rev'])
+                        resource = self.call(send, 'get', **pins)
+                        source = self.call(send, 'source', **pins)
+                        self.assertEqual(source['citation'], resource['citation'])
+                        self.assertEqual(source['citation']['locator'], hit['locator'])
+                        statement = self.call(send, 'statement_source', kb=alias, id=resource['source'])
+                        self.assertEqual(source['indexed_paraphrase'], statement['statement_text'])
+                        self.call(send, 'evaluate', **pins)
+                        self.call(send, 'select', kb=alias, kind=resource['kind'], scope=resource['scope'], goal=resource['goal'])
+                        continue
+                    fact_id, passage_id, locator, edition, revision, url = db.execute("""
+                        SELECT f.fact_id,p.passage_id,p.locator,s.edition_id,e.revision,e.url FROM kb_fact f
+                        JOIN src_source_passage p USING(passage_id) JOIN document_section s USING(section_id)
+                        JOIN document_edition e USING(edition_id) WHERE f.origin='asserted' LIMIT 1""").fetchone()
+                    hits = self.call(send, 'facts', kb=alias, term=fact_id)
+                    fact = next(row for row in hits if row['fact_id'] == fact_id)
+                    self.assertEqual(fact['passage_id'], passage_id)
+                    source = self.call(send, 'passage_source', kb=alias, id=passage_id)
+                    self.assertEqual((source['locator'], source['edition_id'], source['revision'], source['url']), (locator, edition, revision, url))
+                    self.assertIn(source, self.call(send, 'passages', kb=alias, term=passage_id))
+        self.assertEqual(before, {p: digest(p) for p in files.values()})
+
+    def test_local_settings_and_isolation(self):
+        # A separate runtime owns this .env. The source checkout stays intact.
+        runtime = self.root/'runtime'/'kb'
+        runtime.mkdir(parents=True)
+        shutil.copy(KB/'mcp-catalog.json', runtime)
+        canonical = json.loads((KB/'mcp-catalog.json').read_text())
+        for script in KB.glob('*.py'):
+            shutil.copy(script, runtime)
+        (runtime.parent/'.env').write_text('MCP_CATALOG=../catalog.json\n')
+        entries = {}
+        for alias in ('local-statements', 'local-ontology'):
+            path = self.root/(alias+'.db')
+            entries[alias] = path.name
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript((KB/'schema.sql').read_text())
+                db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('d','issuer',?)", (alias,))
+                db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('e','d','1','test','urn:test')")
+                db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('s','e','page 1')")
+                db.execute("""INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition)
+                              VALUES('shared','s','definition','sample','local','test','active','fixture')""")
+                if alias == 'local-ontology':
+                    db.executescript((KB/'ontology.sql').read_text())
+                    db.execute("INSERT INTO src_source_passage(passage_id,section_id,statement_id,locator) VALUES('p','s','shared','line 2')")
+                    db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('f','s','p','o','asserted','p')")
+                db.commit()
+        (self.root/'link.db').symlink_to(self.root/entries['local-ontology'])
+        (self.root/'bad.db').write_bytes(b'not sqlite')
+        with closing(sqlite3.connect(self.root/'other.db')) as db:
+            db.execute('CREATE TABLE unrelated(x)')
+        entries.update(link='link.db', directory='.', missing='absent', corrupt='bad.db', unrelated='other.db')
+        self.config.write_text(json.dumps(entries))
+        before = {p: digest(p) for p in self.root.glob('*.db')}
+        with client('mcp', runtime=runtime) as send:
+            self.assertIn('list_kbs', [t['name'] for t in send('tools/list')['tools']])
+            info = {row['kb']: row for row in self.call(send, 'list_kbs')}
+            self.assertEqual(set(info), set(entries) | set(canonical))
+            for alias in ('missing', 'corrupt', 'unrelated', 'link', 'directory'):
+                self.assertTrue(info[alias]['error'])
+            for name, args in [('facts', {'kb':'local-statements'}), ('statements', {'kb':'engineering'}),
+                               ('statements', {'kb':'link'}), ('facts', {'kb':str(self.root/'local-ontology.db')}),
+                               ('facts', {'kb':'local-ontology','sql':'DELETE FROM kb_fact'}),
+                               ('facts', {'kb':'local-ontology','path':'other.db'}),
+                               ('facts', {'kb':'local-ontology','limit':-1}),
+                               ('passage_source', {'kb':'local-ontology','id':'unknown'})]:
+                self.assertTrue(send('tools/call', dict(name=name, arguments=args))['isError'])
+            for alias in ('local-statements', 'local-ontology'):
+                hits = self.call(send, 'statements', kb=alias, term='sample')
+                source = self.call(send, 'statement_source', kb=alias, id='shared')
+                self.assertEqual(hits, [source])
+                self.assertEqual(source['title'], alias)
+            fact, = self.call(send, 'facts', kb='local-ontology', term='f')
+            source = self.call(send, 'passage_source', kb='local-ontology', id=fact['passage_id'])
+            self.assertEqual(source['locator'], 'line 2')
+        override = self.root/'explicit.json'
+        override.write_text(json.dumps({'chosen': 'local-statements.db'}))
+        with client('mcp', '--config', override, runtime=runtime) as send:
+            names = {row['kb'] for row in self.call(send, 'list_kbs')}
+            self.assertEqual(names, set(canonical) | {'chosen'})
+        with ExitStack() as stack:
+            _, connections = open_catalog(self.config, stack)
+            db = connections['local-ontology']
+            self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 1)
+            db.execute('PRAGMA query_only=OFF')
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'readonly'):
+                db.execute('DELETE FROM kb_fact')
+        self.assertEqual(before, {p: digest(p) for p in self.root.glob('*.db')})
+        self.assertFalse((self.root/'absent').exists())
+
+    def test_invalid_config(self):
+        for data, error in [('{"kb":"first","kb":"second"}', 'duplicate'), ('{"../x":"x"}', 'alias'), ('{"engineering":"other.db"}', 'canonical')]:
+            self.config.write_text(data)
+            p = subprocess.run([sys.executable, '-B', KB/'resources.py', 'mcp', '--config', self.config],
+                               capture_output=True, text=True)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(error, p.stderr)
+    def test_legacy_entry(self):
+        path = KB/'engineering'/'engineering.sqlite3'
+        if not path.is_file():
+            self.skipTest('requires the legacy source checkout snapshot')
+        before = digest(path)
+        with client('--db', path, 'mcp') as send:
+            names = {t['name'] for t in send('tools/list')['tools']}
+            self.assertEqual(names, {'source','discover','get','select','evaluate'})
+            reply = send('tools/call', dict(name='source', arguments=dict(id='R-FHWA-METHOD')))
+            self.assertTrue(reply['structuredContent']['result']['citation']['locator'])
+        self.assertEqual(before, digest(path))

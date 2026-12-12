@@ -1,0 +1,8 @@
+root ::= "Check the " matched-dimension " is " number " mm."
+matched-dimension ::= bar transition bar | spacing transition spacing
+bar ::= "bar diameter"
+spacing ::= "clear distance between bars"
+transition ::= ". The minimum "
+number ::= integer ("." digit digit?)?
+integer ::= "0" | [1-9] digit? digit?
+digit ::= [0-9]

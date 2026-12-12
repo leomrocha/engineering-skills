@@ -20,17 +20,32 @@ SCHEMAS={
 }
 
 
-def tools_list():
+FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
+               'facts': ('object', dict), 'history': ('boolean', bool)}
+TEXT = ('string', str)
+
+
+def tools_list(schemas=SCHEMAS):
     result=[]
-    for name,(description,keys,required) in SCHEMAS.items():
-        props={k:{'type':{'rev':'integer','facts':'object','history':'boolean'}.get(k,'string')} for k in keys.split()}
+    for name,(description,keys,required) in schemas.items():
+        props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
                           additionalProperties=False,required=required.split()),
                           annotations=dict(readOnlyHint=True,openWorldHint=False)))
     return result
 
 
-def serve(db,query,instream=None,outstream=None):
+def validate_arguments(name, args, schemas):
+    _, keys, required = schemas[name]
+    if not isinstance(args, dict) or args.keys() - keys.split() or set(required.split()) - args.keys():
+        raise ValueError('missing or unknown query input')
+    for key, value in args.items():
+        expected = FIELD_TYPES.get(key, TEXT)[1]
+        if type(value) is not expected:
+            raise ValueError('invalid type for ' + key)
+
+
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS):
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     initialized=False
@@ -62,15 +77,17 @@ def serve(db,query,instream=None,outstream=None):
             elif not ready:
                 raise ValueError('initialize and notify initialized before using tools')
             elif method=='tools/list':
-                response=dict(tools=tools_list())
+                response=dict(tools=tools_list(schemas))
             elif method=='tools/call':
                 name=params.get('name')
-                if name not in SCHEMAS:raise ValueError('unknown tool')
+                if name not in schemas:raise ValueError('unknown tool')
                 try:
-                    data=query(db,name,params.get('arguments',{}))
+                    args=params.get('arguments',{})
+                    validate_arguments(name,args,schemas)
+                    data=query(db,name,args)
                     response=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
                                   structuredContent={'result':data},isError=False)
-                except (ValueError,TypeError,KeyError,sqlite3.Error) as exc:
+                except (ValueError,TypeError,KeyError,OverflowError,sqlite3.Error) as exc:
                     response=dict(content=[dict(type='text',text=str(exc))],isError=True)
             else:
                 raise LookupError('method not found')
