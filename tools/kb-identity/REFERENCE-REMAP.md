@@ -1,0 +1,36 @@
+# Proposed record reference rewrite check
+
+Run the check against the pinned preservation ZIP and inventory. The default selection covers the four groups that match the current canonical database files. The optional checkout argument checks the current MCP alias paths and reads existing full-text index keys through immutable, read-only SQLite connections. A group selection checks retained evidence separately from the canonical projection.
+
+```sh
+uv run --no-sync python -B tools/kb-identity/remap_review.py "$ZIP" "$INVENTORY" \
+  --archive-sha256 "$VERIFIED_ZIP_SHA256" --canonical-root "$CHECKOUT" --output "$REPORT"
+uv run --no-sync python -B -m unittest discover -s tests -p test_kb_remap_review.py -v
+```
+
+The program reads the declared foreign-key column order and transforms each link into a scoped target identity and an exact target version. For a composite link, it retains the complete legacy tuple in the proof fingerprint, including revisions or sequence positions. It checks every resulting version against the independently indexed target rows. It reports optional nulls and global document sentinels separately. It retains the original row and provides a canonical serialization fingerprint of the proposed edges. A missing target, an ambiguous tuple, or an identity that needs more evidence cannot clear the write gate.
+
+## Canonical reference census
+
+| Archive group | Canonical alias | Current rows | Projected references | Held references |
+| --- | --- | ---: | ---: | ---: |
+| D052 | engineering | 67,107 | 127,211 | 7 |
+| D062 | controlled-language | 102,610 | 190,713 | 13,962 |
+| D066 | engineering-resources | 313,788 | 597,737 | 427 |
+| D089 | ontology-engineering | 297,493 | 646,975 | 9,643 |
+| Total | Four canonical files | 780,998 | 1,562,636 | 24,039 |
+
+The tool checks 1,727,777 reference slots across these current files. The other slots contain 133,925 optional nulls and 7,177 global document sentinels. Evidence groups outside this canonical table overlap and include historical alternatives. Their row occurrences use a separate denominator. The held references lack a verified source identity in 8,074 cases or a verified target identity in 15,965 cases. The resolved references include 2,844 resource FTS pointers and 2,716 statement FTS pointers. The underlying index structures remain unchanged. The held references affect 24,039 source rows, including 15,965 rows whose own identity qualifies for review. A separate check confirmed the canonical inventory schema against all 157 table key declarations and 218 foreign-key contracts in the pinned databases.
+
+A divergent evidence sample covers 73,508 row occurrences from D018, D041 and D181. It projects 77,381 references, qualifies 69,667 optional null slots, and holds 102 references. This sample records evidence context for those groups. Admission of those rows into a final retained set requires a separate decision.
+
+## Dynamic consumers and limits
+
+- `kb/reasoning.py` compiles subject, predicate and entity-object rule operands from typed slots. A literal with the same spelling as an entity stays a literal. The synthetic test gives the compiler an explicit local-term mapping, evaluates the rule against the same facts after rewriting the resource ID, and checks the new conclusion.
+- The canonical ontology-engineering inventory has 140 distinct-per-rule structured matches and 48 fixed-SQL lexical matches to owner entity keys. Every match expands to the same public IRI already declared for that entity. The projection retains the public RDF term. The fixed-SQL lexical findings do not identify a typed local-identifier substitution.
+- `kb/owl2rl.py` constructs some premise keys using calls to `fact_id`. A synthetic acyclic two-edge graph reproduces a missing-provenance failure. After both stored premise IDs change, the unchanged transitive query still emits the original computed premise IDs, which resolve to zero new records. The result demonstrates that this consumer needs a lossless proof strategy before live record ID changes. The current files contain 45 fixed-SQL rule rows across the ontology aliases. Nine of those rows have 18 lexical call sites for `fact_id`.
+- `kb/ontology.py` derives passage, concept and meaning keys from statement IDs during migration. The curated-record export also recognizes those prefixes when it excludes generated rows. The census finds 15 current passages with an exact statement-derived key shape, with zero matching generated entity, meaning or meaning-form keys. It also accounts for 44 statement rule versions and 83 case-rule premises in the resource layer as separate predicate contracts. These counts give the writer and exporter the exact scope for qualification. It does not infer a generated row from a spelling match alone.
+- `kb/mcp-catalog.json` binds each canonical alias to its exact existing file. The file map carries no per-record redirect. Cross-catalog matches require explicit identity and provenance evidence.
+- The existing statement and resource index builders derive their keys from the corresponding statement or resource-revision rows. A synthetic FTS test changes the statement key, observes that the old index loses the join, and restores the expected result with the proposed key. The projection checks target membership for the original index keys, while a future candidate must check the actual index rebuild against the new consumer contract.
+
+Source graph identity, computed premise selection, provenance alternatives, the treatment of generated keys, and the exact membership of retained candidate groups still require qualification. The preflight keeps the canonical-write gate closed.
