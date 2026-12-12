@@ -82,6 +82,8 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 
    Call `statements` with `{"kb":"engineering","term":"verification","limit":10}`. Call `statement_source` with the same `kb` and the returned `statement_id` as `id`. The source row identifies the statement, scope, limits, section locator, issuer, document, edition and URL. The ontology layer also provides `facts`, `passages` and `passage_source`. For example, call `facts` with `{"kb":"engineering","term":"subClassOf","limit":10}`. An asserted fact cites its `passage_id`. Pass this ID to `passage_source` in the same KB. The passage identifies its locator within the source, section, edition and stored summary or span digest. A derived fact identifies its reasoning run. A null passage ID means the fact has no direct passage citation. The query includes stored historical facts and returns their validity dates. Statement, passage and fact searches take a literal substring, an optional `limit` from 1 to 100 (default 20), and a nonnegative `offset` (default 0). SQLite orders the results by record ID.
 
+   Fact results retain `passage_id` for the legacy primary passage. `direct_attestations` lists source occurrences that match reviewed edition, locator, representation digest, and RDF terms in this KB. An empty array means the reviewed source inventory supplied no direct match. `inferred_support` lists the stored proof passages for a derived fact. Use [the provenance case](../tools/kb-identity/README.md#plural-evidence-lookup-using-existing-tables) for the scope of the direct verification.
+
 
 4. **Query reviewed resources.**
 
