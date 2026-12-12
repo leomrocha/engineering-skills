@@ -1,6 +1,9 @@
 """Rewrite the absolute paths of a build folder that comes from another repository root.
 
-Usage: uv run python -B tools/improvement-loop/rebase_build.py BUILD_OUT [--old-root PATH] [--dry-run]
+Usage: uv run python -B tools/improvement-loop/rebase_build.py FOLDER [--old-root PATH] [--dry-run]
+Rebase: the replacement of the old repository path (the base of each absolute path) with the path of this repository.
+FOLDER is a build folder (BUILD_OUT) or a loop folder (tmp/improvement-loop/loops). A folder without build-state.json
+needs --old-root.
 kb/build.py writes absolute paths into BUILD_OUT/build-state.json and into other JSON files of the build folder (keys
 db, out, source_list, cq_file, the reruns, the step checks, the records). kb/improve.py refuses a build state whose
 paths name another folder. After a copy of a build folder to another computer or another clone, this command

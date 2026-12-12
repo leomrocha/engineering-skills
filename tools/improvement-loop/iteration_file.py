@@ -14,7 +14,7 @@ Input of the iteration, by code:
 Target of the iteration: one entry of kind domain with the domain_id of the target (or the key domain of kb.json for a
 target with domain_id null) when the database holds this kb_domain row; else one entry of kind checks with the
 sections source.closure, source.coverage and source.structure.
-held_out: _local/held-out/KB_NAME/TARGET_NAME.sql when this file exists. The command reads only its existence.
+held_out: HELD_OUT/KB_NAME/TARGET_NAME.sql (HELD_OUT: common.py) when this file exists. The command reads only its existence.
 The command writes LOOP_DIR/RUN/iteration.json and LOOP_DIR/RUN/run-config.json (a copy of RUN_CONFIG, common.py) and
 checks the iteration file with kb/improve.py check_iteration_file when this function exists.
 Output: one JSON line with ok, refusals, input_kinds, new_sources, target_kind, held_out."""
@@ -25,7 +25,7 @@ import shutil
 import sqlite3
 import sys
 
-from common import RUN_CONFIG, ROOT, emit, read_json, read_jsonl, targets, write_json
+from common import HELD_OUT, RUN_CONFIG, ROOT, emit, read_json, read_jsonl, targets, write_json
 from promote_sources import promote
 
 parser = argparse.ArgumentParser()
@@ -82,9 +82,9 @@ else:
     target_entries = [dict(kind='checks', names=['source.closure', 'source.coverage', 'source.structure'])]
 
 entry = dict(kb=kb['kb'], db=kb['db'], build_out=kb['build_out'], input=inputs, target=target_entries)
-held = ROOT / '_local' / 'held-out' / kb['name'] / f"{target['name']}.sql"
+held = HELD_OUT / kb['name'] / f"{target['name']}.sql"
 if held.is_file():
-    entry['held_out'] = str(held.relative_to(ROOT))
+    entry['held_out'] = str(held.relative_to(ROOT)) if ROOT in held.parents else str(held)
 run_dir = ROOT / kb['loop_dir'] / a.run
 write_json(run_dir / 'iteration.json', dict(iterations=[entry]))
 shutil.copyfile(RUN_CONFIG, run_dir / 'run-config.json')

@@ -5,6 +5,8 @@ Values with a default (kb/settings.py: the key of .env, else the default in this
               workflow (rounds/, probe/, logs/, test-ids/). The loop folders of targets.json lie under it too.
   RUN_CONFIG  IMPROVEMENT_LOOP_RUN_CONFIG, default tools/improvement-loop/run-config.json: the run configuration that
               each iteration copies.
+  HELD_OUT    IMPROVEMENT_LOOP_HELD_OUT, default _local/held-out: the folder of the held-out competency questions
+              (HELD_OUT/KB_NAME/TARGET_NAME.sql). No agent reads it.
 
 targets.json: {"kbs": [{"name", "kb", "db", "build_out", "loop_dir", "staging", "files_dir"}],
                "targets": [{"name", "kb", "domain_id", "label"}]}
@@ -26,6 +28,7 @@ import settings  # noqa: E402  (kb/settings.py: .env of the repository root)
 
 WORK = settings.path('IMPROVEMENT_LOOP_WORK', 'tmp/improvement-loop')
 RUN_CONFIG = settings.path('IMPROVEMENT_LOOP_RUN_CONFIG', 'tools/improvement-loop/run-config.json')
+HELD_OUT = settings.path('IMPROVEMENT_LOOP_HELD_OUT', '_local/held-out')
 BUILD_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans',
                'load', 'verify-extraction', 'rdfimport', 'clear-derived', 'terms', 'decision-review', 'meanings',
                'facts', 'checks', 'load-owl2rl', 'reason', 'gate']

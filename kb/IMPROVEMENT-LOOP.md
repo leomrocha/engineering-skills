@@ -456,7 +456,7 @@ Arguments of the script and their default values:
 - `agents`: a map from the agent roles `level-1` (commits), `level-2` (one fixed command), `level-3` (every other task) and `level-4` (the decision of the round stop) to a model of the harness. A role without a value runs on the model of the session. No tracked file names a model.
 - `limits`: the fixed limits of the script (calls of `kb/improve.py` per iteration, agents per step, tasks of the round stop, reverts, rounds whose logs stay). Each limit keeps a fixed number.
 
-Settings of the tools (`kb/settings.py`: the key of `.env`, else the default value): `IMPROVEMENT_LOOP_WORK` (default `tmp/improvement-loop`) and `IMPROVEMENT_LOOP_RUN_CONFIG` (default `tools/improvement-loop/run-config.json`). The run configuration `tools/improvement-loop/run-config.json` maps each task difficulty level to the agent role of the same number.
+Settings of the tools (`kb/settings.py`: the key of `.env`, else the default value): `IMPROVEMENT_LOOP_WORK` (default `tmp/improvement-loop`), `IMPROVEMENT_LOOP_RUN_CONFIG` (default `tools/improvement-loop/run-config.json`) and `IMPROVEMENT_LOOP_HELD_OUT` (default `_local/held-out`, the folder of the held-out competency questions). The run configuration `tools/improvement-loop/run-config.json` maps each task difficulty level to the agent role of the same number.
 
 Temporary outputs, all under `tmp/`:
 
@@ -468,10 +468,11 @@ Temporary outputs, all under `tmp/`:
 
 Files that a run on another computer needs, besides the tracked files:
 
-1. **Source files.** `uv run python -B tools/improvement-loop/fetch_sources.py` downloads each missing file of `kb/NAME/sources.jsonl` and `kb/NAME/sources-staged.jsonl` that has an http or https `download_url`. Its output lists the entries without such an address (key `without_address`): copy their files from `_local/sources/` of the first computer.
-2. **Build folders.** Copy `tmp/build-NAME/` of the first computer, then run `uv run python -B tools/improvement-loop/rebase_build.py tmp/build-NAME` for each folder. The command replaces the old repository root in the JSON files of the build folder, so that `kb/improve.py` accepts the build state.
-3. **Held-out competency questions.** Copy `_local/held-out/` of the first computer. No agent reads it.
-4. **Finding history.** Copy `tmp/improvement-loop/loops/` of the first computer to keep the findings, the iterations and the proposals. Without the copy, the loop starts with empty findings.
+1. **Python environment.** Run `uv sync` one time in the clone. The tools and `kb/build.py` need the packages of `pyproject.toml`.
+2. **Source files.** `uv run python -B tools/improvement-loop/fetch_sources.py` downloads each missing file of `kb/NAME/sources.jsonl` and `kb/NAME/sources-staged.jsonl` that has an http or https `download_url`. Its output lists the entries without such an address (key `without_address`): copy their files from `_local/sources/` of the first computer.
+3. **Build folders.** Copy `tmp/build-NAME/` of the first computer, then run `uv run python -B tools/improvement-loop/rebase_build.py tmp/build-NAME` for each folder. `kb/build.py` writes absolute paths into the build folder. The command replaces the old repository path in the `*.json` and `*.jsonl` files of the folder with the path of the clone (a rebase), so that `kb/improve.py` accepts the build state.
+4. **Held-out competency questions.** Copy `_local/held-out/` of the first computer, or set `IMPROVEMENT_LOOP_HELD_OUT`. No agent reads it.
+5. **Finding history.** Copy `tmp/improvement-loop/loops/` of the first computer to keep the findings, the iterations and the proposals. Then run `uv run python -B tools/improvement-loop/rebase_build.py tmp/improvement-loop/loops --old-root OLD_ROOT`, with OLD_ROOT the repository path on the first computer: the loop state files hold absolute paths. Without the copy, the loop starts with empty findings.
 
 ## Cleanup
 
