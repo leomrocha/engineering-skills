@@ -241,14 +241,26 @@ missing files, and the run stops before steps measure-after, close and report (e
 finished kb/build.py --rerun reads the build state: while an output file of the waiting agent step is missing, the
 command runs no build and waits again; with each output file present, the command runs kb/build.py without --rerun
 (key resumed true), and kb/build.py continues from its build state. The key build_runs of content-change.json counts
-the runs of kb/build.py of the step. When the build state names no wait at an agent step, the command runs no build
-and returns the stored summary with the status of the build state, and the step ends with the status done.
+the runs of kb/build.py of the step. When the build state holds the status complete, the command runs no build and
+returns the stored summary with the status of the build state, and the step ends with the status done. A build state
+with another status than complete keeps the step unfinished (build_wait: the files of the waiting agent step, else the
+output files of the windows and recoveries and the marker file of the key next, else the build state file), so steps
+measure-after, close and report run only after the status complete. End of the wait: the untracked file
+DIR/iteration-N/content-change/end-wait.json (END_WAIT_FILE; the workflow script writes it, the command reads only its
+existence) ends the wait of a build with another status than complete: the next call runs kb/build.py when each output
+file of the waiting step exists, else no build, and then finishes the step with the keys end_wait, open_units (the
+missing output files), build_status and next_step in content-change.json and in the outputs of the step, and with an
+entry in to-review.md. The open units stay open work of the build; steps measure-after, close and report run.
 
 Step builder-change (step_builder_change): for each selected finding of selection.json with the cause builder, in the
 order of selection.json (number K from 1), the command writes the brief DIR/iteration-N/builder-change/briefs/K.json:
 the finding, the paths of the targets of kind files, apply_changes, the change file changes/K.json, the patch file
-changes/K.patch, the keys of the change file (CHANGE_KEYS) and the rules of the agents. The workflow script of the
-iteration gives the brief to one writer agent, one reviewer agent and one fixer agent. The agents change no tracked
+changes/K.patch, the review file changes/K.review.md, the keys of the change file (CHANGE_KEYS) and the rules of
+the agents. The workflow script of the iteration gives the brief to one writer agent, one reviewer agent and one fixer
+agent. The line builder-change.K of DIR/iteration-N/tasks.jsonl names the open role of these agents (builder_role,
+key role: writer without patch file, reviewer with a patch file and without review file, fixer with a review file,
+null with a change file), its input files (key files) and its output files (key outputs). Each call of the step
+writes the line again from the files that the agents wrote. The agents change no tracked
 file: they write the patch (a unified diff relative to the repository root) and, last, the change file with the keys
 finding, patch (the path of the patch, or null for no change), tests (the test identifiers that the change adds or
 changes), reason (first line: the change), evidence and cause (one sentence with the file and the behavior that cause
@@ -2249,6 +2261,32 @@ def pair_key(check, item):
     return (check, json.dumps(item, ensure_ascii=False, sort_keys=True))
 
 
+def builder_files(folder, number):
+    """The files of the agents of finding number K of step builder-change in the step folder folder: brief
+    (briefs/K.json), patch (changes/K.patch), review (changes/K.review.md) and change (changes/K.json)."""
+    folder = Path(folder)
+    return dict(brief=folder / 'briefs' / f'{number}.json', patch=folder / 'changes' / f'{number}.patch',
+                review=folder / 'changes' / f'{number}.review.md', change=folder / 'changes' / f'{number}.json')
+
+
+def builder_role(folder, number):
+    """The open role of the agents of finding number K of step builder-change from the files that they wrote
+    (builder_files): (None, [], []) when the change file exists; else (role, input files, output files): fixer when the
+    review file exists (inputs brief, patch, review; outputs patch, change), reviewer when the patch file exists
+    (inputs brief, patch; output review), else writer (input brief; output patch). A writer that finds no change
+    writes the change file with patch null."""
+    files = builder_files(folder, number)
+    if files['change'].is_file():
+        return None, [], []
+    if files['review'].is_file():
+        role, inputs, outputs = 'fixer', ('brief', 'patch', 'review'), ('patch', 'change')
+    elif files['patch'].is_file():
+        role, inputs, outputs = 'reviewer', ('brief', 'patch'), ('review',)
+    else:
+        role, inputs, outputs = 'writer', ('brief',), ('patch',)
+    return role, [str(files[name]) for name in inputs], [str(files[name]) for name in outputs]
+
+
 def builder_task(context, number, finding):
     """The task of the agents of finding number of step builder-change: the initial values of BUILDER_CHANGE_INITIAL
     (level 3, a code change; size 1 until the patch exists; origin initial: the task has no prompt file), or
@@ -2261,10 +2299,13 @@ def builder_task(context, number, finding):
     if escalated:
         level = ESCALATED_LEVEL
     folder = context['folder']
+    role, inputs, outputs = builder_role(folder, number)
+    files = builder_files(folder, number)
     return make_task(f'builder-change.{number}', 'builder-change', level, BUILDER_CHANGE_INITIAL['size'], None,
                      context['run_config'], 'runtime' if escalated else 'initial', rounds=ROUNDS,
                      finding=dict(check=finding['check'], item=finding['item']),
-                     file=str(folder / 'briefs' / f'{number}.json'), done_file=str(folder / 'changes' / f'{number}.json'))
+                     file=str(files['brief']), done_file=str(files['change']), role=role, files=inputs,
+                     outputs=outputs)
 
 
 def tasks_path(context):
@@ -2453,6 +2494,48 @@ def agent_wait(build_state):
     return [str(next_step['marker'])] if next_step.get('marker') else []
 
 
+def build_wait(build_state, state_file):
+    """The files that the build of the build state build_state waits for: None when the build state holds the status
+    complete. Else the output files of the agents of the waiting agent step (agent_wait), else the output files of the
+    windows and the recoveries of the key next and its marker file, else the build state file state_file. Steps
+    measure-after, close and report run only after a build with the status complete or after the file
+    DIR/iteration-N/content-change/end-wait.json (END_WAIT_FILE)."""
+    if isinstance(build_state, dict) and build_state.get('status') == 'complete':
+        return None
+    waiting = agent_wait(build_state)
+    if waiting:
+        return waiting
+    next_step = build_state.get('next') if isinstance(build_state, dict) else None
+    files = []
+    if isinstance(next_step, dict):
+        inputs = next_step.get('inputs') if isinstance(next_step.get('inputs'), dict) else {}
+        files += [str(unit['output']) for unit in (inputs.get('windows') or []) + (inputs.get('recoveries') or [])
+                  if isinstance(unit, dict) and unit.get('output')]
+        if next_step.get('marker'):
+            files.append(str(next_step['marker']))
+    return files or [str(state_file)]
+
+
+def end_wait_outputs(context, summary, build_state, missing):
+    """Finish step content-change at the file DIR/iteration-N/content-change/end-wait.json (END_WAIT_FILE) while the
+    build waits: content-change.json gets the keys end_wait (the path of the file), open_units (the missing output
+    files of the agents), build_status and next_step of the build state. The open units stay open work of the build;
+    to-review.md names them. Result: the outputs of the step."""
+    folder = context['folder']
+    next_step = (build_state.get('next') or {}) if isinstance(build_state, dict) else {}
+    summary.update(end_wait=str(folder / END_WAIT_FILE), open_units=list(missing),
+                   build_status=build_state.get('status') if isinstance(build_state, dict) else None,
+                   next_step=next_step.get('step') if isinstance(next_step, dict) else None)
+    write_json(folder / CONTENT_CHANGE_FILE, summary)
+    append_review(review_file(context), 'Step content-change: end of the wait',
+                  f'Iteration {context["iteration"]}: the file `{folder / END_WAIT_FILE}` ends the wait of the build '
+                  f'with the status `{summary["build_status"]}` at the build step `{summary["next_step"]}`. Open '
+                  f'units (open work of the build): {", ".join(f"`{name}`" for name in missing) or "none"}.')
+    return dict(content_change=str(folder / CONTENT_CHANGE_FILE), build_step=summary['build_step'],
+                agent_steps=summary['agent_steps'], files=summary['files'], build_status=summary['build_status'],
+                next_step=summary['next_step'], end_wait=summary['end_wait'], open_units=summary['open_units'])
+
+
 def waiting_tasks(context, next_step, db):
     """Replace the task of the waiting agent step next_step of kb/build.py in DIR/iteration-N/tasks.jsonl with the tasks
     of its batches or windows (next_tasks). A failure writes into to-review.md and stops nothing."""
@@ -2528,9 +2611,9 @@ def step_content_change(context):
     if resumed and previous.get('returncode') == 0:
         # kb/build.py --rerun ran in the earlier call with the exit code 0: no second --rerun.
         stored = dict(summary, **{key: previous[key] for key in BUILD_RUN_KEYS if key in previous})
-        waiting = agent_wait(build_state)
+        waiting = build_wait(build_state, state_file)
         if waiting is None:
-            # The build state names no wait at an agent step: the stored summary with the status of the build state.
+            # The build state holds the status complete: the stored summary with the status of the build state.
             stored.update(build_status=build_state.get('status'),
                           next_step=(build_state.get('next') or {}).get('step'))
             write_json(summary_file, stored)
@@ -2542,6 +2625,8 @@ def step_content_change(context):
             # The agents of the waiting build step have not written each output file: no build run.
             write_json(summary_file, stored)
             waiting_tasks(context, build_state.get('next'), db)
+            if (folder / END_WAIT_FILE).is_file():
+                return end_wait_outputs(context, stored, build_state, missing)
             raise AgentsPending(missing)
         # Each output file of the agents of the waiting build step exists: kb/build.py without --rerun continues
         # the build from its build state.
@@ -2564,10 +2649,14 @@ def step_content_change(context):
         run = 'kb/build.py' if resumed else f'kb/build.py --rerun {first}'
         raise ValueError(f'{run} gave the exit code {result.returncode}: '
                          f'{result.stderr.strip()[-500:]} (output {folder / BUILD_RERUN_OUTPUT})')
-    waiting = agent_wait(state)
+    waiting = build_wait(state, state_file)
     if waiting is not None:
-        # kb/build.py waits at an agent step: the step waits for the output files of the agents of this build step.
-        raise AgentsPending([path for path in waiting if not Path(path).is_file()] or [state_file])
+        # The build has another status than complete: the step waits for the output files of the agents of the
+        # waiting build step, until the file end-wait.json ends the wait.
+        missing = [path for path in waiting if not Path(path).is_file()]
+        if (folder / END_WAIT_FILE).is_file():
+            return end_wait_outputs(context, summary, state, missing)
+        raise AgentsPending(missing or [state_file])
     return dict(content_change=str(folder / CONTENT_CHANGE_FILE), build_step=first, agent_steps=agent_steps,
                 files=summary['files'], build_status=summary['build_status'], next_step=summary['next_step'])
 
@@ -3195,9 +3284,15 @@ def step_builder_change(context):
             target_name=context.get('target_name') or target_name_of(entry),
             apply_changes=context['apply_changes'],
             mode='apply' if context['apply_changes'] and target_files else 'proposal', rounds=ROUNDS,
-            change_file=str(change), patch_file=str(folder / 'changes' / f'{number}.patch'), change_keys=CHANGE_KEYS,
+            change_file=str(change), patch_file=str(folder / 'changes' / f'{number}.patch'),
+            review_file=str(folder / 'changes' / f'{number}.review.md'), change_keys=CHANGE_KEYS,
             rules=['The writer agent writes the change as a unified diff relative to the repository root into '
                    'patch_file, the reviewer agent reviews it and the fixer agent fixes the review findings.',
+                   'The reviewer agent writes its review findings into review_file. A writer agent that finds no '
+                   'change writes change_file with patch null and ends the task.',
+                   'The line of the task in tasks.jsonl names the open role (writer, reviewer or fixer), its input '
+                   'files (key files) and its output files (key outputs); the next call of kb/improve.py continues '
+                   'from the files that the agents wrote.',
                    'The agents change no tracked file: kb/improve.py tests the patch on a copy of the tracked files, '
                    'applies it and commits it, or writes a proposal.',
                    'The fixer agent writes change_file last, with the keys change_keys: finding (the finding keys), '
