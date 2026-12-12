@@ -1,0 +1,582 @@
+{
+ "rules": [
+  {
+   "triage_rule_id": "kb-pt-preposition-com",
+   "test": {
+    "noise": [
+     "url"
+    ],
+    "language": [
+     "pt",
+     "pt-BR"
+    ],
+    "prefix": [
+     "com clareza",
+     "com defici",
+     "da pessoa com",
+     "pessoa com",
+     "redigir com"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the candidate holds the Portuguese preposition com, which the noise class url reads as the domain word com; the candidate is a phrase of the running text (redigir com clareza) or a part of the name Estatuto da Pessoa com Deficiencia",
+   "sample": {
+    "seed": "s1",
+    "size": 10,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ace-in-gf",
+   "test": {
+    "document_id": [
+     "doc:CL-1-ACE-IN-GF"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-ACE-IN-GF without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 22,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ste100-faq",
+   "test": {
+    "document_id": [
+     "doc:CL-1-STE100-FAQ"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-STE100-FAQ without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 26,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ste100-issue9",
+   "test": {
+    "document_id": [
+     "doc:CL-1-STE100-ISSUE9"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-STE100-ISSUE9 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 3,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-iana-language-subtag-registry",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-IANA-LANGUAGE-SUBTAG-REGISTRY"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-IANA-LANGUAGE-SUBTAG-REGISTRY without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-lexinfo-3",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-LEXINFO-3"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-LEXINFO-3 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-core",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-CORE"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-CORE without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 29,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-decomp",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-DECOMP"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-DECOMP without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 15,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-lime",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-LIME"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-LIME without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 35,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-report-2016",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-REPORT-2016"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-REPORT-2016 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-synsem",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-SYNSEM"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-SYNSEM without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 26,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-ontolex-vartrans",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-ONTOLEX-VARTRANS"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-ONTOLEX-VARTRANS without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 19,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-lex-rfc-5646",
+   "test": {
+    "document_id": [
+     "doc:CL-2-LEX-RFC-5646"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-LEX-RFC-5646 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-de-bitv-2-0",
+   "test": {
+    "document_id": [
+     "doc:CL-3-DE-BITV-2-0"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-DE-BITV-2-0 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-pt-br-lei-15263-2025",
+   "test": {
+    "document_id": [
+     "doc:CL-3-PT-BR-LEI-15263-2025"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-PT-BR-LEI-15263-2025 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 30,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-pt-br-dnit-guia-implementacao",
+   "test": {
+    "document_id": [
+     "doc:CL-3-PT-BR-DNIT-GUIA-IMPLEMENTACAO"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-PT-BR-DNIT-GUIA-IMPLEMENTACAO without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 54,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-fr-spaggiari-airbus-2003",
+   "test": {
+    "document_id": [
+     "doc:CL-2-FR-SPAGGIARI-AIRBUS-2003"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-FR-SPAGGIARI-AIRBUS-2003 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 21,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-fr-warnier-condamines-jadt-2016",
+   "test": {
+    "document_id": [
+     "doc:CL-2-FR-WARNIER-CONDAMINES-JADT-2016"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-FR-WARNIER-CONDAMINES-JADT-2016 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-fr-condamines-warnier-arxiv-2014",
+   "test": {
+    "document_id": [
+     "doc:CL-2-FR-CONDAMINES-WARNIER-ARXIV-2014"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-FR-CONDAMINES-WARNIER-ARXIV-2014 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 53,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-fr-ryan-langues-controlees-2009",
+   "test": {
+    "document_id": [
+     "doc:CL-2-FR-RYAN-LANGUES-CONTROLEES-2009"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-FR-RYAN-LANGUES-CONTROLEES-2009 without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 89,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ace-gf-wiki",
+   "test": {
+    "document_id": [
+     "doc:CL-1-ACE-GF-WIKI"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-ACE-GF-WIKI without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 77,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-pt-br-capes-cartilha",
+   "test": {
+    "document_id": [
+     "doc:CL-3-PT-BR-CAPES-CARTILHA"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-PT-BR-CAPES-CARTILHA without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 74,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ec-clear-de",
+   "test": {
+    "document_id": [
+     "doc:CL-1-EC-CLEAR-DE"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-EC-CLEAR-DE without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ec-clear-en",
+   "test": {
+    "document_id": [
+     "doc:CL-1-EC-CLEAR-EN"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-EC-CLEAR-EN without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 40,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ec-clear-fr",
+   "test": {
+    "document_id": [
+     "doc:CL-1-EC-CLEAR-FR"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-EC-CLEAR-FR without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ec-clear-it",
+   "test": {
+    "document_id": [
+     "doc:CL-1-EC-CLEAR-IT"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-EC-CLEAR-IT without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-1-ec-clear-pt",
+   "test": {
+    "document_id": [
+     "doc:CL-1-EC-CLEAR-PT"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-1-EC-CLEAR-PT without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-2-fr-rediger-clairement",
+   "test": {
+    "document_id": [
+     "doc:CL-2-FR-REDIGER-CLAIREMENT"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-2-FR-REDIGER-CLAIREMENT without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 89,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-de-ec-klar-und-deutlich",
+   "test": {
+    "document_id": [
+     "doc:CL-3-DE-EC-KLAR-UND-DEUTLICH"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-DE-EC-KLAR-UND-DEUTLICH without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 82,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-doc-cl-3-pt-ec-escrever-com-clareza",
+   "test": {
+    "document_id": [
+     "doc:CL-3-PT-EC-ESCREVER-COM-CLAREZA"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of the document doc:CL-3-PT-EC-ESCREVER-COM-CLAREZA without a meaning after the reading of the candidate list of the document; the reading found phrases of the running text, stop word sequences, fragments of longer terms and of labels, names of persons, organizations and documents, URL and identifier parts, and word parts that the term extraction splits at letters with diacritics",
+   "sample": {
+    "seed": "s1",
+    "size": 67,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  }
+ ]
+}

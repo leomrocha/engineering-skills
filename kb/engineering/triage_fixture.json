@@ -1,0 +1,2972 @@
+{
+ "fixtures": [
+  {
+   "triage_rule_id": "url",
+   "checked_on": "2026-12-12",
+   "strings": [
+    {
+     "normalized": "api example org",
+     "noise": "url"
+    },
+    {
+     "normalized": "api example org foo",
+     "noise": "url"
+    },
+    {
+     "normalized": "api example org widget",
+     "noise": "url"
+    },
+    {
+     "normalized": "archives yale edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "archives yale edu repositories",
+     "noise": "url"
+    },
+    {
+     "normalized": "asymmetric https",
+     "noise": "url"
+    },
+    {
+     "normalized": "asymmetric https cidoc-crm",
+     "noise": "url"
+    },
+    {
+     "normalized": "asymmetric https cidoc-crm org",
+     "noise": "url"
+    },
+    {
+     "normalized": "bien com",
+     "noise": "url"
+    },
+    {
+     "normalized": "cidoc-crm org",
+     "noise": "url"
+    },
+    {
+     "normalized": "cidoc-crm org html",
+     "noise": "url"
+    },
+    {
+     "normalized": "cidoc-crm org html version",
+     "noise": "url"
+    },
+    {
+     "normalized": "com en",
+     "noise": "url"
+    },
+    {
+     "normalized": "com en words",
+     "noise": "url"
+    },
+    {
+     "normalized": "com en words maritime-alps",
+     "noise": "url"
+    },
+    {
+     "normalized": "com probs",
+     "noise": "url"
+    },
+    {
+     "normalized": "com probs out-of-credit",
+     "noise": "url"
+    },
+    {
+     "normalized": "coordinates taken from https",
+     "noise": "url"
+    },
+    {
+     "normalized": "de bien com",
+     "noise": "url"
+    },
+    {
+     "normalized": "e22 https",
+     "noise": "url"
+    },
+    {
+     "normalized": "e22 https archives",
+     "noise": "url"
+    },
+    {
+     "normalized": "e22 https archives yale",
+     "noise": "url"
+    },
+    {
+     "normalized": "e22 https www",
+     "noise": "url"
+    },
+    {
+     "normalized": "e22 https www rct",
+     "noise": "url"
+    },
+    {
+     "normalized": "edu page",
+     "noise": "url"
+    },
+    {
+     "normalized": "edu repositories",
+     "noise": "url"
+    },
+    {
+     "normalized": "edu repositories archival",
+     "noise": "url"
+    },
+    {
+     "normalized": "edu repositories archival objects",
+     "noise": "url"
+    },
+    {
+     "normalized": "example com",
+     "noise": "url"
+    },
+    {
+     "normalized": "example com probs",
+     "noise": "url"
+    },
+    {
+     "normalized": "example com probs out-of-credit",
+     "noise": "url"
+    },
+    {
+     "normalized": "example net",
+     "noise": "url"
+    },
+    {
+     "normalized": "example net account",
+     "noise": "url"
+    },
+    {
+     "normalized": "example org",
+     "noise": "url"
+    },
+    {
+     "normalized": "example org foo",
+     "noise": "url"
+    },
+    {
+     "normalized": "example org foo bar",
+     "noise": "url"
+    },
+    {
+     "normalized": "example org widget",
+     "noise": "url"
+    },
+    {
+     "normalized": "fronteira com",
+     "noise": "url"
+    },
+    {
+     "normalized": "generic http",
+     "noise": "url"
+    },
+    {
+     "normalized": "generic http software",
+     "noise": "url"
+    },
+    {
+     "normalized": "geonames org",
+     "noise": "url"
+    },
+    {
+     "normalized": "getty edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "getty edu page",
+     "noise": "url"
+    },
+    {
+     "normalized": "giuseppepenone com",
+     "noise": "url"
+    },
+    {
+     "normalized": "giuseppepenone com en",
+     "noise": "url"
+    },
+    {
+     "normalized": "giuseppepenone com en words",
+     "noise": "url"
+    },
+    {
+     "normalized": "html version",
+     "noise": "url"
+    },
+    {
+     "normalized": "html version images",
+     "noise": "url"
+    },
+    {
+     "normalized": "html version images images",
+     "noise": "url"
+    },
+    {
+     "normalized": "http problem",
+     "noise": "url"
+    },
+    {
+     "normalized": "http problems",
+     "noise": "url"
+    },
+    {
+     "normalized": "http software",
+     "noise": "url"
+    },
+    {
+     "normalized": "http status",
+     "noise": "url"
+    },
+    {
+     "normalized": "http vocab",
+     "noise": "url"
+    },
+    {
+     "normalized": "http vocab getty",
+     "noise": "url"
+    },
+    {
+     "normalized": "http vocab getty edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "http www",
+     "noise": "url"
+    },
+    {
+     "normalized": "https api",
+     "noise": "url"
+    },
+    {
+     "normalized": "https api example",
+     "noise": "url"
+    },
+    {
+     "normalized": "https api example org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https archives",
+     "noise": "url"
+    },
+    {
+     "normalized": "https archives yale",
+     "noise": "url"
+    },
+    {
+     "normalized": "https archives yale edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "https cidoc-crm",
+     "noise": "url"
+    },
+    {
+     "normalized": "https cidoc-crm org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https cidoc-crm org html",
+     "noise": "url"
+    },
+    {
+     "normalized": "https example",
+     "noise": "url"
+    },
+    {
+     "normalized": "https example com",
+     "noise": "url"
+    },
+    {
+     "normalized": "https example com probs",
+     "noise": "url"
+    },
+    {
+     "normalized": "https example net",
+     "noise": "url"
+    },
+    {
+     "normalized": "https example net account",
+     "noise": "url"
+    },
+    {
+     "normalized": "https giuseppepenone",
+     "noise": "url"
+    },
+    {
+     "normalized": "https giuseppepenone com",
+     "noise": "url"
+    },
+    {
+     "normalized": "https giuseppepenone com en",
+     "noise": "url"
+    },
+    {
+     "normalized": "https sws",
+     "noise": "url"
+    },
+    {
+     "normalized": "https sws geonames",
+     "noise": "url"
+    },
+    {
+     "normalized": "https sws geonames org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https upload",
+     "noise": "url"
+    },
+    {
+     "normalized": "https upload wikimedia",
+     "noise": "url"
+    },
+    {
+     "normalized": "https upload wikimedia org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www rct",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www rct uk",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www rfc-editor",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www rfc-editor org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www w3",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www w3 org",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www wbdg",
+     "noise": "url"
+    },
+    {
+     "normalized": "https www wbdg org",
+     "noise": "url"
+    },
+    {
+     "normalized": "irreflexive https",
+     "noise": "url"
+    },
+    {
+     "normalized": "irreflexive https cidoc-crm",
+     "noise": "url"
+    },
+    {
+     "normalized": "irreflexive https cidoc-crm org",
+     "noise": "url"
+    },
+    {
+     "normalized": "iso org",
+     "noise": "url"
+    },
+    {
+     "normalized": "iso org dod",
+     "noise": "url"
+    },
+    {
+     "normalized": "iso org dod internet",
+     "noise": "url"
+    },
+    {
+     "normalized": "mymachine example com",
+     "noise": "url"
+    },
+    {
+     "normalized": "net account",
+     "noise": "url"
+    },
+    {
+     "normalized": "net assignable",
+     "noise": "url"
+    },
+    {
+     "normalized": "net assignable square",
+     "noise": "url"
+    },
+    {
+     "normalized": "net assignable square feet",
+     "noise": "url"
+    },
+    {
+     "normalized": "org design-objectives",
+     "noise": "url"
+    },
+    {
+     "normalized": "org design-objectives functional-operational",
+     "noise": "url"
+    },
+    {
+     "normalized": "org dod",
+     "noise": "url"
+    },
+    {
+     "normalized": "org dod internet",
+     "noise": "url"
+    },
+    {
+     "normalized": "org dod internet private",
+     "noise": "url"
+    },
+    {
+     "normalized": "org e41",
+     "noise": "url"
+    },
+    {
+     "normalized": "org foo",
+     "noise": "url"
+    },
+    {
+     "normalized": "org foo bar",
+     "noise": "url"
+    },
+    {
+     "normalized": "org html",
+     "noise": "url"
+    },
+    {
+     "normalized": "org html version",
+     "noise": "url"
+    },
+    {
+     "normalized": "org html version images",
+     "noise": "url"
+    },
+    {
+     "normalized": "org info",
+     "noise": "url"
+    },
+    {
+     "normalized": "org tr",
+     "noise": "url"
+    },
+    {
+     "normalized": "org tr rec-owl2-syntax-20121211",
+     "noise": "url"
+    },
+    {
+     "normalized": "org widget",
+     "noise": "url"
+    },
+    {
+     "normalized": "org wikipedia",
+     "noise": "url"
+    },
+    {
+     "normalized": "org wikipedia commons",
+     "noise": "url"
+    },
+    {
+     "normalized": "proindiviso de bien com",
+     "noise": "url"
+    },
+    {
+     "normalized": "property is asymmetric https",
+     "noise": "url"
+    },
+    {
+     "normalized": "property is irreflexive https",
+     "noise": "url"
+    },
+    {
+     "normalized": "recommended http",
+     "noise": "url"
+    },
+    {
+     "normalized": "recommended http status",
+     "noise": "url"
+    },
+    {
+     "normalized": "resources https",
+     "noise": "url"
+    },
+    {
+     "normalized": "resources https api",
+     "noise": "url"
+    },
+    {
+     "normalized": "resources https api example",
+     "noise": "url"
+    },
+    {
+     "normalized": "rfc-editor org",
+     "noise": "url"
+    },
+    {
+     "normalized": "rfc-editor org info",
+     "noise": "url"
+    },
+    {
+     "normalized": "sobrepõe com",
+     "noise": "url"
+    },
+    {
+     "normalized": "subproperties https",
+     "noise": "url"
+    },
+    {
+     "normalized": "subproperties https www",
+     "noise": "url"
+    },
+    {
+     "normalized": "subproperties https www w3",
+     "noise": "url"
+    },
+    {
+     "normalized": "sws geonames org",
+     "noise": "url"
+    },
+    {
+     "normalized": "taken from https",
+     "noise": "url"
+    },
+    {
+     "normalized": "type https",
+     "noise": "url"
+    },
+    {
+     "normalized": "type https example",
+     "noise": "url"
+    },
+    {
+     "normalized": "type https example com",
+     "noise": "url"
+    },
+    {
+     "normalized": "upload wikimedia org",
+     "noise": "url"
+    },
+    {
+     "normalized": "upload wikimedia org wikipedia",
+     "noise": "url"
+    },
+    {
+     "normalized": "vocab getty edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "vocab getty edu page",
+     "noise": "url"
+    },
+    {
+     "normalized": "w3 org",
+     "noise": "url"
+    },
+    {
+     "normalized": "w3 org tr",
+     "noise": "url"
+    },
+    {
+     "normalized": "w3 org tr rec-owl2-syntax-20121211",
+     "noise": "url"
+    },
+    {
+     "normalized": "wbdg org",
+     "noise": "url"
+    },
+    {
+     "normalized": "wbdg org design-objectives",
+     "noise": "url"
+    },
+    {
+     "normalized": "wbdg org design-objectives functional-operational",
+     "noise": "url"
+    },
+    {
+     "normalized": "wikimedia org",
+     "noise": "url"
+    },
+    {
+     "normalized": "wikimedia org wikipedia",
+     "noise": "url"
+    },
+    {
+     "normalized": "wikimedia org wikipedia commons",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rct",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rct uk",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rct uk collection",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rfc-editor",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rfc-editor org",
+     "noise": "url"
+    },
+    {
+     "normalized": "www rfc-editor org info",
+     "noise": "url"
+    },
+    {
+     "normalized": "www w3",
+     "noise": "url"
+    },
+    {
+     "normalized": "www w3 org",
+     "noise": "url"
+    },
+    {
+     "normalized": "www w3 org tr",
+     "noise": "url"
+    },
+    {
+     "normalized": "www wbdg",
+     "noise": "url"
+    },
+    {
+     "normalized": "www wbdg org",
+     "noise": "url"
+    },
+    {
+     "normalized": "www wbdg org design-objectives",
+     "noise": "url"
+    },
+    {
+     "normalized": "yale edu",
+     "noise": "url"
+    },
+    {
+     "normalized": "yale edu repositories",
+     "noise": "url"
+    },
+    {
+     "normalized": "yale edu repositories archival",
+     "noise": "url"
+    },
+    {
+     "normalized": "é associado com",
+     "noise": "url"
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "http status code",
+     "noise": "url"
+    },
+    {
+     "normalized": "http status codes",
+     "noise": "url"
+    },
+    {
+     "normalized": "http response",
+     "noise": "url"
+    },
+    {
+     "normalized": "http apis",
+     "noise": "url"
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "ident",
+   "checked_on": "2026-12-12",
+   "strings": [
+    {
+     "normalized": "a-za-z a-za-z",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "about blank",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "account msgs",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "account msgs abc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "actuel ou ant rieur",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "actuelle ou ant rieure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "air systems",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "air systems and associated",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "airloophvac unitarysystem",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "algorithm link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "allowed for direct",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "allowed for direct solutions",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "alpha alpha",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "alpha underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "alpha underline omega",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "alpha underline omega left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "amat node",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ansi ashrae",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ansi x3-4",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ant rieur",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ant rieur de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ant rieure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ap stol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "api example",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "applicability scope",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "application json",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "application problem",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "application problem json",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "application problem xml",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "archival objects",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "archives yale",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array cc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array cl",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array right left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array right left begin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "array right left bf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "arvia juaq",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "associated coils",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "associated coils allowed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom modify",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom modify map",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom modify map array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom style",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom style bond",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atom style peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atoms region",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atoms region target",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "atribu do por",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "auto classique",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "auto classique st",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "auto classique st lazare",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "average zone",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "average zone air",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "backwards direction",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "backwards property",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "begin array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "begin array cc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "begin array cl",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "begin split",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "beta beta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bm000038850 jpg",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol eta boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol eta boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol eta right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol eta right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi boldsymbol eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi right left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi right underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "boldsymbol xi right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bond style",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bond style bpm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bond style bpm peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bonds many",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "box target",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "bpm peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "buildings thermalzones",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "buildings thermalzones detailed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "buildings thermalzones detailed validation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "calculation link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "capacity multiplier link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "caract ristique",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "caracter stica",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cat logo",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cat logo nacional",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cat logo nacional de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cidoc crm v7",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cidoc-crm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "class high",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "classique st",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "classique st lazare",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "classique st lazare jpg",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coeff e22",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil cooling",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil cooling dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil cooling dx curvefit",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil heating",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil heating dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coil heating dx singlespeed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coils allowed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "coils allowed for direct",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "collection the-coffin-of-king-george-vi-during-the-lying-in-state",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "columns table",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "columns table perflog",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "compute damage",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "compute damage atom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "content-type application",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "content-type application problem",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "context background",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "convectioncoefficients multiplesurface",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cooling dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cooling dx curvefit",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cr ation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create atoms",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create atoms region",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create atoms region target",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create bonds",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create bonds many",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create box",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "create box target",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "crist bal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "criteria verification",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "crm time in rdf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "crm v7",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "csv file",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cuauht moc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cuauht moc cuauht",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cuauht moc cuauht moc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cuauht moc sin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cuauht moc sin dato",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "cust dia",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "damage atom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "damask mechanics",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "damask mechanics strain",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "damask mechanics stress",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ddot textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "de monumentos hist ricos",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "del cat logo",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "del cat logo nacional",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delta lambda",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delta qquad qquad",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delta qquad qquad textrm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "delta sum limits",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "design-objectives",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "design-objectives functional-operational",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "detailed validation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "detailed validation bestest",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "direct forward",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "direct forward direction",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "direct forward property",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "direct solutions",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dod internet",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dod internet private",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dod internet private enterprise",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dr left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dr left vert textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dump peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx curvefit",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx layer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx layer cap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx multispeed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx singlespeed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx singlespeed coil",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx singlespeed coil heating",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "dx variablespeed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "einsum ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "einsum ij ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "electricity building",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "en words",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "en words maritime-alps",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "en words maritime-alps mangini",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end array right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end array right left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "end split",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "enth lt",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "entry to max",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "entry to max double",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "epsilon euleralmansi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "epsilon greenlangrange",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "espec fico",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eta boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eta boldsymbol xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eta mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eta mathbf xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eta right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eventid examplepriority",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eventid examplepriority class",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eventid examplepriority class high",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "eventsource application",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "evidence observation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "example-instance",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "example-problem",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "examplepriority class high",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "examplesdid iut eventsource application",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "exist ncia",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "field algorithm link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "field name link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fix property",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fix property atom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "flow rate m3",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "foi atribu do por",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "foo bar",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "forward direction",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "forward property",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr heren",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr heren oder",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr heren oder derzeitigen",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr herer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr herer oder",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fr herer oder derzeitiger",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac delta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac ha",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac rc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac rc frac",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac textnormal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "frac theta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "fran aise",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "functional operational",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "functional operational committee",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "functional-operational",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "habs haer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "habs haer hals",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "habs haer hals collection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "habs haer hals documentation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "habs haer hals office",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "haer hals",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "haer hals collection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "haer hals documentation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "haer hals office",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "haer hals office reserves",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hals collection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hals documentation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hals office",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hals office reserves",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hat fr heren",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hat fr heren oder",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "heatbalancesettings conductionfinitedifference",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "heating dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "heating dx singlespeed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hidalgo zempoala jag ey",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hist ricos",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hist ricos catalogados",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hist ricos inmuebles",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hist ricos inmuebles spacnmhi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "how to implement",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "how to implement crm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hvac average",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hvac average zone",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "hvac average zone air",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ij ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "image png",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "image png figure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "image png figure temporal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images image",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images image png",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images image png figure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images images",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images images image",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "images images image png",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "implement crm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "implement crm time",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inputs link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ins re",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ins re dans",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "int mathcal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "interiorlights electricity",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "internet private",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "internet private enterprise",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "interpreted as rdfs",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "interpreted as rdfs literal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inverse backwards",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inverse backwards direction",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "inverse backwards property",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ist fr herer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ist fr herer oder",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "iterations link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "iut eventsource application",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "jag ey",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "jag ey de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ju rez",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "layer cap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "layer dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "layer dx layer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "layer dx layer cap",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "lazare jpg",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left begin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left begin array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left begin array cc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left begin array cl",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left boldsymbol eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left boldsymbol eta boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left boldsymbol xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left underline mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert mathbf xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "left vert underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "linalg det",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "list of air",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "list of air systems",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "literal subpropertyof",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "literal subpropertyof e52",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "literal subpropertyof e52 time-span",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "major minor patch",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "maritime-alps",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "maritime-alps mangini",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "maritime-alps mangini in first",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mat riel",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "materialproperty heatandmoisturetransfer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf eta mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf eta mathbf xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf infty",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathbf xi right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathrm dp",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mathrm trial",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "max double",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mechanics strain",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mechanics stress",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "meter custom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "meter customdecrement",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "meter name link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "minor patch",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "moc cuauht moc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "moc cuauht moc sin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "modify map",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "modify map array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mon taire",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "monumentos hist ricos",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "monumentos hist ricos catalogados",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "monumentos hist ricos inmuebles",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "msgs abc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "multiplier link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "multispeed coil",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "mymachine example",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "name link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np einsum",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np einsum ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np einsum ij ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np linalg",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np linalg det",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "np tensordot",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "nu textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "omega left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "omega left boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "omega left boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "omega left textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "omega underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "operational committee",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "originator relay",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "originator relay collector",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "otherwise end array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "otherwise end array right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ou ant rieur",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ou ant rieur de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "ou ant rieure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "out-of-credit",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "output debuggingdata",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "output diagnostics",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "output preprocessormessage",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "outputfull i-1",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "outputs link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "outtempfull i-1",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "p2i is type",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair coeff",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair coeff e22",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair style",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair style bpm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair style bpm peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair style peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pair style peri pmb",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pedro ap stol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "per atom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "per odo",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "per odo de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "per odo de tempo",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "perflog csv",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "perflog csv file",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "peri eps",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "peri lps",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "peri pmb",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "peri ves",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "periods link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "png figure",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "png figure temporal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "png figure temporal entity",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pr sence",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "pr sence de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "prime mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "prime mathbf eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "print np",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "print np einsum",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "print np einsum ij",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "print np tensordot",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "problem json",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "problem xml",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "probs out-of-credit",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "prop sito",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "property atom",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "property p107",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "property p144",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "property p69",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "propri taire",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "propri taire actuel",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "propriet rio",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "qquad qquad",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "qquad qquad textrm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "qquad textrm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "quer taro",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "quer taro cadereyta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "quer taro cadereyta de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rate m3",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rct uk",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rct uk collection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rct uk collection the-coffin-of-king-george-vi-during-the-lying-in-state",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdf resource",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdfs comment",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdfs label",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdfs literal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdfs literal subpropertyof",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rdfs literal subpropertyof e52",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rec-owl2-syntax-20121211",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "recommendation corrective",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "recommendation corrective action",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "relay collector",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "repositories archival",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "repositories archival objects",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rfc-editor",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rho mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left begin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left begin array",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left bf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left vert boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right left vert textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right qquad qquad",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right qquad qquad textrm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right underline mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert delta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert leq",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "right vert leq delta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rk layer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rk layer dx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "rk layer dx layer",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "san crist bal",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "san pedro ap stol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "shading fin",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "shading overhang",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "singlespeed coil",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "singlespeed coil heating",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sizing calculation link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sp cifique",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "special bonds",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "st lazare",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "st lazare jpg",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "style bond",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "style bpm",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "style bpm peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "style peri",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "style peri pmb",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "success criteria verification",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sum limits",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "surfaceconvectionalgorithm inside",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "surfaceconvectionalgorithm outside",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "surfaceproperty convectioncoefficients",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "surfaceproperty convectioncoefficients multiplesurface",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "surfaceproperty localenvironment",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "sws geonames",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "systems and associated",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "systems and associated coils",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "table perflog",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tat mat riel",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tec mac",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tec mac los",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tec mac los reyes",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "textnormal outputfull",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "textnormal outtempfull",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "the-coffin-of-king-george-vi-during-the-lying-in-state",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "thermalzones detailed",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "thermalzones detailed validation",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "thermalzones detailed validation bestest",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "thermo modify",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "time in rdf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tr gt",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "tr rec-owl2-syntax-20121211",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type auto",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type auto classique",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type auto classique st",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "type nh",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "uk collection",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "uk collection the-coffin-of-king-george-vi-during-the-lying-in-state",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline mathbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega left",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega left boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega left textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega left underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "underline omega underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "unit mon taire",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "upload wikimedia",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "validation bestest",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "value link",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "version images",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "version images images",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "version images images image",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert boldsymbol xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert boldsymbol xi boldsymbol",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert boldsymbol xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert left vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert mathbf xi",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vert mathbf xi right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "vocab getty",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "volume flow rate m3",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "volution fran aise",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "wbdg functional",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "wbdg functional operational",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "wbdg functional operational committee",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "widetilde textbf",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "wikipedia commons",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "words maritime-alps",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "words maritime-alps mangini",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "x3-4",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xi boldsymbol eta",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xi boldsymbol eta right",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xi right underline",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xi right vert",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xico cuauht moc",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xico cuauht moc cuauht",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xico tec mac",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xico tec mac los",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "xxx xxx",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "zempoala jag ey",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "zempoala jag ey de",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "zonecapacitancemultiplier researchspecial",
+     "noise": "identifier_part"
+    }
+   ],
+   "terms": [
+    {
+     "normalized": "corrective action",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "success criteria",
+     "noise": "identifier_part"
+    },
+    {
+     "normalized": "volume flow rate",
+     "noise": "identifier_part"
+    }
+   ]
+  },
+  {
+   "triage_rule_id": "prefix",
+   "checked_on": "2026-12-12",
+   "strings": [],
+   "terms": []
+  },
+  {
+   "triage_rule_id": "name",
+   "checked_on": "2026-12-12",
+   "strings": [
+    {
+     "normalized": "person being"
+    },
+    {
+     "normalized": "person being born"
+    },
+    {
+     "normalized": "person in the role"
+    },
+    {
+     "normalized": "person through"
+    },
+    {
+     "normalized": "person through p98i"
+    }
+   ],
+   "terms": []
+  }
+ ]
+}
