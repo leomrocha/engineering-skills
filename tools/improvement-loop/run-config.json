@@ -1,0 +1,21 @@
+{
+ "difficulty_levels": {
+  "1": {
+   "agent": "level-1"
+  },
+  "2": {
+   "agent": "level-2"
+  },
+  "3": {
+   "agent": "level-3"
+  },
+  "4": {
+   "agent": "level-4"
+  }
+ },
+ "agents_per_step": {
+  "builder-change": 3,
+  "content-change": 8
+ },
+ "findings_per_iteration": 3
+}
