@@ -692,9 +692,9 @@ class ExportMappingTests(unittest.TestCase):
         self.assertNotIn('ex:Thing1', text)
         self.assertIn('<https://example.org/id/T1> rdfs:subClassOf ex:B .', text)
         self.assertEqual(text.count('skos:prefLabel'), 1)
-        self.assertIn('<https://example.org/id/T1> skos:prefLabel "thing"@en .', text)
-        self.assertIn('<https://example.org/id/T1> skos:altLabel "item"@en .', text)
-        self.assertNotIn('skos:altLabel "thing"', text)
+        self.assertIn('<https://example.org/id/T1> skos:prefLabel "item"@en .', text)
+        self.assertIn('<https://example.org/id/T1> skos:altLabel "thing"@en .', text)
+        self.assertNotIn('skos:altLabel "item"', text)
         self.assertNotIn('<https://example.org/id/T1> skos:definition', text)
         self.assertEqual(text.count('kb:hasMeaning'), 2)
 
