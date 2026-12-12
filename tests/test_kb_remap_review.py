@@ -59,6 +59,10 @@ class ReferenceRemapTest(unittest.TestCase):
             self.assertFalse(curated_entity_bindings(None, None, entry, context))
             dataset["kb_entity"].pop()
             passage["span_sha256"] = None
+            row, = curated_entity_bindings(None, None, entry, context).values()
+            self.assertEqual(row["citations"][0]["span_status"], "missing-recorded-span-digest")
+            self.assertIsNone(row["citations"][0]["span_sha256"])
+            passage["span_sha256"] = "invalid"
             self.assertFalse(curated_entity_bindings(None, None, entry, context))
             self.assertFalse(curated_entity_bindings(None, None, {"target": "ontology-engineering"}, context))
 

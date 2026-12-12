@@ -114,7 +114,10 @@ def qualify_sql(db, ids):
     db.execute(ACTIVE_FACT.replace('VIEW active_fact AS', 'VIEW pinned_active_source AS', 1) % (literal, literal))
     db.execute("""CREATE TEMP VIEW active_fact AS
       SELECT proposed_version(fact_id) AS fact_id, subject,predicate,object,object_kind,datatype,language
-      FROM pinned_active_source""")
+      FROM pinned_active_source WHERE premise_is_eligible(fact_id)""")
+    exclude_holds = False
+    db.create_function('premise_is_eligible', 1,
+                       lambda old: int(not exclude_holds or ids[old][1] == 'reviewable'))
     db.execute('PRAGMA query_only=ON')
     original = {key: value for key,value in ids.values()}
     facts = {row[0]:tuple(row[1:]) for row in db.execute('SELECT * FROM active_fact')}
@@ -124,6 +127,7 @@ def qualify_sql(db, ids):
     results = {}
     for name,(predicate,_) in sorted(KNOWN.items()):
         n=verified=unknown_heads=0
+        held_choices = {}
         stream = hashlib.sha256()
         for s,p,o,kind,premises in db.execute(transitive_sql(predicate)):
             keys = json.loads(premises)
@@ -138,11 +142,30 @@ def qualify_sql(db, ids):
                 raise ValueError(f'{name} emitted the wrong transitivity declaration')
             if (s,p,o,kind,None,None) not in head_terms:
                 unknown_heads += 1
-            verified += all(original[key]=='reviewable' for key in keys)
+            qualified = all(original[key]=='reviewable' for key in keys)
+            verified += qualified
+            if not qualified:
+                held_choices[(s,p,o)] = keys
             n += 1
             stream.update(json_bytes((s,p,o,kind,keys))+b'\n')
+        # Run the same rule body over the restricted input. An alternate can
+        # qualify premise identity without certifying the historical trace.
+        exclude_holds = True
+        alternate = {}
+        for s,p,o,kind,premises in db.execute(transitive_sql(predicate)):
+            keys = json.loads(premises)
+            if (s,p,o) in held_choices:
+                if any(original[key] != 'reviewable' for key in keys):
+                    raise ValueError('filtered rule emitted an ineligible premise')
+                alternate[(s,p,o)] = keys
+        exclude_holds = False
         results[name] = {'candidate_witnesses':n, 'witnesses_with_all_reviewable_premises':verified,
-                         'conclusions_absent_from_active_rows':unknown_heads, 'witness_sha256':stream.hexdigest()}
+                         'conclusions_absent_from_active_rows':unknown_heads, 'witness_sha256':stream.hexdigest(),
+                         'held_primary_with_identity_qualified_alternate':len(alternate),
+                         'alternate_witnesses': [{'prior_premises':held_choices[key], 'alternate_premises':alt}
+                                                for key,alt in sorted(alternate.items())],
+                         'remaining_held_premises': [keys for key,keys in sorted(held_choices.items())
+                                                     if key not in alternate]}
     return {'recorded_as_of':as_of, 'visible_projected_fact_versions':len(facts), 'rules':results}
 
 

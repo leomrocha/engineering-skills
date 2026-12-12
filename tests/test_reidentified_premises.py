@@ -13,7 +13,7 @@ import reasoning
 import owl2rl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'kb-identity'))
-from premise_gate import KNOWN, inventory
+from premise_gate import KNOWN, inventory, qualify_sql
 
 
 def historical_sql(predicate):
@@ -123,6 +123,21 @@ AND origin='derived' ORDER BY object;
             self.assertEqual([(r['id'],r['status']) for r in after],
                              [('TEST-REMAP-1','PASS'),('TEST-REMAP-2','PASS')], after)
 
+
+    def test_filtered_premise_preview_finds_an_alternate_for_the_same_conclusion(self):
+        p = 'rdfs:subClassOf'
+        triples = [('ex:a', p, 'ex:b'), ('ex:b', p, 'ex:d'),
+                   ('ex:a', p, 'ex:c'), ('ex:c', p, 'ex:d')]
+        with closing(new_db()) as db:
+            ontology.load(db, {'facts': facts(*triples)})
+            reasoning.reason(db, AS_OF)
+            held = reasoning.fact_id(*triples[0])
+            ids = {key: ('proj-' + key, 'reviewable' if key != held else 'held')
+                   for key, in db.execute('SELECT fact_id FROM kb_fact')}
+            result = qualify_sql(db, ids)['rules']['owl2rl:scm-sco']
+            candidate = sorted(ids[reasoning.fact_id(*triple)][0] for triple in triples[2:])
+            self.assertIn(candidate, [sorted(row['alternate_premises']) for row in result['alternate_witnesses']])
+            self.assertGreaterEqual(result['held_primary_with_identity_qualified_alternate'], 1)
 
     def test_expired_assertion_reuses_exact_row_when_rederived(self):
         p = lambda a,b: (a,'ex:p',b)
