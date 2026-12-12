@@ -114,21 +114,37 @@ class MeasureCacheTest(test_improve.MeasureRepoTestCase):
             con.execute("INSERT INTO kb_domain(domain_id, label) VALUES ('added', 'Added domain')")
             con.commit()
 
-    def test_change_of_the_database_runs_the_gate_and_the_suite_again(self):
+    def test_change_of_the_database_runs_the_gate_again_and_reuses_the_tests(self):
         self.run_iteration(between=self.change_database)
-        self.assertEqual(self.counts(), (2, 2))
+        self.assertEqual(self.counts(), (2, 1))
+        self.assertIsNotNone(self.measures(1, 'measure-after')['reused']['tests'])
+        self.assertIsNone(self.measures(1, 'measure-after')['reused']['gate'])
 
     def test_commit_of_the_changed_database_gives_a_reuse_in_the_next_iteration(self):
         self.run_iteration(between=self.change_database)
-        self.assertEqual(self.counts(), (2, 2))
+        self.assertEqual(self.counts(), (2, 1))
         git(self.repo.root, 'commit', '-q', '-m', 'database', '--', 'kb/demo/demo.sqlite3')
         self.run_iteration(target=OTHER_TARGET)
-        self.assertEqual(self.counts(), (2, 2))
+        self.assertEqual(self.counts(), (2, 1))
         before = self.measures(2, 'measure')
         self.assertIsNotNone(before['reused']['tests'])
         self.assertIsNotNone(before['reused']['gate'])
         self.assertEqual(before['gate']['file'],
                          str(self.repo.root / 'tmp/loop/iteration-1/measure-after/gate.json'))
+
+    def test_tests_of_the_loop_leave_out_the_database_test_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tests = Path(folder) / 'tests' / 'demo-kb'
+            tests.mkdir(parents=True)
+            (tests / '__init__.py').write_text('', encoding='utf-8')
+            body = 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(True)\n'
+            (tests / 'test_code.py').write_text(body, encoding='utf-8')
+            for name in improve.DATABASE_TESTS:
+                (tests / name).write_text(body.replace('True)', 'False)'), encoding='utf-8')
+            for command in (improve.test_command('suite'), improve.test_command('kb', 'demo-kb')):
+                result = subprocess.run(command, cwd=folder, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Ran 1 test', result.stderr)
 
     def test_moved_first_folder_runs_the_gate_again(self):
         self.run_iteration(between=self.change_database)
@@ -136,7 +152,7 @@ class MeasureCacheTest(test_improve.MeasureRepoTestCase):
         folder = self.repo.root / 'tmp/loop/iteration-1/measure-after'
         folder.rename(folder.with_name('measure-after-moved'))
         self.run_iteration(target=OTHER_TARGET)
-        self.assertEqual(self.counts(), (3, 2))
+        self.assertEqual(self.counts(), (3, 1))
 
     def test_gate_result_with_a_check_of_the_status_error_gets_no_stored_file(self):
         def failing(*args):
@@ -160,7 +176,7 @@ class MeasureCacheTest(test_improve.MeasureRepoTestCase):
         config = dict(test_improve.fixture('run-config.json'), iteration_tests='kb')
         self.run_iteration(config=config)
         command = self.test_runs.call_args_list[0].args[2]
-        self.assertEqual(command[-4:], ['-s', 'tests/demo', '-t', 'tests'])
+        self.assertEqual(command[-3:], ['tests/demo', 'tests', ','.join(improve.DATABASE_TESTS)])
         tests = self.measures(1, 'measure')['tests']
         self.assertEqual((tests['scope'], tests['ran'], tests['failures']), ('kb', 1, 0))
         self.assertEqual(self.counts(), (1, 1))
@@ -231,7 +247,7 @@ class RoundStartTestsTest(test_improve_rounds.RoundRepoTestCase):
                 self.assertEqual((code, line['next']), (0, 'iteration'), err)
         self.assertEqual(runs.call_count, 1)
         record = self.record()
-        self.assertEqual(record['fingerprint'], improve.tree_fingerprint(self.repo.root))
+        self.assertEqual(record['fingerprint'], improve.tests_fingerprint(self.repo.root))
         stored = Path(record['start_tests'])
         self.assertEqual(stored.parent, self.rdir / 'measure-cache')
         self.assertEqual(stored.name, f'tests-{improve.tests_key(record["fingerprint"], "suite")}.json')
