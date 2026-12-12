@@ -164,6 +164,40 @@ def source_record(checkout, alias, document, edition, pins, register):
     return None, (path, digest)
 
 
+def named_edge_bindings(parsed, repeated_terms):
+    """Single raw node per named edge and locator, with unique named incident edges."""
+    from rdflib import BNode, URIRef
+    from rdfimport import locator
+
+    candidates = defaultdict(set)
+    anchors = defaultdict(set)
+    for subject, predicate, obj in parsed.graph:
+        if not isinstance(predicate, URIRef):
+            continue
+        if isinstance(subject, BNode) and isinstance(obj, URIRef):
+            node, direction, named = subject, 'out', obj
+        elif isinstance(subject, URIRef) and isinstance(obj, BNode):
+            node, direction, named = obj, 'in', subject
+        else:
+            continue
+        if parsed.key(node) not in repeated_terms:
+            continue
+        anchors[node].add((direction, str(predicate), str(named)))
+        triple = (parsed.key(subject), parsed.term_name(predicate), parsed.key(obj), 'entity', None, None)
+        at = locator(parsed.name, parsed.line(subject))
+        candidates[triple, at].add(node)
+    signatures = {node: token('named-incident-edges-v1', sorted(edges)) for node, edges in anchors.items()}
+    counts = Counter((parsed.key(node), signature) for node, signature in signatures.items())
+    bindings = {}
+    for edge, nodes in candidates.items():
+        if len(nodes) == 1:
+            node, = nodes
+            signature = signatures[node]
+            if counts[parsed.key(node), signature] == 1:
+                bindings[edge] = signature
+    return bindings
+
+
 def load_pinned_graph(path, digest, prefixes):
     # Import only the already-installed project parser. No URI is passed as an input.
     import rdflib
@@ -177,18 +211,24 @@ def load_pinned_graph(path, digest, prefixes):
 
     parsed = Parsed(path, prefixes)
     nodes, counts, locators = describe(parsed)
+    repeated_terms = {term for term, count in counts.items() if count > 1}
+    anchors = named_edge_bindings(parsed, repeated_terms) if repeated_terms else {}
     if parsed.format == 'xml':
         # RDF/XML passes exact character data to Literal. Disable RDFLib value normalization
         # during the independent replay. No other reader or importer uses this setting.
         normal_setting = rdflib.NORMALIZE_LITERALS
         rdflib.NORMALIZE_LITERALS = False
         try:
-            _, exact_counts, exact_locators = describe(Parsed(path, prefixes))
+            exact = Parsed(path, prefixes)
+            _, exact_counts, exact_locators = describe(exact)
+            exact_anchors = named_edge_bindings(exact, repeated_terms) if repeated_terms else {}
         finally:
             rdflib.NORMALIZE_LITERALS = normal_setting
 
-        def lexical_verified(term, triple, at):
-            return exact_counts[term] == 1 and exact_locators.get(triple) == at
+        def lexical_verified(term, triple, at, anchor):
+            if exact_locators.get(triple) != at:
+                return False
+            return exact_anchors.get((triple, at)) == anchor if anchor else exact_counts[term] == 1
     else:
         # RDFLib's Turtle parser may convert unquoted numeric tokens before building a Literal.
         # Hold typed-literal occurrences and blank expressions that depend on them.
@@ -207,11 +247,11 @@ def load_pinned_graph(path, digest, prefixes):
                     break
                 pending.extend(value for value in values if isinstance(value, BNode))
 
-        def lexical_verified(term, triple, at):
+        def lexical_verified(term, triple, at, anchor):
             return term not in typed_nodes and triple[4] is None
     if hash_file(path) != digest:
         raise ValueError('pinned graph changed while parsing')
-    return counts, locators, lexical_verified
+    return counts, locators, lexical_verified, anchors
 
 
 def qualify_asserted(checkout, alias, facts, triples, passages, locators, pins, prefixes, read_graph=load_pinned_graph):
@@ -236,37 +276,44 @@ def qualify_asserted(checkout, alias, facts, triples, passages, locators, pins, 
                 if data:
                     path, digest = data
                     try:
-                        node_counts, replay_lines, lexical_verified = read_graph(path, digest, prefixes)
+                        node_counts, replay_lines, lexical_verified, anchors = read_graph(path, digest, prefixes)
                     except Exception as error:  # parser failures hold this source graph
                         status, data = 'source-parser-' + type(error).__name__, None
                     else:
-                        data = digest, node_counts, replay_lines, lexical_verified
+                        data = digest, node_counts, replay_lines, lexical_verified, anchors
                 graph_cache[graph] = status, data
             status, data = graph_cache[graph]
         for slot, term in structural_slots(triples[fid]).items():
             if status:
                 held[fid, slot] = status
                 continue
-            digest, node_counts, replay_lines, lexical_verified = data
-            if node_counts[term] != 1:
+            digest, node_counts, replay_lines, lexical_verified, anchors = data
+            triple = triples[fid]
+            at = locators.get(passage)
+            anchor = anchors.get((triple, at)) if node_counts[term] > 1 else None
+            if node_counts[term] != 1 and not anchor:
                 held[fid, slot] = 'multiple-source-occurrences' if node_counts[term] else 'raw-source-node-not-found'
                 continue
-            if triples[fid] not in replay_lines:
+            if triple not in replay_lines:
                 held[fid, slot] = 'typed-triple-not-reproduced'
                 continue
-            if not replay_lines[triples[fid]] or replay_lines[triples[fid]] != locators.get(passage):
+            if not replay_lines[triple] or replay_lines[triple] != at:
                 held[fid, slot] = 'exact-source-locator-not-reproduced'
                 continue
-            if not lexical_verified(term, triples[fid], locators[passage]):
+            if not lexical_verified(term, triple, at, anchor):
                 held[fid, slot] = 'typed-lexical-form-not-confirmed'
                 continue
             document, edition = graph
+            identity = ['pinned-source-occurrence-v1', alias, document, edition, digest, term]
+            if anchor:
+                identity = ['pinned-named-edge-occurrence-v1', alias, document, edition, digest, term, anchor]
             qualified[fid, slot] = {
-                'legacy_term': term, 'origin': origin,
-                'occurrence_id': token('pinned-source-occurrence-v1', alias, document, edition, digest, term),
+                'legacy_term': term, 'origin': origin, 'occurrence_id': token(*identity),
                 'source': {'document_id': document, 'edition_id': edition, 'sha256': digest},
-                'source_passage_id': passage, 'source_locator': locators[passage],
+                'source_passage_id': passage, 'source_locator': at,
             }
+            if anchor:
+                qualified[fid, slot]['occurrence_anchor_sha256'] = anchor
     return qualified, held
 
 
@@ -305,7 +352,8 @@ def qualify_derived(facts, triples, premises, qualified, held):
             if len({source['occurrence_id'] for source in exact}) != 1:
                 held[fid, slot] = 'ambiguous-premise-occurrence'
                 continue
-            binding = {key: exact[0][key] for key in ('legacy_term', 'occurrence_id', 'source')}
+            binding = {key: exact[0][key] for key in ('legacy_term', 'occurrence_id', 'source',
+                                                       'occurrence_anchor_sha256') if key in exact[0]}
             qualified[fid, slot] = {
                 **binding, 'origin': origin, 'asserted_leaf_ids': sorted(leaves),
                 'premise_passages': [{'passage_id': pid, 'locator': line} for pid, line in sorted({

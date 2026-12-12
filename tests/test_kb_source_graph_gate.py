@@ -66,13 +66,13 @@ class SourceGraphGateTests(unittest.TestCase):
 
 
 class VerifiedSourceBindingTests(unittest.TestCase):
-    def fixture(self, duplicate=False, ownerless=False, integer_lexical=None):
+    def fixture(self, duplicate=False, ownerless=False, integer_lexical=None, same_owner=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         checkout = Path(temporary.name)
         base = checkout / 'kb/ontology-engineering'
         base.mkdir(parents=True)
-        owners = ['one', 'two'] if duplicate else ['one']
+        owners = ['one', 'one' if same_owner else 'two'] if duplicate else ['one']
         text = """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
   xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:owl="http://www.w3.org/2002/07/owl#">
 """ + '\n'.join(f"""<rdf:Description rdf:about="urn:fixture:{owner}">
@@ -174,9 +174,30 @@ class VerifiedSourceBindingTests(unittest.TestCase):
         self.assertEqual(self.bind((checkout, path, triple, digest, locator(path.name, fact['line'])))[1]
                          ['asserted', 'object'], 'typed-lexical-form-not-confirmed')
 
-    def test_duplicate_raw_blank_node_tokens_hold_even_when_line_and_shape_match(self):
-        bound, held = self.bind(self.fixture(duplicate=True))
+    def test_named_source_edges_distinguish_duplicate_structural_tokens(self):
+        fixture = self.fixture(duplicate=True)
+        checkout, source, first, digest, first_at = fixture
+        parsed = Parsed(source)
+        second, record = next((key, fact) for key, fact in parsed.facts.items()
+                              if key[:2] == ('urn:fixture:two', 'rdfs:domain'))
+        self.assertEqual(first[2], second[2])
+        a, a_held = self.bind(fixture)
+        b, b_held = self.bind((checkout, source, second, digest, locator(source.name, record['line'])))
+        self.assertEqual((a_held, b_held), ({}, {}))
+        self.assertNotEqual(a['asserted', 'object']['occurrence_id'], b['asserted', 'object']['occurrence_id'])
+        self.assertNotEqual(a['asserted', 'object']['occurrence_anchor_sha256'],
+                            b['asserted', 'object']['occurrence_anchor_sha256'])
+        self.assertEqual(self.bind(fixture)[0], a)
+        self.assertEqual(self.bind(fixture, first_at + '0')[1],
+                         {('asserted', 'object'): 'multiple-source-occurrences'})
+
+    def test_duplicate_raw_blank_nodes_with_one_named_edge_still_hold(self):
+        bound, held = self.bind(self.fixture(duplicate=True, same_owner=True))
         self.assertEqual((bound, held), ({}, {('asserted', 'object'): 'multiple-source-occurrences'}))
+
+    def test_duplicate_anchors_require_independent_lexical_confirmation(self):
+        bound, held = self.bind(self.fixture(duplicate=True, integer_lexical='01'))
+        self.assertEqual((bound, held), ({}, {('asserted', 'object'): 'typed-lexical-form-not-confirmed'}))
 
     def test_mismatched_locator_or_source_bytes_do_not_bind(self):
         item = self.fixture()

@@ -36,6 +36,10 @@ IVV_PINS = {
     "relation": (IVV_RELATION_PASSAGE, "§4.4.1.4 p.53 #/texts/422",
                  "9a5b8908744cdc97ceedfd3ee7dabad5b2ddd448a5c2decc434642a02eb76ee1"),
 }
+NASA_DEFINITION_PASSAGE = (
+    "psg:ENG-2-NASA-STD-8739-8B:0002", "#/texts/5 p.1",
+    "f6213679cf96853e8abe4dcc50fe57a265ba9e7e54f4b7ced5e77ea3cbd83588",
+)
 
 
 INDEX_TARGETS = {
@@ -171,6 +175,18 @@ def statement_entity_bindings(archive, tables, owner, canonical):
     return anchored
 
 
+def expected_occurrence_id(owner, binding):
+    source = binding["source"]
+    scope = tuple(source[name] for name in ("document_id", "edition_id", "sha256"))
+    term = binding["legacy_term"]
+    if "occurrence_anchor_sha256" not in binding:
+        return token("pinned-source-occurrence-v1", owner, *scope, term)
+    anchor = binding["occurrence_anchor_sha256"]
+    if not isinstance(anchor, str) or not re.fullmatch("[0-9a-f]{64}", anchor):
+        raise ValueError("source-graph proof has an invalid named-edge anchor digest")
+    return token("pinned-named-edge-occurrence-v1", owner, *scope, term, anchor)
+
+
 def verified_occurrences(archive, tables, entry, proof, context):
     if proof is None:
         return {}
@@ -194,7 +210,7 @@ def verified_occurrences(archive, tables, entry, proof, context):
         origin = binding["origin"]
         locations = ([{"passage_id": binding["source_passage_id"], "locator": binding["source_locator"]}]
                      if origin == "asserted" else binding.get("premise_passages", ()))
-        expected = token("pinned-source-occurrence-v1", entry["target"], doc, edition, digest, binding["legacy_term"])
+        expected = expected_occurrence_id(entry["target"], binding)
         if (slot not in ("subject", "predicate", "object") or slot in bindings[key]
                 or not is_structural(binding["legacy_term"]) or binding["occurrence_id"] != expected
                 or origin not in ("asserted", "derived") or pins[edition] != {digest}
@@ -244,20 +260,34 @@ def bind_fact_occurrences(fact, bindings, context):
 
 
 
-def ivv_bindings(archive, tables, entry, context):
-    """Qualify the two previously reviewed NASA IV&V relationships in the canonical owner."""
-    if entry.get("canonical_bytes_for") != "engineering":
-        return set(), set()
-    prefixes, graph = context
-    if prefixes.get("kb") != KB_NAMESPACE:
-        return set(), set()
+def verified_nasa_extraction(archive, tables, entry, prefixes):
+    if entry.get("canonical_bytes_for") != "engineering" or prefixes.get("kb") != KB_NAMESPACE:
+        return False
     index = json.loads(archive.read("index.json"))
     with archive.open(index["sources"]) as stream:
         registered = {row["expected_sha256"] for line in stream if (row := json.loads(line))["source_id"] == IVV_DOCUMENT}
     extracted = {row["text_sha256"] for row in records(archive, tables, "src_extraction_record")
                  if row["edition_id"] == IVV_GRAPH[1] and row["tool"] == "kb/passages.py"
                  and row["arguments"] == "cut --format docling" and row["verified_on"] is not None}
-    if registered != {IVV_PDF} or extracted != {IVV_DOCLING}:
+    return registered == {IVV_PDF} and extracted == {IVV_DOCLING}
+
+
+def unaliased_local_class(entities, key, prefixes):
+    entity = entities.get(key, {})
+    iri = KB_NAMESPACE + key
+    return (
+        entity.get("kind") == "class" and entity["iri"] is None and entity["status"] == "active"
+        and not entity["valid_until"] and not entity["replaced_by"]
+        and not any(other["iri"] == iri or (
+            other_key != key and rdf_term(other_key, prefixes, None) == ("iri", iri)
+        ) for other_key, other in entities.items())
+    )
+
+
+def ivv_bindings(archive, tables, entry, context):
+    """Qualify the two previously reviewed NASA IV&V relationships in the canonical owner."""
+    prefixes, graph = context
+    if not verified_nasa_extraction(archive, tables, entry, prefixes):
         return set(), set()
     passages = {row["passage_id"]: (row["locator"], row["span_sha256"])
                 for row in records(archive, tables, "src_source_passage")}
@@ -265,7 +295,6 @@ def ivv_bindings(archive, tables, entry, context):
            for pid, locator, digest in IVV_PINS.values()):
         return set(), set()
     entities = {row["entity_id"]: row for row in records(archive, tables, "kb_entity")}
-    known = {row["iri"] for row in entities.values() if row["iri"]}
     predicate = entities.get(IVV_PREDICATE, {})
     if (predicate.get("kind"), predicate.get("iri")) != ("object_property", KB_NAMESPACE + "ivvPrimaryActivity"):
         return set(), set()
@@ -274,17 +303,12 @@ def ivv_bindings(archive, tables, entry, context):
         key = meaning["entity_id"]
         if key not in IVV_PINS or key == "relation":
             continue
-        entity = entities[key]
         same_edition_meaning = (
             meaning["meaning_id"] == key + ".nasa8739-8b" and meaning["authority"] == "domain_passage"
             and meaning["definition_kind"] == "textual" and meaning["domain_id"] == "engineering"
             and meaning["passage_id"] == IVV_PINS[key][0] and not meaning["valid_until"]
         )
-        if (same_edition_meaning and entity["kind"] == "class" and entity["iri"] is None
-                and entity["status"] == "active" and not entity["valid_until"] and not entity["replaced_by"]
-                and KB_NAMESPACE + key not in known
-                and not any(value != key and rdf_term(value, prefixes, None) == ("iri", KB_NAMESPACE + key)
-                            for value in entities)):
+        if same_edition_meaning and unaliased_local_class(entities, key, prefixes):
             anchors.add(key)
     accepted = set()
     for fact in records(archive, tables, "kb_fact"):
@@ -297,6 +321,135 @@ def ivv_bindings(archive, tables, entry, context):
     return ({(key,) for key in anchors} if accepted else set()), accepted
 
 
+@dataclass(frozen=True)
+class DefinitionPin:
+    label: str
+    item: int
+    page: int
+    paragraph_sha256: str
+    definition_sha256: str
+
+    @property
+    def locator(self):
+        return f"#/texts/{self.item}"
+
+    def matches(self, item, definition):
+        text = item["text"]
+        return (
+            item["self_ref"] == self.locator and item["label"] == "paragraph"
+            and [prov["page_no"] for prov in item["prov"]] == [self.page]
+            and hashlib.sha256(text.encode("utf-8")).hexdigest() == self.paragraph_sha256
+            and hashlib.sha256(definition.encode("utf-8")).hexdigest() == self.definition_sha256
+            and text.startswith(f"{self.label}. {definition}")
+        )
+
+
+NASA_DEFINITION_PINS = {
+    "engineering.nasa.safe-state": DefinitionPin(
+        "Safe State", 285, 15, "6f23b1ddb0abd02759601b9d4294f7c655b554a171434185f745662e03802d19",
+        "479a3272bc0ea454d41c8eb9d067748bc1e193e66a7a5da2e41fc8452b8f024b",
+    ),
+    "engineering.nasa.system-safety": DefinitionPin(
+        "System Safety", 312, 18, "be7a38e2e49502c70d5780602f4e9f180490934abc6f5255ad0dab169591c546",
+        "42ee757eb617fecd41974da9935a6df300ba7385d6dfd12518f8ff4639905790",
+    ),
+}
+
+
+def nasa_definition_bindings(archive, tables, entry, context):
+    """Qualify scoped class IDs with exact extraction anchors and keep the historical passage link."""
+    prefixes, graph = context
+    if not verified_nasa_extraction(archive, tables, entry, prefixes):
+        return {}
+    passage_id, locator, span_sha256 = NASA_DEFINITION_PASSAGE
+    if graph.get(passage_id) != IVV_GRAPH or not any(
+        (row["passage_id"], row["locator"], row["span_sha256"]) == NASA_DEFINITION_PASSAGE
+        for row in records(archive, tables, "src_source_passage")
+    ):
+        return {}
+    extracted = archive.read(f"files/sha256/{IVV_DOCLING[:2]}/{IVV_DOCLING}")
+    if hashlib.sha256(extracted).hexdigest() != IVV_DOCLING:
+        raise ValueError("NASA Docling payload does not match the verified extraction digest")
+    items = json.loads(extracted)["texts"]
+    entities = {row["entity_id"]: row for row in records(archive, tables, "kb_entity")}
+    anchors = {}
+    for meaning in records(archive, tables, "kb_meaning"):
+        key = meaning["entity_id"]
+        pin = NASA_DEFINITION_PINS.get(key)
+        if (pin and meaning["meaning_id"] == key + ".nasa8739-8b"
+                and meaning["authority"] == "domain_passage" and meaning["definition_kind"] == "textual"
+                and meaning["domain_id"] == "engineering" and meaning["passage_id"] == passage_id
+                and not meaning["valid_until"] and meaning["definition"] is not None
+                and pin.matches(items[pin.item], meaning["definition"])
+                and unaliased_local_class(entities, key, prefixes)):
+            anchors[(key,)] = {
+                "entity_id": key, "exported_iri": KB_NAMESPACE + key,
+                "meaning_id": meaning["meaning_id"], "legacy_passage_id": passage_id,
+                "legacy_locator": locator, "legacy_span_sha256": span_sha256,
+                "document_id": IVV_GRAPH[0], "edition_id": IVV_GRAPH[1], "source_sha256": IVV_PDF,
+                "extraction_sha256": IVV_DOCLING, "extraction_locator": pin.locator, "page": pin.page,
+                "paragraph_sha256": pin.paragraph_sha256, "definition_sha256": pin.definition_sha256,
+            }
+    return anchors
+
+
+def curated_entity_bindings(archive, tables, entry, context):
+    """Bind established named exports without identifying meanings or merging owners."""
+    scoped = {
+        "ontology-engineering": ("oc", KB_NAMESPACE + "ontology-engineering:"),
+        "controlled-language": ("kb", KB_NAMESPACE),
+    }.get(entry.get("canonical_bytes_for"))
+    if scoped is None:
+        return {}
+    prefix, namespace = scoped
+    prefixes, citations = context
+    if prefixes.get(prefix) != namespace:
+        return {}
+    entities = list(records(archive, tables, "kb_entity"))
+    named = Counter()
+    for entity in entities:
+        form = rdf_term(entity["iri"] or entity["entity_id"], prefixes, None)
+        if form[0] == "iri":
+            named[form[1]] += 1
+    meanings = defaultdict(list)
+    for row in records(archive, tables, "kb_meaning"):
+        meanings[row["entity_id"]].append(row)
+    passages = {row["passage_id"]: row for row in records(archive, tables, "src_source_passage")}
+    extractions = defaultdict(set)
+    for row in records(archive, tables, "src_extraction_record"):
+        if row["verified_on"] and re.fullmatch(r"[a-f0-9]{64}", row["text_sha256"] or ""):
+            extractions[row["edition_id"]].add(row["text_sha256"])
+
+    def citation(row):
+        key = row["passage_id"]
+        passage = passages.get(key, {})
+        graph = citations.get(key)
+        if (row["authority"] != "domain_passage" or not graph or not passage.get("locator")
+                or not re.fullmatch(r"[a-f0-9]{64}", passage.get("span_sha256") or "")
+                or not extractions[graph[1]]):
+            return None
+        return {"meaning_id": row["meaning_id"], "passage_id": key, "document_id": graph[0],
+                "edition_id": graph[1], "locator": passage["locator"], "span_sha256": passage["span_sha256"],
+                "verified_extraction_sha256": sorted(extractions[graph[1]])}
+
+    result = {}
+    for entity in entities:
+        key = entity["entity_id"]
+        local = key.removeprefix(prefix + ":")
+        if (entity["iri"] is not None or entity["status"] != "active" or entity["replaced_by"] is not None
+                or entity["valid_until"] is not None or not key.startswith(prefix + ":")
+                or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", local) or local.endswith(".")):
+            continue
+        iri = namespace + local
+        # The export already emits the QName for this identifier. The owner and
+        # kind stay part of the internal ID even for a shared namespace.
+        evidence = [citation(row) for row in meanings[key]]
+        if named[iri] == 1 and evidence and all(evidence):
+            result[(key,)] = {"iri": iri, "kind": entity["kind"],
+                              "citations": sorted(evidence, key=lambda row: row["meaning_id"])}
+    return result
+
+
 def ivv_fact_anchor(fact, context):
     prefixes, passages = context
     values = (KB_NAMESPACE + fact["subject"], fact["predicate"], KB_NAMESPACE + fact["object"],
@@ -305,14 +458,20 @@ def ivv_fact_anchor(fact, context):
     return fact_identity(values, prefixes, passages.get(fact["passage_id"]))
 
 
-def material(archive, spec, owner, rules, context, local_anchors=(), graph_bindings=None, ivv_facts=()):
+def material(archive, spec, owner, rules, context, local_anchors=(), graph_bindings=None, ivv_facts=(),
+             curated_anchors=None):
     name = spec["table"]
     columns = column_names(spec)
     mapper = row_mapper(spec, owner, rules[name], context)
     graph_bindings = graph_bindings or {}
+    curated_anchors = curated_anchors or {}
     for raw, values in rows(archive, spec):
         old, identity, value_digest, state = mapper(raw, values)
-        if name in ("entity", "kb_entity") and state == "local-entity-anchor" and old in local_anchors:
+        if name == "kb_entity" and state == "local-entity-anchor" and old in curated_anchors:
+            proof = curated_anchors[old]
+            identity, value_digest = identifiers(owner, "entity", (proof["kind"], proof["iri"]), raw)
+            state = "reviewable"
+        elif name in ("entity", "kb_entity") and state == "local-entity-anchor" and old in local_anchors:
             state = "reviewable"
         elif name == "kb_fact" and old[0] in ivv_facts:
             if state != "review-typed-term-binding":
@@ -435,11 +594,13 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
     context = fact_context(archive, tables) if "kb_fact" in tables else ({}, {})
     statement_anchors = statement_entity_bindings(archive, tables, owner, entry.get("canonical_bytes_for"))
     ivv_anchors, ivv_facts = ivv_bindings(archive, tables, entry, context)
-    local_anchors = statement_anchors | ivv_anchors
+    nasa_definitions = nasa_definition_bindings(archive, tables, entry, context)
+    local_anchors = statement_anchors | ivv_anchors | nasa_definitions.keys()
     graph_bindings = verified_occurrences(archive, tables, entry, source_proof, context)
+    curated_anchors = curated_entity_bindings(archive, tables, entry, context)
 
     def mapped(spec):
-        return material(archive, spec, owner, rules, context, local_anchors, graph_bindings, ivv_facts)
+        return material(archive, spec, owner, rules, context, local_anchors, graph_bindings, ivv_facts, curated_anchors)
 
     links = {name: links_for(name, schema, tables) for name, spec in tables.items() if spec["rows"]}
     targets = defaultdict(set)
@@ -592,6 +753,11 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
         "qualified_statement_entity_anchors": len(statement_anchors),
         "qualified_ivv_entity_anchors": len(ivv_anchors),
         "qualified_ivv_fact_anchors": len(ivv_facts),
+        "qualified_nasa_definition_anchors": [nasa_definitions[key] for key in sorted(nasa_definitions)],
+        "qualified_curated_entity_anchors": len(curated_anchors),
+        "curated_anchor_sha256": hashlib.sha256(json_bytes(sorted(curated_anchors.items()))).hexdigest(),
+        "curated_entity_iri_plan": [{"legacy_entity_id": key[0], "required_target_iri": proof["iri"],
+                                     "kind": proof["kind"]} for key, proof in sorted(curated_anchors.items())],
         "bound_graph_positions": sum(len(binding) for binding in graph_bindings.values()),
         "file_uri_review": sorted(file_uri_review, key=lambda row: row["legacy_fact_id"]),
         "source_rows_by_reference_disposition": dict(affected),

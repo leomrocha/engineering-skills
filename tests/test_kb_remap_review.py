@@ -7,17 +7,19 @@ import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools/kb-identity"), str(ROOT / "kb")]
 
-from preflight import identifiers, json_bytes, read_rules, record_id  # noqa: E402
+from preflight import identifiers, json_bytes, read_rules, record_id, token  # noqa: E402
 from ontology import _iri  # noqa: E402
 from reasoning import compile_pattern, fact_id  # noqa: E402
 from remap_review import (  # noqa: E402
-    bind_fact_occurrences, declared_links, fact_activity, ivv_fact_anchor, qualify, rewrite_rule_pattern,
-    rewrite_target, statement_entity_binding,
+    DefinitionPin, bind_fact_occurrences, curated_entity_bindings, declared_links, expected_occurrence_id, fact_activity,
+    ivv_fact_anchor, qualify, rewrite_rule_pattern, rewrite_target, statement_entity_binding,
+    unaliased_local_class,
 )
 
 
@@ -36,6 +38,30 @@ FROM reach GROUP BY x,p,z"""
 
 
 class ReferenceRemapTest(unittest.TestCase):
+    def test_curated_entity_preserves_exported_iri_and_rejects_collision(self):
+        scope = "urn:engineering-skills:kb:ontology-engineering:"
+        entity = {"entity_id": "oc:Example", "iri": None, "kind": "class", "status": "active",
+                  "replaced_by": None, "valid_until": None}
+        passage = {"passage_id": "psg:1", "locator": "p. 1", "span_sha256": "1" * 64}
+        dataset = {"kb_entity": [entity],
+                   "kb_meaning": [{"entity_id": "oc:Example", "meaning_id": "mean:1",
+                                   "authority": "domain_passage", "passage_id": "psg:1"}],
+                   "src_source_passage": [passage],
+                   "src_extraction_record": [{"edition_id": "ed:1", "verified_on": "2026-12-12",
+                                              "text_sha256": "2" * 64}]}
+        entry = {"canonical_bytes_for": "ontology-engineering"}
+        context = ({"oc": scope}, {"psg:1": ("doc:1", "ed:1")})
+        with patch("remap_review.records", side_effect=lambda _, __, name: iter(dataset[name])):
+            row, = curated_entity_bindings(None, None, entry, context).values()
+            self.assertEqual(row["iri"], scope + "Example")
+            self.assertEqual(row["citations"][0]["edition_id"], "ed:1")
+            dataset["kb_entity"].append(dict(entity, entity_id="other", iri=scope + "Example"))
+            self.assertFalse(curated_entity_bindings(None, None, entry, context))
+            dataset["kb_entity"].pop()
+            passage["span_sha256"] = None
+            self.assertFalse(curated_entity_bindings(None, None, entry, context))
+            self.assertFalse(curated_entity_bindings(None, None, {"target": "ontology-engineering"}, context))
+
     def test_composite_parent_tuple_order_and_implicit_columns(self):
         metadata = [[0, 1, "resource_revision", "target_revision", None],
                     [0, 0, "resource_revision", "target_id", None]]
@@ -211,3 +237,45 @@ class ReferenceRemapTest(unittest.TestCase):
         self.assertEqual(terms[2], ("iri", _iri(target, prefixes)[1:-1]))
         self.assertEqual(terms[1], ("iri", prefixes["kb"] + "ivvPrimaryActivity"))
         self.assertEqual(evidence, ("asserted", "exact-passage", None, None, None))
+
+    def test_definition_pin_anchors_reviewed_span_inside_exact_paragraph(self):
+        definition = "The state reached after the actuator stops."
+        text = f"Idle. {definition} See also the separate timing note."
+        item = {"self_ref": "#/texts/3", "label": "paragraph", "prov": [{"page_no": 5}],
+                "text": text}
+        pin = DefinitionPin("Idle", 3, 5, hashlib.sha256(text.encode()).hexdigest(),
+                            hashlib.sha256(definition.encode()).hexdigest())
+        self.assertTrue(pin.matches(item, definition))
+        self.assertFalse(pin.matches(item, "The state"))
+        self.assertFalse(pin.matches(item, text.removeprefix("Idle. ")))
+        self.assertFalse(pin.matches(dict(item, self_ref="#/texts/4"), definition))
+        self.assertFalse(pin.matches(dict(item, prov=[{"page_no": 6}]), definition))
+        self.assertFalse(pin.matches(dict(item, text=text + " Altered."), definition))
+
+    def test_local_class_pin_preserves_exporter_iri_and_rejects_alias(self):
+        prefixes = {"kb": "urn:engineering-skills:kb:"}
+        key = "example.idle"
+        row = {"kind": "class", "iri": None, "status": "active", "valid_until": None, "replaced_by": None}
+        iri = _iri(key, prefixes)[1:-1]
+        self.assertEqual(iri, prefixes["kb"] + key)
+        self.assertTrue(unaliased_local_class({key: row}, key, prefixes))
+        self.assertFalse(unaliased_local_class({key: row, "other": dict(row, iri=iri)}, key, prefixes))
+        self.assertFalse(unaliased_local_class({key: row, "kb:" + key: row}, key, prefixes))
+        self.assertFalse(unaliased_local_class({key: dict(row, kind="concept")}, key, prefixes))
+
+    def test_named_edge_is_part_of_occurrence_identity_within_exact_source(self):
+        document, edition, digest, term = "document", "edition", "1" * 64, "_:example"
+        scope = ("ontology", document, edition, digest, term)
+        binding = {"source": {"document_id": document, "edition_id": edition, "sha256": digest},
+                   "legacy_term": term}
+        self.assertEqual(expected_occurrence_id("ontology", binding),
+                         token("pinned-source-occurrence-v1", *scope))
+        anchored = dict(binding, occurrence_anchor_sha256="2" * 64)
+        self.assertEqual(expected_occurrence_id("ontology", anchored),
+                         token("pinned-named-edge-occurrence-v1", *scope, "2" * 64))
+        self.assertNotEqual(expected_occurrence_id("ontology", anchored),
+                            expected_occurrence_id("ontology", dict(anchored, occurrence_anchor_sha256="3" * 64)))
+        self.assertNotEqual(expected_occurrence_id("ontology", anchored),
+                            expected_occurrence_id("another-owner", anchored))
+        with self.assertRaisesRegex(ValueError, "invalid named-edge anchor digest"):
+            expected_occurrence_id("ontology", dict(anchored, occurrence_anchor_sha256="2" * 63))
