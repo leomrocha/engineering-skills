@@ -1,0 +1,87 @@
+{
+ "kbs": [
+  {
+   "name": "ontology-engineering",
+   "kb": "kb/ontology-engineering",
+   "db": "kb/ontology-engineering/ontology.sqlite3",
+   "build_out": "tmp/build-ontology-engineering",
+   "loop_dir": "tmp/improvement-loop/loops/ontology-engineering",
+   "staging": null,
+   "files_dir": "_local/sources"
+  },
+  {
+   "name": "engineering",
+   "kb": "kb/engineering",
+   "db": "kb/engineering/ontology.sqlite3",
+   "build_out": "tmp/build-engineering",
+   "loop_dir": "tmp/improvement-loop/loops/engineering",
+   "staging": "kb/engineering/sources-staged.jsonl",
+   "files_dir": "_local/sources/engineering"
+  },
+  {
+   "name": "controlled-language",
+   "kb": "kb/controlled-language",
+   "db": "kb/controlled-language/ontology.sqlite3",
+   "build_out": "tmp/build-controlled-language",
+   "loop_dir": "tmp/improvement-loop/loops/controlled-language",
+   "staging": "kb/controlled-language/sources-staged.jsonl",
+   "files_dir": "_local/sources/controlled-language"
+  }
+ ],
+ "targets": [
+  {
+   "name": "ontology-engineering",
+   "kb": "ontology-engineering",
+   "domain_id": null,
+   "label": "Ontology engineering"
+  },
+  {
+   "name": "controlled-language",
+   "kb": "controlled-language",
+   "domain_id": null,
+   "label": "Controlled language"
+  },
+  {
+   "name": "software",
+   "kb": "engineering",
+   "domain_id": "software",
+   "label": "Software engineering"
+  },
+  {
+   "name": "systems-engineering",
+   "kb": "engineering",
+   "domain_id": "systems-engineering",
+   "label": "Systems engineering"
+  },
+  {
+   "name": "mechanics",
+   "kb": "engineering",
+   "domain_id": "mechanics",
+   "label": "Mechanics"
+  },
+  {
+   "name": "aeronautics",
+   "kb": "engineering",
+   "domain_id": "aeronautics",
+   "label": "Aeronautics and space"
+  },
+  {
+   "name": "mathematics",
+   "kb": "engineering",
+   "domain_id": "mathematics",
+   "label": "Mathematics"
+  },
+  {
+   "name": "physics",
+   "kb": "engineering",
+   "domain_id": "physics",
+   "label": "Physics"
+  },
+  {
+   "name": "architecture-and-heritage",
+   "kb": "engineering",
+   "domain_id": "architecture-and-heritage",
+   "label": "Architecture and built heritage"
+  }
+ ]
+}

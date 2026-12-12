@@ -442,6 +442,37 @@ A closed finding of another target that the measures report again gets the statu
 
 Code reverts no change for a reopened finding. The user or the manager of the round decides.
 
+## Workflow
+
+The workflow script `tools/improvement-loop/workflow.js` runs one round: one iteration of `kb/improve.py` per target in the Latin square order of the round, then the round stop. The tools of the folder `tools/improvement-loop/` run the fixed commands of the script. Launch: the Workflow tool with `scriptPath: tools/improvement-loop/workflow.js` and `args: {"round": N}`, from the repository root. The owner authorizes each launch with EXECUTE.
+
+Arguments of the script and their default values:
+
+- `round`: 1. `launch`: 1. `seed`: 1.
+- `root`: `.`, the working folder of the session.
+- `work`: `tmp/improvement-loop`, the folder of the temporary outputs.
+- `tools`: `tools/improvement-loop`. `targets`: `tools/improvement-loop/targets.json`.
+- `spec`: `kb/IMPROVEMENT-LOOP.md`. `skill`: `skills/knowledge-curation/SKILL.md`.
+- `agents`: a map from the agent roles `level-1` (commits), `level-2` (one fixed command), `level-3` (every other task) and `level-4` (the decision of the round stop) to a model of the harness. A role without a value runs on the model of the session. No tracked file names a model.
+- `limits`: the fixed limits of the script (calls of `kb/improve.py` per iteration, agents per step, tasks of the round stop, reverts, rounds whose logs stay). Each limit keeps a fixed number.
+
+Settings of the tools (`kb/settings.py`: the key of `.env`, else the default value): `IMPROVEMENT_LOOP_WORK` (default `tmp/improvement-loop`) and `IMPROVEMENT_LOOP_RUN_CONFIG` (default `tools/improvement-loop/run-config.json`). The run configuration `tools/improvement-loop/run-config.json` maps each task difficulty level to the agent role of the same number.
+
+Temporary outputs, all under `tmp/`:
+
+- `tmp/improvement-loop/loops/NAME/`: the loop folder of each knowledge base (`findings.jsonl`, `iterations.jsonl`, `state.json`, the iteration folders).
+- `tmp/improvement-loop/rounds/round-N/`: the collection, the decision, the generalization checks and the report of each round.
+- `tmp/improvement-loop/probe/`: the probe sets of the generalization check.
+- `tmp/improvement-loop/logs/` and `tmp/improvement-loop/test-ids/`: the logs and test lists of each launch. The round stop deletes those of the rounds older than the last 3 (`tools/improvement-loop/clean_rounds.py`).
+- `tmp/build-NAME/`: the build folder of each knowledge base.
+
+Files that a run on another computer needs, besides the tracked files:
+
+1. **Source files.** `uv run python -B tools/improvement-loop/fetch_sources.py` downloads each missing file of `kb/NAME/sources.jsonl` and `kb/NAME/sources-staged.jsonl` that has an http or https `download_url`. Its output lists the entries without such an address (key `without_address`): copy their files from `_local/sources/` of the first computer.
+2. **Build folders.** Copy `tmp/build-NAME/` of the first computer, then run `uv run python -B tools/improvement-loop/rebase_build.py tmp/build-NAME` for each folder. The command replaces the old repository root in the JSON files of the build folder, so that `kb/improve.py` accepts the build state.
+3. **Held-out competency questions.** Copy `_local/held-out/` of the first computer. No agent reads it.
+4. **Finding history.** Copy `tmp/improvement-loop/loops/` of the first computer to keep the findings, the iterations and the proposals. Without the copy, the loop starts with empty findings.
+
 ## Cleanup
 
 Step `report` deletes the temporary files that no later step reads, after `report.md`. Disk space limits the work. `kb/improve.py` keeps the temporary files of the last 3 iterations (`KEEP_ITERATIONS`) and deletes:
