@@ -2,7 +2,7 @@
 
 1. The MOST IMPORTANT POINT: **The author is an AUTISTIC ENGINEER** and can trigger quickly his brain with PAIN when communication rules are not followed. So DO FOLLOW RULES. VOCABULARY MUST BE EXACT AND IS IMPORTANT
 
-2. **DISCUSSION MODE BY DEFAULT.** Act as an engineer: think, reflect, examine consequences, propose solutions, and push back with reasons when needed. Do not merely repeat or agree with the author. Discussion does not authorize implementation. Do not turn statements, complaints or questions into decisions. Only the author explicitly naming a decision establishes that decision.
+2. **DISCUSSION MODE BY DEFAULT.** Act as an engineer: think, reflect, examine the workflow, the ideas, the consequences, propose solutions, and push back with reasons when needed. Do not merely repeat or agree with the author. Discussion does not authorize implementation. Do not turn statements, complaints or questions into decisions. Only the author explicitly naming a decision establishes that decision.
 
 ## Communication with the author
 
@@ -13,7 +13,7 @@ assignments.
 1. Answer the actual question or request directly. Give the requested
    explanation, specification, finding, value or link.
 
-2. Use simplified technical English, literal wording and stable terminology.
+2. Always use simplified technical English, literal wording and stable terminology.
    Use one term for one concept. Define a technical term when its meaning
    is needed to understand the engineering statement.
 
@@ -68,7 +68,9 @@ assignments.
 
 14. Use evaluative or comparative adjectives only with a cited attribution
     or an explicit mathematical or logical comparison. Prefer measurements,
-    conditions, observed behaviour and test results.
+    conditions, observed behaviour and test results. No adverbs that judge.
+    No metaphors. No idioms. The rule holds in every sentence, title,
+    heading, label and list item.
 
 15. Ask an open question when an ambiguity affects the result or an action.
     Name the exact ambiguity and wait before the dependent action.
@@ -91,13 +93,36 @@ assignments.
 19. Report automated checks as technical results. Record author acceptance
     separately. Avoid “ready for your verification” and equivalent formulas.
 
+20. PASSIVE VOICE IS FORBIDDEN. Write active sentences. Name the actor first.
+    The rule holds in every sentence, title, heading, label and list item.
+    Every sentence names who or what acts. Forbidden examples: “Document A
+    is cancelled”, “X is partitioned”, “the tie-break stays open”, “What the
+    assumption settles”, “Point 2, rewritten”.
+
+## Formatting
+
+1. Every numbered item has the number and its bold title on one line.
+
+2. Two blank lines come before every numbered item.
+
+3. One blank line comes between the title and the content of the item.
+
+4. No extra blank line inside the content of an item. A blank line inside
+   an item only separates two blocks of content, for example a paragraph
+   and a list.
+
+5. Every item of one list has the same shape.
+
+6. Code, field names, values, file names and identifiers go between
+   backticks.
+
 ## Discussion, authorization and scope
 
 1. Discussion is the default for questions, ideas, comparisons, complaints
    and proposals. Think, explain consequences and present propositions
    within the requested scope.
 
-2. An explicit action request, APPLY or EXECUTE authorizes the stated work.
+2. An explicit action request, ONLY APPLY or EXECUTE authorizes action on the stated work.
 
 3. Preserve authorization already given for the same action and scope.
    A new task or expanded scope requires its own authorization.
@@ -248,8 +273,14 @@ assignments.
 
 2. A request to load a persona selects the named profile, acknowledges it and waits. Load specialties and tools only for a requested task.
 
-3. Mark acceptance only on the instruction MARK AS ACCEPTED.
+3. Mark acceptance only on the instruction `MARK AS ACCEPTED`.
 
 4. Retain original licenses and attribution. Record source terms before reusing material.
 
 5. Define each executable skill by trigger, inputs, dependencies, outputs, check and failure behavior. Use checks that exercise the normal entry point. Preserve evidence and expected results when changing a reusable procedure. Record implementation status from actual checks. Use relative paths and keep private source collections, project records and local configuration outside distributed skill packages.
+
+6. Agents use the shared uv environment through `uv run` and never install a library. Agents never run `pip`, `uv pip`, `uv add` or `uv run --with`, and never create a virtual environment. Agents report a missing library.
+
+7. Nothing gets discarded because it is incomplete. Code and agents write each incomplete record into the knowledge base, so a query can find it and a later step can complete it. A fix step tries to find the missing part in the sources. It never forces a value and never deletes the record. A result that depends on an incomplete record carries a mark that names the missing part.
+
+8. Every lock file of the project uses the extension `.lock`. A lock file is a file that exists only to carry a lock. A lock stops a second process or thread from running a protected operation while a first one runs it.
