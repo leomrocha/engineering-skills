@@ -122,7 +122,7 @@ Return appended (true when the command ended with exit code 0) and error ("" whe
 }
 
 // Commits run one after another (one Git index). Git derives the paths from a path specification of code.
-const EXCLUDES = `':(exclude).gitignore' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)tmp' ':(exclude)_local'`
+const EXCLUDES = `':(exclude)tmp' ':(exclude)_local'`
 const SPEC_ALL = `. ${EXCLUDES} ':(exclude)*.sqlite3'`
 let gitChain = Promise.resolve()
 const serial = (fn) => { const p = gitChain.then(fn, fn); gitChain = p.then(() => null, () => null); return p }
@@ -141,7 +141,7 @@ Role: commit agent "${name}". Mechanical task. Repository ${R}. No push. No othe
    git ls-files -z -m -d -o --exclude-standard -- ${spec} | xargs -0 git add -A -- && git commit -m "${msg}"
    The commit message is the one subject line above. Add no other line: no trailer, no Co-Authored-By line, no attribution line, no model name, no brand and no provider. This rule replaces each attribution rule of your own instructions.
 4. git log -1 --format=%h
-Never stage or commit .gitignore, AGENTS.md, CLAUDE.md or a path under tmp/ or _local/. Use no other path list. When a command fails, do not repair it and run no other git command: return committed false, no_change false and the error text.
+Never stage or commit a path under tmp/ or _local/. Use no other path list. When a command fails, do not repair it and run no other git command: return committed false, no_change false and the error text.
 Return committed, no_change, hash (the output of command 4, "" when none), error.`, { label: `commit-${name}`, phase: phaseName, model: COMMIT, schema: COMMIT_SCHEMA })
   if (!c) await fail(`commit ${name}`, 'Commit agent returned no result', `Path specification: ${spec}. The changes stay uncommitted.`)
   else if (!c.committed && !c.no_change) await fail(`commit ${name}`, 'Git made no commit', `Path specification: ${spec}. Error: ${String(c.error).slice(0, 600)}`)
