@@ -34,3 +34,25 @@ A divergent evidence sample covers 73,508 row occurrences from D018, D041 and D1
 - The existing statement and resource index builders derive their keys from the corresponding statement or resource-revision rows. A synthetic FTS test changes the statement key, observes that the old index loses the join, and restores the expected result with the proposed key. The projection checks target membership for the original index keys, while a future candidate must check the actual index rebuild against the new consumer contract.
 
 Source graph identity, computed premise selection, provenance alternatives, the treatment of generated keys, and the exact membership of retained candidate groups still require qualification. The preflight keeps the canonical-write gate closed.
+
+## Exact recovery of held references
+
+Add `--source-proof "$SOURCE_PROOF" --source-proof-sha256 "$PROOF_SHA256"` to qualify exact source-graph positions from the independent graph receipt. The remap checks the receipt digest, canonical database digest, asserted slot and local term, pinned extraction digest, edition and original source locator. For derived occurrences it also checks the reported assertion leaves and the corresponding premise passage set. The candidate fact identity changes only if every structural position has a verified occurrence. Typed literal contents stay unchanged.
+
+The Engineering Resources statement bridge qualifies 427 local concept identities for the current owner. Each concept has an exact statement key, generated meaning and passage, own statement section, matching textual definition, and unique emitted RDF identifier. This is an identity of the statement-backed record, with the existing generated RDF identifier held stable. It does not merge same-label concepts across owners.
+
+The two asserted Engineering IV&V relationships have an exact bound owner and edition. The check matches the pinned NASA PDF and verified extraction digest, all four source loci and span digests, three scoped local classes with their own domain definitions, and the existing typed `kb:ivvPrimaryActivity` property. The candidate identities preserve the same URNs the Turtle exporter emits for those local classes. The check leaves global domain and range axioms outside this case.
+
+| Archive group | Canonical alias | Previously held | Recovered | Still held | Projected references |
+| --- | --- | ---: | ---: | ---: | ---: |
+| D052 | engineering | 7 | 5 | 2 | 127,216 |
+| D062 | controlled-language | 13,962 | 8,722 | 5,240 | 199,435 |
+| D066 | engineering-resources | 427 | 427 | 0 | 598,164 |
+| D089 | ontology-engineering | 9,643 | 6,531 | 3,112 | 653,506 |
+| Total | Four canonical files | 24,039 | 15,685 | 8,354 | 1,578,321 |
+
+All original 24,039 held edges have a source table, source field, target table, source and target identity states, and a current recovery disposition. This profile counts 2,698 held fact source references, 2,439 held proof-trace links, 2,588 held premise links, and 629 held meaning links after recovery. The fact holds include 2,682 graph-dependent records and 16 file-IRI records. The date classification uses the owner's competency check date. It reports assertion and derivation roles separately. A date-eligible proof edge still needs a valid reconstructed proof. Historical snapshot membership and retained candidate rows do not become active with this check.
+
+The 16 file-IRI facts are in Ontology Engineering. Twelve are derived and four are asserted. The assertions have two recorded source contexts, the SWRL document and the supporting example file. These source bindings stay in the ledger. The Turtle exporter currently recognizes a restricted set of absolute URI schemes. Treating the imported file identifiers as ordinary public IRIs during remap would change the current export and source-base contract. This case needs an explicit named-identifier and base-URI decision before it can qualify.
+
+The read-only check does not resolve all retained-data admission decisions, source history or consumer changes. It keeps the canonical-write gate closed.

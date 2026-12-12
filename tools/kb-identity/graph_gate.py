@@ -2,10 +2,13 @@
 from argparse import ArgumentParser
 from collections import Counter, defaultdict, deque
 from contextlib import closing
+import json
 from pathlib import Path
+import re
 import sqlite3
+import sys
 
-from preflight import hash_file, json_bytes
+from preflight import hash_file, json_bytes, token
 from reference_review import is_structural
 
 
@@ -40,22 +43,27 @@ def roots_reaching_cycle(fact_ids, premises):
     return {fact for fact, count in remaining.items() if count}
 
 
-def asserted_contexts(term, root, facts, premises, passages):
+def asserted_leaves(term, root, facts, premises):
     """Find asserted premise leaves carrying this term, even in a cyclic proof."""
     pending = list(premises.get(root, ()))
     visited = {root}
-    sources = set()
+    leaves = set()
     while pending:
         fact = pending.pop()
         if fact in visited:
             continue
         visited.add(fact)
-        terms, origin, passage = facts[fact]
-        if origin == 'asserted' and term in terms and passage in passages:
-            sources.add(passages[passage])
+        terms, origin, _ = facts[fact]
+        if origin == 'asserted' and term in terms:
+            leaves.add(fact)
         else:
             pending.extend(premises.get(fact, ()))
-    return sources
+    return leaves
+
+
+def asserted_contexts(term, root, facts, premises, passages):
+    return {passages[facts[fact][2]] for fact in asserted_leaves(term, root, facts, premises)
+            if facts[fact][2] in passages}
 
 
 def classify_nodes(facts, premises, passages, pins):
@@ -114,12 +122,208 @@ def classify_nodes(facts, premises, passages, pins):
     }
 
 
-def scan(db):
+def structural_slots(triple):
+    subject, predicate, obj, kind, _, _ = triple
+    values = {'subject': subject, 'predicate': predicate}
+    if kind == 'entity':
+        values['object'] = obj
+    return {slot: term for slot, term in values.items() if is_structural(term)}
+
+
+def source_record(checkout, alias, document, edition, pins, register):
+    if not edition.startswith('ed:') or document != 'doc:' + edition.removeprefix('ed:'):
+        return 'unsupported-edition-registration', None
+    digests = pins.get(edition, set())
+    if len(digests) != 1:
+        return 'missing-or-ambiguous-rdf-digest', None
+    digest, = digests
+    entries = [entry for entry in register.get(document.removeprefix('doc:'), []) if entry.get('path')]
+    if not entries:
+        return 'missing-source-registration', None
+    matching = [entry for entry in entries if entry.get('sha256') == digest]
+    if not matching:
+        return 'source-register-extraction-digest-mismatch', None
+    if len(matching) != 1:
+        return 'ambiguous-source-registration', None
+    base = checkout / 'kb' / alias
+    path = (base / matching[0]['path']).resolve()
+    if not path.is_relative_to(checkout) or not path.is_file():
+        return 'missing-or-outside-checkout-source', None
+    if path.suffix.lower() not in ('.rdf', '.owl', '.xml', '.ttl'):
+        return 'unsupported-source-format', None
+    if hash_file(path) != digest:
+        return 'source-byte-digest-mismatch', None
+    try:
+        text = path.read_text(encoding='utf-8-sig')
+    except UnicodeError:
+        return 'unsupported-source-encoding', None
+    # The repository importer understands internal XML entities in pinned RDF/XML.
+    # Reject external entities, parameter entities and unrecognized encodings.
+    if re.search(r"\b(?:SYSTEM|PUBLIC)\s+['\"]|<!ENTITY\s+%|%[\w.-]+;", text, re.IGNORECASE):
+        return 'unsupported-external-graph-reference', None
+    return None, (path, digest)
+
+
+def load_pinned_graph(path, digest, prefixes):
+    # Import only the already-installed project parser. No URI is passed as an input.
+    import rdflib
+    from rdflib import BNode, Literal
+    from rdfimport import Parsed, locator
+
+    def describe(parsed):
+        nodes = {part for triple in parsed.graph for part in triple if isinstance(part, BNode)}
+        locators = {key: locator(path.name, fact['line']) for key, fact in parsed.facts.items()}
+        return nodes, Counter(parsed.key(node) for node in nodes), locators
+
+    parsed = Parsed(path, prefixes)
+    nodes, counts, locators = describe(parsed)
+    if parsed.format == 'xml':
+        # RDF/XML passes exact character data to Literal. Disable RDFLib value normalization
+        # during the independent replay. No other reader or importer uses this setting.
+        normal_setting = rdflib.NORMALIZE_LITERALS
+        rdflib.NORMALIZE_LITERALS = False
+        try:
+            _, exact_counts, exact_locators = describe(Parsed(path, prefixes))
+        finally:
+            rdflib.NORMALIZE_LITERALS = normal_setting
+
+        def lexical_verified(term, triple, at):
+            return exact_counts[term] == 1 and exact_locators.get(triple) == at
+    else:
+        # RDFLib's Turtle parser may convert unquoted numeric tokens before building a Literal.
+        # Hold typed-literal occurrences and blank expressions that depend on them.
+        typed_nodes = set()
+        for node in nodes:
+            pending = [node]
+            seen = set()
+            while pending:
+                current = pending.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                values = list(parsed.graph.objects(current))
+                if any(isinstance(value, Literal) and value.datatype for value in values):
+                    typed_nodes.add(parsed.key(node))
+                    break
+                pending.extend(value for value in values if isinstance(value, BNode))
+
+        def lexical_verified(term, triple, at):
+            return term not in typed_nodes and triple[4] is None
+    if hash_file(path) != digest:
+        raise ValueError('pinned graph changed while parsing')
+    return counts, locators, lexical_verified
+
+
+def qualify_asserted(checkout, alias, facts, triples, passages, locators, pins, prefixes, read_graph=load_pinned_graph):
+    registry_file = checkout / 'kb' / alias / 'sources.jsonl'
+    register = defaultdict(list)
+    if registry_file.is_file():
+        for line in registry_file.read_text().splitlines():
+            if line.strip():
+                entry = json.loads(line)
+                register[entry['id']].append(entry)
+    graph_cache = {}
+    qualified, held = {}, {}
+    for fid, (terms, origin, passage) in sorted(facts.items()):
+        if not terms or origin != 'asserted':
+            continue
+        graph = passages.get(passage)
+        if not graph:
+            status, data = 'asserted-missing-edition', None
+        else:
+            if graph not in graph_cache:
+                status, data = source_record(checkout, alias, *graph, pins, register)
+                if data:
+                    path, digest = data
+                    try:
+                        node_counts, replay_lines, lexical_verified = read_graph(path, digest, prefixes)
+                    except Exception as error:  # parser failures hold this source graph
+                        status, data = 'source-parser-' + type(error).__name__, None
+                    else:
+                        data = digest, node_counts, replay_lines, lexical_verified
+                graph_cache[graph] = status, data
+            status, data = graph_cache[graph]
+        for slot, term in structural_slots(triples[fid]).items():
+            if status:
+                held[fid, slot] = status
+                continue
+            digest, node_counts, replay_lines, lexical_verified = data
+            if node_counts[term] != 1:
+                held[fid, slot] = 'multiple-source-occurrences' if node_counts[term] else 'raw-source-node-not-found'
+                continue
+            if triples[fid] not in replay_lines:
+                held[fid, slot] = 'typed-triple-not-reproduced'
+                continue
+            if not replay_lines[triples[fid]] or replay_lines[triples[fid]] != locators.get(passage):
+                held[fid, slot] = 'exact-source-locator-not-reproduced'
+                continue
+            if not lexical_verified(term, triples[fid], locators[passage]):
+                held[fid, slot] = 'typed-lexical-form-not-confirmed'
+                continue
+            document, edition = graph
+            qualified[fid, slot] = {
+                'legacy_term': term, 'origin': origin,
+                'occurrence_id': token('pinned-source-occurrence-v1', alias, document, edition, digest, term),
+                'source': {'document_id': document, 'edition_id': edition, 'sha256': digest},
+                'source_passage_id': passage, 'source_locator': locators[passage],
+            }
+    return qualified, held
+
+
+def qualify_derived(facts, triples, premises, qualified, held):
+    cyclic = roots_reaching_cycle(set(facts), premises)
+    direct = defaultdict(set)
+    unresolved = set()
+    for fid, (terms, origin, _) in facts.items():
+        if origin != 'asserted' or not terms:
+            continue
+        for slot, term in structural_slots(triples[fid]).items():
+            binding = qualified.get((fid, slot))
+            if binding:
+                direct[term].add(binding['occurrence_id'])
+            else:
+                unresolved.add(term)
+    for fid, (terms, origin, _) in sorted(facts.items()):
+        if not terms or origin != 'derived':
+            continue
+        for slot, term in structural_slots(triples[fid]).items():
+            if fid in cyclic:
+                held[fid, slot] = 'reachable-premise-cycle'
+                continue
+            leaves = asserted_leaves(term, fid, facts, premises)
+            if not leaves:
+                held[fid, slot] = 'no-term-bearing-asserted-leaf'
+                continue
+            if term in unresolved:
+                held[fid, slot] = 'unresolved-direct-occurrence'
+                continue
+            if len(direct[term]) != 1:
+                held[fid, slot] = 'ambiguous-direct-occurrence'
+                continue
+            exact = [qualified[leaf, ref_slot] for leaf in sorted(leaves)
+                     for ref_slot, value in structural_slots(triples[leaf]).items() if value == term]
+            if len({source['occurrence_id'] for source in exact}) != 1:
+                held[fid, slot] = 'ambiguous-premise-occurrence'
+                continue
+            binding = {key: exact[0][key] for key in ('legacy_term', 'occurrence_id', 'source')}
+            qualified[fid, slot] = {
+                **binding, 'origin': origin, 'asserted_leaf_ids': sorted(leaves),
+                'premise_passages': [{'passage_id': pid, 'locator': line} for pid, line in sorted({
+                    (entry['source_passage_id'], entry['source_locator']) for entry in exact
+                })],
+            }
+
+
+def scan(db, checkout=None, alias=None):
     facts = {}
-    for fact, subject, predicate, obj, kind, origin, passage in db.execute(
-            'SELECT fact_id,subject,predicate,object,object_kind,origin,passage_id FROM kb_fact'):
-        terms = (subject, predicate, obj) if kind == 'entity' else (subject, predicate)
-        facts[fact] = (tuple(term for term in terms if is_structural(term)), origin, passage)
+    triples = {}
+    for fact, subject, predicate, obj, kind, datatype, language, origin, passage in db.execute(
+            'SELECT fact_id,subject,predicate,object,object_kind,datatype,language,origin,passage_id FROM kb_fact'):
+        triple = (subject, predicate, obj, kind, datatype, language)
+        slots = structural_slots(triple)
+        facts[fact] = (tuple(slots.values()), origin, passage)
+        if slots:
+            triples[fact] = triple
     passages = {passage: (document, edition) for passage, document, edition in db.execute(
         'SELECT passage_id,document_id,edition_id FROM passage_citation')}
     pins = defaultdict(set)
@@ -130,10 +334,31 @@ def scan(db):
     premises = defaultdict(set)
     for fact, premise in db.execute('SELECT fact_id,premise_fact_id FROM kb_fact_premise'):
         premises[fact].add(premise)
-    return classify_nodes(facts, premises, passages, pins)
+    result = classify_nodes(facts, premises, passages, pins)
+    if checkout is None:
+        return result
+    locators = dict(db.execute('SELECT passage_id,locator FROM src_source_passage'))
+    prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
+    qualified, held = qualify_asserted(checkout, alias, facts, triples, passages, locators, pins, prefixes)
+    qualify_derived(facts, triples, premises, qualified, held)
+    statuses = defaultdict(Counter)
+    for entry in qualified.values():
+        statuses[entry['origin']]['qualified'] += 1
+    for (fid, _), cause in held.items():
+        statuses[facts[fid][1]][cause] += 1
+    if len(qualified) + len(held) != sum(len(facts[fid][0]) for fid in triples):
+        raise ValueError('source occurrence binding did not classify every structural position')
+    result['pinned_source_binding'] = {
+        'dispositions': {origin: dict(counts) for origin, counts in statuses.items()},
+        'qualified_positions': [{'legacy_fact_id': fid, 'slot': slot, **entry}
+                                for (fid, slot), entry in sorted(qualified.items())],
+        'held_positions': [{'legacy_fact_id': fid, 'slot': slot, 'cause': cause}
+                           for (fid, slot), cause in sorted(held.items())],
+    }
+    return result
 
 
-def read_checkout(checkout):
+def read_checkout(checkout, verify_pinned_sources=False):
     checkout = checkout.resolve(strict=True)
     results = {}
     for alias, relative in CANONICAL.items():
@@ -152,7 +377,7 @@ def read_checkout(checkout):
                     raise ValueError(f'not an engineering-resources database: {relative}')
                 classification = {'scope': 'resources-only; no ontology structural terms or premises'}
             else:
-                classification = scan(db)
+                classification = scan(db, checkout if verify_pinned_sources else None, alias)
         if hash_file(path) != digest or any(sidecar.exists() or sidecar.is_symlink() for sidecar in sidecars):
             raise ValueError(f'canonical database or sidecar changed: {relative}')
         results[alias] = {'canonical_file': relative, 'sha256': digest, **classification}
@@ -163,8 +388,12 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--checkout', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--verify-pinned-sources', action='store_true',
+                        help='replay structural evidence from exact registered local RDF bytes')
     args = parser.parse_args()
-    data = read_checkout(args.checkout)
+    if args.verify_pinned_sources:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'kb'))
+    data = read_checkout(args.checkout, args.verify_pinned_sources)
     with args.output.open('xb') as output:
         output.write(json_bytes(data) + b'\n')
 

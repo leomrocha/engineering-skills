@@ -11,13 +11,31 @@ import sqlite3
 from zipfile import ZipFile
 
 from preflight import (
-    checked_groups, column_names, fact_context, hash_file, json_bytes, projection,
-    rdf_term, read_rules, record_id, row_mapper, rows, token,
+    checked_groups, column_names, fact_context, fact_identity, hash_file, identifiers, json_bytes,
+    projection, rdf_term, read_rules, record_id, row_mapper, rows, token,
 )
-from reference_review import SQL_LITERAL, rule_evidence
+from reference_review import SQL_LITERAL, is_structural, rule_evidence
 
 
 FACT_ID_CALL = re.compile(r"\bfact_id\s*\(", re.IGNORECASE)
+KB_NAMESPACE = "urn:engineering-skills:kb:"
+IVV_DOCUMENT = "ENG-2-NASA-STD-8739-8B"
+IVV_GRAPH = ("doc:" + IVV_DOCUMENT, "ed:" + IVV_DOCUMENT)
+IVV_SUBJECT = "engineering.nasa.independent-verification-and-validation"
+IVV_PREDICATE = "kb:ivvPrimaryActivity"
+IVV_RELATION_PASSAGE = "psg-bcf52f264386d9c248f9ace4"
+IVV_PDF = "7f8924651c7ef1fedc3e5ee285830dfd34fdf286ffd436fb8a0c8ea44310c2b9"
+IVV_DOCLING = "caaecdfc521d4eb00a9372a775f66f6290edb9e6433d250e1adb6ddb4e4dc321"
+IVV_PINS = {
+    IVV_SUBJECT: ("psg-368a54598687f0a8d6061101", "§3.2 p.14 #/texts/264",
+                 "798dd5423166e0fd083e8c8aedc9cee26ecdbc91cce697ece589d573bcc85373"),
+    "engineering.nasa.ivv-verification": ("psg-87ff5f58f1d0e278c677e70b", "§4.4.1.4(a) p.53 #/texts/423",
+                                         "d737af35d6cc0bdd284b4196d5e6b3ac8fa8c42154bfb4b6a3066e848790a06c"),
+    "engineering.nasa.ivv-validation": ("psg-85b1a4f5abbd90035e5f39e1", "§4.4.1.4(b) p.53 #/texts/424",
+                                       "52f864dbc4507e3e978c52976910a2b66390f8a58edbb5c640b24dcf043204be"),
+    "relation": (IVV_RELATION_PASSAGE, "§4.4.1.4 p.53 #/texts/422",
+                 "9a5b8908744cdc97ceedfd3ee7dabad5b2ddd448a5c2decc434642a02eb76ee1"),
+}
 
 
 INDEX_TARGETS = {
@@ -101,11 +119,222 @@ def rewrite_rule_pattern(pattern, replacements):
     }
 
 
-def material(archive, spec, owner, rules, context):
-    mapper = row_mapper(spec, owner, rules[spec["table"]], context)
+def records(archive, tables, name):
+    spec = tables.get(name)
+    if spec:
+        columns = column_names(spec)
+        for _, values in rows(archive, spec):
+            yield dict(zip(columns, values))
+
+
+def statement_entity_binding(entity, statement, meaning, passage, prefixes):
+    """Check the statement-derived term convention in the owning resources schema."""
+    return (
+        prefixes.get("kb") == KB_NAMESPACE
+        and entity["kind"] == "concept" and entity["iri"] is None
+        and entity["status"] == "active" and entity["replaced_by"] is None
+        and entity["entity_id"] == "kb:" + statement["statement_id"]
+        and meaning["meaning_id"] == "mng:" + statement["statement_id"]
+        and meaning["entity_id"] == entity["entity_id"]
+        and meaning["definition_kind"] == "textual" and meaning["authority"] == "domain_passage"
+        and meaning["definition"] == statement["statement_text"]
+        and meaning["passage_id"] == passage["passage_id"] == "psg:" + statement["statement_id"]
+        and passage["statement_id"] == statement["statement_id"]
+        and passage["section_id"] == statement["section_id"]
+    )
+
+
+def statement_entity_bindings(archive, tables, owner, canonical):
+    if owner != "engineering-resources" or not canonical:
+        return set()
+    statements = {r["statement_id"]: r for r in records(archive, tables, "source_statement")}
+    meanings = {r["meaning_id"]: r for r in records(archive, tables, "meaning")}
+    passages = {r["passage_id"]: r for r in records(archive, tables, "source_passage")}
+    prefixes = {r["prefix"]: r["iri"] for r in records(archive, tables, "namespace")}
+    entities = list(records(archive, tables, "entity"))
+    # Guard against a named IRI or another local term denoting this same resource.
+    def emitted_key(entity):
+        term = rdf_term(entity["entity_id"], prefixes, None)
+        return entity["iri"] or (KB_NAMESPACE + term[1] if term[0] == "local-term" else term[-1])
+
+    emitted = Counter(emitted_key(entity) for entity in entities)
+    anchored = set()
+    for entity in entities:
+        key = entity["entity_id"]
+        suffix = key.removeprefix("kb:")
+        statement = statements.get(suffix)
+        meaning = meanings.get("mng:" + suffix)
+        passage = passages.get("psg:" + suffix)
+        if (statement and meaning and passage and emitted[KB_NAMESPACE + suffix] == 1
+                and statement_entity_binding(entity, statement, meaning, passage, prefixes)):
+            anchored.add((key,))
+    return anchored
+
+
+def verified_occurrences(archive, tables, entry, proof, context):
+    if proof is None:
+        return {}
+    if proof["sha256"] != entry["file_sha256"]:
+        raise ValueError("source-graph proof does not match the pinned archive group")
+    if not entry.get("canonical_bytes_for"):
+        raise ValueError("source-graph proof requires an exact canonical owner")
+    pins = defaultdict(set)
+    for extracted in records(archive, tables, "src_extraction_record"):
+        if (extracted["tool"] == "kb/passages.py" and extracted["arguments"] == "cut --format rdf"
+                and extracted["verified_on"] is not None):
+            pins[extracted["edition_id"]].add(extracted["text_sha256"])
+    locators = {r["passage_id"]: r["locator"] for r in records(archive, tables, "src_source_passage")}
+    bindings = defaultdict(dict)
+    _, passages = context
+    for binding in proof["pinned_source_binding"]["qualified_positions"]:
+        source = binding["source"]
+        slot = binding["slot"]
+        key = binding["legacy_fact_id"]
+        doc, edition, digest = (source[name] for name in ("document_id", "edition_id", "sha256"))
+        origin = binding["origin"]
+        locations = ([{"passage_id": binding["source_passage_id"], "locator": binding["source_locator"]}]
+                     if origin == "asserted" else binding.get("premise_passages", ()))
+        expected = token("pinned-source-occurrence-v1", entry["target"], doc, edition, digest, binding["legacy_term"])
+        if (slot not in ("subject", "predicate", "object") or slot in bindings[key]
+                or not is_structural(binding["legacy_term"]) or binding["occurrence_id"] != expected
+                or origin not in ("asserted", "derived") or pins[edition] != {digest}
+                or not locations or any(passages.get(location["passage_id"]) != (doc, edition)
+                                        or locators.get(location["passage_id"]) != location["locator"]
+                                        for location in locations)):
+            raise ValueError("source-graph proof has an inconsistent occurrence binding")
+        bindings[key][slot] = binding
+    for slots in list(bindings.values()):
+        for binding in slots.values():
+            if binding["origin"] != "derived":
+                continue
+            leaves = binding.get("asserted_leaf_ids", ())
+            passages_for_leaves = set()
+            for fact in leaves:
+                matches = [leaf for leaf in bindings.get(fact, {}).values()
+                           if leaf["origin"] == "asserted" and leaf["occurrence_id"] == binding["occurrence_id"]]
+                if not matches:
+                    raise ValueError("source-graph proof has no matching asserted leaf")
+                passages_for_leaves.update((leaf["source_passage_id"], leaf["source_locator"]) for leaf in matches)
+            if passages_for_leaves != {(p["passage_id"], p["locator"]) for p in binding["premise_passages"]}:
+                raise ValueError("source-graph proof has a mismatched asserted premise locator")
+    return bindings
+
+
+def bind_fact_occurrences(fact, bindings, context):
+    """Return a typed fact anchor only when every structural slot has exact evidence."""
+    prefixes, passages = context
+    anchor = tuple(fact[name] for name in ("subject", "predicate", "object", "object_kind", "datatype",
+                                           "language", "origin", "passage_id", "run_id", "valid_from", "valid_until"))
+    terms, evidence = fact_identity(anchor, prefixes, passages.get(fact["passage_id"]))
+    rewritten = []
+    unresolved = False
+    for slot, term in zip(("subject", "predicate", "object"), terms):
+        binding = bindings.get(slot)
+        if binding:
+            if (term[0] != "source-graph-node" or binding["legacy_term"] != fact[slot]
+                    or binding["origin"] != fact["origin"]
+                    or (fact["origin"] == "asserted" and fact["passage_id"] != binding["source_passage_id"])):
+                raise ValueError("source-graph proof does not bind the exact fact slot")
+            rewritten.append(("source-graph-occurrence", binding["occurrence_id"]))
+        elif term[0] == "iri" or (term[0] == "literal" and (term[2] is None or term[2][0] == "iri")):
+            rewritten.append(term)
+        else:
+            unresolved = True
+    return None if unresolved else (tuple(rewritten), evidence)
+
+
+
+def ivv_bindings(archive, tables, entry, context):
+    """Qualify the two previously reviewed NASA IV&V relationships in the canonical owner."""
+    if entry.get("canonical_bytes_for") != "engineering":
+        return set(), set()
+    prefixes, graph = context
+    if prefixes.get("kb") != KB_NAMESPACE:
+        return set(), set()
+    index = json.loads(archive.read("index.json"))
+    with archive.open(index["sources"]) as stream:
+        registered = {row["expected_sha256"] for line in stream if (row := json.loads(line))["source_id"] == IVV_DOCUMENT}
+    extracted = {row["text_sha256"] for row in records(archive, tables, "src_extraction_record")
+                 if row["edition_id"] == IVV_GRAPH[1] and row["tool"] == "kb/passages.py"
+                 and row["arguments"] == "cut --format docling" and row["verified_on"] is not None}
+    if registered != {IVV_PDF} or extracted != {IVV_DOCLING}:
+        return set(), set()
+    passages = {row["passage_id"]: (row["locator"], row["span_sha256"])
+                for row in records(archive, tables, "src_source_passage")}
+    if any(graph.get(pid) != IVV_GRAPH or passages.get(pid) != (locator, digest)
+           for pid, locator, digest in IVV_PINS.values()):
+        return set(), set()
+    entities = {row["entity_id"]: row for row in records(archive, tables, "kb_entity")}
+    known = {row["iri"] for row in entities.values() if row["iri"]}
+    predicate = entities.get(IVV_PREDICATE, {})
+    if (predicate.get("kind"), predicate.get("iri")) != ("object_property", KB_NAMESPACE + "ivvPrimaryActivity"):
+        return set(), set()
+    anchors = set()
+    for meaning in records(archive, tables, "kb_meaning"):
+        key = meaning["entity_id"]
+        if key not in IVV_PINS or key == "relation":
+            continue
+        entity = entities[key]
+        same_edition_meaning = (
+            meaning["meaning_id"] == key + ".nasa8739-8b" and meaning["authority"] == "domain_passage"
+            and meaning["definition_kind"] == "textual" and meaning["domain_id"] == "engineering"
+            and meaning["passage_id"] == IVV_PINS[key][0] and not meaning["valid_until"]
+        )
+        if (same_edition_meaning and entity["kind"] == "class" and entity["iri"] is None
+                and entity["status"] == "active" and not entity["valid_until"] and not entity["replaced_by"]
+                and KB_NAMESPACE + key not in known
+                and not any(value != key and rdf_term(value, prefixes, None) == ("iri", KB_NAMESPACE + key)
+                            for value in entities)):
+            anchors.add(key)
+    accepted = set()
+    for fact in records(archive, tables, "kb_fact"):
+        target = fact["object"]
+        if (fact["subject"] == IVV_SUBJECT and target in anchors - {IVV_SUBJECT}
+                and IVV_SUBJECT in anchors and fact["predicate"] == IVV_PREDICATE
+                and fact["object_kind"] == "entity" and fact["origin"] == "asserted"
+                and fact["passage_id"] == IVV_RELATION_PASSAGE and not fact["valid_until"]):
+            accepted.add(fact["fact_id"])
+    return ({(key,) for key in anchors} if accepted else set()), accepted
+
+
+def ivv_fact_anchor(fact, context):
+    prefixes, passages = context
+    values = (KB_NAMESPACE + fact["subject"], fact["predicate"], KB_NAMESPACE + fact["object"],
+              *(fact[key] for key in ("object_kind", "datatype", "language", "origin",
+                                      "passage_id", "run_id", "valid_from", "valid_until")))
+    return fact_identity(values, prefixes, passages.get(fact["passage_id"]))
+
+
+def material(archive, spec, owner, rules, context, local_anchors=(), graph_bindings=None, ivv_facts=()):
+    name = spec["table"]
+    columns = column_names(spec)
+    mapper = row_mapper(spec, owner, rules[name], context)
+    graph_bindings = graph_bindings or {}
     for raw, values in rows(archive, spec):
         old, identity, value_digest, state = mapper(raw, values)
+        if name in ("entity", "kb_entity") and state == "local-entity-anchor" and old in local_anchors:
+            state = "reviewable"
+        elif name == "kb_fact" and old[0] in ivv_facts:
+            if state != "review-typed-term-binding":
+                raise ValueError("IV&V proof requires a local term in the reviewed assertion")
+            identity, value_digest = identifiers(owner, "typed-assertion", ivv_fact_anchor(dict(zip(columns, values)), context), raw)
+            state = "reviewable"
+        elif name == "kb_fact" and old[0] in graph_bindings:
+            if state != "review-source-graph-binding":
+                raise ValueError("source-graph proof refers to a non-structural record")
+            anchor = bind_fact_occurrences(dict(zip(columns, values)), graph_bindings[old[0]], context)
+            if anchor is not None:
+                identity, value_digest = identifiers(owner, "typed-assertion", anchor, raw)
+                state = "reviewable"
         yield old, identity, record_id(identity, value_digest), state, values
+
+
+def fact_activity(origin, start, end, as_of):
+    if not as_of:
+        return f"{origin}-without-check-date"
+    if (start is not None and start > as_of) or (end is not None and end <= as_of):
+        return f"{origin}-outside-check-date"
+    return f"{origin}-in-check-date"
 
 
 def verified_db(root, pinned):
@@ -200,10 +429,18 @@ def computed_statement_keys(archive, tables):
     return matches
 
 
-def qualify(archive, group, entry, schema, rules, index_keys):
+def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source_proof=None):
     owner = entry["target"]
     tables = {table["table"]: table for table in entry["tables"]}
     context = fact_context(archive, tables) if "kb_fact" in tables else ({}, {})
+    statement_anchors = statement_entity_bindings(archive, tables, owner, entry.get("canonical_bytes_for"))
+    ivv_anchors, ivv_facts = ivv_bindings(archive, tables, entry, context)
+    local_anchors = statement_anchors | ivv_anchors
+    graph_bindings = verified_occurrences(archive, tables, entry, source_proof, context)
+
+    def mapped(spec):
+        return material(archive, spec, owner, rules, context, local_anchors, graph_bindings, ivv_facts)
+
     links = {name: links_for(name, schema, tables) for name, spec in tables.items() if spec["rows"]}
     targets = defaultdict(set)
     for items in links.values():
@@ -217,6 +454,10 @@ def qualify(archive, group, entry, schema, rules, index_keys):
     versions = {}
     table_counts = {}
     table_hashes = {}
+    activity = {}
+    graph_rows_seen = set()
+    file_uri_review = []
+    identity_upgrades = {}
     # Build exact target indexes in one pass. Record each candidate ID and its original version independently.
     for name, spec in sorted(tables.items()):
         if not spec["rows"]:
@@ -225,7 +466,31 @@ def qualify(archive, group, entry, schema, rules, index_keys):
         pick = {key: projection(column_names(spec), key) for key in qualified}
         digest = hashlib.sha256()
         counts = Counter()
-        for _, identity, version, state, values in material(archive, spec, owner, rules, context):
+        fact_fields = (projection(column_names(spec), ("fact_id", "origin", "valid_from", "valid_until"))
+                       if name == "kb_fact" else None)
+        uri_fields = (projection(column_names(spec), ("subject", "predicate", "object", "object_kind",
+                                                      "datatype", "passage_id"))
+                      if name == "kb_fact" else None)
+        for old, identity, version, state, values in mapped(spec):
+            if fact_fields:
+                fact, origin, start, end = fact_fields(values)
+                activity[fact] = fact_activity(origin, start, end, as_of)
+                if old[0] in graph_bindings:
+                    graph_rows_seen.add(old[0])
+                    if state == "reviewable":
+                        identity_upgrades[version] = "review-source-graph-binding"
+                if old[0] in ivv_facts:
+                    identity_upgrades[version] = "review-typed-term-binding"
+                if state == "review-typed-term-binding":
+                    subject, predicate, obj, kind, datatype, psg = uri_fields(values)
+                    typed = (subject, predicate, obj if kind == "entity" else datatype)
+                    positions = sum(term is not None and term.startswith("file:") for term in typed)
+                    if positions:
+                        file_uri_review.append({"legacy_fact_id": fact, "activity": activity[fact],
+                                                "typed_file_iri_positions": positions,
+                                                "direct_source": context[1].get(psg)})
+            if name in ("entity", "kb_entity") and old in local_anchors:
+                identity_upgrades[version] = "local-entity-anchor"
             digest.update(bytes.fromhex(version))
             counts[state] += 1
             if qualified:
@@ -237,17 +502,43 @@ def qualify(archive, group, entry, schema, rules, index_keys):
         table_counts[name] = dict(counts)
         table_hashes[name] = digest.hexdigest()
 
+    if graph_rows_seen != set(graph_bindings):
+        raise ValueError("source-graph proof names an absent fact")
+
     observations = Counter()
+    hold_profile = Counter()
+    previous_hold_profile = Counter()
+    recovered_profile = Counter()
     affected = Counter()
     held_reference_rows = Counter()
     edge_hash = hashlib.sha256()
     examples = {}
 
-    def check(source_table, source_version, source_state, link, key, row_reasons):
-        state, destination = rewrite_target(indexes.get((link.table, link.key), {}), key, versions.get(link.table, {}))
+    def check(source_table, source_version, source_state, link, key, row_reasons, source_activity):
+        index = indexes.get((link.table, link.key), {})
+        state, destination = rewrite_target(index, key, versions.get(link.table, {}))
         if state == "projected" and source_state != "reviewable":
             state = "unresolved-source-identity"
         observations[(source_table, state)] += 1
+        if state == "projected" or state.startswith("unresolved-"):
+            target_status = next(iter(index[key]))[2] if destination else "unknown"
+            prior_source = identity_upgrades.get(source_version, source_state)
+            prior_target = identity_upgrades.get(destination[1], target_status) if destination else target_status
+            if destination is None:
+                prior_status = state
+            elif prior_target != "reviewable":
+                prior_status = "unresolved-target-identity"
+            elif prior_source != "reviewable":
+                prior_status = "unresolved-source-identity"
+            else:
+                prior_status = "projected"
+            if prior_status.startswith("unresolved-"):
+                original = source_table, link.source, link.table, prior_status, prior_source, prior_target, source_activity
+                previous_hold_profile[original] += 1
+                if state == "projected":
+                    recovered_profile[original] += 1
+            if state.startswith("unresolved-"):
+                hold_profile[source_table, link.source, link.table, state, source_state, target_status, source_activity] += 1
         row_reasons.add(state)
         edge = (source_table, source_version, link.source, link.table, link.key, token(key), state, destination)
         edge_hash.update(bytes.fromhex(token(edge)))
@@ -260,10 +551,16 @@ def qualify(archive, group, entry, schema, rules, index_keys):
         columns = column_names(spec)
         fields = {link: projection(columns, link.source) for link in items}
         record_table = columns.index("record_table") if name == "kb_vocabulary_gap" else None
-        for _, _, source_version, source_state, values in material(archive, spec, owner, rules, context):
+        conclusion = columns.index("fact_id") if name in ("kb_fact", "kb_fact_trace", "kb_fact_premise") else None
+        for _, _, source_version, source_state, values in mapped(spec):
+            source_activity = (activity.get(values[conclusion], "missing-conclusion")
+                               if conclusion is not None else "curated-or-catalog-record")
             row_reasons = set()
             if record_table is not None and not any(link.condition == ("gap-table", values[record_table]) for link in items):
                 observations[(name, "unresolved-gap-key-contract")] += 1
+                detail = name, ("record_id",), "unknown", "unresolved-gap-key-contract", source_state, "unknown", source_activity
+                hold_profile[detail] += 1
+                previous_hold_profile[detail] += 1
                 row_reasons.add("unresolved-gap-key-contract")
             for link in items:
                 if link.condition and link.condition[0] == "gap-table" and values[record_table] != link.condition[1]:
@@ -272,7 +569,7 @@ def qualify(archive, group, entry, schema, rules, index_keys):
                 if link.condition == ("non-global",) and key == ("",):
                     observations[(name, "global-sentinel")] += 1
                     continue
-                check(name, source_version, source_state, link, key, row_reasons)
+                check(name, source_version, source_state, link, key, row_reasons, source_activity)
             affected.update(row_reasons - {"optional-null"})
             if any(state.startswith("unresolved-") for state in row_reasons):
                 held_reference_rows["all"] += 1
@@ -282,12 +579,21 @@ def qualify(archive, group, entry, schema, rules, index_keys):
     for name, keys in sorted(index_keys.items()):
         table, key = INDEX_TARGETS[name]
         for ordinal, value in enumerate(keys, 1):
-            check(name, token(owner, name, ordinal), "reviewable", Link(key, table, key), value, set())
+            check(name, token(owner, name, ordinal), "reviewable", Link(key, table, key), value, set(), "index")
 
     return {
         "group": group, "origin_sha256": entry["file_sha256"], "row_occurrences": entry["rows"],
         "typed_rows_by_table": table_counts, "version_stream_sha256_by_table": table_hashes,
         "reference_slots": [[table, status, count] for (table, status), count in sorted(observations.items())],
+        "hold_profile": [[*key, n] for key, n in sorted(hold_profile.items())],
+        "previous_hold_profile": [[*key, n] for key, n in sorted(previous_hold_profile.items())],
+        "recovered_profile": [[*key, n] for key, n in sorted(recovered_profile.items())],
+        "check_date": as_of,
+        "qualified_statement_entity_anchors": len(statement_anchors),
+        "qualified_ivv_entity_anchors": len(ivv_anchors),
+        "qualified_ivv_fact_anchors": len(ivv_facts),
+        "bound_graph_positions": sum(len(binding) for binding in graph_bindings.values()),
+        "file_uri_review": sorted(file_uri_review, key=lambda row: row["legacy_fact_id"]),
         "source_rows_by_reference_disposition": dict(affected),
         "held_reference_rows": dict(held_reference_rows),
         "edge_stream_sha256": edge_hash.hexdigest(), "edge_examples": examples,
@@ -298,7 +604,7 @@ def qualify(archive, group, entry, schema, rules, index_keys):
     }
 
 
-def census(archive_path, inventory_path, expected_digest, root, group_filter):
+def census(archive_path, inventory_path, expected_digest, root, group_filter, source_proofs=None):
     inventory = json.loads(inventory_path.read_text())
     if hash_file(archive_path) != expected_digest:
         raise ValueError("preservation ZIP SHA-256 differs from pinned input")
@@ -316,7 +622,14 @@ def census(archive_path, inventory_path, expected_digest, root, group_filter):
                 continue
             owner = entry["canonical_bytes_for"]
             keys = index_rows(root, inventory["baseline"]["tracked"][owner]) if root is not None and owner else {}
-            selected[group] = qualify(archive, group, entry, inventory["schema_profiles"][entry["schema"]]["tables"], rules, keys)
+            as_of = None
+            if root is not None and owner and owner != "engineering-resources":
+                path = root / "kb" / owner / "checks.json"
+                if path.is_file():
+                    as_of = json.loads(path.read_text()).get("as_of")
+            proof = (source_proofs or {}).get(owner)
+            selected[group] = qualify(archive, group, entry, inventory["schema_profiles"][entry["schema"]]["tables"],
+                                      rules, keys, as_of, proof if proof and "pinned_source_binding" in proof else None)
     if not selected or (group_filter and set(selected) != group_filter):
         raise ValueError("selected archive groups were not all qualified")
     return {"archive_sha256": expected_digest, "inventory_sha256": hash_file(inventory_path),
@@ -331,10 +644,21 @@ def main():
     parser.add_argument("--archive-sha256", required=True)
     parser.add_argument("--canonical-root", type=Path)
     parser.add_argument("--group", action="append", default=[])
+    parser.add_argument("--source-proof", type=Path)
+    parser.add_argument("--source-proof-sha256")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    source_proofs = None
+    if args.source_proof:
+        if hash_file(args.source_proof) != args.source_proof_sha256:
+            parser.error("source-graph proof differs from the independently reviewed digest")
+        source_proofs = json.loads(args.source_proof.read_text())["databases"]
+    elif args.source_proof_sha256:
+        parser.error("source proof required with a source proof digest")
     result = census(args.archive, args.inventory, args.archive_sha256,
-                    args.canonical_root.resolve() if args.canonical_root else None, set(args.group))
+                    args.canonical_root.resolve() if args.canonical_root else None, set(args.group), source_proofs)
+    if source_proofs:
+        result["source_proof_sha256"] = args.source_proof_sha256
     with args.output.open("xb") as stream:
         stream.write(json_bytes(result) + b"\n")
 
