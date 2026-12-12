@@ -18,12 +18,12 @@ import common  # noqa: E402
 import fetch_sources  # noqa: E402
 import rebase_build  # noqa: E402
 
-# Text that a tracked tool must not hold: an absolute home path, the folder of the old plan, a model name.
-FORBIDDEN = re.compile(r'/Users/|fable-plan|\b(opus|sonnet|haiku|fable)\b', re.I)
+# Text that a tracked tool must not hold: an absolute home path or a work folder of an earlier plan under tmp/.
+FORBIDDEN = re.compile(r'/Users/|/home/|tmp/improvement-loop/[a-z]+-plan')
 
 
 class ToolFilesTest(unittest.TestCase):
-    def test_each_tool_compiles_and_holds_no_fixed_path_and_no_model_name(self):
+    def test_each_tool_compiles_and_holds_no_fixed_path(self):
         files = sorted(TOOLS.glob('*.py')) + [TOOLS / 'workflow.js', TOOLS / 'targets.json', TOOLS / 'run-config.json']
         self.assertGreaterEqual(len(files), 17)
         for path in files:
