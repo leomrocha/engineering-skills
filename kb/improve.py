@@ -382,6 +382,14 @@ line gets a new line with the status open and the target name in targets (key op
 writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
 closes a finding.
 
+Step report (step_report), cleanup of temporary files (cleanup_iteration): after report.md, the command deletes the
+files of each iteration folder older than the last KEEP_ITERATIONS iterations except KEPT_ITERATION_FILES, the stored
+measures that the last KEEP_ITERATIONS iterations did not use (a reuse sets the modification time of the stored file,
+touch), the records of build steps that kb/build.py --rerun replaced before the last KEEP_ITERATIONS reruns (suffix
+before-rerun-N in agent-done, agent-checks and work/decision-review), and the entries of BUILD_OUT/work/STEP/ older
+than the start of the oldest kept iteration (not work/decision-review). The database, the source files and the source
+lists stay. DIR/iteration-N/report/cleanup.json lists each removed path and its size.
+
 Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
 commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
 changes, Git does not ignore it and Git is available. The command sets the key end of the line of the iteration in
@@ -1463,6 +1471,15 @@ def measure_store(context):
     return Path(rdir if rdir else context['out']) / MEASURE_CACHE
 
 
+def touch(path):
+    """Set the modification time of the stored file path to now: the cleanup of temporary files (cleanup_iteration)
+    keeps a stored file that one of the last KEEP_ITERATIONS iterations used."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
 def stored_value(path):
     """The JSON object of the stored file path, or None for an absent file or a file without a JSON object."""
     try:
@@ -1487,6 +1504,7 @@ def tests_result(root, output, store, scope, name):
     path = None if fingerprint is None else Path(store) / f'tests-{tests_key(fingerprint, scope, name)}.json'
     stored = stored_value(path) if path else None
     if stored is not None and isinstance(stored.get('tests'), dict):
+        touch(path)
         return dict(stored['tests'], reused_from=str(path)), path
     value = dict(test_measures(root, output, test_command(scope, name)), scope=scope)
     if path is not None:
@@ -1554,6 +1572,7 @@ def measure(context):
                 and (Path(stored['folder']) / 'gate.json').is_file()):
             measures['gate'], measures['competency_queries'] = stored['gate'], stored['competency_queries']
             reused['gate'] = str(path)
+            touch(path)
         else:
             gate = gate_measures(run_gate(db, folder, start['checks'][GENERIC_CHECKS]['file'],
                                           start['checks'][KB_CHECKS]['file'], inputs))
@@ -4230,8 +4249,104 @@ def step_report(context):
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
+    cleanup = cleanup_iteration(context)
     return dict(report=str(folder / REPORT_TEXT), report_json=str(folder / REPORT_FILE),
-                database_commit=database['status'], commit=report['identity']['commit_at_end'])
+                database_commit=database['status'], commit=report['identity']['commit_at_end'],
+                cleanup=str(folder / 'report' / CLEANUP_FILE), cleanup_bytes=cleanup['bytes'])
+
+
+# Cleanup of temporary files (module text, step report; kb/IMPROVEMENT-LOOP.md, section "Cleanup"): the count of
+# iterations whose temporary files stay, the files of an older iteration folder that stay, and the patterns of the
+# records of replaced build steps (kb/build.py rerun_from).
+KEEP_ITERATIONS = 3
+KEPT_ITERATION_FILES = (REPORT_FILE, REPORT_TEXT, TASKS_FILE, 'proposals', 'to-review.md')
+BEFORE_RERUN = re.compile(r'\.before-rerun-([0-9]+)(\.|$)')
+CLEANUP_FILE = 'cleanup.json'
+
+
+def tree_mtime(path):
+    """The newest modification time of path and of each file and folder under it."""
+    path = Path(path)
+    times = [path.stat().st_mtime]
+    if path.is_dir() and not path.is_symlink():
+        times += [child.stat().st_mtime for child in path.rglob('*') if not child.is_symlink()]
+    return max(times)
+
+
+def remove_path(path, removed):
+    """Delete the file or the folder path and add its path and size to removed."""
+    path = Path(path)
+    size = sum(child.stat().st_size for child in path.rglob('*') if child.is_file()) if path.is_dir() \
+        else path.stat().st_size
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+    removed.append(dict(path=str(path), bytes=size))
+
+
+def cleanup_iteration(context):
+    """Delete the temporary files that no later step reads (module text, step report): the files of the iteration
+    folders older than the last KEEP_ITERATIONS iterations, except KEPT_ITERATION_FILES; the stored measures that the
+    last KEEP_ITERATIONS iterations did not use; the records of build steps that kb/build.py --rerun replaced before
+    the last KEEP_ITERATIONS reruns; the agent work entries of BUILD_OUT/work/STEP/ older than the last
+    KEEP_ITERATIONS iterations. The database, the source files and the source lists stay. Result: the removed paths
+    with their sizes, written into DIR/iteration-N/report/CLEANUP_FILE."""
+    root, entry, iteration = context['root'], context['entry'], context['iteration']
+    out = Path(context['out'])
+    build_out = repo_path(root, entry['build_out'])
+    db = repo_path(root, entry['db']).resolve()
+    removed, errors = [], []
+
+    def remove(path):
+        if Path(path).resolve() == db:
+            return
+        try:
+            remove_path(path, removed)
+        except OSError as error:
+            errors.append(f'{path}: {error}')
+
+    oldest_kept = iteration - KEEP_ITERATIONS + 1
+    for folder in sorted(out.glob('iteration-*')):
+        number = folder.name.split('-', 1)[1]
+        if folder.is_dir() and number.isdigit() and int(number) < oldest_kept:
+            for child in sorted(folder.iterdir()):
+                if child.name not in KEPT_ITERATION_FILES:
+                    remove(child)
+    start = out / f'iteration-{max(oldest_kept, 1)}' / 'start'
+    cutoff = start.stat().st_mtime if start.exists() else None
+    store = measure_store(context)
+    if cutoff is not None and store.is_dir():
+        for path in sorted(store.glob('*.json')):
+            if path.stat().st_mtime < cutoff:
+                remove(path)
+    state_file = build_out / build.STATE_FILE
+    try:
+        reruns = len(json.loads(state_file.read_text(encoding='utf-8')).get('reruns') or [])
+    except (OSError, ValueError):
+        reruns = 0
+    replaced = [build_out / build.AGENT_DONE_DIR, build_out / build.CHECKS_DIR, build_out / build.REVIEW_DIR]
+    for folder in replaced:
+        for path in sorted(folder.glob('*before-rerun-*')) if folder.is_dir() else []:
+            match = BEFORE_RERUN.search(path.name)
+            if match and int(match.group(1)) <= reruns - KEEP_ITERATIONS:
+                remove(path)
+    work = build_out / 'work'
+    review = (build_out / build.REVIEW_DIR).resolve()
+    if cutoff is not None and work.is_dir():
+        for step in sorted(work.iterdir()):
+            if not step.is_dir() or step.resolve() == review:
+                continue
+            for child in sorted(step.iterdir()):
+                if tree_mtime(child) < cutoff:
+                    remove(child)
+    result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=removed,
+                  bytes=sum(item['bytes'] for item in removed), errors=errors, at=now())
+    folder = out / f'iteration-{iteration}' / 'report'
+    write_json(folder / CLEANUP_FILE, result)
+    for error in errors:
+        append_review(review_file(context), 'Step report: cleanup of temporary files', error)
+    return result
 
 
 STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,

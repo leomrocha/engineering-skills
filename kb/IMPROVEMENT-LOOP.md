@@ -442,6 +442,17 @@ A closed finding of another target that the measures report again gets the statu
 
 Code reverts no change for a reopened finding. The user or the manager of the round decides.
 
+## Cleanup
+
+Step `report` deletes the temporary files that no later step reads, after `report.md`. Disk space limits the work. `kb/improve.py` keeps the temporary files of the last 3 iterations (`KEEP_ITERATIONS`) and deletes:
+
+- In each iteration folder `DIR/iteration-K/` older than the last 3 iterations: each file and folder except `report.json`, `report.md`, `tasks.jsonl`, `proposals/` and `to-review.md`.
+- In the store of measures: each stored result that the last 3 iterations did not write and did not reuse.
+- In the build folder: each record of a replaced build step (suffix `before-rerun-N` in `agent-done/`, `agent-checks/` and `work/decision-review/`) older than the last 3 reruns.
+- In the build folder: each entry of `work/STEP/` (not `work/decision-review/`) older than the start of the oldest kept iteration.
+
+No iteration deletes a database, a source file under `_local/sources/` or a source list. `DIR/iteration-N/report/cleanup.json` lists each removed path and its size. A deletion that fails goes into `DIR/iteration-N/to-review.md`, and the iteration continues.
+
 ## Web research
 
 The agents of step `meanings` and the agents of an iteration whose target is gaps search the web for definitions and sources. Each source that they find goes through `kb/acquire.py` before it closes an item (section "Gaps, unknowns and faults").
