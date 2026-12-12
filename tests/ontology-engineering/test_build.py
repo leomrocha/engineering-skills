@@ -212,6 +212,21 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((document['class'], Path(document['text']).resolve(), document['mapped']),
                          ('structured', source.resolve(), 2))
 
+    def test_structured_input_of_an_rdf_xml_source_creates_the_folder_of_its_map(self):
+        # A build whose structured sources are all RDF/XML writes no copy, so the folder terms-input is absent.
+        (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
+        entries = acquire.read_source_list(self.listing) + [dict(id='e', path='src/e.rdf')]
+        acquire.write_source_list(self.listing, entries)
+        self.build()
+        source = self.tmp / 'src' / 'e.rdf'
+        other = self.tmp / 'other-out'
+        graph, fmt, text = build.rdf_text(other, 'e', source)
+        self.assertFalse((other / 'terms-input').exists())
+        with closing(ontology.open_db(self.db, 'load')) as db:
+            result = build.structured_input(db, other, 'e', source, graph, fmt, text)
+        self.assertTrue(Path(result['map']).is_file())
+        self.assertEqual(result['mapped'], 2)
+
     def test_verify_extraction_keeps_the_rdf_xml_copy_of_a_turtle_edition(self):
         self.build()
         copy = self.out / 'terms-input' / 'c.rdf'

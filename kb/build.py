@@ -669,6 +669,7 @@ def structured_input(connection, out, source_id, source, graph, fmt, text):
         with connection:
             ontology.load(connection, {'passages': list(added.values())})
     map_file = Path(out) / TERMS_INPUT_DIR / f'{source_id}.map.json'
+    map_file.parent.mkdir(parents=True, exist_ok=True)
     map_file.write_text(json.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
     return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans),
                 mapped=sum(span['locator'] in mapping for span in spans), added=len(added))
