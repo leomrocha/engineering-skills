@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN = 'building-thermal-01'
 
 
@@ -33,6 +34,7 @@ class ThermalHandoff(unittest.TestCase):
             self.assertEqual(answer['source']['edition_id'],rec['citation']['edition_id'])
         return rec['citation']
 
+    @needs_old_schema
     def test_installed_architect_model_input_handoff(self):
         self.assertNotIn('procedure', self.call('scripts/package.py','route','architect'))
         role=self.call('scripts/package.py','route','architect','--mode','discussion')
@@ -53,8 +55,9 @@ class ThermalHandoff(unittest.TestCase):
                                    (dict(comparison_reference='ANSI/ASHRAE Addendum a to Standard 140-2017'),'FAIL',None)])
         self.assertEqual(list(self.work.iterdir()),[])
 
+    @needs_old_schema
     def test_published_benchmark_and_project_observation(self):
-        db=ROOT/'kb/engineering/engineering.sqlite3'
+        db=DB
         before=hashlib.sha256(db.read_bytes()).digest()
         def qty(v,u):return dict(annual_gas_savings=dict(value=v,unit=u))
         r=self.check('EX-AIRSEAL',[(qty(12.43,'million Btu/y'),'PASS',None),

@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='nasa-back-passages'
 URL='https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf'
 SHA='3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e'
@@ -17,6 +18,7 @@ class AppendixHandoff(unittest.TestCase):
         p=subprocess.run([sys.executable,'-B',ROOT/path,*args],input=json.dumps(payload),text=True,capture_output=True,check=True)
         return json.loads(p.stdout)
 
+    @needs_old_schema
     def test_appendix_reader(self):
         route=self.call('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(route['procedure']['id'],'knowledge-search')

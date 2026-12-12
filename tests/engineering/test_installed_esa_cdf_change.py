@@ -1,9 +1,10 @@
 """Follow ESA's shared-change practice in a synthetic civilian study."""
-from .test_installed_ecss_reverification import DB, run
+from .test_installed_ecss_reverification import DB, run, needs_old_schema
 import unittest
 
 
 class SharedChange(unittest.TestCase):
+    @needs_old_schema
     def test_collective_assessment(self):
         role = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(role['procedure']['id'], 'knowledge-search')

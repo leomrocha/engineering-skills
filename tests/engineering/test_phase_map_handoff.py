@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='nasa-map-14'
 
 
@@ -22,6 +23,7 @@ class PhaseMapHandoff(unittest.TestCase):
         return self.cmd('kb/resources.py','--db',DB,'evaluate',data=dict(id=item['id'],rev=item['rev'],snapshot=PIN,
                          scope=item['scope'],facts=facts))
 
+    @needs_old_schema
     def test_historical_phase_gates(self):
         role=self.cmd('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
@@ -36,6 +38,7 @@ class PhaseMapHandoff(unittest.TestCase):
         self.assertIn('PSS-05-03',sr['citation']['revision'])
         self.assertIn('PSS-05-04',ad['citation']['revision'])
 
+    @needs_old_schema
     def test_map_navigation_and_authority(self):
         role=self.cmd('scripts/package.py','route','research-clerk','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')

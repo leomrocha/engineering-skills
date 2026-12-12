@@ -1,6 +1,6 @@
 """Use the installed reviewer and architect roles on scoped documentation questions."""
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class TechnologyAndInventory(unittest.TestCase):
@@ -17,6 +17,7 @@ class TechnologyAndInventory(unittest.TestCase):
             return result
         return citation, assess
 
+    @needs_old_schema
     def test_review_technology_plan(self):
         source, assess = self.pinned('independent-technical-reviewer','nasa-technology-insertion',
                                      'R-SEH-NTRS-DETAIL-TECHNOLOGY-INSERTION-SDR-MDR')
@@ -28,6 +29,7 @@ class TechnologyAndInventory(unittest.TestCase):
         assess(dict(givens,technology_exit_decision_process='not defined'),'FAIL')
         assess(givens,'NOT_APPLICABLE','authorization to acquire a technology')
 
+    @needs_old_schema
     def test_annex_l_conditional_register(self):
         product = 'launch segment element and subsystem'
         row = call('kb/table72.py','Annex L',product)
@@ -41,6 +43,7 @@ class TechnologyAndInventory(unittest.TestCase):
         assess(dict(complete,annex_disposition='element and subsystem always applicable'),'FAIL')
         assess(complete,'NOT_APPLICABLE','owner approval of a design')
 
+    @needs_old_schema
     def test_english_legacy_record_omission(self):
         source, assess = self.pinned('architect','nhle-legacy-descriptions','R-HE-NHLE-LEGACY-DETAILS')
         self.assertEqual(source['issuer'],'Historic England')
@@ -51,6 +54,7 @@ class TechnologyAndInventory(unittest.TestCase):
         self.assertIn('details_reviewed',absent['missing_facts'])
         assess(dict(details_reviewed=True,claim_from_omission='undetermined'),'NOT_APPLICABLE','physical condition survey')
 
+    @needs_old_schema
     def test_canadian_program_revision_handoff(self):
         wait = call('scripts/package.py','route','architect')
         self.assertNotIn('procedure',wait)
@@ -69,6 +73,7 @@ class TechnologyAndInventory(unittest.TestCase):
         assess(incomplete,'UNKNOWN')
         assess(current,'NOT_APPLICABLE','software release')
 
+    @needs_old_schema
     def test_museum_work_list(self):
         for resource, name, year, place in [
             ('FERRAMOSCA-1568','Villa Ferramosca (1568)','1568','Barbano di Grisignano di Zocco (VI)'),
@@ -85,6 +90,7 @@ class TechnologyAndInventory(unittest.TestCase):
             del fields['listed_place']
             assess(fields,'UNKNOWN')
 
+    @needs_old_schema
     def test_unesco_design_trend_attribution(self):
         for component, trend, wrong, key in [
             ('Cité Frugès','Purism','Brutalism','FRUGES'),

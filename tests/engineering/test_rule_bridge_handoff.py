@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='legacy-rule-bridge'
 
 
@@ -19,6 +20,7 @@ class RuleBridgeHandoff(unittest.TestCase):
     def resource(self,op,**args):
         return self.call('kb/resources.py','--db',DB,op,data=args)
 
+    @needs_old_schema
     def test_fhwa_trace_from_observations(self):
         route=self.call('scripts/package.py','route','civil-engineer','--mode','local-retrieval')
         self.assertIn('R-PIN-trace-v1',route['procedure']['content'])
@@ -37,6 +39,7 @@ class RuleBridgeHandoff(unittest.TestCase):
         self.assertEqual(unknown['outcome'],'UNKNOWN')
         self.assertIn('method_assigned',unknown['missing_facts'])
 
+    @needs_old_schema
     def test_two_nist_thresholds_and_earlier_snapshot(self):
         self.call('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         def check(id_,facts,expected):

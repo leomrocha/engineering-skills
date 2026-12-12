@@ -1,12 +1,13 @@
 """Review verification control documentation at the installed read-only entry point."""
 from hashlib import sha256
-from .test_installed_ecss_reverification import DB, ROOT, run
+from .test_installed_ecss_reverification import DB, ROOT, run, needs_old_schema
 import unittest
 
 
 class ReportReview(unittest.TestCase):
+    @needs_old_schema
     def test_control_records(self):
-        db = ROOT / 'kb/engineering/engineering.sqlite3'
+        db = DB
         before = sha256(db.read_bytes()).digest()
         role = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(role['procedure']['id'], 'knowledge-search')

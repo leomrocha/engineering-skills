@@ -6,11 +6,13 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='esa-07'
 
 
 class EsaPhaseHandoff(unittest.TestCase):
+    @needs_old_schema
     def test_reviewer_phase_and_authority(self):
         def run(script,*args,text=''):
             proc=subprocess.run([sys.executable,'-B',ROOT/script,*args],input=text,text=True,capture_output=True,check=True)

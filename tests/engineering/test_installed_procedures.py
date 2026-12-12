@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 SNAPSHOT = 'nasa-base-03'
 
 
@@ -28,6 +29,7 @@ class InstalledProcedures(unittest.TestCase):
     def resource(self, op, **args):
         return self.command('kb/resources.py', '--db', DB, op, payload=args)
 
+    @needs_old_schema
     def test_nasa_readiness_and_private_handoff(self):
         route = self.command('scripts/package.py', 'route', 'mechanical-engineer')
         self.assertEqual(route['mode'], 'wait')
@@ -54,7 +56,7 @@ class InstalledProcedures(unittest.TestCase):
         self.assertIn(procedure['checklist'][-1]['criterion'], md.read_text())
         original = self.resource('source', **pin)
         self.assertEqual(original['citation']['edition_id'], decision['source']['edition_id'])
-        common = ROOT / 'kb/engineering/engineering.sqlite3'
+        common = DB
         before = hashlib.sha256(common.read_bytes()).digest()
         private = self.work / 'private.sqlite3'
         self.command('kb/resources.py', '--db', DB, 'private-init', private)
@@ -68,6 +70,7 @@ class InstalledProcedures(unittest.TestCase):
                                      payload=dict(access_scope='PRIVATE')), [])
         self.assertEqual(hashlib.sha256(common.read_bytes()).digest(), before)
 
+    @needs_old_schema
     def test_esa_procedures_via_offline_mcp(self):
         ids = ['R-ESA-SR-USER-TRACE', 'R-ESA-AD-DESIGN-TRADE']
         facts = [dict(software_id='fixture SR-18', user_id='fixture UR-2'),

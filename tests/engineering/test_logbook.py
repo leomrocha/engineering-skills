@@ -20,7 +20,8 @@ import zipfile
 
 PKG=Path(__file__).resolve().parents[2]
 SCRIPT=PKG/'skills/verified-improvement/logbook.py'
-KB=PKG/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(PKG / 'tests'))
+from old_schema import OLD_SCHEMA_DB as KB, needs_old_schema  # noqa: E402
 spec=importlib.util.spec_from_file_location('logbook',SCRIPT)
 log=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(log)
@@ -28,6 +29,7 @@ CONFIG=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-json
             context=2048,instructions=100,inputs=100,output=100)
 
 
+@needs_old_schema
 class LogbookTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()

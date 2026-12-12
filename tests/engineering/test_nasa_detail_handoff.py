@@ -6,10 +6,12 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 class NasaDetailHandoff(unittest.TestCase):
+    @needs_old_schema
     def test_degraded_concept_scenario(self):
         def run(script,*args,data=None):
             proc=subprocess.run([sys.executable,'-B',ROOT/script,*args],input=json.dumps(data),

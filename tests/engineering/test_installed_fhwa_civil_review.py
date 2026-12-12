@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 def call(script, *args, data=None):
@@ -28,6 +29,7 @@ class CivilReview(unittest.TestCase):
         scope = call('kb/resources.py', '--db', DB, 'get', data=pin)['scope']
         return lambda facts: call('kb/resources.py', '--db', DB, 'evaluate', data=dict(pin, scope=scope, facts=facts))
 
+    @needs_old_schema
     def test_authoring_method_and_wording(self):
         author = self.scoped('R-FHWA-REQUIREMENTS-METHOD-AT-AUTHORING', 'fhwa-verification-method',
                              'Document Requirements')
@@ -53,6 +55,7 @@ class CivilReview(unittest.TestCase):
         self.assertEqual(record['handbook']['status_at_source_revision'], 'planned, never issued, subsequently dropped')
         self.assertIn('separate ESA-issued general handbook remains open', (ROOT/'SOURCE-REGISTER.md').read_text())
 
+    @needs_old_schema
     def test_trace_validity_and_coverage(self):
         trace = self.scoped('R-FHWA-REQUIREMENTS-TRACE-VALIDITY', 'fhwa-trace-review', 'Table 5, Necessary')
         linked = {'parent_link': 'present'}
@@ -64,6 +67,7 @@ class CivilReview(unittest.TestCase):
         self.assertEqual(coverage(records)['outcome'], 'UNKNOWN')
         self.assertEqual(coverage(dict(records, coverage_assessment='stakeholder confirmed full coverage'))['outcome'], 'PASS')
 
+    @needs_old_schema
     def test_equipment_omission(self):
         check = self.scoped('R-FHWA-NBI-EVENT-NO-LISTED-EQUIPMENT', 'fhwa-bridge-equipment-record', 'B.IE.12 Inspection Equipment')
         omitted = {'submission_observation': 'B.IE.12 omitted'}
@@ -80,6 +84,7 @@ class CivilReview(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             call('scripts/package.py', 'route', 'civil-engineer', '--mode', 'execute-provider')
 
+    @needs_old_schema
     def test_iaea_revision_approval_level(self):
         pin = dict(id='R-IAEA-MANAGEMENT-REVISION-APPROVAL', rev=1, snapshot='iaea-document-approval')
         citation = call('kb/resources.py', '--db', DB, 'source', data=pin)['citation']

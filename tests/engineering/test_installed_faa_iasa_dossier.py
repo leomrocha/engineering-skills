@@ -1,9 +1,10 @@
 """Independent reviewer classifying an entry in a synthetic national dossier."""
 import unittest
-from .test_installed_faa_assurance_levels import DB, run
+from .test_installed_faa_assurance_levels import DB, run, needs_old_schema
 
 
 class IasaDossier(unittest.TestCase):
+    @needs_old_schema
     def test_operating_regulation(self):
         role = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(role['procedure']['id'], 'knowledge-search')

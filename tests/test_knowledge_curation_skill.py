@@ -169,6 +169,24 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         for path in (SKILL, SEARCH_SKILL):
             self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8')), [], path)
 
+    def test_skill_files_name_no_old_database(self):
+        # Change item of the readers of the old engineering database: no skill file names the file
+        # engineering.sqlite3. A command of the resource schema takes the database through $RESOURCE_DB, and each
+        # file with such a command defines RESOURCE_DB.
+        paths = sorted((ROOT / 'skills').glob('*/SKILL.md')) + sorted((ROOT / 'skills').glob('*/references/*.md'))
+        self.assertTrue(paths)
+        users = 0
+        for path in paths:
+            text = path.read_text(encoding='utf-8')
+            name = path.relative_to(ROOT).as_posix()
+            with self.subTest(file=name):
+                self.assertNotIn('engineering.sqlite3', text)
+                self.assertNotIn('RUNTIME_PATH', text)
+                if '"$RESOURCE_DB"' in text:
+                    users += 1
+                    self.assertRegex(text, r'`?RESOURCE_DB`?(:| is) the path of a database of the resource schema')
+        self.assertGreater(users, 0)
+
 
 def section_text(path, heading):
     """The text of the section of PATH from the line HEADING to the next heading of level 2."""

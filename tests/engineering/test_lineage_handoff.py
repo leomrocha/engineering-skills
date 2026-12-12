@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='lineage-01'
 
 
@@ -34,6 +35,7 @@ class LineageHandoff(unittest.TestCase):
         return self.resource('evaluate',dict(id=resource['id'],rev=resource['rev'],snapshot=PIN,
                                             scope=resource['scope'],facts=facts))
 
+    @needs_old_schema
     def test_discipline_decisions_and_history(self):
         for role in ('mechanical-engineer','civil-engineer','independent-technical-reviewer'):
             self.assertNotIn('procedure',self.cmd('scripts/package.py','route',role))
@@ -56,6 +58,7 @@ class LineageHandoff(unittest.TestCase):
         self.assertEqual(self.evaluate(rfc,dict(uri,resolved_uri='https://api.example.org/foo/example-instance'))['outcome'],'FAIL')
         self.assertTrue(rfc['citation']['locator'])
 
+    @needs_old_schema
     def test_lineage_authority_and_private_export_guard(self):
         nasa=self.get('L-NASA-representations')
         self.assertIn('One handbook edition',nasa['details']['source_count'])
@@ -70,7 +73,7 @@ class LineageHandoff(unittest.TestCase):
         self.assertTrue(primary['checks'])
         self.assertIn('adopts',primary['scope'])
         private=self.cwd/'private.sqlite3'
-        common=ROOT/'kb/engineering/engineering.sqlite3'
+        common=DB
         before=hashlib.sha256(common.read_bytes()).digest()
         self.cmd('kb/resources.py','--db',DB,'private-init',private)
         self.cmd('kb/resources.py','--db',DB,'private-add',private,payload=dict(id='event',rev=1,kind='decision',access_scope='PROJECT',

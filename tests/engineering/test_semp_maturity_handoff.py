@@ -6,10 +6,12 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 class SempMaturity(unittest.TestCase):
+    @needs_old_schema
     def test_read_two_example_cells(self):
         def run(path,*args,data=None):
             r=subprocess.run([sys.executable,'-B',ROOT/path,*args],input=json.dumps(data),capture_output=True,text=True,check=True)

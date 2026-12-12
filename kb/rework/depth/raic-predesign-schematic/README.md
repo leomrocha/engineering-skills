@@ -18,4 +18,4 @@ This is a staged corpus exchange, not a published database or release. It adds t
 
 ## Verification
 
-The shipped cases and per-snapshot results are in cases.jsonl and replay.json. From the package root, run `python -B kb/rework/run_depth_cases.py --db kb/engineering/engineering.sqlite3` for the cumulative offline replay.
+The shipped cases and per-snapshot results are in cases.jsonl and replay.json. From the package root, run `python -B kb/rework/run_depth_cases.py --db RESOURCE_DB` (`RESOURCE_DB`: a database file of the old schema that the caller gives) for the cumulative offline replay.

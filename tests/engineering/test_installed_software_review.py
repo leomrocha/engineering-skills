@@ -3,9 +3,11 @@ import json
 from pathlib import Path
 import unittest
 from .test_installed_fhwa_civil_review import call
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 class SoftwareReview(unittest.TestCase):
@@ -21,6 +23,7 @@ class SoftwareReview(unittest.TestCase):
         self.assertEqual(pair['python_package'],'2025.7.22.4.0')
         self.assertAlmostEqual(pair['potential_energy_over_epsilon'],4*((1/1.5)**12-(1/1.5)**6),places=14)
 
+    @needs_old_schema
     def test_published_case_and_local_run_have_distinct_status(self):
         snapshot='software-reference-cases'
         cases=[json.loads(line) for line in (ROOT/'kb/rework/depth'/snapshot/'cases.jsonl').read_text().splitlines()]

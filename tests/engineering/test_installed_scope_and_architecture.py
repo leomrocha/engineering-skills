@@ -1,6 +1,6 @@
 """Check installed decision routes on synthetic project records."""
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class InstalledScopeAndArchitecture(unittest.TestCase):
@@ -19,6 +19,7 @@ class InstalledScopeAndArchitecture(unittest.TestCase):
 
         return source, evaluate
 
+    @needs_old_schema
     def test_common_processes_at_orr(self):
         source, assess = self.procedure('independent-technical-reviewer',
                                         'R-SEH-NTRS-DETAIL-COMMON-PROCESSES-ORR','nasa-common-processes')
@@ -36,6 +37,7 @@ class InstalledScopeAndArchitecture(unittest.TestCase):
                                       'nasa-common-processes')
         reference(facts, 'UNKNOWN')
 
+    @needs_old_schema
     def test_annex_register_at_exact_address(self):
         for annex, product, suffix, correct in [
             ('Annex J', 'ground segment equipment', 'J-C7', 'not applicable in this matrix'),
@@ -50,6 +52,7 @@ class InstalledScopeAndArchitecture(unittest.TestCase):
             assess(dict(annex_disposition=correct), 'UNKNOWN')
             assess(dict(annex_disposition='all project work is approved', register_product_type=product), 'FAIL')
 
+    @needs_old_schema
     def test_canadian_predesign_feasibility(self):
         wait = call('scripts/package.py', 'route', 'architect')
         self.assertEqual(wait['mode'], 'wait')
@@ -69,6 +72,7 @@ class InstalledScopeAndArchitecture(unittest.TestCase):
         self.assertIn('alternatives', assess(absent,'UNKNOWN')['missing_facts'])
         assess(facts,'NOT_APPLICABLE','jurisdictional building-code approval')
 
+    @needs_old_schema
     def test_schematic_handoff_revision(self):
         source, assess = self.procedure('architect','R-ARCH-RAIC-62-SD-READINESS','raic-predesign-schematic')
         self.assertIn('Design Meetings and Approvals', source['locator'])
@@ -85,6 +89,7 @@ class InstalledScopeAndArchitecture(unittest.TestCase):
         assess(dict(facts, program_revision='MUSEUM-R3', program_current=False),'FAIL')
         assess(facts,'NOT_APPLICABLE','statutory approval of a building')
 
+    @needs_old_schema
     def test_french_inventory_attribution(self):
         issuer = 'Région Auvergne-Rhône-Alpes, Inventaire général du patrimoine culturel'
         for catalogue, title, place, period, fabric, rights in [

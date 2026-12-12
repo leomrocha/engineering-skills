@@ -8,9 +8,13 @@ CLI=Path(os.environ.get('SKILLS_CLI_PATH',ROOT/'tooling/node_modules/skills/bin/
 needs_cli=unittest.skipUnless(CLI.is_file(),'skills CLI absent: run `npm ci` in `installers/codex-cli/tooling/`')
 SETUP=ROOT/'adapter/setup.py'
 PACKAGE=ROOT.parents[1]
+sys.path.insert(0,str(PACKAGE/'tests'))
+from old_schema import add_runtime_database,needs_old_schema  # noqa: E402
 
 def build_runtime():
-    """Build the package archive with scripts/package.py build in a temporary folder and extract it."""
+    """Build the package archive with scripts/package.py build in a temporary folder and extract it.
+    The package holds no database: add_runtime_database adds the database file of the old schema that
+    KB_TEST_DB names, else a synthetic database."""
     folder=Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
     atexit.register(shutil.rmtree,folder,True)
     archive=folder/'engineering-skills.zip'
@@ -18,6 +22,7 @@ def build_runtime():
     runtime=folder/'engineering-skills'
     with zipfile.ZipFile(archive) as package:package.extractall(runtime)
     archive.unlink()
+    add_runtime_database(runtime)
     return runtime.resolve()
 
 RUNTIME=Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve() if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime()
@@ -48,6 +53,7 @@ class SetupTests(unittest.TestCase):
         self.tmp=Path(tempfile.mkdtemp(prefix='engineering-skills-setup-'))
     def tearDown(self): shutil.rmtree(self.tmp,ignore_errors=True)
 
+    @needs_old_schema
     @needs_cli
     def test_one_skill_route_from_subdir_restore_when_source_hidden(self):
         hidden=self.tmp/'runtime-source.hidden'
@@ -222,6 +228,7 @@ class SetupTests(unittest.TestCase):
         self.assertNotEqual(binding['installed_kb_sha256'],plan['installed_kb_sha256'])
         self.assertRegex(binding['installed_at'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
 
+    @needs_old_schema
     def test_skill_command_runs_and_logs_info_after_database_record_write(self):
         # A Node.js script that exits with code 0 replaces the Skills CLI: the runner needs no skill copy.
         project=self.tmp/'record-write';project.mkdir();stage=self.tmp/'record-write-stage'

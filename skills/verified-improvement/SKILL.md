@@ -19,7 +19,8 @@ During engineering discussion, obtain write authorization. Use this private log 
     # Source checkout:  tool=skills/verified-improvement/logbook.py
     tool="$PROJECT_ROOT/.agents/skills/verified-improvement/logbook.py"
     store=project-log
-    uv run python -B "$tool" "$store" init --reader reader.json --kb "$PROJECT_ROOT/$RUNTIME_PATH/kb/engineering/engineering.sqlite3" --kb-sha256 DIGEST
+    # RESOURCE_DB: the path of a database of the resource schema that the caller gives.
+    uv run python -B "$tool" "$store" init --reader reader.json --kb "$RESOURCE_DB" --kb-sha256 DIGEST
     echo '{"kind":"test","author":"tester","project":"project-A","case":"case-1","component":"intake","text":"Synthetic replay passed.","outcome":"pass"}' | uv run python -B "$tool" "$store" append
     uv run python -B "$tool" "$store" status
     uv run python -B "$tool" "$store" original 1:1

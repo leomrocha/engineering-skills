@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='systems-reviews-02'
 
 
@@ -30,6 +31,7 @@ class SystemsHandoff(unittest.TestCase):
         return self.call('kb/resources.py','--db',DB,'evaluate',payload=dict(
             id=item['id'],rev=item['rev'],snapshot=PIN,scope=scope or item['scope'],facts=facts))
 
+    @needs_old_schema
     def test_routed_budget_and_task_review(self):
         role='independent-technical-reviewer'
         self.assertNotIn('procedure',self.call('scripts/package.py','route',role))
@@ -53,7 +55,7 @@ class SystemsHandoff(unittest.TestCase):
         self.assertEqual(result['outcome'],'FAIL')
         self.assertTrue(result['source']['locator'])
         self.assertEqual(self.evaluate(task,dict(facts,report_task='T-7'))['outcome'],'PASS')
-        common=ROOT/'kb/engineering/engineering.sqlite3'
+        common=DB
         before=hashlib.sha256(common.read_bytes()).digest()
         localdb=self.work/'private.sqlite3'
         self.call('kb/resources.py','--db',DB,'private-init',localdb)
@@ -63,6 +65,7 @@ class SystemsHandoff(unittest.TestCase):
         self.assertEqual(self.call('kb/resources.py','--db',DB,'private-list',localdb,payload=dict(access_scope='PRIVATE')),[])
         self.assertEqual(hashlib.sha256(common.read_bytes()).digest(),before)
 
+    @needs_old_schema
     def test_authority_of_indexed_passage(self):
         mit=self.get('R-MIT-ASSIGNMENT-HANDOFF')
         self.assertEqual(mit['citation']['publication_type'],'university teaching')

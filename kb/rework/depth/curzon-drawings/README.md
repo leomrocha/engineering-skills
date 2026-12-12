@@ -13,4 +13,4 @@ The collection states access follows the National Railway Museum access policy; 
 
 ## Replay
 
-The packaged cases and results are in cases.jsonl and replay.json. Run `python -B kb/rework/run_depth_cases.py --db kb/engineering/engineering.sqlite3` from the package root.
+The packaged cases and results are in cases.jsonl and replay.json. Run `python -B kb/rework/run_depth_cases.py --db RESOURCE_DB` (`RESOURCE_DB`: a database file of the old schema that the caller gives) from the package root.

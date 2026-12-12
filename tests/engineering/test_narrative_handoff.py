@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='nasa-narrative-04-06'
 NASA=('https://ntrs.nasa.gov/api/citations/20170001761/downloads/20170001761.pdf','3153ae2e53e29452d5997efafe280a5f05cd21b43a047e988a17e1dd5207a38e')
 ESA=('https://archives.esac.esa.int/hsa/legacy/ADP/SPIRE/SPIRE_docs/SPIRE_Internal_Documents/001966_DOC_ESA_PSS%2005%20(all)%20%2B%20BSSC(96)2/PSS-05-03_1_1%20-%20Guide%20to%20the%20software%20requirements%20definition%20phase.pdf','9df8bac50e0ce3cfcd3db081784367484f514a552a205f304782236f4afc2e22')
@@ -26,6 +27,7 @@ class NarrativeHandoff(unittest.TestCase):
         self.assertIn(representation,[(r['url'],r['sha256']) for r in s['citation']['representations']])
         return s['citation']['locator']
 
+    @needs_old_schema
     def test_search_nasa_and_follow(self):
         role=self.cmd('scripts/package.py','route','research-clerk','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
@@ -48,6 +50,7 @@ class NarrativeHandoff(unittest.TestCase):
         self.assertIn('operations_concept',missing['missing_facts'])
         self.assertEqual(self.op('evaluate',**q,facts=dict(facts,operations_concept='considered'))['outcome'],'PASS')
 
+    @needs_old_schema
     def test_esa_historical_locator_and_glossary(self):
         key='R-ESA-SR-USER-TRACE'
         old=self.op('get',id=key,rev=1,snapshot='esa-base-01')
