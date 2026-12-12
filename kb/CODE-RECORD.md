@@ -13,7 +13,7 @@ Record of the `kb/` code and the `installers/` folder at branch `improve/ontolog
 
 Row times: each table of layers 1, 2, 3, 4 and 6 and of the private file of `kb/resource_private.py` has the columns `_created_at` (UTC time of the insert of the row) and `_last_updated_at` (UTC time of the last write of the row). The function `write` of `kb/row_write.py` sets both columns, and each tool writes rows through `write`. No trigger sets them. A row of a database of before the row time columns holds null in both columns. The digests `distribution_digest` and `rows_digest` and the exchange records of `kb/catalog.py` leave out the row time columns. Layer 5 holds no row time columns: the SHA-256 checksum of the snapshot file is the name of the snapshot.
 
-The shipped database `kb/engineering/engineering.sqlite3` holds layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
+Git tracked the file `kb/engineering/engineering.sqlite3` up to the commit that removed it from the tracked files. Git history keeps it. The rebuild of `kb/engineering/ontology.sqlite3` uses an untracked copy as a source. At the base commit, the file held layers 1 to 3 and the FTS5 indexes `statement_fts` and `resource_fts`. Observed row counts at the base commit: 80 `source_document`, 83 `document_edition`, 2,609 `document_section`, 2,702 `source_statement`, 44 `rule_version`, 83 `rule_premise`, 658 `term_alias`, 24 `subject`, 2,827 `resource_revision`, 157 `resource_snapshot`.
 
 ## kb/schema.sql
 
@@ -142,6 +142,7 @@ CLI and read interface of the resource layer. Commands: `build DEST INPUT REVIEW
 | `kb/seed.json`, `kb/example.json` | Seed evidence and rules for `build`; example case for `infer`. |
 | `kb/settings.py` | Paths and keys of the file `.env` at the repository root. Key `APPLY_CHANGES` (function `flag`): the setting `apply_changes` of `kb/improve.py`. Key `AGENT_COMMAND`: the agent command of `kb/benchmark.py`; the environment variable comes before the key of `.env`; the code holds no default value. |
 | `kb/checks.json` | Generic check list and option values of `kb/ontology.py` (`gate`, `closure`, `coverage`, `structure`, `sql-checks`). 13 entries of kind `sql` with the group `lexicon` (IDs `source.lexicon.SET`): `lexicon_namespace`, `lexicon_language`, `entry_in_two_lexicons`, `entry_canonical_form`, `form_without_language`, `entry_language_differs`, `entry_without_sense`, `sense_entry`, `sense_reference`, `form_not_attached`, `translation_not_between_senses`, `translation_between_entities`, `translation_within_one_language`. Each entry holds the query of its set for OntoLex-Lemon lexicons (`lime:Lexicon`), lexical entries, forms, senses and `vartrans` translations in `kb_fact`. Documentation: `kb/ONTOLOGY.md` section "Gate" item 14. |
+| `tests/old_schema.py` | Test helper for a database file of the old schema. `OLD_SCHEMA_DB` is the path that the environment variable `KB_TEST_DB` names, or `None`. The decorator `needs_old_schema` skips a test when `OLD_SCHEMA_DB` is `None`. `add_runtime_database` puts this database, or a synthetic database, into an extracted runtime folder and its key `files`. `build_runtime` builds and extracts the package. No tracked file holds a database of the old schema. |
 | `kb/RELATIONAL.md`, `kb/RESOURCES.md`, `kb/EXTRACT.md`, `kb/IMPROVEMENT-LOOP.md` | Operator documentation of the statement layer, of the resource layer, of the extraction and of the improvement loop. |
 
 ## kb/improve.py
@@ -183,7 +184,7 @@ Improvement loop of a knowledge base. Specification: `kb/IMPROVEMENT-LOOP.md`. T
 
 `resource_store.ONTOLOGY_TABLES` lists the ontology tables; `public_only` accepts them and the tables of `REMOVED_ONTOLOGY_TABLES` (`triage_rule`, `triage_assignment`), so that `init` can drop these tables. `distribution_digest` does not cover them. `resource_rules.contract` refuses a withdrawn case rule. `resource_rules.replay` adds `passage_id` to each step citation when the layer exists.
 
-The shipped database `kb/engineering/engineering.sqlite3` holds the migrated layer: 2,702 `src_source_passage`, 25 `kb_domain`, 427 `kb_entity`, 427 `kb_meaning`, 616 `kb_lexical_form`, 658 `kb_meaning_form`, 44 `kb_inference_rule` of kind `case`. It holds no fact and no OWL 2 RL rule.
+Git tracked the file `kb/engineering/engineering.sqlite3` up to the commit that removed it from the tracked files. It holds the tables of the old schema, with no table that starts with `kb_` or `src_`. Git history keeps it. The rebuild of `kb/engineering/ontology.sqlite3` uses an untracked copy as a source.
 
 ## Gaps for an ontology (state at base commit 41bc16e)
 
@@ -213,7 +214,7 @@ The ontology layer addresses gaps 1 to 7 below. Remaining limits are listed in `
 
 1. Cause: the Skills CLI copies the directory of each skill (`skills/NAME/`). `skills/knowledge-curation/` held only `SKILL.md`. The commands that the skill text calls are in `kb/`, outside the skill directory. The helper `.engineering-skills/run.py` and `binding.json` are written only by `project_setup.py apply`, which needs a repository checkout, a built runtime and the npm tooling.
 2. Fix: `skills/knowledge-curation/scripts/bind_runtime.py` and an identical copy in `skills/knowledge-search/scripts/`. The Skills CLI now installs the script with the skill. The script copies the files listed in `engineering-package.json` from a package root (`--runtime DIR`, required: a local package root, for example a cloned repository; `--project DIR`, default: the current directory) to `.engineering-skills/runtime/VERSION-HASH12`, copies `run.py`, and writes `binding.json`. The tree hash, runtime path and binding fields are the same as in `project_setup.py`. It never replaces a different runtime, helper or binding.
-3. Checks: `tests/test_bind_runtime.py`; a local `npx skills add PATH --skill knowledge-curation` followed by `bind_runtime.py --runtime` and `run.py kb/knowledge.py --db .engineering-skills/runtime/VERSION-HASH12/kb/engineering/engineering.sqlite3 search FHWA-METHOD`.
+3. Checks: `tests/test_bind_runtime.py`; a local `npx skills add PATH --skill knowledge-curation` followed by `bind_runtime.py --runtime` and `run.py kb/knowledge.py --db RESOURCE_DB search FHWA-METHOD`. `RESOURCE_DB` is a database file of the resource schema that the caller gives.
 
 ## Stage `loop` of the improvement loop
 

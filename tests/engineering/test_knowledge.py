@@ -1,6 +1,5 @@
 """Offline tests through the installed knowledge commands."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +7,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB, needs_old_schema  # noqa: E402
 
 
 class Knowledge(unittest.TestCase):
@@ -15,13 +16,17 @@ class Knowledge(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
-        self.db = Path(os.environ.get('KB_TEST_DB', ROOT/'kb/engineering/engineering.sqlite3')).resolve()
+        self.db = OLD_SCHEMA_DB
 
     def cli(self, *args):
         return json.loads(subprocess.check_output(
             [sys.executable,'-B',ROOT/'kb/knowledge.py','--db',self.db,*args],cwd=self.work))
 
+    @needs_old_schema
     def test_citations(self):
+        self.check_citations()
+
+    def check_citations(self):
         seed = json.loads((ROOT/'kb/seed.json').read_text())
         for record in seed['evidence']:
             self.assertEqual(self.cli('search',record['id']),[{k:v for k,v in record.items() if k!='statement_kind'}])
@@ -33,8 +38,9 @@ class Knowledge(unittest.TestCase):
         build=('build','--seed',ROOT/'kb/seed.json')
         self.assertEqual(self.cli(*build)['inserted'],len(seed['evidence'])+len(seed['rules']))
         self.assertEqual(self.cli(*build)['inserted'],0)
-        self.test_citations()
+        self.check_citations()
 
+    @needs_old_schema
     def test_chain(self):
         case = json.loads((ROOT/'kb/example.json').read_text())
         path = self.work/'case.json'
@@ -52,6 +58,7 @@ class Knowledge(unittest.TestCase):
             self.assertEqual(rows['trace']['result'],expected)
             self.assertEqual(result['decision'],'OPEN')
 
+    @needs_old_schema
     def test_oversight_and_enrichment(self):
         case = self.work/'case.json'
         case.write_text(json.dumps(dict(subject='aircraft_design',scopes={'national_oversight':'applicable'},facts={})))

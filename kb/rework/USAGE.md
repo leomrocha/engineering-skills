@@ -8,14 +8,14 @@ The common database includes checked procedures from NASA, ESA and building desi
 
 2. Run `python -B scripts/package.py route architect` to select the role. Select discussion explicitly with `python -B scripts/package.py route architect --mode discussion`. Tool execution remains under the package's authority rules.
 
-3. Search for a source-backed procedure and inspect the scope and revision before using it.
+3. Search for a source-backed procedure and inspect the scope and revision before using it. `RESOURCE_DB` is a database file of the old schema that the caller gives.
 
    ```sh
-   echo '{"term":"programming","method":"keyword"}' | python -B kb/resources.py --db kb/engineering/engineering.sqlite3 discover
-   echo '{"id":"R-SEH-VERIFY-READY","rev":1}' | python -B kb/resources.py --db kb/engineering/engineering.sqlite3 get
+   echo '{"term":"programming","method":"keyword"}' | python -B kb/resources.py --db RESOURCE_DB discover
+   echo '{"id":"R-SEH-VERIFY-READY","rev":1}' | python -B kb/resources.py --db RESOURCE_DB get
    ```
 
-4. Supply case observations as JSON on standard input to `python -B kb/resources.py --db kb/engineering/engineering.sqlite3 evaluate`. The result identifies missing facts, conflicting inputs, the next action, the resource revision and the cited section. The installed examples in `tests/test_installed_procedures.py` exercise verified NASA and historical ESA review paths. Use the colocated Markdown checklist when its ordered presentation helps a reviewer.
+4. Supply case observations as JSON on standard input to `python -B kb/resources.py --db RESOURCE_DB evaluate`. The result identifies missing facts, conflicting inputs, the next action, the resource revision and the cited section. The installed examples in `tests/test_installed_procedures.py` exercise verified NASA and historical ESA review paths. Use the colocated Markdown checklist when its ordered presentation helps a reviewer.
 
 5. Use `source` to obtain the indexed paraphrase and exact original-source locator. For ESA records, retain the original historical pin when replaying an older decision. For new work, compare the matching issued-copy resource and official locator ledger. For NASA, the full publisher edition and the NTRS edition use different pagination. Use the representation pinned by the resource. The 2007 predecessor, NPR directive, and 2016 handbook remain separate.
 
@@ -25,9 +25,9 @@ The common database includes checked procedures from NASA, ESA and building desi
 
 1. Run `python -B -m unittest discover -s tests -v` in the extracted package.
 
-2. Run `python -B kb/rework/verify_rework_cases.py . kb/engineering/engineering.sqlite3 kb/rework/cases.jsonl kb/rework/section-ledger.jsonl` to replay the original section decisions. Run `python -B kb/rework/verify_metrology.py . kb/engineering/engineering.sqlite3` to exercise the bounded material, component, tolerance and thermal expansion examples.
+2. Run `python -B kb/rework/verify_rework_cases.py . RESOURCE_DB kb/rework/cases.jsonl kb/rework/section-ledger.jsonl` to replay the original section decisions. Run `python -B kb/rework/verify_metrology.py . RESOURCE_DB` to exercise the bounded material, component, tolerance and thermal expansion examples.
 
-3. Export canonical rows with `python -B kb/catalog.py --db kb/engineering/engineering.sqlite3 jsonl > common.jsonl` and restore to a fresh path with `python -B kb/catalog.py --db restored.sqlite3 restore common.jsonl`. The canonical JSON Lines file is sufficient for an offline database restore. An independently created SQLite file can have a different physical layout.
+3. Export canonical rows with `python -B kb/catalog.py --db RESOURCE_DB jsonl > common.jsonl` and restore to a fresh path with `python -B kb/catalog.py --db restored.sqlite3 restore common.jsonl`. The canonical JSON Lines file is sufficient for an offline database restore. An independently created SQLite file can have a different physical layout.
 
 4. For byte-identical replay start with the verified 0.4.5 database. Run `python -B kb/rework/rebuild.py cp15.sqlite3 stages`. Continue from `stages/rework-15.sqlite3` through the signed-off depth reviews in parent-digest order. Invoke `python -B kb/rework/add_depth.py prior.sqlite3 next.sqlite3 resources.jsonl seed.json review.json` for each increment. The release recovery bundle automates this chain and verifies every packaged file and the exact ZIP digest.
 
@@ -41,4 +41,4 @@ Select the architect role and discussion mode. The installed building-programmin
 
 The thermal handoff checks model inputs, the requested run period and edition-specific benchmark output. The reported BESTEST-EX values describe a published simulation case. Use a separate project record for observations and request the applicable unit and operating conditions. Run `python -B -m unittest discover -s tests -p test_thermal_handoff.py -v` for the installed examples.
 
-Run all recorded source-depth case inputs against the installed database with `python -B kb/rework/run_depth_cases.py --db kb/engineering/engineering.sqlite3`. Each decision must repeat with the same result and section citation. Each increment also has a historical `replay.json` receipt from its first verified snapshot.
+Run all recorded source-depth case inputs against the installed database with `python -B kb/rework/run_depth_cases.py --db RESOURCE_DB`. Each decision must repeat with the same result and section citation. Each increment also has a historical `replay.json` receipt from its first verified snapshot.

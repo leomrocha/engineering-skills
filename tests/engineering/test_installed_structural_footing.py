@@ -3,13 +3,16 @@ import json
 from pathlib import Path
 import unittest
 from .test_installed_fhwa_civil_review import call
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 SNAPSHOT = 'structural-footing-b2'
 
 
 class StructuralFooting(unittest.TestCase):
+    @needs_old_schema
     def test_worked_quantities_and_limits(self):
         role = call('scripts/package.py','route','structural-engineer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')

@@ -56,12 +56,12 @@ Keep each runtime version at its versioned path. To upgrade, stage a new runtime
 
 ## Runtime checks
 
-From any project directory, use the absolute helper path recorded from the loaded project root rather than assuming the installed skill directory is the runtime root:
+From any project directory, use the absolute helper path recorded from the loaded project root rather than assuming the installed skill directory is the runtime root. `RESOURCE_DB` is a database file of the resource schema that the caller gives:
 
 ```sh
 uv run python -B /path/to/project/.engineering-skills/run.py scripts/package.py route mechanical-engineer --mode local-retrieval
-printf '%s\n' '{"term":"NASA","snapshot":"nasa-base-03"}' | uv run python -B /path/to/project/.engineering-skills/run.py kb/resources.py --db /path/to/project/.engineering-skills/runtime/VERSION/kb/engineering/engineering.sqlite3 discover
-uv run python -B /path/to/project/.engineering-skills/run.py kb/catalog.py --db /path/to/project/.engineering-skills/runtime/VERSION/kb/engineering/engineering.sqlite3 find --method exact R-SEH-NTRS-C4-ORDERED
+printf '%s\n' '{"term":"NASA","snapshot":"nasa-base-03"}' | uv run python -B /path/to/project/.engineering-skills/run.py kb/resources.py --db RESOURCE_DB discover
+uv run python -B /path/to/project/.engineering-skills/run.py kb/catalog.py --db RESOURCE_DB find --method exact R-SEH-NTRS-C4-ORDERED
 ```
 
 An owner-authorized private database path must be explicit and outside the common runtime. Retrieval, skill installation, and discovery do not authorize engineering actions.

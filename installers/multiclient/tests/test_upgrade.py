@@ -14,7 +14,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from test_multiclient import ROOT, RUNTIME, project_modules
+from test_multiclient import ROOT, RUNTIME, needs_old_schema, project_modules
 
 sys.path.insert(0, str(ROOT.parent.parent / 'kb'))
 import row_write  # noqa: E402
@@ -309,6 +309,7 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
         self.set_title(runtime / 'kb/engineering/engineering.sqlite3', key, 'Package title')
         return runtime
 
+    @needs_old_schema
     def test_default_without_answer_runs_update_kbs(self):
         """No option --database and no terminal: the upgrade runs update-kbs on the changed database."""
         project = self.installed_project('default')
@@ -441,6 +442,7 @@ class DatabaseChoiceUpgradeTests(unittest.TestCase):
         self.assertIn('update requires the same or a newer package version', log)
         self.assertNotIn('database choice for the new runtime folder', log)
 
+    @needs_old_schema
     def test_database_write_between_stage_and_apply_reaches_new_runtime(self):
         for choice in ('leave', 'update'):
             with self.subTest(choice=choice):

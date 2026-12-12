@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class ToolsAndAmericas(unittest.TestCase):
@@ -21,6 +21,7 @@ class ToolsAndAmericas(unittest.TestCase):
 
         return citation, check
 
+    @needs_old_schema
     def test_civil_plan_horizon(self):
         _, check = self.assessment('independent-technical-reviewer','nasa-methods-tools','R-SEH-CIVIL-METHODS-TOOLS-MCR')
         facts = dict(process_coverage='through critical design review', project_plan_passage='Methods and tools are planned through CDR in project plan section 4.')
@@ -29,6 +30,7 @@ class ToolsAndAmericas(unittest.TestCase):
         self.assertIn('project_plan_passage',check(dict(process_coverage=facts['process_coverage']),'UNKNOWN')['missing_facts'])
         check(facts,'NOT_APPLICABLE','tool execution approval')
 
+    @needs_old_schema
     def test_annex_o_equipment_tailoring(self):
         product = 'space segment equipment'
         cell = call('kb/table72.py','Annex O',product)
@@ -40,6 +42,7 @@ class ToolsAndAmericas(unittest.TestCase):
         del facts['engineering_complexity']
         self.assertIn('engineering_complexity',check(facts,'UNKNOWN')['missing_facts'])
 
+    @needs_old_schema
     def test_ceren_mona_chavin_scope(self):
         examples = [
             ('CEREN', 'settlement_context', 'farming community','ceremonial centre', dict(fabric='earth')),
@@ -54,6 +57,7 @@ class ToolsAndAmericas(unittest.TestCase):
                 self.assertIn(field,check(other,'UNKNOWN')['missing_facts'])
                 check(other,'NOT_APPLICABLE','different property')
 
+    @needs_old_schema
     def test_us_and_mexico_published_registers(self):
         root = Path(__file__).resolve().parents[2]
         selections = [

@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 def run(script, *args, data=None):
@@ -16,6 +17,7 @@ def run(script, *args, data=None):
 
 
 class Reverification(unittest.TestCase):
+    @needs_old_schema
     def test_agreement(self):
         route = run('scripts/package.py', 'route', 'independent-technical-reviewer',
                     '--mode', 'local-retrieval')

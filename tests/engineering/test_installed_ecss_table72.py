@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 def run(script, *args, data=None):
@@ -16,6 +17,7 @@ def run(script, *args, data=None):
 
 
 class TableAddress(unittest.TestCase):
+    @needs_old_schema
     def test_lookup_and_subitem_selection(self):
         route = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertIn('authorized project owner decides tailoring', route['procedure']['content'])
@@ -46,6 +48,7 @@ class TableAddress(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             run('kb/resources.py', '--db', DB, 'get', data=dict(new, snapshot='ecss-matrix-equipment'))
 
+    @needs_old_schema
     def test_annex_product_columns(self):
         scenarios = [
             ('Annex P', 'space system', '-', 'not applicable in this matrix cell'),

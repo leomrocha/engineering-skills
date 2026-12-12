@@ -1,6 +1,6 @@
 """Review published documentation examples and discovery records offline."""
 import unittest
-from .test_installed_fhwa_civil_review import DB, ROOT, call
+from .test_installed_fhwa_civil_review import DB, ROOT, call, needs_old_schema
 
 
 class DocumentationAndEnrichment(unittest.TestCase):
@@ -19,6 +19,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
 
         return record, citation, check
 
+    @needs_old_schema
     def test_library_catalogue_example(self):
         _, source, check = self.resource('rfc-problem-description', 'R-RFC9457-DOC-HUMAN-TEXT')
         self.assertEqual(source['issuer'], 'IETF')
@@ -31,6 +32,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
         check(title, 'UNKNOWN')
         check(complete, 'NOT_APPLICABLE', 'require both fields in each transmitted message')
 
+    @needs_old_schema
     def test_catalogue_event_glossary(self):
         _, source, check = self.resource('rfc-message-meaning', 'R-RFC5424-DOC-MESSAGE-MEANING')
         self.assertEqual(source['issuer'], 'IETF')
@@ -42,6 +44,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
         check(vocabulary, 'UNKNOWN')
         check(complete, 'NOT_APPLICABLE', 'delivery of an event to a log service')
 
+    @needs_old_schema
     def test_temporary_mailbox_documentation(self):
         _, source, check = self.resource('rfc-mail-status-note', 'R-RFC3463-DOC-DISABLED-MAILBOX')
         self.assertEqual(source['issuer'], 'IETF')
@@ -52,6 +55,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
         check({'mailbox_exists': 'yes'}, 'UNKNOWN')
         check(complete, 'NOT_APPLICABLE', 'disabled mailbox with unspecified duration')
 
+    @needs_old_schema
     def test_wiki_discovery_to_pinned_primary(self):
         record, source, check = self.resource('wiki-interface-reference','R-WIKI-INTERFACE-TOPIC')
         self.assertEqual(record['kind'], 'reference')
@@ -68,13 +72,15 @@ class DocumentationAndEnrichment(unittest.TestCase):
         assess(facts, 'PASS')
         assess(facts, 'NOT_APPLICABLE', record['scope'])
 
+    @needs_old_schema
     def test_existing_dbpedia_link(self):
-        links = call('kb/catalog.py', '--db', ROOT / 'kb/engineering/engineering.sqlite3', 'links', 'DBP-SE')
+        links = call('kb/catalog.py', '--db', DB, 'links', 'DBP-SE')
         related = next(row for row in links if row['predicate'] == 'related_primary' and row['object_id'] == 'NASA-VR')
         self.assertEqual(related['scope'], 'concept identifier')
         self.assertIn('Product verification reports', related['locator'])
         self.assertEqual(related['url'], 'https://www.nasa.gov/reference/5-3-product-verification/')
 
+    @needs_old_schema
     def test_phase_one_standalone_finding(self):
         _, source, check = self.resource('mco-board-finding', 'R-MCO-BOARD-STANDALONE-FINDING')
         self.assertEqual(source['issuer'], 'NASA')
@@ -87,6 +93,7 @@ class DocumentationAndEnrichment(unittest.TestCase):
         check(disposition, 'UNKNOWN')
         check(complete, 'NOT_APPLICABLE', 'new project review board')
 
+    @needs_old_schema
     def test_phase_two_action_record(self):
         _, source, check = self.resource('mco-checklist-action', 'R-MCO2-BOARD-NEGATIVE-RESPONSE')
         self.assertEqual(source['issuer'], 'NASA')

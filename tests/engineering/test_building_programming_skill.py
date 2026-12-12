@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-DB = ROOT / 'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 SNAP = 'building-program-01'
 
 
@@ -29,6 +30,7 @@ class BuildingProgramming(unittest.TestCase):
         return self.run_cli('kb/resources.py','--db',DB,'evaluate',
             payload=dict(args,scope=scope or proc['scope'],facts=facts))
 
+    @needs_old_schema
     def test_architect_decision_authority_site_and_design_release(self):
         role = self.run_cli('scripts/package.py','route','architect')
         self.assertNotIn('procedure', role)
@@ -55,8 +57,9 @@ class BuildingProgramming(unittest.TestCase):
             self.assertNotEqual(r['scope'],missing['scope'])
         self.assertEqual(list(self.work.iterdir()),[])
 
+    @needs_old_schema
     def test_published_room_example(self):
-        p=ROOT/'kb/engineering/engineering.sqlite3'
+        p=DB
         digest=hashlib.sha256(p.read_bytes()).digest()
         facts=dict(area_per_person=dict(unit='ft2/person',value=25),people=dict(unit='people',value=28))
         example=self.evaluate('EXHIBIT',facts)

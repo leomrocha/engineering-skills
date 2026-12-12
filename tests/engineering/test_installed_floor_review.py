@@ -2,10 +2,11 @@
 import json
 from pathlib import Path
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class FloorMemberReview(unittest.TestCase):
+    @needs_old_schema
     def test_published_cases(self):
         route=call('scripts/package.py','route','structural-engineer','--mode','local-retrieval')
         self.assertEqual(route['procedure']['id'],'knowledge-search')

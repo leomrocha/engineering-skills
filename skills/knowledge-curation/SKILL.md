@@ -53,7 +53,7 @@ A Skills CLI install (`npx skills add`) copies only the skill directory. The `kb
 
 This section applies to a database of the resource schema (the tables of `kb/resources.sql`). A build with `kb/build.py` does not use this section.
 
-1. Identify the decision and affected resource revision. Reproduce the gap with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py --db "$PROJECT_ROOT/RUNTIME_PATH/kb/engineering/engineering.sqlite3" evaluate`. `RUNTIME_PATH` is the value `runtime_path` of `.engineering-skills/binding.json`. Record the authorized publisher representation, edition, locator, applicability, rights and the prior outcome.
+1. Identify the decision and affected resource revision. Reproduce the gap with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py --db "$RESOURCE_DB" evaluate`. `RESOURCE_DB` is the path of a database of the resource schema. The caller gives it. The package holds no such file. Record the authorized publisher representation, edition, locator, applicability, rights and the prior outcome.
 
 2. Stage the source seed and resource JSON Lines separately. Encode typed prerequisites, steps, branches, checklist items, required observations and stop conditions. Link reusable records by ID and revision. Keep private observations and draft decisions in the private/project database.
 

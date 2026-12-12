@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='esa-13'
 
 
@@ -21,6 +22,7 @@ class EquationHandoff(unittest.TestCase):
     def calc(self,r,facts):
         return self.call('kb/resources.py','--db',DB,'evaluate',data=dict(id=r['id'],rev=1,snapshot=PIN,scope=r['scope'],facts=facts))
 
+    @needs_old_schema
     def test_equations(self):
         role=self.call('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
@@ -39,6 +41,7 @@ class EquationHandoff(unittest.TestCase):
         practice=self.get('R-ESA-SR-ITEMS-PRACTICE-1')
         self.assertIn('does not establish current project compliance',practice['details']['interpretation'])
 
+    @needs_old_schema
     def test_nasa_locator_and_example_shares(self):
         for tail in ('5','6'):
             for group,page in [('MANAGEMENT','165'),('AUDIT','174')]:

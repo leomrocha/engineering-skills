@@ -1,6 +1,6 @@
 """Review identified NASA examples and ECSS cells through the installed local interface."""
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class AppendixAndMatrix(unittest.TestCase):
@@ -24,6 +24,7 @@ class AppendixAndMatrix(unittest.TestCase):
                 self.assertIn(missing, result['missing_facts'])
         return source
 
+    @needs_old_schema
     def test_contractor_integration(self):
         for number, review, printed in [
             (1, 'MCR', 'Define acquisitions needed'),
@@ -36,6 +37,7 @@ class AppendixAndMatrix(unittest.TestCase):
                                    missing='printed_maturity', outside='project acquisition approval')
             self.assertEqual(citation['issuer'], 'NASA')
 
+    @needs_old_schema
     def test_annex_j_supplier_responsibility(self):
         address = call('kb/table72.py', 'Annex J', 'space segment equipment')
         self.assertEqual(address['page'], 51)
@@ -51,6 +53,7 @@ class AppendixAndMatrix(unittest.TestCase):
                                  outside='blanket project tailoring approval')
             self.assertEqual(source['issuer'], 'ECSS')
 
+    @needs_old_schema
     def test_annex_k_launch_class(self):
         column = 'launch segment element and subsystem'
         address = call('kb/table72.py', 'Annex K', column)
@@ -64,6 +67,7 @@ class AppendixAndMatrix(unittest.TestCase):
             self.review(rid, pins[rid], column, observations, wrong=dict(document_register_route='approved without review'),
                         missing=omitted, outside='physical design certification')
 
+    @needs_old_schema
     def test_adopted_contractor_plan(self):
         stages = [
             ('MCR', 'MCR', 'Our library needs a scan vendor and a catalogue license.',
@@ -82,6 +86,7 @@ class AppendixAndMatrix(unittest.TestCase):
                         wrong=dict(review_stage='another stage'), missing='project_plan_excerpt',
                         outside='project without adoption of this guidance')
 
+    @needs_old_schema
     def test_support_row_navigation(self):
         route = call('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertEqual(route['procedure']['id'], 'knowledge-search')

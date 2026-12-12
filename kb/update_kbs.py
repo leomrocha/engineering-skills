@@ -1,8 +1,8 @@
 """Command update-kbs: add the new package rows to a knowledge base database of the user.
 
 Terms:
-  user database: a knowledge base database of the user, for example kb/engineering/engineering.sqlite3 of the
-    runtime folder of a project.
+  user database: a knowledge base database of the user, for example the database file of a knowledge
+    base in the runtime folder of a project.
   package database: the database file with the same path in a new package.
   installed_at: the UTC time of the install of the user database (key installed_at of the binding file
     .engineering-skills/binding.json).

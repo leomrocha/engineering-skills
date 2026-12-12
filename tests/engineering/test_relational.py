@@ -7,6 +7,8 @@ import tempfile
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 
 
 class Relational(unittest.TestCase):
@@ -19,17 +21,18 @@ class Relational(unittest.TestCase):
     def call(self,script,*args):
         return subprocess.check_output([sys.executable,'-B',ROOT/'kb'/script,*args],cwd=self.work,text=True)
 
+    @needs_old_schema
     def test_exchange_and_search(self):
-        export=self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','jsonl')
+        export=self.call('catalog.py','--db',DB,'jsonl')
         stream=self.work/'fixture.jsonl'
         stream.write_text(export)
         dest=self.work/'restored.sqlite3'
         self.call('catalog.py','--db',dest,'restore',stream)
         self.assertEqual(self.call('catalog.py','--db',dest,'jsonl'),export)
-        triples=self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','triples')
+        triples=self.call('catalog.py','--db',DB,'triples')
         self.assertIn('NASA-VR',triples)
         self.assertEqual(self.call('catalog.py','--db',dest,'triples'),triples)
-        def find(*args):return json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','find',*args))
+        def find(*args):return json.loads(self.call('catalog.py','--db',DB,'find',*args))
         self.assertEqual(find('Ingénierie des systèmes','--method','exact')[0]['statement_id'],'DBP-SE')
         self.assertGreater(len({r['issuer'] for r in find('--subject','verification')}),1)
         for mode in ('keyword','phrase','vector'):
@@ -41,30 +44,32 @@ class Relational(unittest.TestCase):
         old=find('--source','doc-cacb209bedba9bca24a25638','--as-of','2010-01-01')
         self.assertEqual([r['statement_id'] for r in old],['NASA-VER-2007'])
         self.assertEqual(old[0]['applicability'],'unknown')
-        self.assertEqual(json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','links','DBP-SE'))[0]['object_id'],'NASA-VR')
+        self.assertEqual(json.loads(self.call('catalog.py','--db',DB,'links','DBP-SE'))[0]['object_id'],'NASA-VR')
 
+    @needs_old_schema
     def test_project_and_historical_rules(self):
         case=json.loads((ROOT/'kb/example.json').read_text())
         case['scopes']['historical_esa_software']='applicable'
         case['facts'].update(user_requirements_covered=[True],architecture_coverage_recorded=[False])
         path=self.work/'case.json';path.write_text(json.dumps(case))
         project=self.work/'run.sqlite3'
-        self.call('knowledge.py','--db',ROOT/'kb/engineering/engineering.sqlite3','infer',path,'--project-run',project)
+        self.call('knowledge.py','--db',DB,'infer',path,'--project-run',project)
         with sqlite3.connect(project) as db:
             self.assertEqual(db.execute("SELECT upstream_rule_id FROM conclusion_trace WHERE rule_id='trace' AND predicate='method_documented'").fetchone(),('method',))
             self.assertEqual(db.execute("SELECT rule_id,result FROM inference_conclusion WHERE rule_id LIKE 'pss-%' ORDER BY rule_id").fetchall(),[('pss-05-03','PASS'),('pss-05-04','FAIL')])
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
-        with sqlite3.connect((ROOT/'kb/engineering/engineering.sqlite3').as_uri()+'?mode=ro',uri=True) as db:
+        with sqlite3.connect(DB.as_uri()+'?mode=ro',uri=True) as db:
             self.assertFalse(db.execute("SELECT name FROM sqlite_schema WHERE name IN ('evidence','project_observation')").fetchall())
 
+    @needs_old_schema
     def test_bm25_historical_filters_and_corpus(self):
-        rows=json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','find','verification','--subject','verification',
+        rows=json.loads(self.call('catalog.py','--db',DB,'find','verification','--subject','verification',
                         '--publisher','NASA','--as-of','2010-01-01','--applicability','unknown'))
         self.assertEqual([r['statement_id'] for r in rows],['NASA-VER-2007'])
         ed=rows[0]['edition_id']
-        self.assertEqual(json.loads(self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','find','verification','--edition',ed)),rows)
-        self.assertEqual(self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','jsonl'),(ROOT/'kb/corpus.jsonl').read_text())
+        self.assertEqual(json.loads(self.call('catalog.py','--db',DB,'find','verification','--edition',ed)),rows)
+        self.assertEqual(self.call('catalog.py','--db',DB,'jsonl'),(ROOT/'kb/corpus.jsonl').read_text())
         db=self.work/'fresh.sqlite3'
         self.call('catalog.py','--db',db,'restore',ROOT/'kb/corpus.jsonl')
         self.assertEqual(self.call('catalog.py','--db',db,'find','verification'),
-                         self.call('catalog.py','--db',ROOT/'kb/engineering/engineering.sqlite3','find','verification'))
+                         self.call('catalog.py','--db',DB,'find','verification'))

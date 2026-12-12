@@ -1,4 +1,4 @@
-"""Ontology layer of the engineering database kb/engineering/engineering.sqlite3 (environment variable
+"""Ontology layer of a database file of the old schema (environment variable
 KB_TEST_DB)."""
 import json
 import os
@@ -20,7 +20,7 @@ from resource_store import dbopen, get, verify_common  # noqa: E402
 from test_ontology import AS_OF  # noqa: E402
 
 
-@unittest.skip('kb/engineering/engineering.sqlite3 holds the ontology tables under their names before the kb_, src_, tmp_build_ and hist_ prefixes')
+@unittest.skip('a database file of the old schema holds the ontology tables under their names before the kb_, src_, tmp_build_ and hist_ prefixes')
 class ShippedDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

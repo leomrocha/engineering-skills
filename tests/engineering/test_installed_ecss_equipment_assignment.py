@@ -1,9 +1,10 @@
 """Select a pinned ECSS branch using synthetic equipment assignment observations."""
 import unittest
-from .test_installed_faa_assurance_levels import DB, run
+from .test_installed_faa_assurance_levels import DB, run, needs_old_schema
 
 
 class EquipmentAssignment(unittest.TestCase):
+    @needs_old_schema
     def test_assignment_branches(self):
         route = run('scripts/package.py', 'route', 'independent-technical-reviewer', '--mode', 'local-retrieval')
         self.assertIn('If assignment evidence is missing, report UNKNOWN', route['procedure']['content'])

@@ -1,6 +1,6 @@
 """Installed desk reviews using synthetic observations and the released local interface."""
 import unittest
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class DocumentationReview(unittest.TestCase):
@@ -20,6 +20,7 @@ class DocumentationReview(unittest.TestCase):
 
         return source, evaluate
 
+    @needs_old_schema
     def test_harness_assembly_trace(self):
         source, evaluate = self.scenario('electrical-engineer', 'nasa-harness-trace',
                                         'R-NASA-HARNESS-ASSEMBLY-LINK', 'NASA', '§18.2.5, printed p. 75')
@@ -31,6 +32,7 @@ class DocumentationReview(unittest.TestCase):
         self.assertIn('test_record_assembly', missing['missing_facts'])
         evaluate(dict(assembly, test_record_assembly='EDU-104'), 'NOT_APPLICABLE', 'reviewing physical workmanship')
 
+    @needs_old_schema
     def test_workplace_dashboard(self):
         source, evaluate = self.scenario('independent-technical-reviewer', 'osha-program-indicators',
                                         'R-OSHA-PROGRAM-INDICATOR-MIX', 'OSHA', 'Action item 1')
@@ -42,6 +44,7 @@ class DocumentationReview(unittest.TestCase):
         evaluate(counts, 'UNKNOWN')
         evaluate(dict(counts, timely_action_completion='leading'), 'NOT_APPLICABLE', 'site regulatory compliance')
 
+    @needs_old_schema
     def test_document_revision_trigger(self):
         source, evaluate = self.scenario('civil-engineer', 'doe-document-revision-trigger',
                                         'R-DOE-DOCUMENT-BACKLOG-PROCEDURE', 'U.S. Department of Energy',
@@ -54,6 +57,7 @@ class DocumentationReview(unittest.TestCase):
         evaluate(dict(basis, limit_source='applicable document-control procedure'),
                  'NOT_APPLICABLE', 'inspection of a finished structure')
 
+    @needs_old_schema
     def test_historical_opinion_attribution(self):
         source, evaluate = self.scenario('independent-technical-reviewer', 'nspe-historical-opinions',
                                         'R-NSPE-HISTORICAL-QUESTION-TWO', 'NSPE', 'approved May 9, 1995')

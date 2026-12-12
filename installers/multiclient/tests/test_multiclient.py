@@ -18,10 +18,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = ROOT / 'adapter' / 'project_setup.py'
 PACKAGE = ROOT.parents[1]
+sys.path.insert(0, str(PACKAGE / 'tests'))
+from old_schema import add_runtime_database, needs_old_schema  # noqa: E402
 
 
 def build_runtime():
-    """Build the package archive with scripts/package.py build in a temporary folder and extract it."""
+    """Build the package archive with scripts/package.py build in a temporary folder and extract it.
+    The package holds no database: add_runtime_database adds the database file of the old schema that
+    KB_TEST_DB names, else a synthetic database."""
     folder = Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
     atexit.register(shutil.rmtree, folder, True)
     archive = folder / 'engineering-skills.zip'
@@ -31,6 +35,7 @@ def build_runtime():
     with zipfile.ZipFile(archive) as package:
         package.extractall(runtime)
     archive.unlink()
+    add_runtime_database(runtime)
     return runtime.resolve()
 
 
@@ -372,6 +377,7 @@ class MultiClientSetup(unittest.TestCase):
                        '--approval', plan['plan_id']], cwd=project)
         return plan, staged.stderr + applied.stderr
 
+    @needs_old_schema
     def test_skill_command_runs_and_logs_info_after_database_record_write(self):
         project = self.project('record-write')
         self.stage_and_apply(project, 'claude-code', 'record-write-stage')

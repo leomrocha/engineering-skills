@@ -6,7 +6,8 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[2]
-DB=ROOT/'kb/engineering/engineering.sqlite3'
+sys.path.insert(0, str(ROOT / 'tests'))
+from old_schema import OLD_SCHEMA_DB as DB, needs_old_schema  # noqa: E402
 PIN='nasa-tolerance-22'
 
 
@@ -15,6 +16,7 @@ class FullC4(unittest.TestCase):
         r=subprocess.run([sys.executable,'-B',ROOT/path,*args],input=json.dumps(data),text=True,capture_output=True,check=True)
         return json.loads(r.stdout)
 
+    @needs_old_schema
     def test_checklist_workflow(self):
         role=self.cmd('scripts/package.py','route','independent-technical-reviewer','--mode','local-retrieval')
         self.assertEqual(role['procedure']['id'],'knowledge-search')
@@ -38,6 +40,7 @@ class FullC4(unittest.TestCase):
         self.assertEqual(out['outcome'],'PASS')
         self.assertIn('Appendix I',out['source']['locator'])
 
+    @needs_old_schema
     def test_esa_paragraph_to_primary(self):
         results=self.cmd('kb/resources.py','--db',DB,'discover',data=dict(term='required behavior independently of implementation',method='keyword',publisher='ESA',snapshot=PIN))
         hit=next(r for r in results if r['id']=='R-ESA-SR-PASSAGE-ccfaa1642e49da')

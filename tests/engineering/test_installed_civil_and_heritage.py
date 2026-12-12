@@ -2,7 +2,7 @@
 import unittest
 import json
 from pathlib import Path
-from .test_installed_fhwa_civil_review import DB, call
+from .test_installed_fhwa_civil_review import DB, call, needs_old_schema
 
 
 class CivilAndHeritage(unittest.TestCase):
@@ -19,6 +19,7 @@ class CivilAndHeritage(unittest.TestCase):
             return result
         return origin, evaluate
 
+    @needs_old_schema
     def test_churchill_register_dates(self):
         source, assess = self.select('architect','canadian-station-register','R-CRHP-6727-CHRONOLOGY')
         self.assertIn('Recognition > Recognition Date',source['locator'])
@@ -29,6 +30,7 @@ class CivilAndHeritage(unittest.TestCase):
         self.assertIn('formal_recognition',assess(fields,'UNKNOWN')['missing_facts'])
         assess(fields,'NOT_APPLICABLE','present building condition')
 
+    @needs_old_schema
     def test_civil_science_plan(self):
         source, assess = self.select('independent-technical-reviewer','nasa-civil-safety','R-SEH-CIVIL-SYSTEM-SAFETY-ORR')
         self.assertIn('System Safety, ORR, printed p. 281',source['locator'])
@@ -41,6 +43,7 @@ class CivilAndHeritage(unittest.TestCase):
         self.assertIn('project_plan_passage',assess(facts,'UNKNOWN')['missing_facts'])
         assess(facts,'NOT_APPLICABLE','certification that equipment is safe to operate')
 
+    @needs_old_schema
     def test_annex_n_lower_components(self):
         product = 'space segment equipment'
         address = call('kb/table72.py','Annex N',product)
@@ -55,6 +58,7 @@ class CivilAndHeritage(unittest.TestCase):
         missing = assess(dict(register_product_type=product,recorded_annex_applicable=False),'UNKNOWN')
         self.assertIn('lower_components_in_supplier_scope',missing['missing_facts'])
 
+    @needs_old_schema
     def test_volklingen_area_and_condition(self):
         source, assess = self.select('architect','volklingen-heritage','R-ARCH-UNESCO-VOELKLINGEN-RECORD-CONTEXT')
         self.assertEqual(source['issuer'],'UNESCO World Heritage Centre')
@@ -73,6 +77,7 @@ class CivilAndHeritage(unittest.TestCase):
         assess(facts,'UNKNOWN')
         assess(facts,'NOT_APPLICABLE','capacity of an existing building')
 
+    @needs_old_schema
     def test_curzon_drawings_and_signatures(self):
         snapshot = 'curzon-drawings'
         root = Path(__file__).resolve().parents[2]
