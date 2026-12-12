@@ -1754,7 +1754,7 @@ def export_turtle(db, include_derived=False):
     """Turtle text of the entities, labels, definitions and facts.
 
     An entity with an IRI is exported under that IRI in every triple. Labels follow SKOS: per entity and
-    language, one skos:prefLabel (the canonical form of the first meaning by meaning ID), the other forms as
+    language, one skos:prefLabel (the first canonical spelling in code-point order), the other forms as
     skos:altLabel (misspellings as skos:hiddenLabel), and no form in two label properties. An entity with one
     meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
     with skos:definition and kb:inDomain.
@@ -1769,18 +1769,19 @@ def export_turtle(db, include_derived=False):
     for entity, kind in db.execute('SELECT entity_id,kind FROM kb_entity ORDER BY entity_id'):
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
-    for entity, meaning, label, language, form_type in db.execute(
-            'SELECT entity_id,meaning_id,label,language,form_type FROM entity_label ORDER BY entity_id,meaning_id,form_type,label'):
-        slot = labels.setdefault((entity, language), dict(pref=None, alt=[], hidden=[]))
-        if form_type == 'canonical' and slot['pref'] is None:
-            slot['pref'] = label
+    for entity, label, language, form_type in db.execute(
+            'SELECT entity_id,label,language,form_type FROM entity_label'):
+        slot = labels.setdefault((entity, language), dict(canonical=[], alt=[], hidden=[]))
+        if form_type == 'canonical':
+            slot['canonical'].append(label)
         elif form_type == 'misspelling':
             slot['hidden'].append(label)
         else:
             slot['alt'].append(label)
     for (entity, language), slot in labels.items():
         used = set()
-        for predicate, values in (('skos:prefLabel', [slot['pref']] if slot['pref'] else []), ('skos:altLabel', slot['alt']),
+        canonical = sorted(set(slot['canonical']))
+        for predicate, values in (('skos:prefLabel', canonical[:1]), ('skos:altLabel', canonical[1:] + slot['alt']),
                                   ('skos:hiddenLabel', slot['hidden'])):
             for label in values:
                 if label not in used:
