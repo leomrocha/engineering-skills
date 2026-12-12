@@ -25,6 +25,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'kb'))
 import settings  # noqa: E402  (kb/settings.py: .env of the repository root)
+import paths  # noqa: E402  (kb/paths.py: stored paths relative to the root)
 
 WORK = settings.path('IMPROVEMENT_LOOP_WORK', 'tmp/improvement-loop')
 RUN_CONFIG = settings.path('IMPROVEMENT_LOOP_RUN_CONFIG', 'tools/improvement-loop/run-config.json')
@@ -51,7 +52,7 @@ def read_jsonl(path):
 def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    path.write_text(paths.dumps(value, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
 
 
 def targets(path):
@@ -133,7 +134,7 @@ def build_state(out_dir):
 
 
 def emit(value):
-    print(json.dumps(value, ensure_ascii=False))
+    print(paths.dumps(value, ensure_ascii=False))
     sys.stdout.flush()
 
 
@@ -152,7 +153,7 @@ def _write_record(record, value):
     record = Path(record)
     record.parent.mkdir(parents=True, exist_ok=True)
     part = record.with_name(record.name + '.part')
-    part.write_text(json.dumps(value, ensure_ascii=False) + '\n', encoding='utf-8')
+    part.write_text(paths.dumps(value, ensure_ascii=False) + '\n', encoding='utf-8')
     os.replace(part, record)
 
 

@@ -56,6 +56,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
+import paths  # noqa: E402
 from ontology import insert, insert_or_fill  # noqa: E402
 
 KB_FILE = 'kb.json'
@@ -116,12 +117,12 @@ def write_spans(out):
             item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
                       text_sha256=digest, span_count=len(cut), spans=cut)
-        (spans_dir / f"{entry['text']}.spans.json").write_text(json.dumps(record, indent=1, ensure_ascii=False) + '\n')
+        (spans_dir / f"{entry['text']}.spans.json").write_text(paths.dumps(record, indent=1, ensure_ascii=False) + '\n')
         mapping = {item['key']: item['passage_id'] for item in cut}
-        (maps_dir / f"{entry['source']}.json").write_text(json.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
+        (maps_dir / f"{entry['source']}.json").write_text(paths.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
         index[entry['source']] = dict(root=MAP_ROOT, file=f"docling/{entry['text']}", format=fmt, heading=heading,
                                       text=entry['text'], text_sha256=digest, span_count=len(cut))
-    (out / MAP_INDEX).write_text(json.dumps(index, indent=1, sort_keys=True) + '\n')
+    (out / MAP_INDEX).write_text(paths.dumps(index, indent=1, sort_keys=True) + '\n')
     return index
 
 
@@ -296,7 +297,7 @@ def main():
     parser.add_argument('steps', nargs='*', choices=['spans', 'seed', 'load'])
     a = parser.parse_args()
     steps = a.steps or ['spans', 'seed', 'load']
-    print(json.dumps(run(a.out, a.source_list, a.db, steps, a.mode, a.domain, a.domain_label, a.archive, a.add_domain),
+    print(paths.dumps(run(a.out, a.source_list, a.db, steps, a.mode, a.domain, a.domain_label, a.archive, a.add_domain),
                      indent=1, ensure_ascii=False))
 
 

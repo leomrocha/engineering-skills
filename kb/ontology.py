@@ -98,6 +98,7 @@ import sqlite3
 import sys
 
 import passages
+import paths
 from passages import check_options, checks_as_of, spans as cut_spans, valid_as_of
 from relational import identity, insert as insert_legacy
 import shutil
@@ -1289,7 +1290,7 @@ def write_defects(result, path, check, as_of):
     split_defects with the key defects_file (the path)."""
     counts, lists = split_defects(result)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(check=check, as_of=as_of, lists=lists), indent=1, sort_keys=True,
+    path.write_text(paths.dumps(dict(check=check, as_of=as_of, lists=lists), indent=1, sort_keys=True,
                                ensure_ascii=False) + '\n')
     counts['defects_file'] = str(path)
     return counts
@@ -2201,7 +2202,7 @@ def gate(db_path, folder, inputs=None):
             check_owl=run('derived', 'check_owl', owl_record),
             cq=run('derived', 'cq', lambda: gate_cq(db, checks_file, _checks_key(checks_file, checks, 'cq'), 'L2', inputs)),
             violates=db.execute('SELECT count(*) FROM kb_fact WHERE predicate=?', (reasoning.VIOLATION,)).fetchone()[0])
-    (folder / 'gate.json').write_text(json.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
+    (folder / 'gate.json').write_text(paths.dumps(out, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
     return out
 
 
@@ -2286,7 +2287,7 @@ def main():
             roots[name] = folder
         inputs = dict(cq_file=a.cq_file, cq_expect=a.cq_expect, maps_index=a.maps_index, map_roots=roots or None,
                       rules=a.rules)
-        print(json.dumps(gate(a.db, a.out, inputs=inputs), indent=2, sort_keys=True, ensure_ascii=False))
+        print(paths.dumps(gate(a.db, a.out, inputs=inputs), indent=2, sort_keys=True, ensure_ascii=False))
         return
     if a.action == 'owl2rl-seed':
         import owl2rl
@@ -2349,7 +2350,7 @@ def main():
         check = f'source.{a.group}' if a.action == 'sql-checks' else a.action
         result = write_defects(result, a.defects, check, as_of)
         result['options'] = options
-    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    print(paths.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 
 
 def _run(a, db, data, as_of, writes, values):
@@ -2397,7 +2398,7 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'export-records':
             records, occurrences = export_records(db)
             for path, data in ((a.records, records), (a.occurrences, occurrences)):
-                path.write_text(json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
+                path.write_text(paths.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
             result = dict(records=str(a.records), occurrences=str(a.occurrences),
                           counts={k: len(v) for k, v in records.items()}, occurrence_count=len(occurrences['occurrences']))
         elif a.action == 'counts':

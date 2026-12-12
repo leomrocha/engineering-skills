@@ -458,6 +458,7 @@ import time
 import build
 import ontology
 import passages
+import paths
 import settings
 import triage
 
@@ -998,8 +999,8 @@ def max_counts(iteration_count, config):
 
 
 def options_record(iteration, run_config, apply_changes):
-    return dict(iteration=str(Path(iteration).resolve()), iteration_sha256=sha256(iteration),
-                run_config=str(Path(run_config).resolve()), run_config_sha256=sha256(run_config),
+    return dict(iteration=paths.stored(Path(iteration).resolve()), iteration_sha256=sha256(iteration),
+                run_config=paths.stored(Path(run_config).resolve()), run_config_sha256=sha256(run_config),
                 apply_changes=apply_changes)
 
 
@@ -1007,7 +1008,7 @@ def write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + '.part')
-    part.write_text(json.dumps(value, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    part.write_text(paths.dumps(value, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     os.replace(part, path)
 
 
@@ -1026,7 +1027,9 @@ def load_state(out, options):
     if not isinstance(state, dict) or not isinstance(state.get('options'), dict) or not isinstance(
             state.get('first_iteration'), int) or not isinstance(state.get('finished'), list):
         raise Refusal([f'state file {path}: no JSON object with the keys options, first_iteration and finished'])
-    if state['options'] == options:
+    # A state of an earlier version holds absolute paths: paths.portable makes them comparable.
+    if paths.portable(state['options']) == options:
+        state['options'] = options
         return state
     if not state.get('complete'):
         raise Refusal([f'{path}: an unfinished run with other options holds DIR; call the command with its options'])
@@ -1169,7 +1172,7 @@ def write_jsonl(path, records):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + '.part')
-    part.write_text(''.join(json.dumps(record, ensure_ascii=False, sort_keys=True) + '\n' for record in records),
+    part.write_text(''.join(paths.dumps(record, ensure_ascii=False, sort_keys=True) + '\n' for record in records),
                     encoding='utf-8')
     os.replace(part, path)
 
@@ -2537,9 +2540,9 @@ def other_build_folder(build_state, build_out):
         for text, before in build_state_strings(build_state.get(key)):
             if text.startswith('out='):
                 text, before = text[len('out='):], 'out'
-            if not Path(text).is_absolute():
+            if not Path(text).is_absolute() and '/' not in text:
                 continue
-            path = Path(text).resolve()
+            path = paths.local(text).resolve()
             if path == out or out in path.parents:
                 continue
             if before in ('out', '--out'):
@@ -2558,10 +2561,10 @@ def build_rerun_command(build_state, build_out, db, step):
     if missing:
         raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds no value of {", ".join(missing)}; kb/build.py '
                          f'--rerun needs the options of the build')
-    if Path(build_state['db']).resolve() != Path(db).resolve():
+    if paths.local(build_state['db']).resolve() != Path(db).resolve():
         raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds the database {build_state["db"]}; the iteration '
                          f'file names the database {db}')
-    if build_state.get('out') not in (None, '') and Path(build_state['out']).resolve() != Path(build_out).resolve():
+    if build_state.get('out') not in (None, '') and paths.local(build_state['out']).resolve() != Path(build_out).resolve():
         # The iteration runs in place (kb/IMPROVEMENT-LOOP.md, section "Improvement in place"): a copy of a build
         # folder keeps the paths of its original folder in its build state.
         raise ValueError(f'{Path(build_out) / build.STATE_FILE} holds the build folder {build_state["out"]}; the '
@@ -3547,7 +3550,7 @@ def main_evidence(argv, root):
         return 2
     key = dict(kb=None, check=a.check, item=item, cause='content' if a.item is None else 'builder')
     lines, targets = generic_evidence([key], a.findings)
-    print(json.dumps(dict(check=a.check, item=item, targets=targets, lines=len(lines),
+    print(paths.dumps(dict(check=a.check, item=item, targets=targets, lines=len(lines),
                           generic_allowed=len(targets) >= MIN_GENERIC_TARGETS), ensure_ascii=False))
     return 0
 
@@ -4681,7 +4684,7 @@ def main_round(argv, root):
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
-    print(json.dumps(line, ensure_ascii=False, sort_keys=True))
+    print(paths.dumps(line, ensure_ascii=False, sort_keys=True))
     return 0
 
 
@@ -5225,7 +5228,7 @@ def main_round_check(argv, root):
         print('round-check: the probe builds wait: ' + ', '.join(f'{entry["side"]}/{entry["probe"]} '
                                                                  f'({entry["status"]})' for entry in value['waiting']),
               file=sys.stderr)
-    print(json.dumps(value, ensure_ascii=False, sort_keys=True))
+    print(paths.dumps(value, ensure_ascii=False, sort_keys=True))
     return code
 
 
