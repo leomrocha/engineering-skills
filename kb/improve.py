@@ -152,9 +152,9 @@ database of the key db with the frozen checks of step start, the output folder D
 competency query file and the expectation file of BUILD_OUT/build-state.json (keys cq_file and cq_expect) and the map
 index BUILD_OUT/spans/maps/_index.json with the map root out=BUILD_OUT. The command runs the held-out competency
 questions of the key held_out (a competency question SQL file, function ontology.competency) and the tests
-(test_command): with iteration_tests suite the test suite (python -B -m unittest discover -s tests in the repository),
-with iteration_tests kb the tests of the knowledge base (python -B -m unittest discover -s tests/NAME -t tests for the
-folder name NAME of the knowledge base). Without the folder tests/NAME, the measure of the tests holds ran 0 and a
+(test_command): with iteration_tests suite the tests of the folder tests, with iteration_tests kb the tests of the
+folder tests/NAME of the knowledge base (top folder tests). Both leave out the test files of DATABASE_TESTS: their
+results depend on the database content, and the gate measures the same competency queries and OOPS pitfalls. Without the folder tests/NAME, the measure of the tests holds ran 0 and a
 note, and the command runs no test. The key tests.scope of measures.json holds suite or kb. The command copies the
 open_work entries of BUILD_OUT/build-state.json to DIR/iteration-N/measure/open-work.json and writes
 DIR/iteration-N/measure/measures.json. A measure that fails gets the value unavailable, never 0, and the key errors
@@ -167,7 +167,7 @@ DIR/measure-cache/ (measure_store). tree_fingerprint(root, skip_suffixes) gives 
 tree: the SHA-256 of the sorted lines "PATH HASH" of each tracked file and of each untracked file that Git does not
 ignore (git ls-files -s, git status --porcelain -z --untracked-files=all, git hash-object for each changed or untracked
 file; a removed file gives no line), without the files with a suffix of skip_suffixes. A commit of an unchanged
-content keeps the value, also a commit of a removal. Without Git the value is None. Key of the tests (tests_key): the SHA-256 of the fingerprint
+content keeps the value, also a commit of a removal. Without Git the value is None. Key of the tests (tests_key): the SHA-256 of the fingerprint without the database files (tests_fingerprint)
 and of the scope (suite, or kb with the folder name). With the stored file tests-KEY.json, the command takes its
 value, adds reused_from (the path of the stored file) and runs no test; else it runs the tests and writes the file. A
 run without the line "Ran N tests" writes no file. Without a fingerprint, the command runs the tests and stores
@@ -1381,14 +1381,42 @@ MEASURE_CACHE = 'measure-cache'
 START_TESTS = 'start-tests.txt'
 
 
+# Test files whose results depend on the content of a knowledge base database: step gate measures the same competency
+# queries and the same OOPS pitfalls, so the tests of the loop leave these files out (module text, "Reuse of
+# measures"). The key of a stored test result then leaves out the database files (TESTS_SKIP_SUFFIXES).
+DATABASE_TESTS = ('test_competency_queries.py', 'test_oops_pitfalls.py')
+TESTS_SKIP_SUFFIXES = ('.sqlite3',)
+# The runner of the tests of the loop: unittest discovery of START with the top folder TOP, without the test files of
+# the names of the third argument (a comma-separated list), with the output of unittest.TextTestRunner.
+TEST_RUNNER = """
+import os, sys, unittest
+start, top, skip = sys.argv[1], sys.argv[2], set(sys.argv[3].split(','))
+sys.path[:0] = [os.getcwd(), top]
+def keep(suite):
+    kept = unittest.TestSuite()
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            kept.addTest(keep(test))
+            continue
+        module = sys.modules.get(type(test).__module__)
+        if os.path.basename(getattr(module, '__file__', '') or '') not in skip:
+            kept.addTest(test)
+    return kept
+suite = keep(unittest.defaultTestLoader.discover(start, top_level_dir=top))
+sys.exit(0 if unittest.TextTestRunner().run(suite).wasSuccessful() else 1)
+"""
+
+
 def test_command(scope, name=None):
-    """The test command of the scope: suite, the test suite (python -B -m unittest discover -s tests); kb, the tests of
-    the folder tests/NAME of the knowledge base (python -B -m unittest discover -s tests/NAME -t tests)."""
-    command = [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests']
-    if scope == 'kb':
-        command[-1] = f'tests/{name}'
-        command += ['-t', 'tests']
-    return command
+    """The test command of the scope: suite, the tests of the folder tests; kb, the tests of the folder tests/NAME of
+    the knowledge base (top folder tests). Both leave out the test files of DATABASE_TESTS."""
+    start = 'tests' if scope != 'kb' else f'tests/{name}'
+    return [sys.executable, '-B', '-c', TEST_RUNNER, start, 'tests', ','.join(DATABASE_TESTS)]
+
+
+def tests_fingerprint(root):
+    """The content fingerprint of the key of a stored test result: tree_fingerprint without the database files."""
+    return tree_fingerprint(root, TESTS_SKIP_SUFFIXES)
 
 
 def test_measures(root, output, command):
@@ -1451,7 +1479,7 @@ def tests_result(root, output, store, scope, name):
     if scope == 'kb' and not (Path(root) / 'tests' / name).is_dir():
         return dict(ran=0, failures=0, errors=0, skipped=0, failed=[], returncode=None, output=None, scope=scope,
                     note=f'no folder tests/{name}: the command ran no test'), None
-    fingerprint = tree_fingerprint(root)
+    fingerprint = tests_fingerprint(root)
     path = None if fingerprint is None else Path(store) / f'tests-{tests_key(fingerprint, scope, name)}.json'
     stored = stored_value(path) if path else None
     if stored is not None and isinstance(stored.get('tests'), dict):
@@ -4307,7 +4335,7 @@ def new_round(root, rounds, data):
     order, boundary_rule = latin_order(targets, data['seed'], block, row, previous_last)
     return dict(round=len(rounds) + 1, launch=data['launch'], seed=data['seed'], block=block, row=row,
                 targets=targets, order=order, boundary_rule=boundary_rule, commit=head_commit(root),
-                fingerprint=tree_fingerprint(root), start=now(), end=None, check=None, start_tests=None)
+                fingerprint=tests_fingerprint(root), start=now(), end=None, check=None, start_tests=None)
 
 
 def round_start_tests(root, rdir, record):
