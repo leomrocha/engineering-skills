@@ -30,8 +30,12 @@ class TriageRulesTest(unittest.TestCase):
     def test_the_rule_files(self):
         self.assertEqual(self.rules["file"], str(self.kb_file.resolve()))
         self.assertEqual(self.rules["generic_file"], str((FOLDER / "triage_rules.json").resolve()))
-        self.assertEqual([r["triage_rule_id"] for r in self.rules["rules"]],
-                         ["tr-oe-url", "tr-oe-ident-2", "url", "ident", "prefix", "name"])
+        # The build adds rules to the KB file: the order holds, the KB rules first, then the generic rules.
+        kb_ids = [r["triage_rule_id"] for r in json.loads(self.kb_file.read_text())["rules"]]
+        generic_ids = [r["triage_rule_id"] for r in json.loads((FOLDER / "triage_rules.json").read_text())["rules"]]
+        self.assertEqual([r["triage_rule_id"] for r in self.rules["rules"]], kb_ids + generic_ids)
+        self.assertEqual(kb_ids[:2], ["tr-oe-url", "tr-oe-ident-2"])
+        self.assertEqual(generic_ids, ["url", "ident", "prefix", "name"])
 
     def test_each_rule_acts_only_on_the_candidates_that_it_decides(self):
         rows = [candidate("example.org", noise="url"), candidate("rdf", noise="identifier_part"),
@@ -40,9 +44,10 @@ class TriageRulesTest(unittest.TestCase):
                    for row in rows}
         self.assertEqual(decided, {"example.org": "tr-oe-url", "rdf": "tr-oe-ident-2", "prefix ex": "prefix",
                                    "creator name": "name", "ontology": None})
-        self.assertEqual(triage.rule_strings(self.rules["rules"], rows),
-                         {"tr-oe-url": {"example.org"}, "tr-oe-ident-2": {"rdf"}, "url": set(), "ident": set(),
-                          "prefix": {"prefix ex"}, "name": {"creator name"}})
+        expected = {r["triage_rule_id"]: set() for r in self.rules["rules"]}
+        expected.update({"tr-oe-url": {"example.org"}, "tr-oe-ident-2": {"rdf"}, "prefix": {"prefix ex"},
+                         "name": {"creator name"}})
+        self.assertEqual(triage.rule_strings(self.rules["rules"], rows), expected)
 
     def test_the_fixture_gives_a_sample_to_each_generic_rule(self):
         """kb/ontology-engineering/triage_fixture.json holds one entry for each generic rule. read_rule_set runs the
