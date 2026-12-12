@@ -3,7 +3,9 @@
 The command downloads DOWNLOAD_URL to --path only when no file exists at --path. An existing file is never replaced
 and no network call happens for it. Then the command adds or updates one entry of the source list --source-list
 (one JSON object per line, one line per source file). The entry holds: id, path, title, publisher, edition, url,
-download_url, licence, sha256, extraction. path is relative to the folder of the source list, or absolute.
+download_url, licence, sha256, extraction. path is relative to the folder of the source list, or absolute. The
+command writes a relative path when the file and the source list lie inside the repository root, else an absolute
+path.
 extraction is the location of the Docling extraction of the source (a DoclingDocument JSON file), relative to the
 folder of the source list, or null; kb/extract.py writes it (record_extractions), and this command keeps the value of
 an existing entry. The entry has the key id as identity: an entry with the same id is updated, an entry with another
@@ -157,6 +159,20 @@ def read_source_list(list_file):
     return entries
 
 
+# The repository root. A file and a source list inside it get a relative path, also with '..', so that the source list
+# stays valid in another clone of the repository.
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def inside(path, folder):
+    """True when the absolute form of path lies inside folder."""
+    try:
+        Path(path).absolute().resolve().relative_to(Path(folder).resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def entry_path(list_file, entry):
     """Absolute path of the file of an entry. A relative path starts in the folder of the source list."""
     path = Path(entry['path'])
@@ -212,7 +228,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
             status, reason = INVALID_SOURCE, f'read failed: {error.strerror or error}'
     list_dir = Path(list_file).absolute().parent
     stored = os.path.relpath(destination, list_dir)
-    if stored.startswith('..'):
+    if stored.startswith('..') and not (inside(destination, ROOT) and inside(list_dir, ROOT)):
         stored = str(destination)
     old = next((e for e in read_source_list(list_file) if e['id'] == entry_id), {})
     given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence)

@@ -95,6 +95,17 @@ class Acquire(unittest.TestCase):
             acquire.acquire('http://publisher.example/spec.html', self.work / 'copy.bin')
         self.assertEqual(list(self.work.iterdir()), [])
 
+    def test_file_outside_the_list_folder_inside_the_root_gets_a_relative_path(self):
+        root = self.work / 'repo'
+        listing = root / 'kb' / 'demo' / 'sources.jsonl'
+        listing.parent.mkdir(parents=True)
+        path = root / '_local' / 'sources' / 'spec.html'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'owner bytes')
+        with mock.patch.object(acquire, 'ROOT', root):
+            acquire.fetch(self.URL, path, listing, 'S1', title='Spec', publisher='Org', licence='MIT')
+        self.assertEqual(acquire.read_source_list(listing)[0]['path'], '../../_local/sources/spec.html')
+
     def test_existing_file_is_not_downloaded_and_enters_the_list(self):
         path = self.work / 'spec.html'
         path.write_bytes(b'owner bytes')
