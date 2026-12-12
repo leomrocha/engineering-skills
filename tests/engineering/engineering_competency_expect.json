@@ -1,0 +1,1888 @@
+[
+  {
+    "id": "CQ-ENG-software-01",
+    "question": "Which class sub-codes does RFC 3463 define for the enhanced mail system status codes?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "success",
+      "persistent transient failure",
+      "permanent failure"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 172,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.1"
+      },
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 178,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.1"
+      },
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 186,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.1"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-02",
+    "question": "How many subject sub-codes does RFC 3463 define?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 8,
+    "locators": [
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 202,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.2"
+      },
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 256,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.2"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-03",
+    "question": "Which mail system condition does the RFC 3463 status code X.2.2 name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "mailbox full"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 368,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.3"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-04",
+    "question": "Which subject sub-code of RFC 3463 holds the detail code mailbox full?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "mailbox status"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 212,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.2"
+      },
+      {
+        "file": "{source_dir}/rfc3463.html",
+        "line": 368,
+        "source": "ENG-2-IETF-RFC-3463",
+        "section": "section 3.3"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-05",
+    "question": "Which severity levels does the Syslog Protocol (RFC 5424) define?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "emergency",
+      "alert",
+      "critical",
+      "error",
+      "warning",
+      "notice",
+      "informational",
+      "debug"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc5424.html",
+        "line": 564,
+        "source": "ENG-2-IETF-RFC-5424",
+        "section": "section 6.2.1, Table 2"
+      },
+      {
+        "file": "{source_dir}/rfc5424.html",
+        "line": 571,
+        "source": "ENG-2-IETF-RFC-5424",
+        "section": "section 6.2.1, Table 2"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-06",
+    "question": "Which numerical code does the Syslog Protocol (RFC 5424) give to the severity warning?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "{source_dir}/rfc5424.html",
+        "line": 568,
+        "source": "ENG-2-IETF-RFC-5424",
+        "section": "section 6.2.1, Table 2"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-07",
+    "question": "Which fields make up the HEADER of a syslog message in RFC 5424?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "PRI",
+      "VERSION",
+      "TIMESTAMP",
+      "HOSTNAME",
+      "APP-NAME",
+      "PROCID",
+      "MSGID"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc5424.html",
+        "line": 399,
+        "source": "ENG-2-IETF-RFC-5424",
+        "section": "section 6, ABNF"
+      },
+      {
+        "file": "{source_dir}/rfc5424.html",
+        "line": 400,
+        "source": "ENG-2-IETF-RFC-5424",
+        "section": "section 6, ABNF"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-08",
+    "question": "Which members does RFC 9457 define for a problem details object?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "type",
+      "status",
+      "title",
+      "detail",
+      "instance"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1518,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 3.1.1"
+      },
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1537,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 3.1.2"
+      },
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1547,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 3.1.3"
+      },
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1557,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 3.1.4"
+      },
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1567,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 3.1.5"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-09",
+    "question": "Which media types does RFC 9457 use for problem details?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "application/problem+json",
+      "application/problem+xml"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 1409,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "section 1"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-10",
+    "question": "Which RFC does RFC 9457 obsolete?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "RFC 7807"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/rfc9457.html",
+        "line": 13,
+        "source": "ENG-2-IETF-RFC-9457",
+        "section": "abstract"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-11",
+    "question": "Which version number of Semantic Versioning 2.0.0 increments when you add functionality in a backward compatible manner?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "minor version"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/semver.md",
+        "line": 10,
+        "source": "ENG-2-SEMVER-2-0-0",
+        "section": "summary"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-12",
+    "question": "Which role does SWE-050 of the NASA Software Engineering Handbook make responsible for the software requirements?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "project manager"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/NASA-SWEHB-SWE-050.html",
+        "line": 1604,
+        "source": "ENG-2-NASA-SWEHB-SWE-050",
+        "section": "section 1, Requirements"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-software-13",
+    "question": "Which kinds of software component does SWE-050 name for the software requirements?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "COTS",
+      "GOTS",
+      "MOTS",
+      "OSS",
+      "reused software component"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/NASA-SWEHB-SWE-050.html",
+        "line": 1604,
+        "source": "ENG-2-NASA-SWEHB-SWE-050",
+        "section": "section 1, Requirements"
+      }
+    ],
+    "target": "software"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-01",
+    "question": "Which activities make up the requirements step of the FHWA guide Systems Engineering for ITS?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "elicit requirements",
+      "analyze requirements",
+      "document requirements",
+      "validate requirements",
+      "manage requirements",
+      "define acceptance criteria"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 611,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Activities"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 631,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Activities"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-02",
+    "question": "How many activities make up the requirements step of the FHWA guide Systems Engineering for ITS?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 611,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Activities"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 631,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Activities"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-03",
+    "question": "Which outputs does the requirements step of the FHWA guide Systems Engineering for ITS produce?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "system requirements document",
+      "system verification plan",
+      "traceability matrix",
+      "system acceptance criteria"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 649,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Outputs"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 661,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "step table, Outputs"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-04",
+    "question": "Which verification methods does the FHWA guide Systems Engineering for ITS name as the fundamental ways to verify a requirement?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "test",
+      "demonstration",
+      "inspection",
+      "analysis"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 843,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities, Document Requirements"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-05",
+    "question": "How many verification methods does the FHWA guide Systems Engineering for ITS name as the fundamental ways to verify a requirement?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 843,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities, Document Requirements"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-06",
+    "question": "Which quality attributes of good requirements does Table 5 of the FHWA guide Systems Engineering for ITS list?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "necessary",
+      "clear",
+      "complete",
+      "correct",
+      "feasible",
+      "verifiable"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 889,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Table 5"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 914,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Table 5"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-07",
+    "question": "Which requirement classes do the requirements developers identify when they elicit requirements, according to the FHWA guide Systems Engineering for ITS?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "operational requirement",
+      "maintenance requirement",
+      "performance requirement",
+      "security requirement",
+      "environmental requirement"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 738,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities, Elicit Requirements"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 743,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities, Elicit Requirements"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-08",
+    "question": "Which red flag words does the FHWA guide Systems Engineering for ITS give for the quality attribute clear?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "user friendly",
+      "optimum",
+      "real-time",
+      "and/or",
+      "etc."
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 937,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Table 5, Clear"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-09",
+    "question": "Which term does EIA Standard 632 define as something that governs what, how well, and under what conditions a product will achieve a given purpose?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "requirement"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 670,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Overview"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-10",
+    "question": "Which requirements management tools does the FHWA guide Systems Engineering for ITS name for large complex ITS projects?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "DOORS",
+      "Requisite-Pro"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 1031,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities, Manage Requirements"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-11",
+    "question": "Which artifacts have forward traceability from the system requirements in Table 6 of the FHWA guide Systems Engineering for ITS?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "high-level design modules",
+      "low-level design specifications",
+      "system verification tests"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 1236,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Table 6"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 1244,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Table 6"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-12",
+    "question": "Which step follows analysis in the basic steps of requirements definition of the FHWA guide Systems Engineering for ITS?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "documentation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 704,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-13",
+    "question": "Which step comes directly before management in the basic steps of requirements definition of the FHWA guide Systems Engineering for ITS?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "validation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 704,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities"
+      },
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 705,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Activities"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-systems-engineering-14",
+    "question": "Does the FHWA Regulation require requirements for the ITS projects that the Highway Trust Fund funds?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{source_dir}/fhwa-seits-3-3-6-requirements.html",
+        "line": 1179,
+        "source": "ENG-4-FHWA-SEITS-3-3-6",
+        "section": "Policy or Standard for Process Step"
+      }
+    ],
+    "target": "systems-engineering"
+  },
+  {
+    "id": "CQ-ENG-mechanics-01",
+    "question": "Which strain measures does the DAMASK 3.1.0 how-to Stress and Strain Measures compute?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Euler–Almansi strain",
+      "Green–Lagrange strain"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/damask-3-1-stress-strain.html",
+        "line": 497,
+        "source": "ENG-1-DAMASK-3-1-STRESS-STRAIN",
+        "section": "Stress and Strain Measures"
+      },
+      {
+        "file": "{source_dir}/damask-3-1-stress-strain.html",
+        "line": 498,
+        "source": "ENG-1-DAMASK-3-1-STRESS-STRAIN",
+        "section": "Stress and Strain Measures"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-02",
+    "question": "Which stress measures does the DAMASK 3.1.0 how-to Stress and Strain Measures compute?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Cauchy stress",
+      "2nd Piola–Kirchhoff stress"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/damask-3-1-stress-strain.html",
+        "line": 499,
+        "source": "ENG-1-DAMASK-3-1-STRESS-STRAIN",
+        "section": "Stress and Strain Measures"
+      },
+      {
+        "file": "{source_dir}/damask-3-1-stress-strain.html",
+        "line": 500,
+        "source": "ENG-1-DAMASK-3-1-STRESS-STRAIN",
+        "section": "Stress and Strain Measures"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-03",
+    "question": "Which quantity does DAMASK compute from the stress and strain measures under the assumption of monotonous elastic loading?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "strain energy density"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/damask-3-1-stress-strain.html",
+        "line": 502,
+        "source": "ENG-1-DAMASK-3-1-STRESS-STRAIN",
+        "section": "Stress and Strain Measures"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-04",
+    "question": "How many nodes does the model of the OpenSees Example 1.1 truss example hold?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 26,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-05",
+    "question": "How many truss elements does the model of the OpenSees Example 1.1 truss example hold?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 3,
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 26,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-06",
+    "question": "Which solution algorithm does the OpenSees Example 1.1 truss example use?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Linear"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 29,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-07",
+    "question": "Which integrator does the OpenSees Example 1.1 truss example use to advance the solution?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "LoadControl"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 29,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-08",
+    "question": "Which system of equations does the OpenSees Example 1.1 truss example use?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "BandSPD"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 29,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-09",
+    "question": "Which units does the OpenSees Example 1.1 truss example use?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "kips",
+      "in",
+      "sec"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/opensees-examples-primer-truss-example.html",
+        "line": 38,
+        "source": "ENG-3-OPENSEES-TRUSS-EXAMPLE",
+        "section": "Example 1.1, Tcl script"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-10",
+    "question": "Which peridynamics pair styles does the LAMMPS how-to Peridynamics list?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "peri/eps",
+      "peri/lps",
+      "peri/pmb",
+      "peri/ves"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 269,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "Quick Start"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-11",
+    "question": "Which constitutive models does the LAMMPS how-to Peridynamics describe?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "linear peridynamic solid model",
+      "prototype microelastic brittle model",
+      "viscoelastic solid model",
+      "elastic-plastic solid model"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 186,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "contents"
+      },
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 189,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "contents"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-12",
+    "question": "Which optional LAMMPS package holds the peridynamics styles?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "PERI"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 232,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "Quick Start"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-mechanics-13",
+    "question": "Which constitutive model does the pair style of the minimal example of the LAMMPS how-to Peridynamics implement?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "prototype microelastic brittle model"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 246,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "Quick Start, minimal example"
+      },
+      {
+        "file": "{source_dir}/lammps-howto-peri.html",
+        "line": 187,
+        "source": "ENG-1-LAMMPS-HOWTO-PERI",
+        "section": "contents"
+      }
+    ],
+    "target": "mechanics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-01",
+    "question": "Which critical elements of effective aviation safety oversight does the IASA program assess?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "primary aviation legislation",
+      "specific operating regulations",
+      "state civil aviation system and safety oversight functions",
+      "technical personnel qualification and training",
+      "technical guidance, tools and the provision of safety critical information",
+      "licensing, certification, authorization, and approval obligations",
+      "surveillance obligations",
+      "resolution of safety concerns"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-02",
+    "question": "How many critical elements of effective aviation safety oversight does the ICAO Document 9734 give?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 8,
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-03",
+    "question": "Which ICAO document holds the critical elements of effective aviation safety oversight?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Safety Oversight Manual"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-04",
+    "question": "Which organization of the United Nations sets the international aviation safety standards?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "International Civil Aviation Organization"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-05",
+    "question": "Whose ability to adhere to the international safety standards does the IASA program assess?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "country"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-06",
+    "question": "Does the IASA program assess the ability of an individual air carrier?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-07",
+    "question": "Which FAA division administers the IASA program?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "International Programs and Policy Division"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-08",
+    "question": "Which FAA office supports the division that administers the IASA program?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Office of International Aviation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      },
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-09",
+    "question": "Which FAA service holds the division that administers the IASA program?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Flight Standards Service"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-10",
+    "question": "Which FAA organization holds the Flight Standards Service?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Associate Administrator for Aviation Safety"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-11",
+    "question": "Which ICAO convention holds the international standards and recommended practices?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Chicago Convention"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-aeronautics-12",
+    "question": "Which subjects of the standards and practices of the Chicago Convention does the IASA program page name?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "personnel licensing",
+      "operation of aircraft",
+      "airworthiness of aircraft"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/faa-iasa.html",
+        "line": 1459,
+        "source": "ENG-1-FAA-IASA",
+        "section": "IASA program page"
+      }
+    ],
+    "target": "aeronautics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-01",
+    "question": "Which authors wrote the textbook Fundamentals of Numerical Computation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Tobin A. Driscoll",
+      "Richard J. Braun"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 30,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "front page"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-02",
+    "question": "Which programming languages does the online edition of Fundamentals of Numerical Computation offer?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Julia",
+      "MATLAB",
+      "Python"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 30,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "front page"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-03",
+    "question": "How many numbered chapters does Fundamentals of Numerical Computation hold?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 13,
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-04",
+    "question": "Which chapter is chapter 6 of Fundamentals of Numerical Computation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Initial-value problems for ODEs"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-05",
+    "question": "Which chapter is chapter 8 of Fundamentals of Numerical Computation?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Krylov methods in linear algebra"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-06",
+    "question": "Which chapter follows the chapter Linear systems of equations in Fundamentals of Numerical Computation?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Overdetermined linear systems"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-07",
+    "question": "Which chapter comes directly before the chapter Diffusion equations in Fundamentals of Numerical Computation?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Boundary-value problems"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-08",
+    "question": "Which chapter number does the chapter Roots of nonlinear equations have in Fundamentals of Numerical Computation?",
+    "level": "L2",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-09",
+    "question": "Which chapters lie between chapter 7 and chapter 10 of Fundamentals of Numerical Computation?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Krylov methods in linear algebra",
+      "Global function approximation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-10",
+    "question": "Which back matter parts does Fundamentals of Numerical Computation hold?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "appendices",
+      "glossary",
+      "index"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-11",
+    "question": "Which front matter parts does Fundamentals of Numerical Computation hold?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "how to use this book",
+      "preface",
+      "key language differences"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 27,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "table of contents"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-mathematics-12",
+    "question": "Does the online edition of Fundamentals of Numerical Computation offer a Python version?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{source_dir}/driscoll-braun-fundamentals-of-numerical-computation.html",
+        "line": 30,
+        "source": "ENG-3-DRISCOLL-BRAUN-FNC",
+        "section": "front page"
+      }
+    ],
+    "target": "mathematics"
+  },
+  {
+    "id": "CQ-ENG-physics-01",
+    "question": "Which method does EnergyPlus 24.1 use to calculate conduction transfer functions?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "state space method"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-engineering-reference-conduction-through-the-walls.html",
+        "line": 182,
+        "source": "ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS",
+        "section": "Calculation of Conduction Transfer Functions"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-02",
+    "question": "Which method did BLAST use to calculate conduction transfer functions?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Laplace method"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-engineering-reference-conduction-through-the-walls.html",
+        "line": 185,
+        "source": "ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS",
+        "section": "Calculation of Conduction Transfer Functions"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-03",
+    "question": "Which elements replace the higher order terms of a response factor solution with flux history terms, according to the EnergyPlus Engineering Reference?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "conduction transfer function"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-engineering-reference-conduction-through-the-walls.html",
+        "line": 126,
+        "source": "ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS",
+        "section": "Conduction Transfer Function Module"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-04",
+    "question": "Which allowable choices does EnergyPlus 24.1 give for the field Number of Timesteps per Hour?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "10",
+      "12",
+      "15",
+      "20",
+      "30",
+      "60"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-input-output-reference-simulation-parameters.html",
+        "line": 214,
+        "source": "ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS",
+        "section": "Timestep, Field: Number of Timesteps per Hour"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-05",
+    "question": "Which terrain values does EnergyPlus 24.1 accept in the field Terrain of the Building object?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Country",
+      "Suburbs",
+      "City",
+      "Ocean",
+      "Urban"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-input-output-reference-simulation-parameters.html",
+        "line": 437,
+        "source": "ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS",
+        "section": "Building, Field: Terrain"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-06",
+    "question": "Which terrain description does EnergyPlus 24.1 give for the terrain value Ocean?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Ocean, Bayou flat country"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-input-output-reference-simulation-parameters.html",
+        "line": 458,
+        "source": "ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS",
+        "section": "Building, Field: Terrain"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-07",
+    "question": "Which standard defines the BESTEST validation of the Modelica Buildings library?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ANSI/ASHRAE Standard 140-2007"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/modelica-buildings-6-0-0-bestest.html",
+        "line": 99,
+        "source": "ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+        "section": "package description"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-08",
+    "question": "Which model is the basic model of the BESTEST package of the Modelica Buildings library?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Case600FF"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/modelica-buildings-6-0-0-bestest.html",
+        "line": 91,
+        "source": "ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+        "section": "package description"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-09",
+    "question": "Which PI controller controls heating and cooling in the BESTEST models of the Modelica Buildings library?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "LimPID"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/modelica-buildings-6-0-0-bestest.html",
+        "line": 120,
+        "source": "ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+        "section": "package description"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-10",
+    "question": "Which quantities does the BESTEST script of the Modelica Buildings library compare for free floating cases?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "annual hourly integrated minimum zone air temperature",
+      "annual hourly integrated maximum zone air temperature",
+      "annual mean zone air temperature"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/modelica-buildings-6-0-0-bestest.html",
+        "line": 105,
+        "source": "ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+        "section": "package description"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-11",
+    "question": "Which number of states in a reference material does the constant nStaRef of the BESTEST package give?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 6,
+    "locators": [
+      {
+        "file": "{source_dir}/modelica-buildings-6-0-0-bestest.html",
+        "line": 182,
+        "source": "ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+        "section": "package contents"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-physics-12",
+    "question": "Does EnergyPlus scale the matrix row norm when it calculates L for the exponential matrix?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "{source_dir}/energyplus-24-1-engineering-reference-conduction-through-the-walls.html",
+        "line": 237,
+        "source": "ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS",
+        "section": "Calculation of Conduction Transfer Functions"
+      }
+    ],
+    "target": "physics"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-01",
+    "question": "Which steps make up the six-step process of architectural programming of the WBDG?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "research the project type",
+      "establish goals and objectives",
+      "gather relevant information",
+      "identify strategies",
+      "determine quantitative requirements",
+      "summarize the program"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 685,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "A Six-Step Process"
+      },
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 690,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "A Six-Step Process"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-02",
+    "question": "Which step follows establish goals and objectives in the six-step process of architectural programming of the WBDG?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "gather relevant information"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 686,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "A Six-Step Process"
+      },
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 687,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "A Six-Step Process"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-03",
+    "question": "Which categories of goals does the programmer address in the step establish goals and objectives of the WBDG six-step process?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "organizational goals",
+      "form and image goals",
+      "function goals",
+      "economic goals",
+      "time goals",
+      "management goals"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 708,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "2) Establish Goals and Objectives"
+      },
+      {
+        "file": "{source_dir}/WBDG-architectural-programming.html",
+        "line": 713,
+        "source": "ENG-2-WBDG-ARCH-PROGRAMMING",
+        "section": "2) Establish Goals and Objectives"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-04",
+    "question": "How many standards does the Secretary of the Interior's Standards and Guidelines for Architectural and Engineering Documentation give?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 4,
+    "locators": [
+      {
+        "file": "{source_dir}/nps-soi-standards-architectural-engineering-documentation.html",
+        "line": 435,
+        "source": "ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION",
+        "section": "Standards"
+      },
+      {
+        "file": "{source_dir}/nps-soi-standards-architectural-engineering-documentation.html",
+        "line": 441,
+        "source": "ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION",
+        "section": "Standards"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-05",
+    "question": "Which standard for architectural and engineering documentation requires materials that are readily reproducible, durable, and in standard sizes?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Standard III"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/nps-soi-standards-architectural-engineering-documentation.html",
+        "line": 439,
+        "source": "ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION",
+        "section": "Standards"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-06",
+    "question": "Which direct superclasses does CIDOC CRM 7.1.3 give to the class Human-Made Object?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Physical Object",
+      "Physical Human-Made Thing"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 782,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "class E22"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-07",
+    "question": "Which classes are ancestors of the class Human-Made Object in CIDOC CRM 7.1.3?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Physical Object",
+      "Physical Human-Made Thing",
+      "Physical Thing",
+      "Human-Made Thing",
+      "Legal Object",
+      "Thing",
+      "Persistent Item",
+      "CRM Entity"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 782,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "class E22"
+      },
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 683,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "class E18"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-08",
+    "question": "Which class does CIDOC CRM 7.1.3 give as the domain of the property has produced?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Production"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 7129,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "property P108"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-09",
+    "question": "Which class does CIDOC CRM 7.1.3 give as the range of the property has produced?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Physical Human-Made Thing"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 5216,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "property P108"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-10",
+    "question": "Which superproperties does CIDOC CRM 7.1.3 give to the property has produced?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "has modified",
+      "brought into existence"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 7131,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "property P108"
+      },
+      {
+        "file": "{source_dir}/cidoc-crm-7-1-3.rdf",
+        "line": 6322,
+        "source": "ENG-3-CIDOC-CRM-7-1-3",
+        "section": "property P108"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-11",
+    "question": "Which establishment year does the Jamaica National Heritage Trust give for the Mona Estate?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 1681,
+    "locators": [
+      {
+        "file": "{source_dir}/eng-5-jnht-mona-great-house.html",
+        "line": 624,
+        "source": "ENG-5-JNHT-MONA-GREAT-HOUSE",
+        "section": "Mona Great House"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-12",
+    "question": "Which architectural style does Mona Great House have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Jamaican Georgian architecture"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/eng-5-jnht-mona-great-house.html",
+        "line": 623,
+        "source": "ENG-5-JNHT-MONA-GREAT-HOUSE",
+        "section": "Mona Great House"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-13",
+    "question": "How many rooms does Mona Great House have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 13,
+    "locators": [
+      {
+        "file": "{source_dir}/eng-5-jnht-mona-great-house.html",
+        "line": 623,
+        "source": "ENG-5-JNHT-MONA-GREAT-HOUSE",
+        "section": "Mona Great House"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-14",
+    "question": "Which railway does the VIA Rail - Canadian National Railway Station at Churchill serve as the terminus of?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Hudson Bay Railway"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/eng-5-crhp-6727-churchill-station.html",
+        "line": 36,
+        "source": "ENG-5-CRHP-6727-CHURCHILL-STATION",
+        "section": "Description of historic place"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  },
+  {
+    "id": "CQ-ENG-architecture-and-heritage-15",
+    "question": "Which act gives the heritage designation of the VIA Rail - Canadian National Railway Station at Churchill?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Heritage Railway Stations Protection Act"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/eng-5-crhp-6727-churchill-station.html",
+        "line": 293,
+        "source": "ENG-5-CRHP-6727-CHURCHILL-STATION",
+        "section": "Recognition"
+      }
+    ],
+    "target": "architecture-and-heritage"
+  }
+]
