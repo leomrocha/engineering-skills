@@ -1,0 +1,796 @@
+{
+ "rules": [
+  {
+   "triage_rule_id": "kb-url-documents",
+   "test": {
+    "noise": [
+     "url"
+    ],
+    "document_id": [
+     "doc:ENG-2-IETF-RFC-5424",
+     "doc:ENG-2-IETF-RFC-9457",
+     "doc:ENG-2-RAIC-CHOP-6-1",
+     "doc:ENG-2-WBDG-ARCH-PROGRAMMING",
+     "doc:ENG-3-CIDOC-CRM-7-1-3",
+     "doc:ENG-5-INAH-MONUMENTOS-CATALOGADOS"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the candidate holds a URL part (noise class url) in a document of the engineering source list",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-ident-documents",
+   "test": {
+    "noise": [
+     "identifier_part"
+    ],
+    "document_id": [
+     "doc:ENG-1-DAMASK-3-1-STRESS-STRAIN",
+     "doc:ENG-1-LAMMPS-HOWTO-PERI",
+     "doc:ENG-2-IETF-RFC-3463",
+     "doc:ENG-2-IETF-RFC-5424",
+     "doc:ENG-2-IETF-RFC-9457",
+     "doc:ENG-2-NASA-SWEHB-SWE-050",
+     "doc:ENG-2-RAIC-CHOP-6-1",
+     "doc:ENG-2-SEMVER-2-0-0",
+     "doc:ENG-3-CIDOC-CRM-7-1-3",
+     "doc:ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION",
+     "doc:ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS",
+     "doc:ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS",
+     "doc:ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST",
+     "doc:ENG-5-CRHP-6727-CHURCHILL-STATION",
+     "doc:ENG-5-INAH-MONUMENTOS-CATALOGADOS",
+     "doc:ENG-5-NPS-HABS-HAER-HALS-COLLECTION"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "the candidate holds a part of an identifier, a formula or a code example (noise class identifier_part) in a document of the engineering source list",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-crm-code",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-CIDOC-CRM-7-1-3"
+    ],
+    "method": [
+     "statistical"
+    ],
+    "prefix": [
+     "e1 ",
+     "e10 ",
+     "e11 ",
+     "e12 ",
+     "e13 ",
+     "e14 ",
+     "e15 ",
+     "e16 ",
+     "e17 ",
+     "e18 ",
+     "e19 ",
+     "e2 ",
+     "e21 ",
+     "e22 ",
+     "e24 ",
+     "e25 ",
+     "e26 ",
+     "e27 ",
+     "e28 ",
+     "e29 ",
+     "e3 ",
+     "e30 ",
+     "e31 ",
+     "e32 ",
+     "e33 ",
+     "e35 ",
+     "e36 ",
+     "e39 ",
+     "e4 ",
+     "e41 ",
+     "e42 ",
+     "e5 ",
+     "e52 ",
+     "e53 ",
+     "e54 ",
+     "e55 ",
+     "e56 ",
+     "e57 ",
+     "e58 ",
+     "e59 ",
+     "e6 ",
+     "e60 ",
+     "e61 ",
+     "e62 ",
+     "e63 ",
+     "e64 ",
+     "e65 ",
+     "e66 ",
+     "e67 ",
+     "e68 ",
+     "e69 ",
+     "e7 ",
+     "e70 ",
+     "e71 ",
+     "e72 ",
+     "e73 ",
+     "e74 ",
+     "e77 ",
+     "e78 ",
+     "e79 ",
+     "e8 ",
+     "e80 ",
+     "e81 ",
+     "e83 ",
+     "e85 ",
+     "e86 ",
+     "e87 ",
+     "e89 ",
+     "e9 ",
+     "e90 ",
+     "e92 ",
+     "e93 ",
+     "e94 ",
+     "e95 ",
+     "e96 ",
+     "e97 ",
+     "e98 ",
+     "e99 ",
+     "p1 ",
+     "p101 ",
+     "p102 ",
+     "p103 ",
+     "p104 ",
+     "p107 ",
+     "p121 ",
+     "p122 ",
+     "p129 ",
+     "p130 ",
+     "p132 ",
+     "p133 ",
+     "p137 ",
+     "p138 ",
+     "p139 ",
+     "p14 ",
+     "p140 ",
+     "p140i ",
+     "p141 ",
+     "p143 ",
+     "p144 ",
+     "p144i ",
+     "p156 ",
+     "p156i ",
+     "p157 ",
+     "p16 ",
+     "p160 ",
+     "p161 ",
+     "p168 ",
+     "p169i ",
+     "p170i ",
+     "p171 ",
+     "p173 ",
+     "p176 ",
+     "p177 ",
+     "p182 ",
+     "p185 ",
+     "p19 ",
+     "p190 ",
+     "p196 ",
+     "p2 ",
+     "p20 ",
+     "p21 ",
+     "p22 ",
+     "p23 ",
+     "p24i ",
+     "p25i ",
+     "p26 ",
+     "p27 ",
+     "p28 ",
+     "p29 ",
+     "p2i ",
+     "p3 ",
+     "p30i ",
+     "p32 ",
+     "p33 ",
+     "p34i ",
+     "p35 ",
+     "p37 ",
+     "p39i ",
+     "p4 ",
+     "p40 ",
+     "p41i ",
+     "p42 ",
+     "p45 ",
+     "p46 ",
+     "p48 ",
+     "p49 ",
+     "p50 ",
+     "p51 ",
+     "p52 ",
+     "p53 ",
+     "p53i ",
+     "p54 ",
+     "p55 ",
+     "p56i ",
+     "p59 ",
+     "p62 ",
+     "p65 ",
+     "p67 ",
+     "p69 ",
+     "p7 ",
+     "p75 ",
+     "p75i ",
+     "p81 ",
+     "p82 ",
+     "p89 ",
+     "p90 ",
+     "p96 ",
+     "p97 ",
+     "p98 ",
+     "p98i "
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "word sequence of the CIDOC CRM file that starts with the code of a CIDOC CRM class or property (E or P and a number)",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-crm-phrase",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-CIDOC-CRM-7-1-3"
+    ],
+    "method": [
+     "statistical"
+    ],
+    "prefix": [
+     "instance of ",
+     "instances of ",
+     "another instance",
+     "respective instance",
+     "examples the ",
+     "examples of the ",
+     "inverse property ",
+     "note this ",
+     "note of the ",
+     "property this ",
+     "property is ",
+     "property associates ",
+     "property identifies ",
+     "property links ",
+     "property describes ",
+     "property allows",
+     "property implies",
+     "property records ",
+     "property specifies ",
+     "property establishes ",
+     "property will ",
+     "property relates ",
+     "property enables ",
+     "property can ",
+     "property does ",
+     "property generalises",
+     "property in ",
+     "property assigned ",
+     "quantification ",
+     "logic of ",
+     "path from ",
+     "detailed path",
+     "developed path",
+     "fully developed path ",
+     "indirect path",
+     "scope note this",
+     "many ",
+     "silver cup",
+     "ms sinai",
+     "sinai greek",
+     "queen elizabeth",
+     "martin doerr",
+     "th ",
+     "st ",
+     "nd ",
+     "class comprises",
+     "fictitious "
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "word sequence of the CIDOC CRM file that starts with a phrase of the scope notes, a date or an example name of the rule list",
+   "sample": {
+    "seed": "s1",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-1-damask-3-1-stress-strain-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-1-DAMASK-3-1-STRESS-STRAIN"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-1-DAMASK-3-1-STRESS-STRAIN that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 1,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-1-faa-iasa-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-1-FAA-IASA"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-1-FAA-IASA that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 32,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-1-lammps-howto-peri-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-1-LAMMPS-HOWTO-PERI"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-1-LAMMPS-HOWTO-PERI that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-ietf-rfc-3463-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-IETF-RFC-3463"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-IETF-RFC-3463 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-ietf-rfc-5424-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-IETF-RFC-5424"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-IETF-RFC-5424 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-ietf-rfc-9457-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-IETF-RFC-9457"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-IETF-RFC-9457 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 42,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-nasa-swehb-swe-050-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-NASA-SWEHB-SWE-050"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-NASA-SWEHB-SWE-050 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-raic-chop-6-1-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-RAIC-CHOP-6-1"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-RAIC-CHOP-6-1 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-raic-chop-6-2-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-RAIC-CHOP-6-2"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-RAIC-CHOP-6-2 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 41,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-semver-2-0-0-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-SEMVER-2-0-0"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-SEMVER-2-0-0 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 17,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-wbdg-arch-programming-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-WBDG-ARCH-PROGRAMMING"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-WBDG-ARCH-PROGRAMMING that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 48,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-2-wbdg-commissioning-documents-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-2-WBDG-COMMISSIONING-DOCUMENTS"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-2-WBDG-COMMISSIONING-DOCUMENTS that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-3-cidoc-crm-7-1-3-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-CIDOC-CRM-7-1-3"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-3-CIDOC-CRM-7-1-3 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-3-fhwa-steel-bridge-design-handbook-hif-16-002-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-FHWA-STEEL-BRIDGE-DESIGN-HANDBOOK-HIF-16-002"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-3-FHWA-STEEL-BRIDGE-DESIGN-HANDBOOK-HIF-16-002 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 4,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-3-nps-soi-arch-eng-documentation-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-3-NPS-SOI-ARCH-ENG-DOCUMENTATION that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 67,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-3-opensees-truss-example-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-3-OPENSEES-TRUSS-EXAMPLE"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-3-OPENSEES-TRUSS-EXAMPLE that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 25,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-4-energyplus-24-1-engref-conduction-walls-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-4-ENERGYPLUS-24-1-ENGREF-CONDUCTION-WALLS that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 43,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-4-energyplus-24-1-ior-simulation-parameters-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-4-ENERGYPLUS-24-1-IOR-SIMULATION-PARAMETERS that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-4-fhwa-seits-3-3-6-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-4-FHWA-SEITS-3-3-6"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-4-FHWA-SEITS-3-3-6 that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 27,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-4-modelica-buildings-6-0-0-bestest-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-4-MODELICA-BUILDINGS-6-0-0-BESTEST that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 1,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-5-crhp-6727-churchill-station-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-5-CRHP-6727-CHURCHILL-STATION"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-5-CRHP-6727-CHURCHILL-STATION that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 26,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-5-inah-monumentos-catalogados-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-5-INAH-MONUMENTOS-CATALOGADOS"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-5-INAH-MONUMENTOS-CATALOGADOS that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 100,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-5-jnht-mona-great-house-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-5-JNHT-MONA-GREAT-HOUSE"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-5-JNHT-MONA-GREAT-HOUSE that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 23,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-5-nps-habs-haer-hals-collection-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-5-NPS-HABS-HAER-HALS-COLLECTION"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-5-NPS-HABS-HAER-HALS-COLLECTION that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 1,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  },
+  {
+   "triage_rule_id": "kb-rest-eng-5-palladio-scamozzi-2003-itinerary-r2",
+   "test": {
+    "document_id": [
+     "doc:ENG-5-PALLADIO-SCAMOZZI-2003-ITINERARY"
+    ],
+    "method": [
+     "statistical"
+    ]
+   },
+   "decision": "not_a_term",
+   "reason": "statistical word sequence of doc:ENG-5-PALLADIO-SCAMOZZI-2003-ITINERARY that the reading of this build gave no meaning",
+   "sample": {
+    "seed": "s2",
+    "size": 35,
+    "terms": 0,
+    "checked_on": "2026-12-12"
+   }
+  }
+ ]
+}
