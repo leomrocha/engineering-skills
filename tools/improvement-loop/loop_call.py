@@ -36,6 +36,7 @@ Output line (the contract of the workflow script; change no key):
   exit_code   exit code of kb/improve.py from the record file (-2 with --state-only, -1 when the process ended
               without an exit code)
   complete    true when DIR/state.json holds complete true for this run
+  unfinished_steps  current iteration steps recorded as failed or not done, with the recorded reason
   iteration   the current iteration number
   loop_step   the step where kb/improve.py stopped ("" when none)
   wait        "none", "build" (step content-change waits for a build without the status complete), "builder" (open
@@ -57,7 +58,7 @@ waits for the files of its agents)."""
 from pathlib import Path
 import sys
 
-from common import ROOT, build_state, emit, find_live_call, read_json, read_jsonl, run_paths, start_detached, \
+from common import HELD_OUT, ROOT, WORK, build_state, emit, find_live_call, read_json, read_jsonl, run_paths, start_detached, \
     targets, wait_detached
 
 path, index, run, prefix = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
@@ -68,6 +69,22 @@ code = -2
 end_wait_refused = None
 state_only = '--state-only' in sys.argv[5:]
 iteration_path, run_config_path, continued_run = run_paths(kb['loop_dir'], run)
+if not state_only:
+    request = read_json(iteration_path)
+    entries = request.get('iterations') if isinstance(request, dict) else None
+    if not isinstance(entries, list) or len(entries) != 1:
+        raise ValueError('the workflow requires one iteration of the selected knowledge base')
+    entry = entries[0]
+    for key in ('kb', 'db', 'build_out'):
+        if (not isinstance(entry.get(key), str)
+                or (ROOT / entry[key]).resolve() != (ROOT / kb[key]).absolute()):
+            raise ValueError(f'iteration file does not use the selected {key}')
+    if entry.get('held_out'):
+        held = (ROOT / entry['held_out']).absolute()
+        if not held.is_relative_to(HELD_OUT / kb['name']) or held != held.resolve() or held.suffix != '.sql':
+            raise ValueError('held-out file outside selected knowledge base')
+    if 'generalization' in entry or 'round' in request:
+        raise ValueError('workflow iteration file includes an independent round or generalization request')
 if continued_run is not None:
     print(f"loop_call.py: LOOP_DIR/state.json holds the unfinished run {continued_run} (complete false). The tool "
           f"continues that run with --iteration {iteration_path} and --run-config {run_config_path}, and does not use "
@@ -79,12 +96,17 @@ if '--end-wait' in sys.argv[5:] and not attached:
     before_stop = before.get('stopped_at') or {}
     if before_stop.get('step') == 'content-change':
         number = before_stop.get('iteration', before.get('iteration') or 0)
+        if type(number) is not int or number < 1:
+            raise ValueError('invalid iteration number in the loop state')
         wait_file = loop_dir / f'iteration-{number}' / 'content-change' / 'end-wait.json'
+        if wait_file.absolute() != wait_file.resolve():
+            raise ValueError('end-wait path contains a symlink')
         wait_file.parent.mkdir(parents=True, exist_ok=True)
         wait_file.write_text('{"end_wait": true, "by": "improvement loop workflow"}\n', encoding='utf-8')
     else:
         end_wait_refused = True
-        review = Path(__file__).resolve().parent.parent / 'to-review.md'
+        review = WORK / 'to-review.md'
+        review.parent.mkdir(parents=True, exist_ok=True)
         with open(review, 'a', encoding='utf-8') as handle:
             handle.write(f"\n### loop_call.py, end of wait: refused end-wait.json\n\n"
                          f"Cause: --end-wait with stopped_at.step {before_stop.get('step')!r}, not content-change. "
@@ -132,7 +154,12 @@ elif build['status'] == 'waiting' and 'content-change' not in finished:
     wait = 'build'
 else:
     wait = 'unknown'
-line = dict(build, exit_code=code, complete=complete, iteration=iteration, loop_step=loop_step, wait=wait,
+unfinished_steps = [
+    {key: record.get(key, '') for key in ('step', 'status', 'reason')}
+    for record in state.get('finished', [])
+    if record.get('iteration') == iteration and record.get('status') in ('failed', 'not done')
+]
+line = dict(build, unfinished_steps=unfinished_steps, exit_code=code, complete=complete, iteration=iteration, loop_step=loop_step, wait=wait,
             builder_open=builder_open, attached=attached)
 if end_wait_refused:
     line['end_wait_refused'] = True

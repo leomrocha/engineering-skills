@@ -172,14 +172,15 @@ ADAPTER = default_adapter
 class RunLog:
     """Run log: one JSON line per agent call (role, seconds, tokens, model)."""
 
-    def __init__(self, path):
+    def __init__(self, path, adapter=None):
+        self.adapter = adapter if adapter is not None else ADAPTER
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text('')
 
     def call(self, role, packet):
         start = time.time()
-        reply = ADAPTER(role, packet)
+        reply = self.adapter(role, packet)
         usage = reply.get('usage') or {}
         line = dict(role=role, seconds=round(time.time() - start, 3), model=reply.get('model', 'unknown'),
                     input_tokens=usage.get('input_tokens', 0), output_tokens=usage.get('output_tokens', 0))
@@ -1065,7 +1066,7 @@ def db_below_out(db, out_root):
     return (ROOT / db).resolve().is_relative_to((ROOT / out_root).resolve())
 
 
-def run(profile, out_root=None, run_id=None):
+def run(profile, out_root=None, run_id=None, *, adapter=None):
     """Run the measures of a profile. Result: the result record, also written to RUN_DIR/result.json. When the profile
     gives targets and a database file db that does not exist, the command first builds db from the targets
     (build_targets, key build of the result) and, without the key maps in the profile, measures M2 with the map index
@@ -1087,7 +1088,7 @@ def run(profile, out_root=None, run_id=None):
         if not profile.get('maps'):
             profile['maps'] = build_maps(folder)
     run_dir.mkdir(parents=True)
-    log = RunLog(run_dir / 'agent_log.jsonl')
+    log = RunLog(run_dir / 'agent_log.jsonl', adapter)
     agents = profile['agents'] is not False
     map_entries = read_map_index(profile.get('maps'))
     as_of = profile.get('as_of') or (_as_of_of(ROOT / db) if db else date.today().isoformat())
