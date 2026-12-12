@@ -14,7 +14,7 @@ uv run python -B scripts/package.py route structural-engineer --mode local-retri
 uv run python -B -m unittest discover -s tests -p test_installed_structural_footing.py -v
 ```
 
-Inspect the package's independent expected values in the table below and compare to the actual calculation outputs. Read source edition, locator, applicability, calculation unit and missing facts beside each result. Use the synthetic cases under `kb/rework/depth/structural-footing-b2/` and `structural-floor-members/`. A missing numeric input or incompatible unit must not produce a usable design result. An actual unidentified site falls outside the published B2 example. A local authority and adopted edition must be established separately.
+Inspect the package's independent expected values in the table below and compare to the actual calculation outputs. Read source edition, locator, applicability, calculation unit and missing facts beside each result. Use the synthetic cases under `kb/engineering/depth/structural-footing-b2/` and `structural-floor-members/`. A missing numeric input or incompatible unit must not produce a usable design result. An actual unidentified site falls outside the published B2 example. A local authority and adopted edition must be established separately.
 
 | Worked check | Expected, using the stated inputs |
 |---|---:|

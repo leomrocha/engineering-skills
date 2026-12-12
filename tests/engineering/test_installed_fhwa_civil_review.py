@@ -45,7 +45,7 @@ class CivilReview(unittest.TestCase):
         self.assertEqual(review(dict(method, wording_assessment='human review supports verifiability'))['outcome'], 'PASS')
 
     def test_ecss_change_log(self):
-        rows = (ROOT/'kb/rework/continuation/source-use.jsonl').read_text().splitlines()
+        rows = (ROOT/'kb/engineering/source-use.jsonl').read_text().splitlines()
         records = [record for row in rows if (record := json.loads(row)).get('handbook', {}).get('identifier') == 'ECSS-E-HB-10']
         self.assertEqual(len(records), 1)
         record = records[0]

@@ -12,7 +12,7 @@ class FloorMemberReview(unittest.TestCase):
         self.assertEqual(route['procedure']['id'],'knowledge-search')
         root=Path(__file__).resolve().parents[2]
         snapshot='structural-floor-members'
-        cases=[json.loads(line) for line in (root/'kb/rework/depth'/snapshot/'cases.jsonl').read_text().splitlines()]
+        cases=[json.loads(line) for line in (root/'kb/engineering/depth'/snapshot/'cases.jsonl').read_text().splitlines()]
         values = {'SELF-WEIGHT':(3.105,'kN/m2'), 'LEVER-ARM':(191.09,'mm'),
                   'STEEL-AREA':(471.805981825841,'mm2/m'),'REACTION':(88.4390625,'kN/m'),
                   'FIXED-END':(0.10228333333333334,'kN m/m')}

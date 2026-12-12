@@ -44,7 +44,7 @@ class BookWorkflows(unittest.TestCase):
             out=self.call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=r['scope'],facts=facts))
             self.assertEqual(out['outcome'],'PASS')
             if name=='APP-C-OPEN-VALUE':
-                md=ROOT/'kb/rework/markdown'/(pin['id']+'-v1.md')
+                md=ROOT/'kb/engineering/markdown'/(pin['id']+'-v1.md')
                 self.assertIn(r['checklist'][0]['criterion'],md.read_text())
                 del facts['target_date']
                 missing=self.call('kb/resources.py','--db',DB,'evaluate',data=dict(pin,scope=r['scope'],facts=facts))

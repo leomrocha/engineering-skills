@@ -44,7 +44,7 @@ class TermsHandoff(unittest.TestCase):
 
     @needs_old_schema
     def test_every_pinned_locator_via_stdio(self):
-        cases=[json.loads(l) for l in (ROOT/'kb/rework/depth'/PIN/'lookup-cases.jsonl').read_text().splitlines()]
+        cases=[json.loads(l) for l in (ROOT/'kb/engineering/depth'/PIN/'lookup-cases.jsonl').read_text().splitlines()]
         self.assertEqual(len(cases),426)
         requests=[dict(id=1,method='initialize',params=dict(protocolVersion='2025-06-18')),dict(method='notifications/initialized')]
         for n,c in enumerate(cases,2):

@@ -26,7 +26,7 @@ class SoftwareReview(unittest.TestCase):
     @needs_old_schema
     def test_published_case_and_local_run_have_distinct_status(self):
         snapshot='software-reference-cases'
-        cases=[json.loads(line) for line in (ROOT/'kb/rework/depth'/snapshot/'cases.jsonl').read_text().splitlines()]
+        cases=[json.loads(line) for line in (ROOT/'kb/engineering/depth'/snapshot/'cases.jsonl').read_text().splitlines()]
         for resource in ('R-SIM-OPENSEES-EX11','R-SIM-LAMMPS-PERI-HOWTO'):
             subset=[c for c in cases if c['resource_id']==resource]
             self.assertEqual({c['expected'] for c in subset},{'PASS','UNKNOWN','FAIL','NOT_APPLICABLE'})
