@@ -18,19 +18,21 @@ Commands:
   version [--write]
       Print the current measure code digests. --write stores them in kb/benchmark/version.json and raises the version
       when a digest changed.
-  compare BEFORE AFTER
+  compare [--tolerance X] BEFORE AFTER
       List each measure with its value before and after (generalization check of kb/IMPROVEMENT-LOOP.md, section
       "Benchmark knowledge base"). BEFORE and AFTER are the --out folders of two runs. The result file of a folder is
       FOLDER/result.json, else the result.json of the last run (key run) below FOLDER/PROFILE/RUN/. The file
       FOLDER/tests.json (keys ran, failures, errors), when both folders hold it, gives the test counts. Each measure of
       BAD_DIRECTION (M1 to M5) and each test count of TEST_BAD_DIRECTION gets the move worse (a move in its bad
-      direction), better, same, not measured (no entry in both result files: no run had the inputs of the measure) or
-      unavailable (a value absent or not a number in one of the folders). The check fails (passed false) when a measure
-      or a test count gets the move worse. Else a measure of BAD_DIRECTION with the move unavailable gives no result
-      (passed null, list unavailable): a measure without value in one folder never passes. Else a check without a
-      measure of BAD_DIRECTION with the move better or same gives no result. Else the check passes. Exit code 0 for
-      a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the code of an error).
-
+      direction), better, same, not measured (no entry in both result files: no run had the inputs of the measure),
+      absent (an entry without a number value in both result files) or unavailable (a number value in one folder
+      only). The moves not measured and absent block nothing. --tolerance X (a number from 0 to 1, default 0): a move
+      of a measure of BAD_DIRECTION in its bad direction of at most X times the absolute value before gets the move
+      same. The check fails (passed false) when a measure or a test count gets the move worse. Else a measure of
+      BAD_DIRECTION with the move unavailable gives no result (passed null, list unavailable). Else a check without a
+      measure of BAD_DIRECTION with a number value in both folders gives no result. Else the check passes. Exit code
+      0 for a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the code of an
+      error).
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
 extract_out (the --out folder of kb/extract.py; the question writer reads the text of a target from the DoclingDocument
@@ -1166,11 +1168,13 @@ TESTS_FILE = 'tests.json'
 # The bad direction of each test count of TESTS_FILE.
 TEST_BAD_DIRECTION = {'failures': 'up', 'errors': 'up'}
 # Exit code of compare for a check without result (a measure of BAD_DIRECTION with the move unavailable, or no measure
-# of BAD_DIRECTION with a value in both folders).
+# of BAD_DIRECTION with a number value in both folders).
 COMPARE_NO_RESULT = 3
 # Move of a measure of BAD_DIRECTION without an entry in both result files: no run measured it (a measure without inputs
 # has no entry in result.json).
 NOT_MEASURED = 'not measured'
+# Move of a measure of BAD_DIRECTION with an entry but without a number value in both result files. It blocks nothing.
+ABSENT = 'absent'
 
 
 def result_file(folder):
@@ -1189,14 +1193,25 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def move(before, after, bad):
+def move(before, after, bad, tolerance=0):
     """The move of a value from before to after with the bad direction bad (up or down): worse, better, same, or
-    unavailable when a value is no number."""
+    unavailable when a value is no number. A move in the bad direction of at most tolerance times the absolute value
+    before gets the move same."""
     if not _number(before) or not _number(after):
         return 'unavailable'
     if after == before:
         return 'same'
-    return 'worse' if (after > before if bad == 'up' else after < before) else 'better'
+    if after > before if bad == 'up' else after < before:
+        return 'same' if abs(after - before) <= tolerance * abs(before) else 'worse'
+    return 'better'
+
+
+def tolerance_value(text):
+    """The value of the option --tolerance: a number from 0 to 1. ValueError for another value."""
+    value = float(text)
+    if not 0 <= value <= 1 or math.isnan(value):
+        raise ValueError(f'--tolerance {text}: no number from 0 to 1')
+    return value
 
 
 def _test_counts(folder):
@@ -1204,11 +1219,14 @@ def _test_counts(folder):
     return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
 
 
-def compare(before, after):
-    """Compare the run folders before and after (module text, command compare). Result: the files, one entry per
-    measure (code, name, before, after, bad_direction, move), one entry per test count, the list worse, the list
-    unavailable (the measures of BAD_DIRECTION with the move unavailable) and passed (true, false, or null without
-    result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED."""
+def compare(before, after, tolerance=0):
+    """Compare the run folders before and after (module text, command compare). Result: the files, the tolerance, one
+    entry per measure (code, name, before, after, bad_direction, move), one entry per test count, the list worse, the
+    list unavailable (the measures of BAD_DIRECTION with the move unavailable) and passed (true, false, or null without
+    result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED; a measure of
+    BAD_DIRECTION with an entry but without a number value in both result files gets the move ABSENT. Both moves block
+    nothing. The tolerance applies to the measures of BAD_DIRECTION, not to the test counts."""
+    tolerance_value(tolerance)
     files = dict(before=result_file(before), after=result_file(after))
     values = {side: json.loads(path.read_text(encoding='utf-8')).get('measures', {}) for side, path in files.items()}
     codes = sorted(set(values['before']) | set(values['after']) | set(BAD_DIRECTION), key=lambda c: int(c[1:]))
@@ -1220,8 +1238,10 @@ def compare(before, after):
             state = 'not checked'
         elif code not in values['before'] and code not in values['after']:
             state = NOT_MEASURED
+        elif not _number(old) and not _number(new):
+            state = ABSENT
         else:
-            state = move(old, new, bad)
+            state = move(old, new, bad, tolerance)
         measures.append(dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
                              bad_direction=bad, move=state))
     counts = {side: _test_counts(folder) for side, folder in (('before', before), ('after', after))}
@@ -1234,8 +1254,8 @@ def compare(before, after):
                    and entry['move'] == 'unavailable']
     compared = [entry['code'] for entry in measures if entry['move'] in ('worse', 'better', 'same')]
     passed = False if worse else (None if unavailable or not compared else True)
-    return dict(before=str(files['before']), after=str(files['after']), measures=measures, tests=tests, worse=worse,
-                unavailable=unavailable, passed=passed)
+    return dict(before=str(files['before']), after=str(files['after']), tolerance=tolerance, measures=measures,
+                tests=tests, worse=worse, unavailable=unavailable, passed=passed)
 
 
 def main(argv=None):
@@ -1261,6 +1281,9 @@ def main(argv=None):
     v = sub.add_parser('version')
     v.add_argument('--write', action='store_true')
     c = sub.add_parser('compare')
+    c.add_argument('--tolerance', type=tolerance_value, default=0.0,
+                   help='share of the absolute value before that a move in the bad direction can reach and still get '
+                        'the move same (0 to 1, default 0)')
     c.add_argument('before', type=Path, help='--out folder of the run before the change')
     c.add_argument('after', type=Path, help='--out folder of the run after the change')
     a = parser.parse_args(argv)
@@ -1280,7 +1303,7 @@ def main(argv=None):
     elif a.action == 'rescore':
         print(json.dumps(rescore(a.run_dir), indent=1))
     elif a.action == 'compare':
-        result = compare(a.before, a.after)
+        result = compare(a.before, a.after, a.tolerance)
         print(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False))
         return {True: 0, False: 1}.get(result['passed'], COMPARE_NO_RESULT)
     else:

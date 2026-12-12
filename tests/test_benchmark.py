@@ -342,6 +342,43 @@ class CompareTests(unittest.TestCase):
         code, result = self.call()
         self.assertEqual((code, result['passed'], result['worse'], result['unavailable']), (0, True, [], []))
 
+    def test_measure_without_value_on_both_sides_blocks_nothing(self):
+        self.write_run('before', 'r1', dict(M1=None, M2=0.5, M5=None))
+        self.write_run('after', 'r2', dict(M1=None, M2=0.6, M5='none'))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']), (0, True, [], []))
+        moves = {entry['code']: entry['move'] for entry in result['measures']}
+        self.assertEqual(moves, dict(M1=benchmark.ABSENT, M2='better', M3=benchmark.NOT_MEASURED,
+                                     M4=benchmark.NOT_MEASURED, M5=benchmark.ABSENT))
+
+    def test_value_on_one_side_only_gives_passed_null(self):
+        self.write_run('before', 'r1', dict(M1=4, M2=0.5))
+        self.write_run('after', 'r2', dict(M1=None, M2=0.5))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['worse'], result['unavailable']),
+                         (benchmark.COMPARE_NO_RESULT, None, [], ['M1']))
+        shutil.rmtree(self.dir / 'after')
+        self.write_run('after', 'r2', dict(M2=0.5))
+        code, result = self.call()
+        self.assertEqual((code, result['passed'], result['unavailable']), (benchmark.COMPARE_NO_RESULT, None, ['M1']))
+
+    def test_tolerance_turns_a_small_bad_move_into_same(self):
+        import contextlib
+        import io
+        self.write_run('before', 'r1', dict(M1=100, M2=0.5))
+        self.write_run('after', 'r2', dict(M1=105, M2=0.48))
+        self.assertEqual((benchmark.compare(self.dir / 'before', self.dir / 'after')['worse']), ['M1', 'M2'])
+        result = benchmark.compare(self.dir / 'before', self.dir / 'after', 0.05)
+        self.assertEqual((result['passed'], result['worse'], result['tolerance']), (True, [], 0.05))
+        self.assertEqual({entry['code']: entry['move'] for entry in result['measures'] if entry['code'] in ('M1', 'M2')},
+                         dict(M1='same', M2='same'))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = benchmark.main(['compare', '--tolerance', '0.045', str(self.dir / 'before'), str(self.dir / 'after')])
+        self.assertEqual((code, json.loads(output.getvalue())['worse']), (1, ['M1']))
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            benchmark.main(['compare', '--tolerance', '1.5', str(self.dir / 'before'), str(self.dir / 'after')])
+
     def test_folder_without_result_file_is_an_error(self):
         self.write_run('before', 'r1', dict(M1=4))
         (self.dir / 'after').mkdir()
