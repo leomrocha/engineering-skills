@@ -15,6 +15,7 @@ import re
 import sqlite3
 
 from relational import identity
+from fact_attestations import OCCURRENCE_PREFIX
 from row_write import write
 
 MAX_ROUNDS = 10000
@@ -261,9 +262,12 @@ def clear_derived(db):
     write(db, 'kb_reasoning_run', delete=True)
 
 
-ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f WHERE origin='derived'
+ACTIVE_FACT = f"""CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f
+    WHERE subject NOT GLOB '{OCCURRENCE_PREFIX}*' AND predicate NOT GLOB '{OCCURRENCE_PREFIX}*'
+    AND (object_kind='literal' OR object NOT GLOB '{OCCURRENCE_PREFIX}*')
+    AND (origin='derived'
     OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
-    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace)"""
+    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace))"""
 
 
 def _rows(db, rule_id, head_predicate, body):

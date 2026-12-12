@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 import settings
 from resource_mcp import SCHEMAS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
@@ -96,7 +97,7 @@ def capabilities(db):
     return layers, ops
 
 
-def records(db, name, args):
+def records(db, name, args, *, alias=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     if name in SOURCES:
@@ -109,15 +110,22 @@ def records(db, name, args):
     if not 1 <= limit <= 100 or offset < 0 or offset > 2**63-1:
         raise ValueError('expected limit 1..100 and nonnegative SQLite offset')
     term = args.get('term', '')
-    params = []
+    params, filters = [], []
+    if search == 'facts':
+        filters.extend(('subject NOT GLOB ?', 'predicate NOT GLOB ?',
+                        "(object_kind='literal' OR object NOT GLOB ?)"))
+        params.extend([OCCURRENCE_PREFIX + '*'] * 3)
     if term:
-        filters = [f'instr(lower({field}),lower(?))>0' for field in fields]
+        matches = [f'instr(lower({field}),lower(?))>0' for field in fields]
         if search == 'facts' and has_subject_forms(db):
-            filters.append(FACT_SUBJECT_FORM)
-        sql += ' WHERE ' + ' OR '.join(filters)
-        params.extend([term] * len(filters))
+            matches.append(FACT_SUBJECT_FORM)
+        filters.append('(' + ' OR '.join(matches) + ')')
+        params.extend([term] * len(matches))
+    if filters:
+        sql += ' WHERE ' + ' AND '.join(filters)
     rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, limit, offset))
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    return add_attestations(db, result, alias) if name == 'facts' else result
 
 
 def read_config(config):
@@ -222,7 +230,8 @@ def serve_catalog(config, resource_query, data_root=None):
             if name not in info['tools']:
                 raise ValueError(alias + ' does not support ' + name)
             params = {key: value for key, value in args.items() if key != 'kb'}
-            query = resource_query if name in SCHEMAS else records
-            return {'kb': alias, 'result': query(databases[alias], name, params)}
+            db = databases[alias]
+            result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
+            return {'kb': alias, 'result': result}
 
         serve(connections, dispatch, schemas=CATALOG_TOOLS)
