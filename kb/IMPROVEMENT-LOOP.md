@@ -256,7 +256,9 @@ Steps `findings` and `select` keep only the defects inside the target. Step `bui
 
 ## Findings
 
-The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder` or `unclassified`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding (`closed_by`).
+The file `DIR/findings.jsonl` holds the findings, one JSON object per line and per finding: the finding key (the check name and the item key), the knowledge base, the cause (`content`, `builder`, `unclassified` or `imported`), the count of affected records, the first iteration, the last iteration, the status (`open`, `closed`, `reopened`) and the iteration that closed the finding (`closed_by`).
+
+Cause `imported`: a finding of the cause `content` on an imported entity. An imported entity is the subject of asserted facts that all cite a passage of a structured source (extraction record `cut --format rdf`), and its entity has no meaning that cites another passage. Example: a LexInfo property without a domain and a range. No agent of the build fixes the content of a structured source. Steps `select` and `content-change` skip these findings, and the report counts them in the key `imported_open` of its section findings.
 
 Each line also holds these keys:
 
