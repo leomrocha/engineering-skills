@@ -1,0 +1,452 @@
+[
+  {
+    "id": "CQ-CL-01",
+    "question": "Which class does the lime module of OntoLex-Lemon declare as the rdfs:domain of the property lime:entry?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/lime#Lexicon"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 136
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 153
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-02",
+    "question": "Which class does the lime module of OntoLex-Lemon declare as the rdfs:range of the property lime:entry?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/ontolex#LexicalEntry"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 136
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 154
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-03",
+    "question": "Which datatype does the lime module of OntoLex-Lemon declare as the rdfs:range of the property lime:language?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/2001/XMLSchema#language"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 460
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 476
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-04",
+    "question": "Which named class does the lime module of OntoLex-Lemon declare as a direct superclass of lime:Lexicon?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://rdfs.org/ns/void#Dataset"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 773
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 784
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-05",
+    "question": "Which properties with the prefix lime: does the lime module of OntoLex-Lemon declare as functional properties (owl:FunctionalProperty)?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "lexicon dataset",
+      "reference dataset",
+      "resource type"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 170
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 171
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 258
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 259
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 288
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 290
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-06",
+    "question": "Does the lime module of OntoLex-Lemon declare the property lime:entry a functional property (owl:FunctionalProperty)?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "no",
+    "locators": [
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 136
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 153
+      },
+      {
+        "file": "{source_dir}/lime.owl",
+        "line": 154
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-07",
+    "question": "Which named class does the vartrans module of OntoLex-Lemon declare as the direct superclass of vartrans:Translation?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/vartrans#SenseRelation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 469
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 481
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-08",
+    "question": "Which named classes with the prefix vartrans: are direct or indirect superclasses of vartrans:TerminologicalRelation?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/vartrans#LexicoSemanticRelation",
+      "http://www.w3.org/ns/lemon/vartrans#SenseRelation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 446
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 458
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 416
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 428
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-09",
+    "question": "Which property does the vartrans module of OntoLex-Lemon declare as the direct super-property of vartrans:translation?",
+    "level": "L1",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/vartrans#senseRel"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 292
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 308
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-10",
+    "question": "Does the vartrans module of OntoLex-Lemon declare the property vartrans:translatableAs a symmetric property (owl:SymmetricProperty)?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 261
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 262
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-11",
+    "question": "How many direct sub-properties of vartrans:relates does the vartrans module of OntoLex-Lemon declare?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 2,
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 195
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 212
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 219
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 236
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-12",
+    "question": "Which class with the prefix vartrans: is an rdfs:domain of the property vartrans:source, through the domain of its super-property?",
+    "level": "L2",
+    "answer_kind": "iri_set",
+    "answer": [
+      "http://www.w3.org/ns/lemon/vartrans#LexicoSemanticRelation"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 195
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 212
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 147
+      },
+      {
+        "file": "{source_dir}/vartrans.owl",
+        "line": 159
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-13",
+    "question": "Which two parts does ASD-STE100 Simplified Technical English (STE) have?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "writing rules",
+      "controlled dictionary"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 196
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 203
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-14",
+    "question": "How many parts does ASD-STE100 Simplified Technical English (STE) have?",
+    "level": "L1",
+    "answer_kind": "number",
+    "answer": 2,
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 196
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 203
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-15",
+    "question": "Which word does STE use instead of begin, commence, initiate or originate?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "start"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 204
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-16",
+    "question": "Which group maintains the STE standard?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "ASD Simplified Technical English Maintenance Group"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 490
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 496
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-17",
+    "question": "Which association owns the ASD-STE100 standard?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Aerospace, Security and Defence Industries Association of Europe"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 213
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 220
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-18",
+    "question": "Does STE use the imperative form of the verb in procedural texts?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 373
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 380
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-19",
+    "question": "Does STE forbid passive sentences in procedures?",
+    "level": "L1",
+    "answer_kind": "yes_no",
+    "answer": "yes",
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 373
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 380
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-20",
+    "question": "With which part of speech does STE approve the word check?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "noun"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 425
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-21",
+    "question": "On which dictionary does STE base its approved meanings and spelling?",
+    "level": "L1",
+    "answer_kind": "label_set",
+    "answer": [
+      "Merriam-Webster’s dictionary"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 205
+      }
+    ]
+  },
+  {
+    "id": "CQ-CL-22",
+    "question": "Which association owns the standard that the ASD Simplified Technical English Maintenance Group maintains?",
+    "level": "L2",
+    "answer_kind": "label_set",
+    "answer": [
+      "Aerospace, Security and Defence Industries Association of Europe"
+    ],
+    "locators": [
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 213
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 220
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 490
+      },
+      {
+        "file": "{source_dir}/asd-ste100-faq.html",
+        "line": 496
+      }
+    ]
+  }
+]
