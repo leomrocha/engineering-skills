@@ -220,7 +220,11 @@ input and the target of the iteration, and the key items. The key items holds th
 target: each open or reopened finding of DIR/iteration-N/findings/findings.json (findings inside the target) that the
 input reaches (reached_by) and whose build step is STEP, with its check name, item key, cause, count of affected
 records, status, records (refs), target and input indexes and the key selected (true for a finding of
-selection.json). The workflow script of the iteration gives each agent of the step this file. Then the command runs
+selection.json). The workflow script of the iteration gives each agent of the step this file. First build step:
+the first build step of the selected findings (first_build_step); when the input holds a source id (kinds sources and
+pages) without an entry of BUILD_OUT/manifest.json (unbuilt_sources), the first build step is extract, so that the
+steps extract, spans and load give the passages of the new source to the agent steps, and each agent step gets its
+file STEP.json; content-change.json holds the key unbuilt_sources. Then the command runs
 python -B kb/build.py --rerun STEP from the first build step with the existing options of kb/build.py only: --db,
 --source-list, --max-ocr-agents, --short-pdf-pages, --domain, --domain-label and --extractions take the values of
 BUILD_OUT/build-state.json, --out is BUILD_OUT. The database of the build state equals the key db of the iteration
@@ -2393,6 +2397,28 @@ def first_build_step(findings):
     return min(steps, key=order.index) if steps else None
 
 
+# The first build step of kb/build.py that reads a source file of the source list (step content-change).
+EXTRACT_STEP = 'extract'
+
+
+def unbuilt_sources(build_out, inputs):
+    """The source ids of the input entries of the kinds sources and pages that the file manifest.json of the build
+    folder build_out lacks (module text, step content-change), in input order. A build folder without manifest.json
+    gives no source id: step extract has not run there, and the build runs it in its own order."""
+    manifest = Path(build_out) / 'manifest.json'
+    if not manifest.is_file():
+        return []
+    built = {entry.get('id') for entry in json.loads(manifest.read_text(encoding='utf-8')).get('files') or []
+             if isinstance(entry, dict)}
+    ids = []
+    for item in inputs:
+        if item.get('kind') == 'sources':
+            ids.extend(item.get('ids') or [])
+        elif item.get('kind') == 'pages' and item.get('id'):
+            ids.append(item['id'])
+    return [source for source in dict.fromkeys(ids) if source not in built]
+
+
 # Keys of the build state whose values name files of the build folder (kb/build.py).
 BUILD_PATH_KEYS = ('reruns', 'step_checks', 'step_checks_before_rerun', 'records')
 
@@ -2563,8 +2589,13 @@ def step_content_change(context):
               for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
     selected = {finding_key(entry['kb'], record['check'], record['item']) for record in selection['selected']}
     first = first_build_step([record for record in selection['selected'] if record['cause'] != 'builder'])
+    unbuilt = unbuilt_sources(build_out, entry['input'])
+    if unbuilt:
+        # A source of the input without an entry of manifest.json: the rerun starts at step extract, so that the
+        # steps extract, spans and load give the passages of the source to the agent steps.
+        first = EXTRACT_STEP
     summary = dict(iteration=iteration, kb=entry['kb'], build_step=first, agent_steps=[], files={}, items={},
-                   command=None, returncode=None, build_status=None, next_step=None)
+                   command=None, returncode=None, build_status=None, next_step=None, unbuilt_sources=unbuilt)
     if first is None:
         summary['reason'] = 'no selected finding names a build step: the step runs no build'
         write_json(folder / CONTENT_CHANGE_FILE, summary)
@@ -2572,7 +2603,7 @@ def step_content_change(context):
     summary_file = folder / CONTENT_CHANGE_FILE
     previous = json.loads(summary_file.read_text(encoding='utf-8')) if summary_file.is_file() else {}
     order = list(build.AGENT_STEPS)
-    agent_steps = order[order.index(first):]
+    agent_steps = order[order.index(first):] if first in order else order
     scope = input_scope(db, entry['input'])
     items = {step: [] for step in agent_steps}
     for record in data['records']:

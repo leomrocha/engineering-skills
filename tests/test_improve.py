@@ -873,6 +873,35 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertEqual(sorted(str(path.relative_to(build_out)) for path in build_out.rglob('*') if path.is_file()),
                          files)
 
+    def test_input_source_without_manifest_entry_reruns_the_build_from_extract(self):
+        build_out = write_build_state(self.repo)
+        (build_out / 'manifest.json').write_text(json.dumps(dict(files=[dict(id='S-2')])), encoding='utf-8')
+        real_run = improve.subprocess.run
+        commands = []
+
+        def fake_run(command, *args, **kwargs):
+            if any(str(part).endswith('build.py') for part in command):
+                commands.append(command)
+                return subprocess.CompletedProcess(command, 0, json.dumps(dict(status='complete', next=None)), '')
+            return real_run(command, *args, **kwargs)
+
+        with mock.patch.object(improve.subprocess, 'run', side_effect=fake_run):
+            self.repo.run(FIXTURE_TARGET, FIXTURE_INPUT, steps=content_change_steps())
+        summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
+        self.assertEqual((summary['build_step'], summary['unbuilt_sources'], summary['agent_steps']),
+                         ('extract', ['S-1'], list(improve.build.AGENT_STEPS)))
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][-2:], ['--rerun', 'extract'])
+
+    def test_unbuilt_sources_reads_the_manifest_of_the_build_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inputs = [{'kind': 'sources', 'ids': ['S-1', 'S-2']}, {'kind': 'pages', 'id': 'S-3', 'pages': [1]},
+                      {'kind': 'terms', 'forms': ['x']}]
+            self.assertEqual(improve.unbuilt_sources(folder, inputs), [])
+            Path(folder, 'manifest.json').write_text(json.dumps(dict(files=[dict(id='S-1')])), encoding='utf-8')
+            self.assertEqual(improve.unbuilt_sources(folder, inputs), ['S-2', 'S-3'])
+            self.assertEqual(improve.unbuilt_sources(folder, inputs[2:]), [])
+
     def test_no_selected_content_finding_runs_no_build(self):
         build_out = write_build_state(self.repo)
         build_files = digests(build_out)
