@@ -258,6 +258,7 @@ import load_sources  # noqa: E402
 import ontology  # noqa: E402
 import owl2rl  # noqa: E402
 import passages  # noqa: E402
+import paths  # noqa: E402
 import rdfimport  # noqa: E402
 import reasoning  # noqa: E402
 from relational import identity  # noqa: E402
@@ -355,7 +356,7 @@ def write_state(out, state):
     """Replace OUT/build-state.json after the full text is written to a temporary file."""
     path = Path(out) / STATE_FILE
     temp = path.with_name(STATE_FILE + '.tmp')
-    temp.write_text(json.dumps(state, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    temp.write_text(paths.dumps(state, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     temp.replace(path)
 
 
@@ -670,7 +671,7 @@ def structured_input(connection, out, source_id, source, graph, fmt, text):
             ontology.load(connection, {'passages': list(added.values())})
     map_file = Path(out) / TERMS_INPUT_DIR / f'{source_id}.map.json'
     map_file.parent.mkdir(parents=True, exist_ok=True)
-    map_file.write_text(json.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
+    map_file.write_text(paths.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
     return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans),
                 mapped=sum(span['locator'] in mapping for span in spans), added=len(added))
 
@@ -829,7 +830,7 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
     folder = Path(out) / CHECKS_DIR
     folder.mkdir(parents=True, exist_ok=True)
     result_file = folder / f'{step}.{attempt}.json'
-    result_file.write_text(json.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
+    result_file.write_text(paths.dumps(dict(step=step, attempt=attempt, as_of=checked['as_of'],
                                            marker=marker, accepted=accepted, lists=checked['lists'],
                                            remaining=remaining,
                                            remaining_items={qualified: [item_key(qualified.split('.', 1)[1], row)
@@ -935,7 +936,7 @@ def review_batches(out, db, attempt, rows, source_list=None):
         number = start // REVIEW_BATCH_SIZE + 1
         batch_file, output = folder / f'batch-{number}.json', folder / f'batch-{number}.out.json'
         part = decisions[start:start + REVIEW_BATCH_SIZE]
-        batch_file.write_text(json.dumps(dict(step=REVIEW_STEP, attempt=attempt, batch=number, output=str(output),
+        batch_file.write_text(paths.dumps(dict(step=REVIEW_STEP, attempt=attempt, batch=number, output=str(output),
                                               decisions=part), indent=1, ensure_ascii=False) + '\n',
                               encoding='utf-8')
         batches.append(dict(input=str(batch_file), output=str(output), count=len(part)))
@@ -958,7 +959,7 @@ def write_unsourced_outputs(batches):
                         item=[d['document_id'], d['normalized'], d['language'], d['written_form']],
                         reason=NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON, passages=[])
                    for d in decisions]
-        output.write_text(json.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
+        output.write_text(paths.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
                           + '\n', encoding='utf-8')
         written.append(batch)
     return written
@@ -1116,18 +1117,19 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
-    options = dict(db=str(db), source_list=str(source_list), max_ocr_agents=max_ocr_agents,
+    options = dict(db=paths.stored(db), source_list=paths.stored(source_list), max_ocr_agents=max_ocr_agents,
                    short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label,
-                   extractions=str(extractions) if extractions is not None else None)
+                   extractions=paths.stored(extractions) if extractions is not None else None)
     # A state without a folder of the Docling extractions (extractions None) takes the folder of the key extractions
     # of kb.json: the command writes the new value into the state and gives no error.
-    differ = [key for key in RUN_OPTIONS if key in state and state[key] != options[key]
+    # A state of an earlier version holds absolute paths: paths.portable makes them comparable.
+    differ = [key for key in RUN_OPTIONS if key in state and paths.portable(state[key]) != options[key]
               and not (key == 'extractions' and extractions_from_kb and state[key] is None)]
     if differ:
         raise ValueError(f"{out / STATE_FILE} holds another value of {', '.join(differ)}: "
                          + '; '.join(f'{key} {state[key]!r}, given {options[key]!r}' for key in differ)
                          + '; the finished steps belong to the stored values; use another --out')
-    state.update(options, out=str(out))
+    state.update(options, out=paths.stored(out))
     state.pop('next', None)
     if rerun is not None:
         rerun_from(out, state, rerun)
@@ -1135,11 +1137,11 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     for key, value in (('cq_file', cq_file), ('cq_expect', cq_expect)):
         if value is None:
             continue
-        if state.get(key) != str(value) and GATE_STEP in state['finished']:
+        if paths.portable(state.get(key)) != paths.stored(value) and GATE_STEP in state['finished']:
             # Another gate input than the input of the finished gate: step gate runs again.
             state['finished'].remove(GATE_STEP)
-        state[key] = str(value)
-    cq_file, cq_expect = (state.get(key) for key in GATE_OPTIONS)
+        state[key] = paths.stored(value)
+    cq_file, cq_expect = (str(paths.local(state[key])) if state.get(key) else None for key in GATE_OPTIONS)
     if 'spans' in state['finished'] and not (out / load_sources.MAP_INDEX).is_file():
         # Span files of an earlier format: step spans runs again and writes the map index of the gate.
         state['finished'].remove('spans')
@@ -1241,7 +1243,7 @@ def main(argv=None):
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
-    print(json.dumps(state, indent=1, ensure_ascii=False))
+    print(paths.dumps(state, indent=1, ensure_ascii=False))
 
 
 if __name__ == '__main__':

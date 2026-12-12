@@ -90,6 +90,7 @@
     "kb/ontology.sql",
     "kb/owl2rl.py",
     "kb/passages.py",
+    "kb/paths.py",
     "kb/project.sql",
     "kb/promote.py",
     "kb/rdfimport.py",

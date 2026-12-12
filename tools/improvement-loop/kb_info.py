@@ -18,7 +18,7 @@ SELECTOR is kb:NAME or index:I (the index of a target). Output: one JSON object.
 import json
 import sys
 
-from common import ROOT, read_json, read_jsonl, select
+from common import ROOT, paths, read_json, read_jsonl, select
 
 kb, target = select(sys.argv[1], sys.argv[2])
 rest = sys.argv[3:]
@@ -47,4 +47,4 @@ if '--next' in rest:
 if '--tasks' in rest:
     info['tasks'] = [task for task in read_jsonl(folder / 'tasks.jsonl') if task.get('result') is None
                      and not (task.get('kind') == 'builder-change' and 'role' in task and task['role'] is None)]
-print(json.dumps(info, indent=1, ensure_ascii=False))
+print(paths.dumps(info, indent=1, ensure_ascii=False))

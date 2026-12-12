@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import ontology  # noqa: E402
 import passages  # noqa: E402
+import paths  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import TIME_COLUMNS, content_columns  # noqa: E402
 import triage  # noqa: E402
@@ -1016,7 +1017,7 @@ class DefectFileTests(unittest.TestCase):
                 counts, lists = ontology.split_defects(expected)
                 self.assertEqual(written['lists'], json.loads(json.dumps(lists)))
                 self.assertEqual({k: v for k, v in printed.items() if k not in ('defects_file', 'options')},
-                                 json.loads(json.dumps(counts)))
+                                 json.loads(paths.dumps(counts)))
                 for name, records in written['lists'].items():
                     head, _, tail = name.partition('.')
                     entry = printed[head][tail] if tail else printed[head]
@@ -1330,7 +1331,7 @@ class CheckOptionTests(unittest.TestCase):
         other = self.ontology('--as-of', '2026-06-01', 'structure')
         self.checks.unlink()
         without_file = self.ontology('--as-of', '2026-06-01', 'structure')
-        self.assertEqual(without_file['options'], dict(status='NONSTANDARD', checks_file=str(passages.CHECKS_FILE),
+        self.assertEqual(without_file['options'], dict(status='NONSTANDARD', checks_file=paths.stored(passages.CHECKS_FILE),
                                                        nonstandard={},
                                                        values=dict(as_of='2026-06-01', declaration=[], upper=[])))
         self.assertEqual(other['options']['status'], 'STANDARD')
@@ -1498,7 +1499,7 @@ class GateTests(GateFixture, unittest.TestCase):
         checks_file = str((self.folder / 'checks.json').resolve())
         rules_file = str(self.folder.resolve() / 'triage_rules.json')
         self.assertEqual(written['checks']['options'], dict(
-            status='STANDARD', checks_file=checks_file, generic_file=str(ROOT / 'kb' / 'checks.json'),
+            status='STANDARD', checks_file=checks_file, generic_file='kb/checks.json',
             rules_file=rules_file, nonstandard={}))
         self.assertEqual(written['checks']['as_of'], AS_OF)
         self.assertEqual(hashlib.sha256(self.db.read_bytes()).hexdigest(), before)

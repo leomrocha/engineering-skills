@@ -16,7 +16,6 @@ sys.path.insert(0, str(TOOLS))
 import clean_rounds  # noqa: E402
 import common  # noqa: E402
 import fetch_sources  # noqa: E402
-import rebase_build  # noqa: E402
 
 # Text that a tracked tool must not hold: an absolute home path or a work folder of an earlier plan under tmp/.
 FORBIDDEN = re.compile(r'/Users/|/home/|tmp/improvement-loop/[a-z]+-plan')
@@ -87,34 +86,6 @@ class FetchSourcesTest(unittest.TestCase):
             self.assertEqual((result['invalid'], result['present']), (1, 1))
             self.assertEqual(len(calls), 1)
             self.assertIn('--title', calls[0])
-
-
-class RebaseBuildTest(unittest.TestCase):
-    def test_rebase_replaces_the_old_root_in_the_json_files_of_the_build_folder(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder).resolve()
-            build = root / 'tmp' / 'build-demo'
-            (build / 'agent-done').mkdir(parents=True)
-            old = '/old/clone'
-            state = dict(out=f'{old}/tmp/build-demo', db=f'{old}/kb/demo/demo.sqlite3', note='/old/clonex stays',
-                         reruns=[dict(step='facts', moved=[f'{old}/tmp/build-demo/agent-done/facts.json'])])
-            (build / 'build-state.json').write_text(json.dumps(state), encoding='utf-8')
-            (build / 'agent-done' / 'facts.json').write_text(json.dumps(dict(file=f'{old}/tmp/x.json')),
-                                                             encoding='utf-8')
-            (build / 'note.txt').write_text(f'{old}/tmp/x', encoding='utf-8')
-            with mock.patch.object(rebase_build, 'ROOT', root):
-                dry = rebase_build.rebase('tmp/build-demo', dry_run=True)
-                self.assertEqual(json.loads((build / 'build-state.json').read_text())['db'], state['db'])
-                result = rebase_build.rebase('tmp/build-demo')
-                again = rebase_build.rebase('tmp/build-demo')
-            self.assertEqual((dry['old_root'], dry['files'], dry['replaced']), (old, 2, 4))
-            self.assertEqual((result['files'], result['replaced']), (2, 4))
-            rebased = json.loads((build / 'build-state.json').read_text(encoding='utf-8'))
-            self.assertEqual(rebased['out'], f'{root}/tmp/build-demo')
-            self.assertEqual(rebased['db'], f'{root}/kb/demo/demo.sqlite3')
-            self.assertEqual(rebased['note'], '/old/clonex stays')
-            self.assertEqual((build / 'note.txt').read_text(encoding='utf-8'), f'{old}/tmp/x')
-            self.assertEqual((again['old_root'], again['files']), (str(root), 0))
 
 
 class CleanRoundsTest(unittest.TestCase):

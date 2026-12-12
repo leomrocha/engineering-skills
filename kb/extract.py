@@ -97,6 +97,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
+import paths  # noqa: E402
+import rdfimport  # noqa: E402
 import settings  # noqa: E402
 
 DOCLING_DIR = "docling"
@@ -315,7 +317,8 @@ def rdf_metadata(path, errors=None):
     for syntax in (("turtle",) if suffix == ".ttl" else ("xml", "turtle")):
         try:
             graph = Graph()
-            graph.parse(str(path), format=syntax)
+            # Base file:///FILE (as kb/rdfimport.py): rdf:about="" names no folder of the machine.
+            graph.parse(str(path), format=syntax, publicID=rdfimport.default_base(path))
             break
         except Exception as error:  # rdflib raises parser errors of several unrelated classes
             failures.append(f"{syntax}: {type(error).__name__}: {' '.join(str(error).split())[:300]}")
@@ -558,7 +561,7 @@ def log_invalid_source(out_dir, entry_id, path, reason):
     record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
               "status": acquire.INVALID_SOURCE, "reason": reason}
     with (Path(out_dir) / EXTRACT_LOG).open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        stream.write(paths.dumps(record, ensure_ascii=False) + "\n")
     return record
 
 
@@ -730,7 +733,7 @@ def write_json(path, data, indent=1):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(data, indent=indent, ensure_ascii=False) + "\n", encoding="utf-8")
+    temp.write_text(paths.dumps(data, indent=indent, ensure_ascii=False) + "\n", encoding="utf-8")
     temp.replace(path)
 
 

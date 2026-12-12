@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 
 import ontology  # noqa: E402
 import passages  # noqa: E402
+import paths  # noqa: E402
 import reasoning  # noqa: E402
 import triage  # noqa: E402
 from test_ontology import AS_OF, P3, facts, kb_rule, new_db  # noqa: E402
@@ -144,7 +145,7 @@ class ExtractionAndTriageTests(unittest.TestCase):
             self.assertEqual(out['triage_rules']['file'], str((Path(tmp) / 'triage_rules.json').resolve()))
             # The generic rules of kb/triage_rules.json apply too. Rule tr:noise of the knowledge base comes first and
             # decides the candidate, so the generic rule url has no string and no generic rule is unchecked.
-            self.assertEqual(out['triage_rules']['generic_file'], str(triage.RULES_FILE))
+            self.assertEqual(out['triage_rules']['generic_file'], paths.stored(triage.RULES_FILE))
             rule['sample'] = dict(seed='s', size=1, terms=0, checked_on=AS_OF)
             (Path(tmp) / 'triage_rules.json').write_text(json.dumps(dict(rules=[rule])))
             self.assertEqual(run('triage'), dict(inserted={'tr:noise': 1}, skipped=[]))
