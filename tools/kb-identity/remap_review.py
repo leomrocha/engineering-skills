@@ -424,12 +424,14 @@ def curated_entity_bindings(archive, tables, entry, context):
         key = row["passage_id"]
         passage = passages.get(key, {})
         graph = citations.get(key)
+        span = passage.get("span_sha256")
         if (row["authority"] != "domain_passage" or not graph or not passage.get("locator")
-                or not re.fullmatch(r"[a-f0-9]{64}", passage.get("span_sha256") or "")
+                or (span is not None and not re.fullmatch(r"[a-f0-9]{64}", span))
                 or not extractions[graph[1]]):
             return None
         return {"meaning_id": row["meaning_id"], "passage_id": key, "document_id": graph[0],
-                "edition_id": graph[1], "locator": passage["locator"], "span_sha256": passage["span_sha256"],
+                "edition_id": graph[1], "locator": passage["locator"], "span_sha256": span,
+                "span_status": "recorded" if span is not None else "missing-recorded-span-digest",
                 "verified_extraction_sha256": sorted(extractions[graph[1]])}
 
     result = {}
@@ -674,8 +676,9 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
     held_reference_rows = Counter()
     edge_hash = hashlib.sha256()
     examples = {}
+    held_endpoints = []
 
-    def check(source_table, source_version, source_state, link, key, row_reasons, source_activity):
+    def check(source_table, source_key, source_version, source_state, link, key, row_reasons, source_activity):
         index = indexes.get((link.table, link.key), {})
         state, destination = rewrite_target(index, key, versions.get(link.table, {}))
         if state == "projected" and source_state != "reviewable":
@@ -700,6 +703,14 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
                     recovered_profile[original] += 1
             if state.startswith("unresolved-"):
                 hold_profile[source_table, link.source, link.table, state, source_state, target_status, source_activity] += 1
+                held_endpoints.append({
+                    "source_table": source_table, "source_key": source_key, "source_record_version": source_version,
+                    "source_columns": link.source, "source_activity": source_activity, "target_table": link.table,
+                    "target_columns": link.key, "target_version": destination[1] if destination else None,
+                    "technical_target_resolves": destination is not None,
+                    "source_semantic_status": source_state, "target_semantic_status": target_status,
+                    "hold": state,
+                })
         row_reasons.add(state)
         edge = (source_table, source_version, link.source, link.table, link.key, token(key), state, destination)
         edge_hash.update(bytes.fromhex(token(edge)))
@@ -713,7 +724,7 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
         fields = {link: projection(columns, link.source) for link in items}
         record_table = columns.index("record_table") if name == "kb_vocabulary_gap" else None
         conclusion = columns.index("fact_id") if name in ("kb_fact", "kb_fact_trace", "kb_fact_premise") else None
-        for _, _, source_version, source_state, values in mapped(spec):
+        for source_key, _, source_version, source_state, values in mapped(spec):
             source_activity = (activity.get(values[conclusion], "missing-conclusion")
                                if conclusion is not None else "curated-or-catalog-record")
             row_reasons = set()
@@ -730,7 +741,7 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
                 if link.condition == ("non-global",) and key == ("",):
                     observations[(name, "global-sentinel")] += 1
                     continue
-                check(name, source_version, source_state, link, key, row_reasons, source_activity)
+                check(name, source_key, source_version, source_state, link, key, row_reasons, source_activity)
             affected.update(row_reasons - {"optional-null"})
             if any(state.startswith("unresolved-") for state in row_reasons):
                 held_reference_rows["all"] += 1
@@ -740,13 +751,14 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
     for name, keys in sorted(index_keys.items()):
         table, key = INDEX_TARGETS[name]
         for ordinal, value in enumerate(keys, 1):
-            check(name, token(owner, name, ordinal), "reviewable", Link(key, table, key), value, set(), "index")
+            check(name, (ordinal,), token(owner, name, ordinal), "reviewable", Link(key, table, key), value, set(), "index")
 
     return {
         "group": group, "origin_sha256": entry["file_sha256"], "row_occurrences": entry["rows"],
         "typed_rows_by_table": table_counts, "version_stream_sha256_by_table": table_hashes,
         "reference_slots": [[table, status, count] for (table, status), count in sorted(observations.items())],
         "hold_profile": [[*key, n] for key, n in sorted(hold_profile.items())],
+        "held_endpoints": held_endpoints,
         "previous_hold_profile": [[*key, n] for key, n in sorted(previous_hold_profile.items())],
         "recovered_profile": [[*key, n] for key, n in sorted(recovered_profile.items())],
         "check_date": as_of,
@@ -757,7 +769,10 @@ def qualify(archive, group, entry, schema, rules, index_keys, as_of=None, source
         "qualified_curated_entity_anchors": len(curated_anchors),
         "curated_anchor_sha256": hashlib.sha256(json_bytes(sorted(curated_anchors.items()))).hexdigest(),
         "curated_entity_iri_plan": [{"legacy_entity_id": key[0], "required_target_iri": proof["iri"],
-                                     "kind": proof["kind"]} for key, proof in sorted(curated_anchors.items())],
+                                     "kind": proof["kind"],
+                                     "missing_span_citations": [citation for citation in proof["citations"]
+                                                                if citation["span_sha256"] is None]}
+                                    for key, proof in sorted(curated_anchors.items())],
         "bound_graph_positions": sum(len(binding) for binding in graph_bindings.values()),
         "file_uri_review": sorted(file_uri_review, key=lambda row: row["legacy_fact_id"]),
         "source_rows_by_reference_disposition": dict(affected),
