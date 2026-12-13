@@ -124,6 +124,19 @@ def matches_occurrence(db, pin, passage_id, expand):
     return not expected
 
 
+def unique_stored_proposition(db, fact):
+    # Match the reasoner's exact storage lookup. A second current record with
+    # the same typed tuple cannot nominate either origin through an occurrence.
+    from reasoning import stored_fact_id
+
+    terms = tuple(fact[name] for name in ('subject', 'predicate', 'object', 'object_kind',
+                                          'datatype', 'language'))
+    try:
+        return stored_fact_id(db, terms) == fact['fact_id']
+    except ValueError:
+        return False
+
+
 def add_attestations(db, records, alias, pins=REVIEWED_SOURCES):
     if not records:
         return records
@@ -141,7 +154,11 @@ def add_attestations(db, records, alias, pins=REVIEWED_SOURCES):
                 WHERE p.passage_id IN (SELECT passage_id FROM fact_source_passage WHERE fact_id=?)
                 ORDER BY p.passage_id
                 """, (fact['fact_id'],)))
-        if not expand or fact['origin'] != 'asserted' or fact['run_id'] is not None:
+        if not expand:
+            continue
+        asserted = fact['origin'] == 'asserted' and fact['run_id'] is None
+        derived = fact['origin'] == 'derived' and fact['run_id'] is not None
+        if not (asserted or derived):
             continue
         triple = (('iri', expand(fact['subject'])), ('iri', expand(fact['predicate'])),
                   object_term(fact['object'], fact['object_kind'], fact['datatype'], fact['language'], expand))
@@ -155,6 +172,13 @@ def add_attestations(db, records, alias, pins=REVIEWED_SOURCES):
                 continue
             citation = dict(rows[0])
             passage = citation['passage_id']
-            if passage == fact['passage_id'] or matches_occurrence(db, pin, passage, expand):
-                direct.append(dict(citation, sha256=pin.sha256, primary=passage == fact['passage_id']))
+            if asserted and passage == fact['passage_id']:
+                direct.append(dict(citation, sha256=pin.sha256, primary=True))
+            elif matches_occurrence(db, pin, passage, expand):
+                if derived and not unique_stored_proposition(db, fact):
+                    continue
+                citation.update(sha256=pin.sha256, primary=False)
+                if derived:
+                    citation.update(evidence_role='direct-source-occurrence', occurrence_id=pin.occurrence_id())
+                direct.append(citation)
     return records
