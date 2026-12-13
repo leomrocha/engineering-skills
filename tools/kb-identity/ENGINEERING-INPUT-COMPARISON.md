@@ -34,3 +34,9 @@ The first production transaction rejected its pending proof witness and rolled b
 ## Production import and replay
 
 The corrected production transaction imported all 69,053 Engineering ontology rows into `kb/engineering/engineering.sqlite3`. The transaction retained all 313,788 original ordinary destination rows. It verified the inserted and retained statement index entries, SQLite integrity and foreign keys, the NASA assertion at §4.4.1.4 p. 53, the selected OWL proof with its ordered premises, the NASA verification checklist and the JRC pressure case. Fresh ordinary CLI and MCP processes returned the same selected output. The exact replay returned zero writes and retained the destination file SHA-256 `378e634e108b5e00714ef7f10535a21626349edbbc9df719492b86c7a276383d` and the logical fingerprint `176cfb9d5b822999abf15acad48dc407c66f7f3f2df725ce27cb725bc81fe201`. After import the destination has 79,511,552 bytes. The source SQLite file retains its original bytes until the separate catalog activation. Both other canonical databases retain their baseline digests.
+
+## Official catalog activation
+
+The official catalog now selects `kb/engineering/engineering.sqlite3` through the sole name `engineering`. It requires both ontology and resource capabilities on that database. The two non-Engineering database files and their catalog names stay separate. Current skill instructions and the improvement target use the same unified file. Supported builders reject recreation of the retired path. Git retains the pre-merge source at the baseline commit.
+
+Fresh CLI and MCP checks against the sole Engineering name matched the absolute pre-import witness values, source edition and locator, ordered proof, NASA review checklist and JRC worked case. The retired MCP name returns an error rather than an alternate query route.

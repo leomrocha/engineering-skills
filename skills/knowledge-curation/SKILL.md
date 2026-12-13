@@ -18,12 +18,12 @@ Version 0.4 imports 0.3 records read-only with migrate-03 into a new SQLite path
 
 ## Select the knowledge base of a question
 
-Each knowledge base (KB) has one folder `kb/NAME/` under the designated data checkout. The file `kb.json` of the folder holds the keys `domain` and `domain_label`. `kb/build.py` builds the database file `kb/NAME/ontology.sqlite3`. This skill queries that file with the commands of `kb/ontology.py` and with `kb/benchmark.py run`. Select the KB folder from the subject of the question before the first command that opens a database.
+Each knowledge base (KB) uses a folder `kb/NAME/` under the designated data checkout. The folder’s `kb.json` names the domain. Select the KB from the subject of the question before opening its official file. Use `kb/ontology.py` for ontology queries and `kb/resources.py` for procedures and checklists.
 
-1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its database file is `kb/engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the engineering KB as unavailable.
+1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its tracked database file is `kb/engineering/engineering.sqlite3`. Use the existing file in place. When the file does not exist, report the engineering KB as unavailable.
 2. **Ontology question.** Send a question about ontology engineering to the ontology KB in `kb/ontology-engineering/`. Its database file is `kb/ontology-engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the ontology KB as unavailable.
 3. **Question of another subject.** Read the key `domain_label` of each file `kb/NAME/kb.json`. Send the question to the KB folder whose label names the subject of the question. When no label names the subject, report that no KB covers the subject.
-4. **Database of the resource schema.** `kb/resources.py` reads the tables of `kb/resources.sql`. A database that `kb/build.py` builds holds none of them. Run `kb/resources.py` only on a database of the resource schema, and give that database through `--db`.
+4. **Database of the resource schema.** `kb/resources.py` reads the tables of `kb/resources.sql`. The consolidated Engineering file contains these tables and the ontology tables. Pass the same official file through `--db` to either query command.
 
 ## Python environment
 
@@ -53,7 +53,7 @@ A Skills CLI install (`npx skills add`) copies only the skill directory. The bou
    ```
 
 3. Read the input locators, typed dispositions and evidence holds. Compare the exact original edition, extraction run, representation digest, passage offsets and graph for any unresolved citation. Keep direct and inferred evidence distinct. Use targeted re-ingestion for a source-backed conflict that survives comparison. Keep unresolved records and stop only the dependent import.
-4. Verify the prepared plan against the comparison and parity receipts. Run `tools/kb-identity/in_place.py --expected-head REVISION --plan PLAN.json --plan-sha256 DIGEST --receipt-dir DIR` through the same helper. The current runner implements identity and reference edits. A plan that adds or consolidates records requires the import procedure and its qualification before execution.
+4. Verify the prepared plan against the comparison and parity receipts. Run `tools/kb-identity/in_place.py --expected-head REVISION --plan PLAN.json --plan-sha256 DIGEST --receipt-dir DIR` through the same helper. Use `tools/kb-identity/consolidate_engineering.py` for qualification against the two tracked input versions before activation. The comparison command and identity plan use the current official catalog after activation.
 5. Apply an authorized identity plan by adding `--apply`. The runner verifies tracked paths and commits its transaction only after integrity, reference and exact target checks. Reopen the official file through its ordinary CLI and MCP. Check affected citations, ordered proof links, unaffected results and zero updates on an exact repeat. Save the execution receipt and the source locations for unresolved cases. Keep the destination in place and preserve the source checkpoint in Git.
 
 The [merge checks](../../tools/kb-identity/merge-learning-checks.md) define comparison inputs and receipts. The [transaction runner](../../tools/kb-identity/IN-PLACE.md) defines the identity-only plan and existing replay behavior.

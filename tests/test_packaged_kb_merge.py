@@ -91,7 +91,11 @@ class PackagedMergeTest(unittest.TestCase):
             folder = checkout/'kb/engineering'
             folder.mkdir(parents=True)
             (bind/'data.json').write_text(json.dumps({'data_root':str(checkout)}))
-            (checkout/'kb/mcp-catalog.json').write_bytes((ROOT/'kb/mcp-catalog.json').read_bytes())
+            from graph_gate import CANONICAL as legacy_catalog
+            # Reproduce the original official layout in this synthetic
+            # transition fixture. The production layout has one Engineering name.
+            for catalog in (checkout/'kb/mcp-catalog.json',release/'kb/mcp-catalog.json'):
+                catalog.write_text(json.dumps(legacy_catalog))
             source,destination = (folder/'ontology.sqlite3',folder/'engineering.sqlite3')
             with closing(sqlite3.connect(destination,isolation_level=None)) as db:
                 db.execute('PRAGMA foreign_keys=ON')

@@ -123,14 +123,13 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         stored = json.loads((AGENTS / docling_schemas.ITEMS_FILE).read_text(encoding='utf-8'))
         self.assertEqual(stored, docling_schemas.items_schema())
 
-    def test_selection_section_names_the_build_database_of_each_kb(self):
-        # Item D4-1: the selection section of each skill names the database files that kb/build.py builds, and no
-        # obsolete database file. The curation skill selects a folder through kb.json.
+    def test_selection_section_names_the_official_database_of_each_kb(self):
+        # Each skill selects the consolidated file and leaves the old file unreferenced.
         for path in (SKILL, SEARCH_SKILL):
             section = section_text(path, '## Select the knowledge base of a question')
-            self.assertIn('`kb/engineering/ontology.sqlite3`', section, path)
+            self.assertIn('`kb/engineering/engineering.sqlite3`', section, path)
             self.assertIn('`kb/ontology-engineering/ontology.sqlite3`', section, path)
-            self.assertNotIn('kb/engineering/engineering.sqlite3', section, path)
+            self.assertNotIn('kb/engineering/ontology.sqlite3', section, path)
             self.assertIn('Database of the resource schema', section, path)
         section = section_text(SKILL, '## Select the knowledge base of a question')
         self.assertIn('kb.json', section)
@@ -180,7 +179,7 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             name = path.relative_to(ROOT).as_posix()
             with self.subTest(file=name):
-                self.assertNotIn('engineering.sqlite3', text)
+                self.assertNotIn('kb/engineering/ontology.sqlite3', text)
                 self.assertNotIn('RUNTIME_PATH', text)
                 if '"$RESOURCE_DB"' in text:
                     users += 1

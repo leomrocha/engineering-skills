@@ -46,7 +46,7 @@ class CommittedMerge(TestCase):
                              ('2026-01-03',))
 
     def test_approved_receipt_reuses_exact_input_and_rechecks_changed_dependency(self):
-        locator = 'kb/engineering/ontology.sqlite3'
+        locator = 'kb/engineering/engineering.sqlite3'
         manifest = dict(version=1, tables={'engineering': ['kb_domain']},
                         inputs=[dict(database='engineering', locator=locator, sha256=hash_file(ROOT/locator))])
         baseline = run_comparisons(ROOT, manifest)
