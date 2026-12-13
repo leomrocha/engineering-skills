@@ -11,6 +11,20 @@ Use the project-scoped read-only catalog for installed retrieval. The owner desi
 
 **Database of the resource schema.** `RESOURCE_DB` is the path of a database of the resource schema that the caller selects for a single-file CLI command. The installed catalog tools accept the corresponding arguments plus `kb`.
 
+## Discover project knowledge bases
+
+Call `list_kbs` before selecting a source. The catalog discovers SQLite knowledge bases in the project's `kb/` directory and its descendants. It reads the file header and schema. It lists each physical file once and records its discovered locations. Run `list_kbs` again after adding a file or changing configuration. A corrupt or unsupported source has its own diagnostic.
+
+Register a permitted file or directory once through the installed helper.
+
+```sh
+uv run --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py add-source PATH
+```
+
+The command stores a reference in the project's `.engineering-skills/data.json`. It preserves the existing official binding and any explicit catalog. Set `download_root` to an existing authorized downloaded-data directory when the project has one. The repository does not identify an existing default for that directory. A discovered format without an installed reader reports its access gap.
+
+Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
+
 ## Follow an encoded procedure
 
 The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engineering-skills/run.py`. This helper checks the project binding before running a command from the pinned runtime. When using the original source checkout instead of an installed project, retain the package-root `scripts/` and `kb/` commands. Never assume the installed skill directory is the package root. If the installed binding is missing or its package version does not match, report the missing dependency and keep text-only procedures available. A Skills CLI install copies only the skill directory. With owner authorization for the project write, create a missing binding with `uv run python -B SKILL_DIR/scripts/bind_runtime.py --project "$PROJECT_ROOT" --runtime PACKAGE_ROOT`. `PACKAGE_ROOT` is a local checkout, a cloned repository or an extracted package archive. The script has no clone option. `SKILL_DIR` is the installed directory of this skill. The script never replaces a different binding.
