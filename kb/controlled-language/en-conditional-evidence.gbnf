@@ -1,0 +1,7 @@
+root ::= "If " step "."
+step ::= method-condition response method-object | assignment-condition response assignment-object
+method-condition ::= "the method record is missing"
+assignment-condition ::= "assignment evidence is missing"
+response ::= ", report UNKNOWN and request "
+method-object ::= "the observation" | "the method record" | "it"
+assignment-object ::= "assignment evidence" | "it"

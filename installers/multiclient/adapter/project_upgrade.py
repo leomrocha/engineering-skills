@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -22,26 +23,9 @@ BINDING = STATE / 'binding.json'
 REGISTRY = STATE / 'registry.json'
 HELPER = STATE / 'run.py'
 LOCK = Path('skills-lock.json')
+DATA = STATE / 'data.json'
+LEGACY_DB = Path('kb/engineering/engineering.sqlite3')
 JOURNAL = STATE / 'update-journal.json'
-# PACKAGE_DATABASE: the copy of the package database in the stage directory for the choice update.
-PACKAGE_DATABASE = 'package-database.sqlite3'
-# UPDATE_KBS: the command update-kbs of the package of this adapter. It adds the new package rows to a database of
-# the user (see the text of kb/update_kbs.py).
-UPDATE_KBS = setup.ROOT.parent.parent / 'kb' / 'update_kbs.py'
-# DATABASE_CHOICES: the answers to the question about the database of the new runtime folder.
-# update: the new runtime folder gets the current database with the new package rows (command update-kbs).
-# override: the new runtime folder gets the package database.
-# leave: the new runtime folder gets a copy of the current database.
-DATABASE_CHOICES = ('update', 'override', 'leave')
-DATABASE_DEFAULT = 'update'
-DATABASE_QUESTION = (
-    'The database changed since install. Select the database of the new runtime folder:\n'
-    '  1. update: keep the current database and add the new package rows (update-kbs)\n'
-    '  2. override: use the package database\n'
-    '  3. leave: keep the current database\n'
-    'Answer [1, 2, 3 or empty for update]: ')
-
-
 def dump(value):
     return (json.dumps(value, indent=2) + '\n').encode()
 
@@ -71,7 +55,8 @@ def copy_item(source, destination):
 
 
 def read_json(root, rel):
-    if not fingerprint(root, rel) or not (root / rel).is_file():
+    setup.ensure_no_symlink_ancestors(root, rel)
+    if not (root / rel).is_file() or (root / rel).stat().st_nlink != 1:
         raise ValueError(f'required installer file is missing: {rel}')
     return json.loads((root / rel).read_text())
 
@@ -90,40 +75,117 @@ def safe_runtime(value):
     return rel
 
 
-def runtime_database(runtime):
-    """Return the database file of a runtime folder.
+def runtime_stamp(project, runtime, transition):
+    if not transition:
+        return fingerprint(project, runtime)
+    # Detect changes to the retained tree without opening old files.
+    setup.ensure_no_symlink_ancestors(project, runtime)
+    root = project / runtime
+    if not root.is_dir():
+        raise ValueError('old runtime directory is missing')
+    digest = hashlib.sha256()
+    for path in [root, *sorted(root.rglob('*'))]:
+        st = path.lstat()
+        digest.update(dump([path.relative_to(root).as_posix(), st.st_mode, st.st_dev,
+                            st.st_ino, st.st_size, st.st_ctime_ns]))
+    return digest.hexdigest()
 
-    A runtime of a package before the folder kb/engineering/ holds the database file in kb/.
-    """
-    path = runtime / setup.DATABASE
-    return path if path.is_file() else runtime / 'kb' / 'engineering.sqlite3'
+
+def transition_root(raw, retained):
+    root = Path(raw)
+    if (not root.is_absolute() or root != root.resolve() or STATE.name in root.parts
+            or not root.is_dir() or (root / '.git').is_symlink()
+            or not ((root / '.git').is_file() or (root / '.git').is_dir())):
+        raise ValueError('select a direct absolute data checkout outside installed runtime directories')
+    paths = json.loads((setup.ROOT.parents[1] / 'kb/mcp-catalog.json').read_text())
+    status = {}
+    for alias, name in paths.items():
+        setup.ensure_no_symlink_ancestors(root, Path(name))
+        target = root / name
+        if target.exists() and not target.is_file():
+            raise ValueError(f'canonical target is not a regular file: {alias}')
+        if target.is_file() and retained.is_file() and target.samefile(retained):
+            raise ValueError(f'canonical target shares the retained legacy file: {alias}')
+        status[alias] = 'present' if target.is_file() else 'missing'
+    if 'present' not in status.values():
+        raise ValueError('designated checkout has none of the canonical KB files')
+    return status
 
 
-def legacy_codex(project, binding, runtime):
+def transition_settings(project, root):
+    setup.ensure_no_symlink_ancestors(project, DATA)
+    path = project / DATA
+    if not path.exists():
+        return dump({'data_root': root})
+    if not path.is_file() or path.stat().st_nlink != 1:
+        raise ValueError('unsafe owner data.json')
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError('duplicate owner data.json field')
+        return result
+    spec = json.loads(path.read_text(), object_pairs_hook=unique)
+    if (not isinstance(spec, dict) or spec.keys() - {'data_root', 'catalog'}
+            or any(not isinstance(v, str) or not v.strip() for v in spec.values())):
+        raise ValueError('owner data.json needs separate review')
+    if 'data_root' in spec:
+        if project / spec['data_root'] != Path(root):
+            raise ValueError('owner data.json already designates a different root')
+        return path.read_bytes()
+    return dump(dict(spec, data_root=root))
+
+
+def legacy_codex(project, binding, runtime, transition=False):
     legacy = setup.ROOT.parent / 'codex-cli' / 'adapter'
     if (binding.get('client'), binding.get('scope')) != ('codex', 'project'):
         raise ValueError('legacy binding is not from the Codex CLI setup adapter')
     if runtime.name != binding['package_version']:
         raise ValueError('legacy runtime path does not match its version')
-    fingerprint(project, Path('AGENTS.md'))
-    data = (project / 'AGENTS.md').read_bytes()
+    instruction = Path('AGENTS.md')
+    setup.ensure_no_symlink_ancestors(project, instruction)
+    path = project / instruction
+    if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+        raise ValueError('unsafe Codex instruction file')
+    data = path.read_bytes() if path.exists() else b''
     marker = b'<!-- Engineering Skills project setup -->'
+    if transition and marker not in data:
+        # The Codex remove adapter retains the original binding after disable.
+        skills = binding.get('selected_skills')
+        if not isinstance(skills, list) or not skills:
+            raise ValueError('cannot establish disabled Codex skill selection')
+        lock = read_json(project, LOCK)
+        for skill in skills:
+            if not isinstance(skill, str) or len(setup.checked_relative(skill).parts) != 1:
+                raise ValueError('invalid legacy skill name')
+            rel = Path('.agents/skills') / skill
+            setup.ensure_no_symlink_ancestors(project, rel)
+            if (project / rel).exists() or skill in lock['skills']:
+                raise ValueError('Codex registration and installed skills need owner review')
+        return {}
     suffix = b'\n' + marker + b'\n' + (legacy / 'AGENTS.fragment.md').read_bytes() + b'\n'
+    if transition and data.count(marker) == 1:
+        prefix, sep, tail = data.partition(b'\n' + marker + b'\n')
+        # Exact fragment shipped with the pre-contract Codex installer.
+        if sep and tail.endswith(b'\n') and setup.sha_bytes(tail[:-1]) == 'aebe092bf2bbb3fd08c3f908b228746242ae2b6f57d32456a5dbfb328c5f0ad4':
+            return {'codex-cli': (binding['selected_skills'], prefix or None)}
     if data.count(marker) != 1 or not data.endswith(suffix):
         raise ValueError('legacy Codex instructions differ from the installed bytes')
     prefix = data[:-len(suffix)]
     return {'codex-cli': (binding['selected_skills'], prefix or None)}
 
 
-def installed_clients(project, binding, runtime):
-    if fingerprint(project, REGISTRY) is None:
-        return legacy_codex(project, binding, runtime)
+def installed_clients(project, binding, runtime, transition=False):
+    setup.ensure_no_symlink_ancestors(project, REGISTRY)
+    if not (project / REGISTRY).exists():
+        if transition and binding.get('clients') == [] and binding.get('selected_skills') == []:
+            return {}
+        return legacy_codex(project, binding, runtime, transition)
     registry = read_json(project, REGISTRY)
     clients = registry['clients']
-    if not clients or sorted(clients) != sorted(binding['clients']):
+    if not clients and binding.get('selected_skills'):
+        raise ValueError('disabled registry and bound skill selection disagree')
+    if (not clients and not transition) or sorted(clients) != sorted(binding['clients']):
         raise ValueError('runtime binding and client registry disagree')
-    # A registry entry written before the runtime folder checksum left out the database holds the checksum with the database.
-    expected_runtime = (setup.tree_hash(project / runtime), setup.tree_hash(project / runtime, with_database=True))
     result = {}
     seen = set()
     for name, entry in sorted(clients.items()):
@@ -134,12 +196,12 @@ def installed_clients(project, binding, runtime):
             raise ValueError('registered clients share a managed instruction or skill directory')
         seen.update((instruction, skill_dir))
         if (entry['instruction_file'] != str(instruction) or entry['skills_dir'] != str(skill_dir)
-                or entry['runtime_tree_sha256'] not in expected_runtime
+                or (not transition and entry['runtime_tree_sha256'] != setup.tree_hash(project / runtime))
                 or entry['package_version'] != binding['package_version']):
             raise ValueError(f'client registry differs from the project runtime: {name}')
-        if setup.installed_kb_sha256(entry) != setup.installed_kb_sha256(binding):
-            setup.log_info(f'database changed since install: registry entry {name} records another database checksum')
-        fingerprint(project, instruction)
+        setup.ensure_no_symlink_ancestors(project, instruction)
+        if not (project / instruction).is_file() or (project / instruction).stat().st_nlink != 1:
+            raise ValueError(f'unsafe client instruction file: {instruction}')
         data = (project / instruction).read_bytes()
         n = entry['prior_instruction_bytes']
         prefix, suffix = data[:n], data[n:]
@@ -153,58 +215,6 @@ def installed_clients(project, binding, runtime):
     return result
 
 
-def ask_database_choice(args):
-    """Return the database choice of the option --database, of the user, or the default.
-
-    The question goes to stderr, because stdout carries the plan.
-    A run without a terminal and without the option gets DATABASE_DEFAULT.
-    """
-    if getattr(args, 'database', None):
-        return args.database
-    if not sys.stdin.isatty():
-        return DATABASE_DEFAULT
-    answers = {'': DATABASE_DEFAULT, '1': 'update', '2': 'override', '3': 'leave'}
-    answers.update({choice: choice for choice in DATABASE_CHOICES})
-    while True:
-        print(DATABASE_QUESTION, end='', file=sys.stderr, flush=True)
-        line = sys.stdin.readline()
-        if not line:
-            return DATABASE_DEFAULT
-        answer = line.strip().lower()
-        if answer in answers:
-            return answers[answer]
-
-
-def update_kbs(current_db, package_db, target_db, installed_at):
-    """Write into target_db the current database with the new package rows added (command update-kbs).
-
-    installed_at: the install time of the binding. Return the result record of update-kbs.
-    A binding without an install time gives no merge: target_db gets a copy of the current database, and the
-    function returns None. Each row that the user changed since the install stays; the INFO lines list the
-    conflicts.
-    """
-    target_db = Path(target_db)
-    if not installed_at:
-        setup.log_info('the binding holds no install time; update-kbs does not run and the new runtime folder '
-                       'keeps the current database')
-        shutil.copy2(current_db, target_db)
-        return None
-    target_db.unlink(missing_ok=True)
-    run = subprocess.run([sys.executable, '-B', str(UPDATE_KBS), '--db', str(current_db), '--package-db',
-                          str(package_db), '--installed-at', installed_at, '--output', str(target_db)],
-                         capture_output=True, text=True)
-    if run.returncode != 0:
-        raise ValueError(f'update-kbs failed: {run.stderr.strip()}')
-    result = json.loads(run.stdout)
-    totals = result['totals']
-    setup.log_info(f"update-kbs: {totals.get('added', 0)} rows added, {totals.get('updated', 0)} rows updated, "
-                   f"{totals.get('kept', 0)} rows that the user changed kept, {len(result['conflicts'])} conflicts")
-    for conflict in result['conflicts']:
-        setup.log_info(f"update-kbs conflict: {conflict['table']} {json.dumps(conflict['key'], sort_keys=True)}: "
-                       f"{conflict['reason']}")
-    return result
-
-
 def stage_upgrade(args):
     project, stage = Path(args.project).resolve(), Path(args.stage_dir).resolve()
     if not project.is_dir() or stage.exists() or project == stage or project in stage.parents or stage in project.parents:
@@ -212,32 +222,83 @@ def stage_upgrade(args):
     if fingerprint(project, JOURNAL):
         raise ValueError('recover the interrupted project update first')
     source = Path(args.runtime).resolve()
-    new_version, new_version_key = package_version(source)
     binding = read_json(project, BINDING)
-    fingerprint(project, HELPER)
+    initial_binding = fingerprint(project, BINDING)
+    if read_json(project, BINDING) != binding:
+        raise ValueError('binding changed during preview')
+    setup.ensure_no_symlink_ancestors(project, HELPER)
+    if not (project / HELPER).is_file() or (project / HELPER).stat().st_nlink != 1:
+        raise ValueError('expected a regular project launcher')
+    transition = getattr(args, 'data_root', None) is not None
+    if transition:
+        for value in (args.project, args.runtime, args.stage_dir):
+            if Path(value).absolute() != Path(value).resolve():
+                raise ValueError('transition paths must be direct paths without symlinks or ..')
+        allowed = {'scope', 'installed_at', 'package_version', 'clients', 'client', 'selected_skills',
+                   'runtime_helper_sha256', 'runtime_path', 'installed_kb_sha256', 'database_sha256'}
+        if binding.keys() - allowed:
+            raise ValueError('unrecognized legacy binding fields need owner review')
+        recorded_helper = binding.get('runtime_helper_sha256')
+        known_helpers = {recorded_helper} if recorded_helper else {
+            'b96172129b9623a221c9ea558c4cfc7374d55b39bffbe46d3a4089528e0e7e2b',
+            'b3651143ca1ce4f167aead4b4f2f172282f96731aeacb8aa6545bb1588b89c1a'}
+        if setup.sha_file(project / HELPER) not in known_helpers:
+            raise ValueError('legacy launcher differs from its installation; preserve owner edits')
+        checksum = binding.get('installed_kb_sha256', binding.get('database_sha256'))
+        if ('code_binding_version' in binding or binding.get('scope') != 'project'
+                or not isinstance(checksum, str) or not re.fullmatch('[0-9a-f]{64}', checksum)):
+            raise ValueError('expected a legacy project binding with an installed DB checksum')
+    elif binding.get('code_binding_version') != 1:
+        raise ValueError('legacy data-bearing binding requires stage-transition with a designated data root')
     old_runtime = safe_runtime(binding['runtime_path'])
-    old_fingerprint = fingerprint(project, old_runtime)
+    old_fingerprint = runtime_stamp(project, old_runtime, transition)
+    if transition:
+        setup.ensure_no_symlink_ancestors(project, old_runtime / LEGACY_DB)
+        if source.is_relative_to(project / STATE):
+            raise ValueError('select trusted code outside the installed project runtime')
+        if (project / old_runtime / LEGACY_DB).exists() and not (project / old_runtime / LEGACY_DB).is_file():
+            raise ValueError('old DB path is not a regular file; owner review required')
+        canonical_status = transition_root(args.data_root, project / old_runtime / LEGACY_DB)
+        setup.ensure_no_symlink_ancestors(project, DATA)
+        owner_path = project / DATA
+        if owner_path.exists() and (not owner_path.is_file() or owner_path.stat().st_nlink != 1):
+            raise ValueError('unsafe owner data.json')
+        initial_settings = fingerprint(project, DATA)
+        owner_settings = transition_settings(project, args.data_root)
+        manifest = old_runtime / 'engineering-package.json'
+        setup.ensure_no_symlink_ancestors(project, manifest)
+        if not (project / manifest).is_file() or (project / manifest).stat().st_nlink != 1:
+            raise ValueError('expected a direct legacy package manifest')
     old_version, old_version_key = package_version(project / old_runtime)
-    old_db_path = runtime_database(project / old_runtime)
-    old_db = setup.sha_file(old_db_path)
-    new_db = setup.sha_file(source / setup.DATABASE)
     if old_version != binding['package_version']:
         raise ValueError('existing runtime version differs from its binding')
-    database_changed = old_db != setup.installed_kb_sha256(binding)
+    new_version, new_version_key = package_version(source)
     if new_version_key < old_version_key:
         raise ValueError('update requires the same or a newer package version')
-    new_tree = setup.tree_hash(source)
+    _, files = setup.read_manifest(source)
+    if transition:
+        implementation = setup.ROOT.parents[1]
+        for name in ('installers/multiclient/adapter/run.py', 'kb/resources.py', 'kb/mcp_catalog.py', 'kb/mcp-catalog.json'):
+            if Path(name) not in files or setup.sha_file(source / name) != setup.sha_file(implementation / name):
+                raise ValueError('use the matching code-only launcher and catalog from this release')
+    new_tree = setup.digest_files(source, files)
     new_runtime = STATE / 'runtime' / (new_version + '-' + new_tree[:12])
     if new_runtime == old_runtime:
         raise ValueError('the project already uses this runtime')
+    if transition and (project / new_runtime).exists():
+        raise ValueError('new code runtime path already exists; preserve the existing directory')
     new_fingerprint = fingerprint(project, new_runtime)
     if new_fingerprint and new_fingerprint != ['directory', new_tree]:
         raise ValueError(f'new runtime path already has different bytes: {new_runtime}')
-    clients = installed_clients(project, binding, old_runtime)
+    clients = installed_clients(project, binding, old_runtime, transition)
     if setup.sha_file(project / HELPER) != setup.sha_file(setup.HERE / 'run.py'):
         setup.log_info('runtime helper differs from the current version; the update installs the current runtime helper')
-    lock = read_json(project, LOCK)
-    paths = {REGISTRY, BINDING, HELPER, LOCK, new_runtime}
+    lock = read_json(project, LOCK) if clients else None
+    paths = {BINDING, HELPER, new_runtime}
+    if clients:
+        paths.update((REGISTRY, LOCK))
+    if transition:
+        paths.add(DATA)
     for name, (skills, prefix) in clients.items():
         client = setup.MAP['clients'][name]
         paths.add(setup.checked_relative(client['instruction_file']))
@@ -247,6 +308,16 @@ def stage_upgrade(args):
             if len(setup.checked_relative(skill).parts) != 1:
                 raise ValueError(f'invalid installed skill name: {skill}')
             rel = setup.checked_relative(client['skills_dir']) / skill
+            if transition:
+                allowed = {p.relative_to(Path('skills') / skill) for p in files
+                           if p.is_relative_to(Path('skills') / skill)}
+                for directory in (rel, old_runtime / 'skills' / skill):
+                    setup.ensure_no_symlink_ancestors(project, directory)
+                    folder = project / directory
+                    if any(item.is_symlink() or (not item.is_dir() and
+                           (not item.is_file() or item.stat().st_nlink != 1 or item.relative_to(folder) not in allowed))
+                           for item in folder.rglob('*')):
+                        raise ValueError(f'owner or unrecognized skill files need separate review: {directory}')
             if (fingerprint(project, rel) != fingerprint(project, old_runtime / 'skills' / skill)
                     or not (project / rel).is_dir()):
                 raise ValueError(f'installed skill changed: {rel}')
@@ -254,36 +325,24 @@ def stage_upgrade(args):
             if entry.get('sourceType') != 'local' or (project / entry.get('source', '')).resolve() != project / old_runtime:
                 raise ValueError(f'lockfile entry differs from the installed runtime: {skill}')
             paths.add(rel)
-    # database_choice: None when the database did not change; the new runtime folder then gets the package database.
-    # The question comes after the validations, so a stop of a validation comes before the question.
-    database_choice = None
-    if database_changed:
-        setup.log_info('database changed since install')
-        database_choice = ask_database_choice(args)
-        setup.log_info(f'database choice for the new runtime folder: {database_choice}')
     before = {str(rel): fingerprint(project, rel) for rel in sorted(paths)}
+    if before[str(BINDING)] != initial_binding or (transition and before[str(DATA)] != initial_settings):
+        raise ValueError('project settings changed during preview; stage again')
     stage.mkdir(mode=0o700)
     shadow = stage / 'after'
     shadow.mkdir()
-    runtime_source = source
-    merged = None
-    if database_choice in ('update', 'leave'):
-        # The new runtime folder gets the package files and the database of the choice.
-        runtime_source = stage / 'runtime-source'
-        setup.copy_tree_checked(source, runtime_source)
-        target_db = runtime_source / setup.DATABASE
-        if database_choice == 'leave':
-            shutil.copy2(old_db_path, target_db)
-        else:
-            # apply runs update_kbs again with this copy when the database changes after stage.
-            shutil.copy2(source / setup.DATABASE, stage / PACKAGE_DATABASE)
-            merged = update_kbs(old_db_path, stage / PACKAGE_DATABASE, target_db, binding.get('installed_at'))
-    runtime_db = setup.sha_file(runtime_source / setup.DATABASE)
     original_lock = json.loads(json.dumps(lock))
     for skills, _ in clients.values():
         for skill in skills:
             lock['skills'].pop(skill, None)
-    (shadow / LOCK).write_bytes(dump(lock))
+    if clients:
+        (shadow / LOCK).write_bytes(dump(lock))
+    else:
+        from bind_runtime import bind
+        bind(shadow, source)
+    if transition:
+        (shadow / DATA).parent.mkdir(exist_ok=True)
+        (shadow / DATA).write_bytes(owner_settings)
     for name, (skills, prefix) in clients.items():
         instruction = shadow / setup.MAP['clients'][name]['instruction_file']
         if prefix is not None:
@@ -291,39 +350,21 @@ def stage_upgrade(args):
             instruction.write_bytes(prefix)
         plan_dir = stage / ('install-' + name)
         options = dict(client=name, project=str(shadow), stage_dir=str(plan_dir),
-                       runtime=str(runtime_source), skill=skills)
+                       runtime=str(source), skill=skills)
         with contextlib.redirect_stdout(sys.stderr):
             setup.plan_stage(SimpleNamespace(**options))
             info = json.loads((plan_dir / 'plan.json').read_text())
             setup.apply_stage(SimpleNamespace(**options, approval=info['plan_id']))
         shutil.rmtree(plan_dir)
-    if runtime_source != source:
-        shutil.rmtree(runtime_source)
-        # leave: the new runtime folder holds the current database, so the install record of the binding and of
-        # each registry entry stays the record of the previous install.
-        # update: the install record holds the checksum of the merged database and the next install time of
-        # update-kbs (key next_installed_at), so the next update-kbs compares the rows with this merge.
-        install_record = {'installed_kb_sha256': setup.installed_kb_sha256(binding)}
-        if binding.get('installed_at'):
-            install_record['installed_at'] = binding['installed_at']
-        if merged is not None:
-            install_record = {'installed_kb_sha256': runtime_db, 'installed_at': merged['next_installed_at']}
-        shadow_binding = read_json(shadow, BINDING)
-        shadow_binding.update(install_record)
-        (shadow / BINDING).write_bytes(dump(shadow_binding))
-        shadow_registry = read_json(shadow, REGISTRY)
-        for entry in shadow_registry['clients'].values():
-            entry.update(install_record)
-        (shadow / REGISTRY).write_bytes(dump(shadow_registry))
-    result_lock = read_json(shadow, LOCK)
+    result_lock = read_json(shadow, LOCK) if clients else None
     installed = {skill for skills, _ in clients.values() for skill in skills}
     for skill in installed:
         if result_lock['skills'][skill].get('sourceType') != 'local' or Path(result_lock['skills'][skill].get('source', '')) != new_runtime:
             raise ValueError(f'new lockfile entry is not project-relative: {skill}')
-    for name, entry in original_lock['skills'].items():
+    for name, entry in (original_lock['skills'].items() if clients else []):
         if name not in installed and result_lock['skills'].get(name) != entry:
             raise ValueError(f'upgrade changed an unrelated lockfile entry: {name}')
-    if fingerprint(project, old_runtime) != old_fingerprint:
+    if runtime_stamp(project, old_runtime, transition) != old_fingerprint:
         raise ValueError('previous runtime changed while preparing the update')
     for rel in sorted(paths):
         current = fingerprint(project, rel)
@@ -334,13 +375,16 @@ def stage_upgrade(args):
     plan = {
         'project': str(project), 'clients': sorted(clients),
         'old_runtime': str(old_runtime), 'old_runtime_fingerprint': old_fingerprint,
-        'old_version': old_version, 'new_version': new_version,
-        'old_database_sha256': old_db, 'new_database_sha256': new_db,
-        'database_changed': database_changed, 'database_choice': database_choice,
-        'runtime_database_sha256': runtime_db,
+        'code_binding_version': 1, 'old_version': old_version, 'new_version': new_version,
         'paths': [{'path': str(rel), 'before': before[str(rel)], 'after': fingerprint(shadow, rel)}
                   for rel in sorted(paths)],
     }
+    if transition:
+        plan['transition'] = {'data_root': args.data_root, 'canonical_files': canonical_status,
+                              'retained_path': str(old_runtime / LEGACY_DB),
+                              'legacy_data': ('possible owner-only records; retain for separate reconciliation'
+                                              if (project / old_runtime / LEGACY_DB).exists()
+                                              else 'old DB file missing; no recovery attempted')}
     for row in plan['paths']:
         if row['before'] is not None and row['before'] != row['after']:
             rel = Path(row['path'])
@@ -352,11 +396,8 @@ def stage_upgrade(args):
     print(dump(plan).decode(), end='')
 
 
-def replace_item(project, rel, source, expected, reviewed, scratch, prepare=None):
-    """Replace the managed path rel of project with the reviewed bytes of source.
-
-    prepare: None, or a function that changes the prepared copy before the rename.
-    """
+def replace_item(project, rel, source, expected, reviewed, scratch):
+    """Replace a managed path only while its bytes match the review."""
     target = project / rel
     current = fingerprint(project, rel)
     if current != reviewed:
@@ -368,8 +409,6 @@ def replace_item(project, rel, source, expected, reviewed, scratch, prepare=None
             raise ValueError(f'update snapshot differs: {rel}')
         prepared = scratch / 'next' / rel
         copy_item(source / rel, prepared)
-        if prepare is not None:
-            prepare(prepared)
         if fingerprint(scratch / 'next', rel) != expected:
             raise ValueError(f'prepared replacement differs from the reviewed bytes: {rel}')
     if fingerprint(project, rel) != reviewed:
@@ -383,48 +422,14 @@ def replace_item(project, rel, source, expected, reviewed, scratch, prepare=None
         prepared.rename(target)
 
 
-def database_refresh(project, stage, plan, rows):
-    """Check the staged database of the new runtime folder and return the prepare function of apply.
-
-    The staged database must match runtime_database_sha256 of the plan.
-    When the database of the previous runtime folder changed after stage, the choices leave and update
-    give the new runtime folder the current database. The other choices write an INFO line.
-    Return a dictionary from the path of the new runtime folder to its prepare function.
-    """
-    runtime_rows = [row for row in rows if row['after'] is not None
-                    and row['path'].startswith(str(STATE / 'runtime') + '/')]
-    for row in runtime_rows:
-        if setup.sha_file(stage / 'after' / row['path'] / setup.DATABASE) != plan['runtime_database_sha256']:
-            raise ValueError(f"update snapshot differs: {row['path']}/{setup.DATABASE}")
-    old_runtime = safe_runtime(plan['old_runtime'])
-    current_db = runtime_database(project / old_runtime)
-    if setup.sha_file(current_db) == plan['old_database_sha256']:
-        return {}
-    choice = plan.get('database_choice')
-    if choice not in ('leave', 'update'):
-        setup.log_info(f'database changed since stage; the previous runtime folder {old_runtime} keeps the current '
-                       'database; run rollback, then stage, to select the database of the new runtime folder')
-        return {}
-    setup.log_info('database changed since stage; the new runtime folder gets the current database')
-    installed_at = read_json(project, BINDING).get('installed_at')
-
-    def prepare(prepared):
-        target = prepared / setup.DATABASE
-        if choice == 'leave':
-            shutil.copy2(current_db, target)
-        else:
-            if setup.sha_file(stage / PACKAGE_DATABASE) != plan['new_database_sha256']:
-                raise ValueError(f'update snapshot differs: {PACKAGE_DATABASE}')
-            update_kbs(current_db, stage / PACKAGE_DATABASE, target, installed_at)
-    return {row['path']: prepare for row in runtime_rows}
-
-
 def execute(args):
     stage = Path(args.stage_dir).resolve()
     plan = json.loads((stage / 'plan.json').read_text())
     token = plan.pop('plan_id')
     if args.approval != token or plan_id(plan) != token:
         raise ValueError('update approval does not match the reviewed plan')
+    if plan.get('code_binding_version') != 1:
+        raise ValueError('this update plan predates code-only binding')
     project = Path(plan['project']).resolve()
     if stage == project or stage in project.parents or project in stage.parents:
         raise ValueError('update stage escaped its project boundary')
@@ -445,7 +450,14 @@ def execute(args):
             raise ValueError('no interrupted update matches this plan')
         if operation != 'recover' and active:
             raise ValueError('recover the interrupted project update first')
-        if fingerprint(project, safe_runtime(plan['old_runtime'])) != plan['old_runtime_fingerprint']:
+        transition = plan.get('transition')
+        if transition and operation == 'apply':
+            if not getattr(args, 'retain_legacy_data', False):
+                raise ValueError('apply this transition with --retain-legacy-data and the reviewed approval')
+            retained = project / safe_runtime(plan['old_runtime']) / LEGACY_DB
+            if transition_root(transition['data_root'], retained) != transition['canonical_files']:
+                raise ValueError('designated canonical files changed availability; stage again')
+        if runtime_stamp(project, safe_runtime(plan['old_runtime']), bool(transition)) != plan['old_runtime_fingerprint']:
             raise ValueError('previous runtime changed; update or rollback stopped')
         reviewed_paths = {}
         for row in plan['paths']:
@@ -460,7 +472,6 @@ def execute(args):
             if (row['before'] != row['after'] and row[destination] is not None
                     and fingerprint(stage / destination, rel) != row[destination]):
                 raise ValueError(f'update snapshot differs: {rel}')
-        prepare = database_refresh(project, stage, plan, rows) if operation == 'apply' else {}
         if not active:
             if scratch.exists() or scratch.is_symlink():
                 raise ValueError(f'update scratch path already exists: {scratch}')
@@ -476,7 +487,7 @@ def execute(args):
                 active['in_flight'].append(row['path'])
                 setup.atomic_write(journal_path, dump(active))
             replace_item(project, Path(row['path']), stage / destination, row[destination],
-                         reviewed_paths[row['path']], scratch, prepare.get(row['path']))
+                         reviewed_paths[row['path']], scratch)
         shutil.rmtree(scratch)
         journal_path.unlink()
     finally:
@@ -488,17 +499,19 @@ def execute(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    stage = commands.add_parser('stage')
-    for option in ('project', 'stage-dir', 'runtime'):
-        stage.add_argument('--' + option, required=True)
-    stage.add_argument('--database', choices=DATABASE_CHOICES,
-                       help='database of the new runtime folder when the database changed since install; '
-                            'without this option a terminal run asks the user, and another run uses update')
-    stage.set_defaults(run=stage_upgrade)
+    for name in ('stage', 'stage-transition'):
+        stage = commands.add_parser(name)
+        for option in ('project', 'stage-dir', 'runtime'):
+            stage.add_argument('--' + option, required=True)
+        if name == 'stage-transition':
+            stage.add_argument('--data-root', required=True)
+        stage.set_defaults(run=stage_upgrade)
     for name in ('apply', 'rollback', 'recover'):
         command = commands.add_parser(name)
         command.add_argument('--stage-dir', required=True)
         command.add_argument('--approval', required=True)
+        if name == 'apply':
+            command.add_argument('--retain-legacy-data', action='store_true')
         command.set_defaults(run=execute)
     args = parser.parse_args()
     try:

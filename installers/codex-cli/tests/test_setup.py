@@ -1,5 +1,5 @@
 """Disposable project tests for the Codex reference setup and runtime binding."""
-import atexit,contextlib,hashlib,importlib.util,json,os,re,shutil,sqlite3,subprocess,sys,tempfile,unittest,zipfile
+import atexit,hashlib,json,os,shutil,subprocess,sys,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PY=sys.executable
@@ -8,24 +8,19 @@ CLI=Path(os.environ.get('SKILLS_CLI_PATH',ROOT/'tooling/node_modules/skills/bin/
 needs_cli=unittest.skipUnless(CLI.is_file(),'skills CLI absent: run `npm ci` in `installers/codex-cli/tooling/`')
 SETUP=ROOT/'adapter/setup.py'
 PACKAGE=ROOT.parents[1]
-sys.path.insert(0,str(PACKAGE/'tests'))
-from old_schema import add_runtime_database,needs_old_schema  # noqa: E402
+sys.path.insert(0, str(PACKAGE/'installers/multiclient/adapter'))
+from bind_runtime import read_manifest, stage_runtime
+
 
 def build_runtime():
-    """Build the package archive with scripts/package.py build in a temporary folder and extract it.
-    The package holds no database: add_runtime_database adds the database file of the old schema that
-    KB_TEST_DB names, else a synthetic database."""
-    folder=Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
-    atexit.register(shutil.rmtree,folder,True)
-    archive=folder/'engineering-skills.zip'
-    subprocess.run([PY,'-B',str(PACKAGE/'scripts/package.py'),'build',str(archive)],cwd=PACKAGE,text=True,check=True)
-    runtime=folder/'engineering-skills'
-    with zipfile.ZipFile(archive) as package:package.extractall(runtime)
-    archive.unlink()
-    add_runtime_database(runtime)
-    return runtime.resolve()
+    source = Path(os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME', PACKAGE)).resolve()
+    folder = Path(tempfile.mkdtemp(prefix='engineering-skills-runtime-'))
+    atexit.register(shutil.rmtree, folder, True)
+    stage_runtime(source, read_manifest(source)[1], folder)
+    return folder
 
-RUNTIME=Path(os.environ['ENGINEERING_SKILLS_TEST_RUNTIME']).resolve() if os.environ.get('ENGINEERING_SKILLS_TEST_RUNTIME') else build_runtime()
+
+RUNTIME = build_runtime()
 VERSION=json.loads((RUNTIME/'engineering-package.json').read_text())['version']
 FIXTURE=ROOT/'tests/fixtures/unrelated'
 
@@ -53,7 +48,6 @@ class SetupTests(unittest.TestCase):
         self.tmp=Path(tempfile.mkdtemp(prefix='engineering-skills-setup-'))
     def tearDown(self): shutil.rmtree(self.tmp,ignore_errors=True)
 
-    @needs_old_schema
     @needs_cli
     def test_one_skill_route_from_subdir_restore_when_source_hidden(self):
         hidden=self.tmp/'runtime-source.hidden'
@@ -62,8 +56,7 @@ class SetupTests(unittest.TestCase):
         install(self.tmp/'separate-source',['knowledge-search'],runtime=source)
         project=self.tmp/'separate-source'
         binding=json.loads((project/'.engineering-skills/binding.json').read_text())
-        db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
-        self.assertEqual(binding['installed_kb_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
+        self.assertFalse(list((project/binding['runtime_path']).rglob('*.sqlite3')))
         self.assertRegex(binding['installed_at'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         sub=project/'nested/subdir';sub.mkdir(parents=True)
         helper=project/'.engineering-skills/run.py'
@@ -75,11 +68,6 @@ class SetupTests(unittest.TestCase):
             result=run([PY,str(helper),'scripts/package.py','route','mechanical-engineer','--mode','local-retrieval'],cwd=sub)
             row=json.loads(result.stdout);self.assertEqual((row['role'],row['mode']),('mechanical-engineer','local-retrieval'))
             self.assertEqual(row['procedure']['id'],'knowledge-search')
-            query={'term':'R-SEH-NTRS-C4-ORDERED','method':'exact','kind':'checklist','snapshot':'nasa-tolerance-22'}
-            found=run([PY,str(helper),'kb/resources.py','--db',str(db),'discover'],cwd=sub,input=json.dumps(query))
-            hit=json.loads(found.stdout)[0];self.assertEqual(hit['id'],'R-SEH-NTRS-C4-ORDERED');self.assertIn('Appendix C.4',hit['locator'])
-            c4=run([PY,str(helper),'skills/knowledge-search/c4_review.py','--db',str(db)],cwd=sub,input=json.dumps({'snapshot':'nasa-tolerance-22','items':{}}))
-            report=json.loads(c4.stdout);self.assertEqual(len(report['items']),53);self.assertTrue(all(x['outcome']=='UNKNOWN' for x in report['items']))
             self.assertEqual(snapshot(),before,'read-only routing/retrieval/review wrote project files')
             shutil.rmtree(project/'.agents/skills/knowledge-search')
             run(['node',str(CLI),'install','--agent','codex','--copy','--yes','--frozen-lockfile'],cwd=project)
@@ -169,86 +157,16 @@ class SetupTests(unittest.TestCase):
         result=run([PY,str(SETUP),'apply','--stage-dir',str(stage2),'--approval',plan2['plan_id'],'--cli',str(fake)],cwd=ROOT,check=False)
         self.assertNotEqual(result.returncode,0);self.assertFalse((project/'AGENTS.md').exists());self.assertFalse((project/'.engineering-skills/runtime'/VERSION).exists())
 
-    @needs_cli
-    def test_database_change_logs_info_and_text_skill_is_independent(self):
-        project=self.tmp/'digest';install(project,['knowledge-search'])
-        db=project/'.engineering-skills/runtime'/VERSION/'kb/engineering/engineering.sqlite3';original=db.read_bytes();db.write_bytes(original+b'fixture-tamper')
-        result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
-        self.assertEqual(result.returncode,0);self.assertIn('INFO database changed since install',result.stderr)
-        db.write_bytes(original)
-        runtime=project/'.engineering-skills/runtime'/VERSION
-        moved=project/'.engineering-skills/runtime/held'
-        runtime.rename(moved)
-        result=run([PY,str(project/'.engineering-skills/run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
-        self.assertEqual(result.returncode,3);self.assertIn('bound runtime unavailable',result.stderr)
-        moved.rename(runtime)
-        text=(RUNTIME/'skills/engineering-writing/SKILL.md').read_text()
-        self.assertIn('writing',text.lower())
-        # This text-only skill has no script/runtime imports or KB command references.
-        self.assertEqual(list((RUNTIME/'skills/engineering-writing').glob('*.py')),[])
 
-    def test_runner_runs_command_and_logs_info_on_database_change(self):
-        # This test copies the runner script and the runtime without the Skills CLI.
-        project=self.tmp/'runner';helper=project/'.engineering-skills';runtime=helper/'runtime'/VERSION
-        shutil.copytree(RUNTIME,runtime)
-        shutil.copy(ROOT/'adapter/run.py',helper/'run.py')
-        db=runtime/'kb/engineering/engineering.sqlite3'
-        binding={'runtime_path':f'.engineering-skills/runtime/{VERSION}','package_version':VERSION,'installed_kb_sha256':hashlib.sha256(db.read_bytes()).hexdigest()}
-        (helper/'binding.json').write_text(json.dumps(binding))
-        same=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
-        self.assertEqual(same.returncode,0,same.stderr);self.assertNotIn('database changed since install',same.stderr)
-        with db.open('ab') as f:f.write(b'fixture-change')
-        changed=run([PY,str(helper/'run.py'),'scripts/package.py','route','architect'],cwd=project,check=False)
-        self.assertEqual(changed.returncode,0,changed.stderr);self.assertIn('INFO database changed since install',changed.stderr)
-        self.assertEqual(json.loads(changed.stdout)['role'],'architect')
+    def test_stage_includes_code_only(self):
+        project = self.tmp/'project'
+        project.mkdir()
+        stage = self.tmp/'stage'
+        run([PY, str(SETUP), 'stage', '--project', str(project), '--stage-dir', str(stage),
+             '--runtime', str(RUNTIME), '--skill', 'engineering-writing'])
+        self.assertFalse(list(stage.rglob('*.sqlite3')))
+        self.assertEqual(json.loads((stage/'plan.json').read_text())['code_binding_version'], 1)
 
-    def test_tree_digest_leaves_out_database(self):
-        spec=importlib.util.spec_from_file_location('codex_setup',SETUP);setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
-        runtime=self.tmp/'runtime';shutil.copytree(RUNTIME,runtime)
-        before=setup.tree_digest(runtime)
-        with (runtime/'kb/engineering/engineering.sqlite3').open('ab') as f:f.write(b'fixture-change')
-        self.assertEqual(setup.tree_digest(runtime),before)
-        (runtime/'README.md').write_text('changed')
-        self.assertNotEqual(setup.tree_digest(runtime),before)
 
-    def test_apply_logs_info_on_staged_database_change_and_records_install(self):
-        # A Node.js script that exits with code 0 replaces the Skills CLI: apply checks no skill copy.
-        project=self.tmp/'staged-db';project.mkdir();stage=self.tmp/'staged-db-stage'
-        cli=self.tmp/'ok.cjs';cli.write_text('process.exit(0)\n')
-        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
-        plan=json.loads((stage/'plan.json').read_text())
-        self.assertNotIn('database_sha256',plan)
-        with (stage/'runtime/kb/engineering/engineering.sqlite3').open('ab') as f:f.write(b'fixture-change')
-        result=run([PY,str(SETUP),'apply','--stage-dir',str(stage),'--approval',plan['plan_id'],'--cli',str(cli)],cwd=ROOT,check=False)
-        self.assertEqual(result.returncode,0,result.stderr);self.assertIn('INFO database changed since install',result.stderr)
-        binding=json.loads((project/'.engineering-skills/binding.json').read_text())
-        db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
-        self.assertNotIn('database_sha256',binding)
-        self.assertEqual(binding['installed_kb_sha256'],hashlib.sha256(db.read_bytes()).hexdigest())
-        self.assertNotEqual(binding['installed_kb_sha256'],plan['installed_kb_sha256'])
-        self.assertRegex(binding['installed_at'],r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-
-    @needs_old_schema
-    def test_skill_command_runs_and_logs_info_after_database_record_write(self):
-        # A Node.js script that exits with code 0 replaces the Skills CLI: the runner needs no skill copy.
-        project=self.tmp/'record-write';project.mkdir();stage=self.tmp/'record-write-stage'
-        cli=self.tmp/'ok.cjs';cli.write_text('process.exit(0)\n')
-        run([PY,str(SETUP),'stage','--project',str(project),'--stage-dir',str(stage),'--runtime',str(RUNTIME),'--skill','knowledge-search'],cwd=ROOT)
-        plan=json.loads((stage/'plan.json').read_text())
-        run([PY,str(SETUP),'apply','--stage-dir',str(stage),'--approval',plan['plan_id'],'--cli',str(cli)],cwd=ROOT)
-        binding=json.loads((project/'.engineering-skills/binding.json').read_text())
-        db=project/binding['runtime_path']/'kb/engineering/engineering.sqlite3'
-        helper=project/'.engineering-skills/run.py'
-        query=json.dumps({'term':'R-SEH-NTRS-C4-ORDERED','method':'exact','kind':'checklist','snapshot':'nasa-tolerance-22'})
-        command=[PY,str(helper),'kb/resources.py','--db',str(db),'discover']
-        before=run(command,cwd=project,check=False,input=query)
-        self.assertEqual(before.returncode,0,before.stderr);self.assertNotIn('database changed since install',before.stderr)
-        # The table namespace is outside the reviewed snapshot digest, so the command accepts the database with the new record.
-        with contextlib.closing(sqlite3.connect(db)) as con, con:
-            con.execute('INSERT INTO namespace(prefix,iri) VALUES(?,?)',('fixture','https://example.org/fixture#'))
-        self.assertNotEqual(hashlib.sha256(db.read_bytes()).hexdigest(),binding['installed_kb_sha256'])
-        after=run(command,cwd=project,check=False,input=query)
-        self.assertEqual(after.returncode,0,after.stderr);self.assertEqual(after.stderr.count('INFO database changed since install'),1,after.stderr)
-        self.assertEqual([hit['id'] for hit in json.loads(after.stdout)],['R-SEH-NTRS-C4-ORDERED'])
-
-if __name__=='__main__':unittest.main(verbosity=2)
+if __name__ == '__main__':
+    unittest.main()

@@ -8,26 +8,52 @@ item as open work of build-state.json and continues. The command replaces no fil
 for the steps pdf and pdf-recovery: a window without output stays open."""
 import json
 from pathlib import Path
+import re
 import sys
 
 from common import ROOT, emit, read_json, select
 
-kb, _ = select(sys.argv[1], sys.argv[2])
-state = read_json(ROOT / kb['build_out'] / 'build-state.json', {}) or {}
-nxt = state.get('next') or {}
-note = 'improvement loop workflow: the agent of this unit wrote no output file in its one run; this file holds no record'
-made = []
-if nxt.get('step') not in ('pdf', 'pdf-recovery'):
+
+AGENT_STEPS = {'terms', 'decision-review', 'meanings', 'facts', 'checks'}
+
+
+def empty_outputs(out, nxt):
+    """Validate every destination before creating the first missing output."""
+    step = nxt.get('step')
+    if step not in AGENT_STEPS:
+        return 0
+    out = Path(out).absolute()
+    if out != out.resolve():
+        raise ValueError('build output path contains a symlink')
+    outputs = []
+    note = 'improvement loop workflow: the agent of this unit wrote no output file in its one run; this file holds no record'
     for batch in (nxt.get('inputs') or {}).get('batches') or []:
-        path = Path(batch['output'])
-        if not path.exists():
-            path.write_text(json.dumps({'decision_reviews': [], 'open_work': [], 'note': note}) + '\n',
-                            encoding='utf-8')
-            made.append(str(path))
-    marker = nxt.get('marker')
-    if marker and not Path(marker).exists():
-        Path(marker).parent.mkdir(parents=True, exist_ok=True)
-        Path(marker).write_text(json.dumps({'step': nxt.get('step'), 'producer': 'code of the improvement loop workflow',
-                                            'open_work': [], 'note': note}) + '\n', encoding='utf-8')
-        made.append(marker)
-emit({'step': nxt.get('step') or '', 'written': len(made)})
+        path = Path(batch['output']).absolute()
+        relative = path.relative_to(out)
+        if (step != 'decision-review' or path != path.resolve() or
+                not re.fullmatch(r'work/decision-review/[1-9][0-9]*/batch-[1-9][0-9]*[.]out[.]json', relative.as_posix())):
+            raise ValueError('batch output outside the decision-review assignment')
+        outputs.append((path, dict(decision_reviews=[], open_work=[], note=note)))
+    if nxt.get('marker'):
+        marker = Path(nxt['marker']).absolute()
+        if marker != out / 'agent-done' / f'{step}.json' or marker != marker.resolve():
+            raise ValueError('unexpected step marker path')
+        outputs.append((marker, dict(step=step, producer='code of the improvement loop workflow', open_work=[], note=note)))
+    count = 0
+    for path, data in outputs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with path.open('x', encoding='utf-8') as handle:
+                handle.write(json.dumps(data) + '\n')
+        except FileExistsError:
+            continue
+        count += 1
+    return count
+
+
+if __name__ == '__main__':
+    kb, _ = select(sys.argv[1], sys.argv[2])
+    out = ROOT / kb['build_out']
+    state = read_json(out / 'build-state.json', {}) or {}
+    nxt = state.get('next') or {}
+    emit({'step': nxt.get('step') or '', 'written': empty_outputs(out, nxt)})

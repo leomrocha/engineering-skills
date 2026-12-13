@@ -444,7 +444,32 @@ Code reverts no change for a reopened finding. The user or the manager of the ro
 
 ## Workflow
 
-The workflow script `tools/improvement-loop/workflow.js` runs one round: one iteration of `kb/improve.py` per target in the Latin square order of the round, then the round stop. The tools of the folder `tools/improvement-loop/` run the fixed commands of the script. Launch: the Workflow tool with `scriptPath: tools/improvement-loop/workflow.js` and `args: {"round": N}`, from the repository root. The owner authorizes each launch with EXECUTE.
+The Python entry point `tools/improvement-loop/launch.py` runs one round: one iteration of `kb/improve.py` per target in the Latin square order, followed by the round stop. The owner authorizes each launch with EXECUTE. The helpers in `tools/improvement-loop/` run the fixed commands. The original `tools/improvement-loop/workflow.js` remains the reference for the Workflow-tool interface and phase order.
+
+### Python round coordinator
+
+Run these commands from the root of the worktree. Use the project Python environment from `uv sync`. The Python coordinator uses the fixed helpers in this directory and a Work runner that can claim and service requests. The coordinator does not configure a model account. Keep the existing Workflow script as the reference for phase order and limits.
+
+| Action | Command |
+|---|---|
+| Check the worktree and original build inputs | `uv run --no-sync python -B tools/improvement-loop/launch.py check` |
+| Start the first authorized round | `uv run --no-sync python -B tools/improvement-loop/launch.py start --execute --round 1` |
+| Inspect its saved state | `uv run --no-sync python -B tools/improvement-loop/launch.py status --round 1` |
+| Resume the same round after the runner supplies a result or the operator restores an input | `uv run --no-sync python -B tools/improvement-loop/launch.py resume --round 1` |
+| Request a stop before the next operation | `uv run --no-sync python -B tools/improvement-loop/launch.py stop --round 1` |
+| Continue a stopped round | `uv run --no-sync python -B tools/improvement-loop/launch.py resume --round 1 --continue-stopped` |
+
+One start covers one round. An operator supplies `--execute` only for an authorized launch. The coordinator records the baseline and seed. The worktree permits one unfinished round. Its fixed helpers use the prepared environment offline and preserve earlier iteration records. The check lists KBs without benchmark probes. It checks the identity of the original build folder and database before the round writes data. A missing optional held-out file leaves its target without that measure. A missing required input returns status `blocked` and exit code 2. Restore the matching input before resuming. Keep the Git branches, original sources, earlier run records and SQLite files in place.
+
+**Runner interface.** A waiting coordinator returns exit code 3 and a JSON object with `request`, `id` and `fingerprint`. The Work runner owns the following cycle. It reads the named request, claims it with `launch.py claim --round 1 --id ID`, and dispatches the task once to a worker with the prescribed role and file permissions. It sends the worker’s result object on standard input to `launch.py submit --round 1 --id ID --fingerprint HASH`, then runs `launch.py resume --round 1`. Use the same interpreter and script path as the table. Continue until a terminal state or a recorded blocker. The owner does not need to operate this cycle. The worker must have a host sandbox suitable for the brief. The host must grant write access only to the assigned outputs or detached candidate. The host must keep the active coordinator, Git metadata, other worktrees and held-out data outside the worker’s write permissions. A JSON claim alone does not constrain the worker’s filesystem access.
+
+**Changes under test.** The coordinator uses a detached candidate for a round-stop repair. It checks the candidate patch and runs the selected tests against disposable files. The Linux test runner requires Bubblewrap with user and network namespace support. A missing isolation capability holds the change. The coordinator retains the evidence and records the reason. The Python path preserves earlier iteration history and source files.
+
+**Benchmark code.** The benchmark procedure specifies one scorer for both database snapshots. The original script describes a before run from the round-start checkout. When a generic proposal changes the benchmark program or one of its project Python imports, the coordinator holds it before application and records the affected paths. Other eligible proposals use the common scorer and two revision-specific builds. The Python launcher retains the original workflow’s agent-enabled scoring through worker requests. The separate `kb/improve.py round-check` command scores completed builds with `agents=false`. The comparison records the scoring route.
+
+**Recovery.** Inspect `status` and the current round’s `tmp/improvement-loop/dispatch/round-N-LM/` journal. Commands and claims carry stable IDs. If a process stops during an operation, inspect its saved request, receipts, logs and actual outputs. Recover the original worker’s result for an outstanding claim. An uncertain command result requires reconciliation before another execution. Keep the journal. A stopped round returns exit code 4 on resume until the coordinator receives `--continue-stopped`. A stop allows an operation already in progress to finish.
+
+**Read-only input review.** `launch.py review-inputs --execute` dispatches one read-only review of build-state availability. Use `--input-review` on its claim, submit, status and resume commands. This review has a separate journal and supplies no round authorization.
 
 Arguments of the script and their default values:
 

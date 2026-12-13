@@ -9,10 +9,15 @@ from pathlib import Path
 import subprocess
 import sys
 
-from common import ROOT, select
+from common import ROOT, emit, select
 
 kb, _ = select(sys.argv[1], sys.argv[2])
 logdir, attempt, numbers = Path(sys.argv[3]), sys.argv[4], sys.argv[5:]
+as_json = numbers[-1:] == ['--json']
+if as_json:
+    numbers = numbers[:-1]
+if not attempt.isascii() or not attempt.isdecimal() or not all(n.isascii() and n.isdecimal() for n in numbers):
+    sys.exit('attempt and batch numbers must be integers')
 folder = ROOT / kb['build_out'] / 'work' / 'decision-review' / attempt
 logdir.mkdir(parents=True, exist_ok=True)
 log = logdir / 'load-decision-review.txt'
@@ -23,6 +28,8 @@ for n in numbers:
     if not path.is_file():
         absent += 1
         continue
+    if path.absolute() != path.resolve():
+        raise ValueError('batch output path contains a symlink')
     with open(logdir / f'load-{attempt}-{n}.out', 'w', encoding='utf-8') as out, \
             open(logdir / f'load-{attempt}-{n}.err', 'w', encoding='utf-8') as err:
         code = subprocess.run([sys.executable, '-B', 'kb/ontology.py', '--db', kb['db'], 'load', str(path)],
@@ -37,4 +44,7 @@ for n in numbers:
 line = f"loaded={loaded} failed={failed} absent={absent} failed_batches={''.join(' ' + n for n in failed_list)}"
 with open(log, 'a', encoding='utf-8') as handle:
     handle.write(line + '\n')
-print(line)
+if as_json:
+    emit(dict(loaded=loaded, failed=failed, absent=absent, failed_batches=list(map(int, failed_list))))
+else:
+    print(line)

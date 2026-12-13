@@ -20,7 +20,7 @@ Commands (JSON output):
   definition-coverage FILE   coverage check of a source definition list: each item of FILE without an entity
                              (function definition_list_coverage). FILE: a JSON list of items, or an object with the
                              key items. Item keys: item_id, and entity_id, iri or term
-  verify-extraction FILE [--edition ID] [--format F] [--on DATE]
+  verify-extraction FILE [--edition ID] [--format F] [--on DATE] [--ingestion-run ID]
                              compute text_sha256 and the span count of an extracted file, set span_count and
                              verified_on of each extraction record with that text_sha256. The workflow script runs it;
                              a checker does not run it, because it writes to the knowledge base
@@ -88,7 +88,7 @@ list and the path of the file under the key defects_file. Key 'lists' of the fil
 of the key 'review' of structure get the names 'review.NAME'.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 import hashlib
 import json
@@ -121,7 +121,7 @@ BUILTIN = ('rdf', 'rdfs', 'owl', 'xsd')
 GENERAL = 'general'
 KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object_property': 'owl:ObjectProperty',
               'datatype_property': 'owl:DatatypeProperty', 'annotation_property': 'owl:AnnotationProperty',
-              'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept'}
+              'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept', 'rdf_property': 'rdf:Property'}
 
 
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
@@ -505,10 +505,90 @@ def upgrade_marks(db):
     return True
 
 
+OLD_ENTITY_KIND_CHECK = (
+    "CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept'))"
+)
+NEW_ENTITY_KIND_CHECK = OLD_ENTITY_KIND_CHECK.replace("'concept'", "'concept','rdf_property'")
+
+
+def _entity_ddl(db):
+    row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name='kb_entity'").fetchone()
+    return row[0] if row else None
+
+
+@contextmanager
+def rdf_property_transaction(db, *, rollback=False):
+    """Own the in-place SQLite migration and any dependent writes as one transaction."""
+    if db.in_transaction:
+        raise ValueError('RDF property migration requires a connection with no active transaction')
+    foreign_keys = db.execute('PRAGMA foreign_keys').fetchone()[0]
+    legacy = db.execute('PRAGMA legacy_alter_table').fetchone()[0]
+    db.execute('PRAGMA foreign_keys=OFF')
+    db.execute('PRAGMA legacy_alter_table=ON')
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            yield
+            if db.execute('PRAGMA main.foreign_key_check').fetchone():
+                raise ValueError('RDF property transaction breaks a foreign key')
+            db.execute('ROLLBACK' if rollback else 'COMMIT')
+        except BaseException:
+            if db.in_transaction:
+                db.execute('ROLLBACK')
+            raise
+    finally:
+        db.execute(f'PRAGMA legacy_alter_table={legacy}')
+        db.execute(f'PRAGMA foreign_keys={foreign_keys}')
+
+
+def migrate_rdf_property_kind(db):
+    """Expand the kind CHECK in the existing database and preserve the other schema objects."""
+    ddl = _entity_ddl(db)
+    if ddl is None or NEW_ENTITY_KIND_CHECK in ddl:
+        return False
+    if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone()[0]:
+        raise ValueError('run the RDF property migration inside rdf_property_transaction')
+    if ddl.count(OLD_ENTITY_KIND_CHECK) != 1:
+        raise ValueError('unsupported kb_entity kind constraint')
+    target = re.sub(r'^CREATE TABLE ["\[]?kb_entity["\]]?\s*\(', 'CREATE TABLE kb_entity_kind_upgrade(', ddl, count=1)
+    if target == ddl:
+        raise ValueError('unsupported kb_entity declaration')
+    dependents = [r[0] for r in db.execute(
+        "SELECT sql FROM main.sqlite_schema WHERE tbl_name='kb_entity' AND type IN ('index','trigger') "
+        "AND sql IS NOT NULL ORDER BY type,name")]
+    columns = 'rowid,' + ','.join(all_columns(db, 'kb_entity'))
+    db.execute(target.replace(OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK, 1))
+    db.execute(f'INSERT INTO kb_entity_kind_upgrade({columns}) SELECT {columns} FROM kb_entity')
+    before, = db.execute('SELECT count(*) FROM kb_entity').fetchone()
+    after, = db.execute('SELECT count(*) FROM kb_entity_kind_upgrade').fetchone()
+    if before != after or db.execute(f'SELECT {columns} FROM kb_entity EXCEPT '
+                                    f'SELECT {columns} FROM kb_entity_kind_upgrade').fetchone():
+        raise ValueError('the RDF property migration would alter a stored entity')
+    db.execute('DROP TABLE kb_entity')
+    db.execute('ALTER TABLE kb_entity_kind_upgrade RENAME TO kb_entity')
+    for statement in dependents:
+        db.execute(statement)
+    relation = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='view' AND name='relation'").fetchone()
+    if relation and "'rdf_property'" not in relation[0]:
+        old_filter = "p.kind IN ('object_property','datatype_property')"
+        if relation[0].count(old_filter) != 1:
+            raise ValueError('unsupported relation view filter')
+        triggers = [r[0] for r in db.execute(
+            "SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name='relation' ORDER BY name")]
+        db.execute('DROP VIEW relation')
+        db.execute(relation[0].replace(old_filter, "p.kind IN ('object_property','datatype_property','rdf_property')", 1))
+        for trigger in triggers:
+            db.execute(trigger)
+    return True
+
+
 def create(db):
     """Create or upgrade the layer. Returns the row counts of the form decision upgrade when that step ran."""
     upgraded = upgrade(db)
     db.executescript((ROOT / 'ontology.sql').read_text())
+    if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
+        with rdf_property_transaction(db):
+            migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
@@ -1445,7 +1525,7 @@ def _is_date(value):
         return False
 
 
-def verify_extraction(db, path, fmt=None, edition=None, on=None):
+def verify_extraction(db, path, fmt=None, edition=None, on=None, ingestion_run=None):
     """Compute text_sha256 and the span count of the extracted file path and set verified_on (point 15).
 
     text_sha256: SHA-256 of the file bytes, as passages.py inspect computes it. The command finds each extraction
@@ -1458,12 +1538,34 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     The workflow script runs this command. A checker does not run it: the command writes to the knowledge base that
     the checker reads.
     """
-    if not {'verified_on', 'span_count'} <= set(_columns(db, 'src_extraction_record')):
-        raise ValueError('src_extraction_record has no column verified_on or span_count; run init first')
     on = on or date.today().isoformat()
     if not isinstance(on, str) or not _is_date(on):
         raise ValueError(f'verified_on {on!r} is not a date YYYY-MM-DD')
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    if ingestion_run is not None:
+        from ingestion import output_discrepancies
+
+        selected = db.execute("""SELECT edition_id,heading FROM src_ingestion_run WHERE run_id=?
+                                  AND output_sha256=? AND (? IS NULL OR edition_id=?)""",
+                              (ingestion_run, digest, edition, edition)).fetchone()
+        if selected is None:
+            raise ValueError('no matching ingestion run for the edition and output digest')
+        owner, heading = selected
+        used_format = passages.file_format(path, fmt)
+        count = len(cut_spans(path, used_format, heading)[1])
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
+            raise ValueError('extraction output changed while verifying')
+        updated = db.execute("""UPDATE src_ingestion_run SET span_count=?,verified_on=?,verified_format=?
+                                WHERE edition_id=? AND run_id=? AND output_sha256=?""",
+                             (count, on, used_format, owner, ingestion_run, digest))
+        if updated.rowcount != 1:
+            raise ValueError('selected ingestion run changed during verification')
+        conflicts = output_discrepancies(db, owner, ingestion_run)
+        return dict(file=str(path), text_sha256=digest, edition_id=owner, run_id=ingestion_run,
+                    span_count=count, verified_on=on, conflicting_runs=conflicts,
+                    qualification='conflicting-outputs' if conflicts else 'verified-output')
+    if not {'verified_on', 'span_count'} <= set(_columns(db, 'src_extraction_record')):
+        raise ValueError('src_extraction_record has no column verified_on or span_count; run init first')
     where, args = ('edition_id=?', (edition,)) if edition else ('1', ())
     rows = db.execute(f'SELECT edition_id,tool,arguments,heading,text_sha256 FROM src_extraction_record WHERE {where} '
                       'ORDER BY 1,2,3', args).fetchall()
@@ -1484,7 +1586,8 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     for edition_id, tool, arguments, heading, _ in matched:
         count = len(cut_spans(path, fmt, heading)[1])
         write(db, 'src_extraction_record', changes={'span_count': count, 'verified_on': on},
-              where='edition_id=? AND tool=? AND arguments=?', params=(edition_id, tool, arguments))
+              where='edition_id=? AND tool=? AND arguments=? AND text_sha256=?',
+              params=(edition_id, tool, arguments, digest))
         out.append(dict(edition_id=edition_id, tool=tool, arguments=arguments, heading=heading, span_count=count,
                         verified_on=on))
     return dict(file=str(path), text_sha256=digest, verified=out)
@@ -1750,15 +1853,38 @@ def _lit(text, datatype=None, language=None, prefixes=None):
     return f'"{escaped}"'
 
 
+def _shacl_source_types(db, expand):
+    """Return named SHACL subjects with explicit RDF vocabulary types."""
+    from fact_attestations import RDF
+
+    return {
+        (expand(subject), expand(obj))
+        for subject, predicate, obj in db.execute("""
+            SELECT f.subject,f.predicate,f.object FROM kb_fact f
+            JOIN src_source_passage p USING(passage_id)
+            JOIN document_section s USING(section_id)
+            JOIN document_edition e USING(edition_id)
+            JOIN source_document d USING(document_id)
+            WHERE f.origin='asserted' AND f.object_kind='entity'
+              AND f.datatype IS NULL AND f.language IS NULL
+              AND e.edition_id='ed:OC-S016-shacl' AND d.issuer='W3C'
+              AND p.locator GLOB 'OC-S016-shacl.ttl:[0-9]*'
+        """)
+        if expand(predicate) == RDF+'type' and (expand(subject) or '').startswith('http://www.w3.org/ns/shacl#')
+    }
+
+
 def export_turtle(db, include_derived=False):
     """Turtle text of the entities, labels, definitions and facts.
 
     An entity with an IRI is exported under that IRI in every triple. Labels follow SKOS: per entity and
-    language, one skos:prefLabel (the canonical form of the first meaning by meaning ID), the other forms as
+    language, one skos:prefLabel (the first canonical spelling in code-point order), the other forms as
     skos:altLabel (misspellings as skos:hiddenLabel), and no form in two label properties. An entity with one
     meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
     with skos:definition and kb:inDomain.
     """
+    from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
+
     prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     lines = [f'@prefix {p}: <{i}> .' for p, i in sorted(prefixes.items())]
     iris = dict(db.execute('SELECT entity_id,iri FROM kb_entity WHERE iri IS NOT NULL'))
@@ -1766,21 +1892,33 @@ def export_turtle(db, include_derived=False):
     def node(term):
         return _iri(iris.get(term, term), prefixes)
     triples = []
+    expand = expand_iris(db)
+    shacl_types = _shacl_source_types(db, expand)
+    generic_properties = {iri for iri, kind in shacl_types if kind == RDF+'Property'}
+    shacl_instances = {iri for iri, kind in shacl_types if kind in
+                       ('http://www.w3.org/ns/shacl#Parameter','http://www.w3.org/ns/shacl#NodeKind')}
     for entity, kind in db.execute('SELECT entity_id,kind FROM kb_entity ORDER BY entity_id'):
+        # SHACL uses RDF properties without imposing an OWL property kind.
+        # Explicit OWL declarations, when present, are exported by the fact loop.
+        if kind in ('object_property', 'datatype_property', 'annotation_property') and expand(entity) in generic_properties:
+            continue
+        if kind == 'individual' and expand(entity) in shacl_instances:
+            continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
-    for entity, meaning, label, language, form_type in db.execute(
-            'SELECT entity_id,meaning_id,label,language,form_type FROM entity_label ORDER BY entity_id,meaning_id,form_type,label'):
-        slot = labels.setdefault((entity, language), dict(pref=None, alt=[], hidden=[]))
-        if form_type == 'canonical' and slot['pref'] is None:
-            slot['pref'] = label
+    for entity, label, language, form_type in db.execute(
+            'SELECT entity_id,label,language,form_type FROM entity_label'):
+        slot = labels.setdefault((entity, language), dict(canonical=[], alt=[], hidden=[]))
+        if form_type == 'canonical':
+            slot['canonical'].append(label)
         elif form_type == 'misspelling':
             slot['hidden'].append(label)
         else:
             slot['alt'].append(label)
     for (entity, language), slot in labels.items():
         used = set()
-        for predicate, values in (('skos:prefLabel', [slot['pref']] if slot['pref'] else []), ('skos:altLabel', slot['alt']),
+        canonical = sorted(set(slot['canonical']))
+        for predicate, values in (('skos:prefLabel', canonical[:1]), ('skos:altLabel', canonical[1:] + slot['alt']),
                                   ('skos:hiddenLabel', slot['hidden'])):
             for label in values:
                 if label not in used:
@@ -1802,6 +1940,9 @@ def export_turtle(db, include_derived=False):
     for s, p, o, kind, datatype, language in db.execute(
             f'SELECT subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
             'AND predicate<>? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+        terms = (s, p, o) if kind == 'entity' else (s, p)
+        if any(term.startswith(OCCURRENCE_PREFIX) for term in terms):
+            continue
         obj = node(o) if kind == 'entity' else _lit(o, datatype, language, prefixes)
         triples.append((node(s), node(p), obj))
     lines += [f'{s} {p} {o} .' for s, p, o in sorted(set(triples))]
@@ -2248,6 +2389,7 @@ def main():
     ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
     ve.add_argument('--format', choices=('html', 'markdown', 'text', 'rdf'), help='format of FILE; default: by extension')
     ve.add_argument('--on', help='date YYYY-MM-DD for verified_on; default: today')
+    ve.add_argument('--ingestion-run', help='verify only the exact independent ingestion run')
     x = sub.add_parser('export-records')
     x.add_argument('records', type=Path)
     x.add_argument('occurrences', type=Path)
@@ -2394,7 +2536,7 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'sql-checks':
             result = gate_sql(db, passages.read_checks()[1] or {}, a.group)
         elif a.action == 'verify-extraction':
-            result = verify_extraction(db, a.file, a.format, a.edition, a.on)
+            result = verify_extraction(db, a.file, a.format, a.edition, a.on, a.ingestion_run)
         elif a.action == 'export-records':
             records, occurrences = export_records(db)
             for path, data in ((a.records, records), (a.occurrences, occurrences)):

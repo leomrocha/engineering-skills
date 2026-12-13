@@ -1,0 +1,3 @@
+root ::= clause-start " " object "."
+clause-start ::= "Le lecteur vérifie" | "Les lecteurs vérifient"
+object ::= "la page" | "le dénominateur"

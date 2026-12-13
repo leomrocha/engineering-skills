@@ -89,7 +89,8 @@ KINDS = ((OWL.Class, 'class'), (RDFS.Class, 'class'), (OWL.ObjectProperty, 'obje
          (RDFS.Datatype, 'datatype'), (SKOS.Concept, 'concept'), (OWL.NamedIndividual, 'individual'),
          (OWL.SymmetricProperty, 'object_property'), (OWL.TransitiveProperty, 'object_property'),
          (OWL.InverseFunctionalProperty, 'object_property'), (OWL.AsymmetricProperty, 'object_property'),
-         (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'))
+         (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'),
+         (RDF.Property, 'rdf_property'))
 CLASS_ENDPOINTS = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith)
 VOCABULARIES = (str(RDF), str(RDFS), str(OWL), str(XSD))
 
@@ -132,24 +133,25 @@ RDF_NS = str(RDF)
 XML_NS = 'http://www.w3.org/XML/1998/namespace'
 
 
-def _xml_elements(path):
+def _xml_elements(path, document_base=None):
     """List of (depth, base, about, id, line) per element. lxml gives the line; expat is the fallback."""
     rows = []
+    document_base = document_base or default_base(path)
     if etree is not None:
         def walk(element, depth, base):
-            base = element.get('{%s}base' % XML_NS, base)
+            base = urljoin(base, element.get('{%s}base' % XML_NS, ''))
             rows.append((depth, base, element.get('{%s}about' % RDF_NS), element.get('{%s}ID' % RDF_NS),
                          element.sourceline))
             for child in element:
                 if isinstance(child.tag, str):
                     walk(child, depth + 1, base)
-        walk(etree.parse(str(path)).getroot(), 0, '')
+        walk(etree.parse(str(path)).getroot(), 0, document_base)
         return rows
     parser = xml.parsers.expat.ParserCreate(namespace_separator=' ')
     stack = []
 
     def start(name, attrs):
-        base = attrs.get(XML_NS + ' base', stack[-1] if stack else '')
+        base = urljoin(stack[-1] if stack else document_base, attrs.get(XML_NS + ' base', ''))
         stack.append(base)
         rows.append((len(stack) - 1, base, attrs.get(RDF_NS + ' about'), attrs.get(RDF_NS + ' ID'),
                      parser.CurrentLineNumber))
@@ -164,10 +166,9 @@ def xml_lines(path, document_base=None):
     the xml:base of the element, else against document_base (the base that read_graph gives rdflib)."""
     document_base = document_base or default_base(path)
     top, nested = {}, {}
-    for depth, base, about, rid, line in _xml_elements(path):
+    for depth, base, about, rid, line in _xml_elements(path, document_base):
         if depth == 0:
             continue
-        base = base or document_base
         if about is not None:
             iri = urljoin(base, about)
         elif rid is not None:

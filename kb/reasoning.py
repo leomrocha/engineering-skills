@@ -15,6 +15,7 @@ import re
 import sqlite3
 
 from relational import identity
+from fact_attestations import OCCURRENCE_PREFIX
 from row_write import write
 
 MAX_ROUNDS = 10000
@@ -261,9 +262,22 @@ def clear_derived(db):
     write(db, 'kb_reasoning_run', delete=True)
 
 
-ACTIVE_FACT = """CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f WHERE origin='derived'
+ACTIVE_FACT = f"""CREATE TEMP VIEW active_fact AS SELECT * FROM main.kb_fact f
+    WHERE subject NOT GLOB '{OCCURRENCE_PREFIX}*' AND predicate NOT GLOB '{OCCURRENCE_PREFIX}*'
+    AND (object_kind='literal' OR object NOT GLOB '{OCCURRENCE_PREFIX}*')
+    AND (origin='derived'
     OR ((valid_from IS NULL OR valid_from<=%s) AND (valid_until IS NULL OR valid_until>%s))
-    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace)"""
+    OR fact_id IN (SELECT fact_id FROM main.kb_fact_trace))"""
+
+
+def stored_fact_id(db, terms):
+    """Select the existing row by its typed RDF tuple, independently of its ID."""
+    rows = db.execute("""SELECT fact_id FROM kb_fact
+        WHERE subject=? AND predicate=? AND object=? AND object_kind=?
+          AND datatype IS ? AND language IS ? LIMIT 2""", terms).fetchall()
+    if len(rows) > 1:
+        raise ValueError('cannot resolve a rule conclusion to one stored typed fact')
+    return rows[0][0] if rows else None
 
 
 def _rows(db, rule_id, head_predicate, body):
@@ -276,7 +290,13 @@ def _rows(db, rule_id, head_predicate, body):
             continue
         if head_predicate is not None and p != head_predicate:
             raise ValueError(f'rule {rule_id} declares head predicate {head_predicate} and derived {p}')
-        out.append((fact_id(s, p, o, kind, datatype, language), s, p, o, kind, datatype, language, premises))
+        terms = (s, p, o, kind, datatype, language)
+        fid = stored_fact_id(db, terms)
+        if fid is None:
+            fid = fact_id(*terms)
+            if db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (fid,)).fetchone():
+                raise ValueError('generated rule conclusion ID belongs to a different stored fact')
+        out.append((fid, *terms, premises))
     return out
 
 

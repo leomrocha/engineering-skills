@@ -1,0 +1,6 @@
+{
+  "engineering": "kb/engineering/ontology.sqlite3",
+  "ontology-engineering": "kb/ontology-engineering/ontology.sqlite3",
+  "controlled-language": "kb/controlled-language/ontology.sqlite3",
+  "engineering-resources": "kb/engineering/engineering.sqlite3"
+}

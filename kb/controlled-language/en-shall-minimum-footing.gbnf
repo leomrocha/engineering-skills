@@ -1,0 +1,3 @@
+root ::= "The " bound " mm."
+bound ::= "bar diameter" comparator "8" | "clear distance between bars" comparator "25"
+comparator ::= " shall be at least "
