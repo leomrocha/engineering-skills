@@ -2372,6 +2372,7 @@
     "tools/kb-identity/in_place.py",
     "tools/kb-identity/merge-learning-checks.md",
     "tools/kb-identity/merge_evidence.py",
+    "tools/kb-identity/merge_interface.py",
     "tools/kb-identity/preflight.py",
     "tools/kb-identity/reference_review.py",
     "tools/kb-identity/row_differences.py",

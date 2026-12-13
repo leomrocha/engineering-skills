@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'kb'))
 from committed_merge import direct_path, inspect_file, quote
 from in_place import checked_checkout, integrity, row_sha, schema, state
 from mcp_catalog import launch_paths
+from merge_interface import committed_evidence, pending_evidence
 from preflight import json_bytes
 from resource_store import BASE_TABLES, MERGE_RECEIPT, ONTOLOGY_TABLES, distribution_digest, verify_common
 from row_write import TIME_COLUMNS
@@ -161,13 +162,28 @@ def import_rows(db, mapping):
     return inserted_statements
 
 
-def verify_index(db, inserted):
+INDEX_FIELDS = 'statement_id,statement_text,title,scope,locator,issuer'
+
+
+def index_rows(db):
+    return [tuple(row) for row in db.execute('SELECT '+INDEX_FIELDS+' FROM statement_fts ORDER BY '+INDEX_FIELDS)]
+
+
+def verify_index(db, inserted, baseline):
+    new_keys = set(inserted)
+    retained = [row for row in index_rows(db) if row[0] not in new_keys]
+    if retained != baseline:
+        raise ValueError('previous full-text index entries differ')
     for key in inserted:
         query = ('SELECT statement_id,statement_text,title,scope,locator,issuer FROM ')
         former = db.execute(query+'citation_path WHERE statement_id=?', (key,)).fetchall()
         after = db.execute(query+'statement_fts WHERE statement_id=?', (key,)).fetchall()
         if len(after) != 1 or former != after:
             raise ValueError(f'statement index mismatch for {key}')
+        word = re.search(r'[^\W_]+', ' '.join(v for v in after[0][1:] if isinstance(v, str)))
+        if word and not db.execute('SELECT 1 FROM statement_fts WHERE statement_fts MATCH ? AND statement_id=?',
+                                   ('"'+word[0]+'"',key)).fetchone():
+            raise ValueError(f'full-text search cannot retrieve {key}')
 
 
 def verify_conservation(db, mapping, baseline_tables):
@@ -216,6 +232,7 @@ def apply_batch(db, approved, source_digest, target_digest, validate):
     verify_common(db)
     prior_seal = distribution_digest(db)
     baseline_tables = preserved_content(db)
+    baseline_index = index_rows(db)
     mapping = approved['tables']
     drops, create = ontology_objects(db, mapping)
     for sql in drops+create:
@@ -224,18 +241,20 @@ def apply_batch(db, approved, source_digest, target_digest, validate):
     db.execute(f'PRAGMA main.user_version={target_version}')
     inserted = import_rows(db, mapping)
     integrity(db, 'main')
-    verify_index(db, inserted)
+    verify_index(db, inserted, baseline_index)
     verify_conservation(db, mapping, baseline_tables)
     db.execute(MERGE_RECEIPT)
-    db.execute('INSERT INTO kb_merge_receipt(version,source_sha256,base_sha256,original_distribution_sha256,'
-               'current_distribution_sha256) VALUES(?,?,?,?,?)',
-               (RECEIPT_VERSION, source_digest, target_digest, prior_seal, distribution_digest(db)))
+    plan_digest = hashlib.sha256(json_bytes(approved)).hexdigest()
+    db.execute('INSERT INTO kb_merge_receipt(version,source_sha256,base_sha256,plan_sha256,checks_sha256,'
+               'original_distribution_sha256,current_distribution_sha256) VALUES(?,?,?,?,?,?,?)',
+               (RECEIPT_VERSION, source_digest, target_digest, plan_digest, approved.get('checks_sha256'),
+                prior_seal, distribution_digest(db)))
     verify_common(db)
     validate(db)
     integrity(db, 'main')
 
 
-def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, validate=None):
+def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, checks_pin=None, validate=None):
     source, target = (direct_path(root, loc) for loc in (SOURCE, TARGET))
     a, b = inspect_file(source), inspect_file(target)
     if a.view.digest != source_pin or a.fingerprint[:2] == b.fingerprint[:2]:
@@ -251,18 +270,20 @@ def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, validate=No
             a.revalidate(source)
             b.revalidate(target)
             if mode == 'ro' and apply:
-                recorded = db.execute('SELECT source_sha256,base_sha256,content_sha256 FROM kb_merge_receipt '
+                recorded = db.execute('SELECT source_sha256,base_sha256,plan_sha256,checks_sha256,content_sha256 FROM kb_merge_receipt '
                                       'WHERE version=?',(RECEIPT_VERSION,)).fetchone()
-                if not recorded or tuple(recorded[:2]) != (source_pin,target_pin):
+                if not recorded or tuple(recorded[:4]) != (source_pin,target_pin,plan_pin,checks_pin):
                     raise ValueError('current destination has no matching successful import')
                 fingerprint = replay_digest(db)
-                if fingerprint != recorded[2] or validate is None:
+                if fingerprint != recorded[4] or validate is None:
                     raise ValueError('current destination differs from the verified import')
                 validate(db)
                 a.revalidate(source)
                 b.revalidate(target)
                 return {'mode':'already-applied','writes':0,'content_sha256':fingerprint}
-            plan = capture(db)
+            integrity(db,'incoming')
+            integrity(db,'main')
+            plan = dict(capture(db), source_sha256=source_pin, destination_sha256=target_pin, checks_sha256=checks_pin)
             digest = hashlib.sha256(json_bytes(plan)).hexdigest()
             if not apply:
                 a.revalidate(source)
@@ -270,6 +291,8 @@ def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, validate=No
                 return {'mode':'read-only','plan_sha256':digest, 'plan':plan}
             if plan_pin != digest or validate is None:
                 raise ValueError('import requires the exact reviewed plan and a pending-data check')
+            if db.execute('PRAGMA main.journal_mode').fetchone() != ('delete',):
+                raise ValueError('consolidation requires rollback journaling')
             apply_batch(db, plan, source_pin, target_pin, validate)
             after = replay_digest(db)
             db.execute('UPDATE kb_merge_receipt SET content_sha256=? WHERE version=?',(after,RECEIPT_VERSION))
@@ -293,10 +316,32 @@ def main():
     parser.add_argument('--expected-head', required=True)
     parser.add_argument('--source-sha256', required=True)
     parser.add_argument('--destination-sha256', required=True)
+    parser.add_argument('--witnesses',type=Path,help='JSON with facts and resources for ordinary CLI and MCP checks')
+    parser.add_argument('--plan-sha256',help='approved exact plan digest')
+    parser.add_argument('--apply',action='store_true')
     args = parser.parse_args()
     _, configured = launch_paths(None,args.checkout)
-    root = checked_checkout(configured, args.expected_head, apply=True)
-    print(json_bytes(run(root,args.source_sha256,args.destination_sha256)).decode())
+    root = checked_checkout(configured, args.expected_head, apply=True, targets=(SOURCE,TARGET))
+    if args.apply and (args.witnesses is None or args.plan_sha256 is None):
+        parser.error('apply requires reviewed plan digest and readback witnesses')
+    witnesses = json.loads(args.witnesses.read_bytes()) if args.witnesses else None
+    baseline = (committed_evidence(root,witnesses,merged=inspect_file(root/TARGET).view.digest!=args.destination_sha256)
+                if witnesses is not None else None)
+    checks = hashlib.sha256(json_bytes([witnesses,baseline])).hexdigest() if baseline is not None else None
+    if not args.apply:
+        answer = run(root,args.source_sha256,args.destination_sha256,checks_pin=checks)
+        if baseline is not None:
+            answer['ordinary_baseline'] = baseline
+        print(json_bytes(answer).decode())
+        return
+    def validate(db):
+        if pending_evidence(db,witnesses) != baseline:
+            raise ValueError('pending ordinary outputs differ from the verified baseline')
+    answer = run(root,args.source_sha256,args.destination_sha256,apply=True,plan_pin=args.plan_sha256,checks_pin=checks,validate=validate)
+    if committed_evidence(root,witnesses,merged=True) != baseline:
+        raise ValueError('postcommit ordinary readers differ; preserve destination and stop activation')
+    answer['ordinary_readback'] = baseline
+    print(json_bytes(answer).decode())
 
 
 if __name__ == '__main__':

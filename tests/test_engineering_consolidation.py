@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools/kb-identity'), str(ROOT/'kb')]
 from consolidate_engineering import apply_batch, capture, replay_digest
 from in_place import state
+from merge_interface import pending_evidence
 from mcp_catalog import records
 from relational import rebuild_index
 from resource_mcp import serve
@@ -38,8 +39,8 @@ def seed_document(db, alias, key):
            'VALUES(?,?,?,?,?,?,?,?)',(key,key,'definition',f'Fixture {key}','fixture','bounded','active','fixture'))
 
 
-def fixture(db):
-    db.execute("ATTACH DATABASE ':memory:' AS incoming")
+def fixture(db, source=':memory:'):
+    db.execute("ATTACH DATABASE ? AS incoming",(str(source),))
     for alias in ('main','incoming'):
         install(db, alias, 'schema.sql')
     install(db, 'main', 'resources.sql')
@@ -53,6 +54,8 @@ def fixture(db):
         INSERT INTO resource_checklist(resource_id,revision) VALUES('P',1);
         INSERT INTO protocol_step(resource_id,revision,position,step_id,action,required_input,criterion)
         VALUES('P',1,1,'s','Inspect the fixture','inspection','observed');
+        INSERT INTO checklist_item(resource_id,revision,position,item_id,action,required_input,criterion,step_id)
+        VALUES('P',1,1,'i','Record result','result','recorded','s');
         INSERT INTO resource_snapshot(snapshot_id,base_sha256,input_sha256,reviewer,reviewed_at,rights_basis,review_sha256)
         VALUES('review','prior','given','fixture reviewer','2026-01-01','fixture','test');
         INSERT INTO snapshot_member VALUES('review','P',1,NULL,NULL);
@@ -111,6 +114,9 @@ class EngineeringConsolidation(unittest.TestCase):
                              [('ontology',),('resource',)])
             self.assertEqual(connection.execute("SELECT premise_fact_id FROM kb_fact_premise WHERE fact_id='d'").fetchall(),
                              [('a',)])
+            if connection.in_transaction:
+                report = pending_evidence(connection, {'facts':['a','d'],'resources':[['P',1]]})
+                self.assertEqual(report['resources'][0]['checklist'][0]['id'],'i')
             connection.row_factory = sqlite3.Row
             try:
                 tool_calls = [

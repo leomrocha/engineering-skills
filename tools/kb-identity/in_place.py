@@ -336,7 +336,7 @@ def run(root, plan, receipt_dir, *, apply=False):
             raise
 
 
-def checked_checkout(root, revision, *, apply=False):
+def checked_checkout(root, revision, *, apply=False, targets=None):
     if root is None:
         raise ValueError('official data checkout is unavailable in the project binding')
     root = root.resolve(strict=True)
@@ -354,7 +354,7 @@ def checked_checkout(root, revision, *, apply=False):
     if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != revision:
         raise ValueError('official data checkout revision differs')
     if apply:
-        git('ls-files', '--error-unmatch', '--', *CANONICAL.values())
+        git('ls-files', '--error-unmatch', '--', *(targets or CANONICAL.values()))
     return root
 
 
