@@ -393,3 +393,11 @@ JRC89037, §4.2.1.2, printed page 110 (PDF page 122), supplies the two minima fo
 ## Footing check with a stated lower-bound requirement
 
 The [two-sentence profile](../kb/controlled-language/en-footing-check-requirement.gbnf) pairs the instruction from the dimension-check passage with the matching *shall be at least* sentence from the footing profile. Example: *Check the bar diameter. The bar diameter shall be at least 8 mm.* Its other passage checks the clear distance between bars and states the 25 mm bound. The [native test](../tests/test_instruction_gbnf_native.py) compares the complete passage set with those earlier rules. The profile preserves the two JRC worked-example dimension–value pairs. It checks that the wording uses the same dimension twice. Assessing applicability and the actual measurement remains the reviewer’s task.
+
+## Resolve and pin a writing brief
+
+Use the installed runtime command in [Engineering Writing](../skills/engineering-writing/SKILL.md). The `defaults` operation reads both defaults. Use `set-default global PROFILE` to choose a global profile. Use `set-default project PROFILE` to select a project profile, or `set-default project global` to inherit the global value.
+
+The runtime currently supplies the `common` and `engineering-english` writing profiles. `engineering-english` applies to English. A language without a matching profile uses the common checks. The brief records its scope, profile, revision, review steps, controlled-language lookup and the operations available to the caller. It records an unavailable explicit profile or a formal check that the brief could not run.
+
+Pass the first response with `--pin FILE` to reuse a document brief. Changes to the global or project default affect the next document. Changes to the pinned skill or knowledge records require a new brief. The writing agent performs the listed review steps and records what it checked.

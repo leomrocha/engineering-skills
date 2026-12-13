@@ -11,6 +11,12 @@ Use across engineering personas when the task calls for a plan, technical explan
 
 Select `engineering-controlled-language` by installed skill ID. If the client did not install it and the project has a verified runtime binding, resolve that ID from the project root with `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py resolve engineering-controlled-language`. Otherwise use the embedded procedure below. Apply the format and evidence checks in this skill as part of the same review.
 
+## Resolve the document language brief
+
+From a project with a runtime binding, run `uv run --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/writing_profile.py brief --document ID --task TASK --language LANG --mode MODE`. Set `MODE` to `discussion`, `draft`, `final` or `standard`. Use `--profile` for an explicit user choice and `--term` for a controlled-language passage lookup. Share the first brief with all contributors. Pass its JSON as `--pin FILE` for later turns of the same document and pass section-specific rules separately. Refresh the brief when its context changes. Check the returned operation status before claiming a lookup or formal check ran.
+
+Apply coherence checks during live composition. Use a bounded check for drafts and additional passes the user requests. For final reports, review wording and meaning first, then recheck changes and the combined document. For a named standard, use the edition-specific audit and record checks that could not run.
+
 ## Draft and review in English
 
 1. Put the requested result or engineering judgment first. Identify the component, action, condition and result. Keep the requested mode and limit a correction to its stated scope. Answer communication-only requests about communication.

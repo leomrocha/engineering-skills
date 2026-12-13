@@ -114,6 +114,7 @@
     "kb/scoped_union.py",
     "kb/resources.py",
     "kb/resources.sql",
+    "kb/writing_profile.py",
     "kb/add_depth.py",
     "kb/compare_sources.py",
     "kb/engineering/registers/complete-source-register-0520.md",
