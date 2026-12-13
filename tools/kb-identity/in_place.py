@@ -11,7 +11,7 @@ import sys
 
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
-from remap_review import verified_db
+from committed_merge import bindings, direct_path, inspect_file, run_comparisons
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 from resource_store import BASE_TABLES, TABLES
 
@@ -91,7 +91,7 @@ def verify_receipts(plan, directory):
 
 
 def validate_shape(plan):
-    if (plan.get('version') != 1 or plan.get('kind') != 'identity-only'
+    if (plan.get('version') not in (1, 2) or plan.get('kind') != 'identity-only'
             or plan.get('unresolved_required_semantics') != []
             or set(plan.get('approved_parity_receipts', {})) != GATES
             or any(not DIGEST.fullmatch(value) for value in plan['approved_parity_receipts'].values())
@@ -197,68 +197,134 @@ def integrity(db, alias):
         raise ValueError('integrity check failed')
 
 
+def apply_edits(db, edits, expected):
+    """Apply edits inside the runner's existing transaction and verify the result."""
+    db.execute('PRAGMA defer_foreign_keys=ON')
+    for alias, rows in edits.items():
+        for table, pk, old, _, _, changes, _ in rows:
+            fields = sorted(changes)
+            assign = ','.join(f'{name(col)}=?' for col in fields)
+            where = ' AND '.join(f'{name(col)} IS ?' for col in pk)
+            updated = db.execute(f'UPDATE {name(alias)}.{name(table)} SET {assign} WHERE {where}',
+                                 (*[changes[col] for col in fields], *old))
+            if updated.rowcount != 1:
+                raise ValueError('preflight row changed during apply')
+    for alias, wanted in expected.items():
+        integrity(db, alias)
+        if state(db, alias) != wanted:
+            raise ValueError('target row or index state differs from approved scope')
+
+
+ALIASES = {'engineering': 'main', 'engineering-resources': 'resources',
+           'ontology-engineering': 'ontology', 'controlled-language': 'language'}
+
+
+def _pinned_comparison(root, plan):
+    job = plan['comparison']
+    report = run_comparisons(root, job['manifest'])
+    if hashlib.sha256(json_bytes(report)).hexdigest() != job['sha256']:
+        raise ValueError('comparison receipt differs from the reviewed target')
+    if (report['blocked'] or any(task['evidence_holds'] or task['counts'].get('unresolved')
+                                 for task in report['jobs'])):
+        raise ValueError('required input records or evidence remain unresolved')
+    return report
+
+
+def verify_replay_inputs(root, manifest):
+    """Require the same reviewed input bytes before reporting a zero-write replay."""
+    for entry in manifest['inputs']:
+        observed = inspect_file(direct_path(root, entry['locator']))
+        if observed.view.digest != entry['sha256']:
+            raise ValueError('replay input differs from the reviewed committed SQLite file')
+    for review in manifest.get('citations', ()):
+        sources = [review['candidate'], review['target']]
+        sources.extend(review.get('selected_proof', {}).get('leaves', {}).values())
+        for source in sources:
+            if (hash_file(direct_path(root, source['raw_source'])) != source['raw_sha256']
+                    or hash_file(direct_path(root, source['output'])) != source['passage']['text_sha256']):
+                raise ValueError('replay source artifacts differ from the reviewed bytes')
+
+
 def run(root, plan, receipt_dir, *, apply=False):
     validate_shape(plan)
     verify_receipts(plan, receipt_dir)
-    paths = {alias: verified_db(root, pin) for alias, pin in plan['databases'].items()}
-    identities = [path.stat() for path in paths.values()]
-    if len({(item.st_dev, item.st_ino) for item in identities}) != len(paths):
+    catalog = bindings(root) if plan['version'] == 2 else None
+    if catalog is not None and plan.get('bindings') != catalog:
+        raise ValueError('canonical destination binding differs from the approved plan')
+    paths = {alias: direct_path(root, pin['path']) for alias, pin in plan['databases'].items()}
+    files = {alias: inspect_file(path) for alias, path in paths.items()}
+    identities = [f.fingerprint[:2] for f in files.values()]
+    if len(set(identities)) != len(paths):
         raise ValueError('canonical paths share an underlying file')
-    if apply and len({item.st_dev for item in identities}) != 1:
+    if apply and len({dev for dev, _ in identities}) != 1:
         raise ValueError('apply requires one filesystem for the attached transaction')
-    aliases = {'engineering': 'main', 'engineering-resources': 'resources',
-               'ontology-engineering': 'ontology', 'controlled-language': 'language'}
-    mode = 'rw' if apply else 'ro'
+    initial = all(files[owner].view.digest == pin['sha256'] for owner, pin in plan['databases'].items())
+    if not initial and plan['version'] == 1:
+        raise ValueError('canonical DB digest differs from pinned inventory')
+    planned_edits = any(pin['edits'] for pin in plan['databases'].values())
+    write = apply and initial and planned_edits
+    mode = 'rw' if write else 'ro'
     uri = paths['engineering'].as_uri() + f'?mode={mode}'
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
-        for owner, alias in aliases.items():
+        for owner, alias in ALIASES.items():
             if alias != 'main':
                 db.execute(f'ATTACH DATABASE ? AS {name(alias)}', (paths[owner].as_uri() + f'?mode={mode}',))
         db.execute('PRAGMA temp_store=MEMORY')
         db.execute('PRAGMA foreign_keys=ON')
         if not db.execute('PRAGMA foreign_keys').fetchone()[0]:
             raise ValueError('foreign key enforcement unavailable')
-        if apply:
-            for alias in aliases.values():
+        if write:
+            for alias in ALIASES.values():
                 db.execute(f'PRAGMA {name(alias)}.synchronous=FULL')
         else:
             db.execute('PRAGMA query_only=ON')
-        db.execute('BEGIN IMMEDIATE' if apply else 'BEGIN')
+        db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         try:
-            edits = {}
-            for owner, alias in aliases.items():
+            edits, expected = {}, {}
+            if catalog is not None and bindings(root) != catalog:
+                raise ValueError('canonical binding changed before execution')
+            if initial and catalog is not None:
+                report = _pinned_comparison(root, plan)
+                compared = {job['comparison']['database']: job['comparison']['destination_digest'] for job in report['jobs']}
+                edited = {owner for owner, pin in plan['databases'].items() if pin['edits']}
+                if (not compared or edited - compared.keys()
+                        or any(files[owner].view.digest != digest for owner, digest in compared.items())):
+                    raise ValueError('comparison did not use the pinned destination bytes')
+            elif not initial:
+                verify_replay_inputs(root, plan['comparison']['manifest'])
+            for owner, alias in ALIASES.items():
                 pin = plan['databases'][owner]
-                if hash_file(paths[owner]) != pin['sha256']:
-                    raise ValueError('canonical file changed while obtaining locks')
-                if apply and db.execute(f'PRAGMA {name(alias)}.journal_mode').fetchone()[0] != 'delete':
+                db.execute(f'SELECT name FROM {name(alias)}.sqlite_schema LIMIT 1').fetchone()
+                files[owner].revalidate(paths[owner])
+                if write and db.execute(f'PRAGMA {name(alias)}.journal_mode').fetchone()[0] != 'delete':
                     raise ValueError('apply requires rollback journaling in DELETE mode')
                 integrity(db, alias)
-                if state(db, alias) != pin['before']:
+                expected[alias] = pin['after']
+                known = pin['before'] if initial else pin['after']
+                if state(db, alias) != known:
                     raise ValueError('canonical schema or full row-state pin differs')
+                if not initial:
+                    edits[alias] = ()
+                    continue
                 if owner == 'engineering-resources' and (
                         'snapshot_export_seal' in pin['before']['tables']
                         and any(edit['table'] in set(BASE_TABLES + TABLES) for edit in pin['edits'])):
                     raise ValueError('identity-only plan cannot rewrite sealed resource data')
                 edits[alias] = edits_for(db, alias, pin)
             receipt = {'rows_rekeyed_or_relinked': {alias: len(rows) for alias, rows in edits.items()},
-                       'mode': 'applied' if apply else 'read-only-preconditions'}
-            if not apply:
+                       'mode': ('applied' if write else 'already-applied' if apply or not initial else 'read-only-preconditions')}
+            if not write or not any(edits.values()):
+                if not initial:
+                    for owner, snapshot in files.items():
+                        snapshot.revalidate(paths[owner])
+                elif apply and any(plan['databases'][owner]['before'] != plan['databases'][owner]['after']
+                                   for owner in ALIASES):
+                    raise ValueError('approved target differs but plan contains no edits')
                 db.execute('ROLLBACK')
                 return receipt
-            db.execute('PRAGMA defer_foreign_keys=ON')
-            for alias, rows in edits.items():
-                for table, pk, old, _, _, changes, _ in rows:
-                    fields = sorted(changes)
-                    assign = ','.join(f'{name(col)}=?' for col in fields)
-                    where = ' AND '.join(f'{name(col)} IS ?' for col in pk)
-                    updated = db.execute(f'UPDATE {name(alias)}.{name(table)} SET {assign} WHERE {where}',
-                                         (*[changes[col] for col in fields], *old))
-                    if updated.rowcount != 1:
-                        raise ValueError('preflight row changed during apply')
-            for owner, alias in aliases.items():
-                integrity(db, alias)
-                if state(db, alias) != plan['databases'][owner]['after']:
-                    raise ValueError('target row or index state differs from approved scope')
+            apply_edits(db, edits, expected)
+            if catalog is not None and bindings(root) != catalog:
+                raise ValueError('canonical binding changed before commit')
             db.execute('COMMIT')
             return receipt
         except BaseException:
@@ -270,11 +336,23 @@ def run(root, plan, receipt_dir, *, apply=False):
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('--checkout', type=Path, required=True)
-    parser.add_argument('--plan', type=Path, required=True)
-    parser.add_argument('--plan-sha256', required=True)
-    parser.add_argument('--receipt-dir', type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--plan', type=Path)
+    source.add_argument('--compare', type=Path)
+    parser.add_argument('--plan-sha256')
+    parser.add_argument('--previous-comparison', type=Path)
+    parser.add_argument('--receipt-dir', type=Path)
     parser.add_argument('--apply', action='store_true', help='commit a separately approved final plan')
     args = parser.parse_args()
+    root = args.checkout.resolve(strict=True)
+    if args.compare:
+        if args.plan_sha256 or args.receipt_dir or args.apply:
+            parser.error('--compare accepts only read-only comparison options')
+        previous = json.loads(args.previous_comparison.read_bytes()) if args.previous_comparison else None
+        print(json_bytes(run_comparisons(root, json.loads(args.compare.read_bytes()), previous=previous)).decode())
+        return
+    if not args.plan_sha256 or not args.receipt_dir or args.previous_comparison:
+        parser.error('--plan requires --plan-sha256 and --receipt-dir')
     raw = args.plan.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.plan_sha256:
         raise ValueError('approval pin does not match the exact plan digest')
