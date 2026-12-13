@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 import settings
 from resource_mcp import SCHEMAS, serve
@@ -303,13 +304,14 @@ def private_records(db, term):
     return results
 
 
-def catalog_dispatch(catalog, resource_query, access=None):
+def catalog_dispatch(catalog, resource_query, access=None, providers=None):
     def dispatch(databases, name, args):
         if name == 'list_kbs':
-            return list(catalog.values())
+            return list(catalog.values()) + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
+                                             for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
-            return search_kbs(databases, catalog, args, dispatch, records)
+            return search_kbs(databases, catalog, args, dispatch, records, providers)
         alias = args['kb']
         if alias not in catalog:
             raise ValueError('unknown KB alias')
@@ -355,6 +357,7 @@ def serve_catalog(config, resource_query, data_root=None):
             if name == 'list_kbs':
                 configured, official = launch_paths(config, data_root)
                 catalog, connections, access = refresh(configured, official)
-            return catalog_dispatch(catalog, resource_query, access)(connections, name, args)
+            providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
+            return catalog_dispatch(catalog, resource_query, access, providers)(connections, name, args)
 
         serve(None, dispatch, schemas=CATALOG_TOOLS)

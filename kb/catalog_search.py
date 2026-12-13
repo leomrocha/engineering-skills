@@ -2,6 +2,8 @@
 from collections import deque
 import sqlite3
 
+from external_sources import PROVIDERS, query_edition
+
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
 ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id'}
@@ -68,13 +70,20 @@ def resolve(key, databases, dispatch, records):
     return dispatch(databases,tool,args)['result']
 
 
-def search_kbs(databases, catalog, args, dispatch, records):
+def search_kbs(databases, catalog, args, dispatch, records, providers=None):
     requested = list(args.get('sources', []))
-    selected = requested or list(catalog)
+    providers = providers or {}
+    selected = requested or [*catalog, *providers]
     term = args.get('term','')
     queue, known, matches, states, links = deque(), {}, [], [], []
     resource_sources = [alias for alias, info in catalog.items() if alias in databases and 'get' in info['tools']]
     for alias in selected:
+        if alias in PROVIDERS:
+            state, rows = query_edition(alias, providers.get(alias), term)
+            states.append(state)
+            for row in rows:
+                matches.append(dict(kb=alias, kind='provider_record', record=row, edition=state['edition']))
+            continue
         state = dict(kb=alias,access='local',attempted=True,queried=False,limits={},match_count=0)
         states.append(state)
         info = catalog.get(alias, {})
