@@ -97,6 +97,29 @@ class ProviderLive(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual([round(wait, 6) for wait in self.waits], [5.0, 2.0, 2.0])
 
+    def test_dbpedia_http_206_preserves_rows_without_claiming_completion(self):
+        rows = [{'entity': {'value': 'urn:a'}}]
+        for headers in ({'X-SQL-State': 'S1TAT'}, {}):
+            with self.subTest(headers=headers):
+                def send(request, timeout):
+                    return 206, headers, {'results': {'bindings': rows}}
+
+                result, returned = query('dbpedia', 'Euler spiral', self.quota(), send)
+                self.assertEqual(result['outcome'], 'incomplete')
+                self.assertEqual(result['reason'], 'DBpedia reported a partial result')
+                self.assertEqual(result['attempts'][0]['status'], 206)
+                self.assertEqual(result['outbound_attempts'], 1)
+                self.assertEqual(returned, rows)
+
+    def test_dbpedia_http_206_without_readable_body_stays_incomplete(self):
+        def send(request, timeout):
+            return 206, {'X-SQL-State': 'S1TAT'}, None
+
+        result, returned = query('dbpedia', 'Euler spiral', self.quota(), send)
+        self.assertEqual(result['outcome'], 'incomplete')
+        self.assertEqual(result['reason'], 'DBpedia reported a partial result without a readable body')
+        self.assertEqual(returned, [])
+
     def test_repeated_cursor_preserves_received_records(self):
         def loop(request, timeout):
             return 200, {}, {'continue': {'sroffset': 1}, 'query': {'search': [{'pageid': 1}]}}

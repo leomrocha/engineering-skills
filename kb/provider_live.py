@@ -240,13 +240,17 @@ def query(provider, phrase, quota, send=transport, *, resource=None):
                     break
             else:
                 return result('incomplete', 'temporary failure and retry allowance exhausted')
-            if status != 200 or api_error:
+            partial_response = provider == 'dbpedia' and status == 206
+            if api_error or (status != 200 and not partial_response):
                 return result('incomplete', 'provider returned an unsuccessful response')
             if provider == 'dbpedia':
+                if partial_response and not isinstance(body, dict):
+                    return result('incomplete', 'DBpedia reported a partial result without a readable body')
                 page, outcome = dbpedia_page(body, headers)
                 rows.extend(page)
-                return result('incomplete', 'DBpedia reported a partial result') if outcome == 'incomplete' else (
-                    result('complete_with_results' if rows else 'complete_no_match'))
+                if partial_response or outcome == 'incomplete':
+                    return result('incomplete', 'DBpedia reported a partial result')
+                return result('complete_with_results' if rows else 'complete_no_match')
             page, cursor, _ = wikipedia_page(body)
             rows.extend(page)
             if cursor is None:
