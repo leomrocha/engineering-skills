@@ -85,17 +85,26 @@ def capture_mapping(db):
 
 def ontology_objects(db, mapping):
     source_objects, dest_objects = objects(db, SOURCE_ALIAS), objects(db, 'main')
-    names = {obj[1] for obj in dest_objects}
-    renamed = {name: 'legacy_' + name for kind, name, _, _ in source_objects
-               if kind == 'view' and name in names
-               and next(sql for _, dst, _, sql in dest_objects if dst == name)
-               != next(sql for _, src, _, sql in source_objects if src == name)}
+    destination = {name: sql for _,name,_,sql in dest_objects}
+    names = set(destination)
+    shared_views = {name:sql for kind,name,_,sql in source_objects if kind=='view' and name in names}
+    rx = re.compile(r'\b(FROM|JOIN)\s+(\w+)', re.IGNORECASE)
+    conflicts = {name for name,sql in shared_views.items() if sql != destination[name]}
+    # Identical SQL can call a view that now has different semantics. Both
+    # schemas must keep their own interpretation of each dependent view.
+    while True:
+        dependent = {name for name,sql in shared_views.items() if name not in conflicts
+                     and any(operand in conflicts for _,operand in rx.findall(sql))}
+        if not dependent:
+            break
+        conflicts.update(dependent)
+    renamed = {name: 'legacy_' + name for name in conflicts}
     if names.intersection(renamed.values()):
         raise ValueError('legacy view names already exist')
     create = []
     for kind, name, owner, sql in source_objects:
         if name in names and name not in renamed:
-            if kind != 'table' and sql != next(q for _, n, _, q in dest_objects if n == name):
+            if kind != 'table' and sql != destination[name]:
                 raise ValueError(f'schema object collision: {name}')
             continue
         if kind == 'table' and name in mapping and mapping[name]['layout'] == 'add ontology table':
@@ -108,7 +117,6 @@ def ontology_objects(db, mapping):
         return [], create
     # The original resource views retain their complete queries. Replace only
     # relation names following FROM/JOIN and declaration names in view DDL.
-    rx = re.compile(r'\b(FROM|JOIN)\s+(\w+)', re.IGNORECASE)
     replay = []
     drops = []
     for kind, name, _, sql in dest_objects:
