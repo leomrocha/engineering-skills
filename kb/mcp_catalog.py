@@ -9,6 +9,7 @@ from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 import settings
 from resource_mcp import SCHEMAS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
+from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
 STATEMENTS = """
 SELECT t.statement_id, t.statement_text, t.statement_kind, t.status, t.scope, t.limits,
@@ -53,6 +54,7 @@ CATALOG_TOOLS = {
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Search stored fact terms and subject forms by literal substring.', 'kb term limit offset', 'kb'),
+    'private_records': ('Find project-authorized private records and their stored resource links.', 'kb term', 'kb'),
     **{name: ('Read the source record and citation by exact ID in the selected KB.', 'kb id', 'kb id') for name in SOURCES},
 }
 
@@ -186,19 +188,34 @@ def read_config(config):
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 
 
-def open_catalog(config, stack, data_root=None):
+def open_catalog(config, stack, data_root=None, *, project=None, access=None):
     canonical = read_config(CANONICAL_FILE)
     extra = read_config(config) if config else {}
     if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
         raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
     paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
+    discoveries = {}
+    if project is not None:
+        settings_record = read_project_data(project_binding(project))
+        for path,group,error in discovery(project,settings_record):
+            alias = source_name(project,path)
+            prior = discoveries.get(alias)
+            if prior and prior[0] != path:
+                raise ValueError('ambiguous discovered source identity')
+            discoveries[alias] = path,group,error
+        paths.update({alias: row[0] for alias,row in discoveries.items()})
     catalog = {}
     connections = {}
-    identities = set()
+    identities = {}
     for alias, path in paths.items():
         info = catalog[alias] = {'kb': alias}
         try:
+            if alias in discoveries:
+                _,group,error = discoveries[alias]
+                info.update(group=group,locations=[locator(project,path)])
+                if error:
+                    raise ValueError(error)
             if path is None:
                 raise ValueError('project has no designated canonical data root')
             if alias in canonical and not (data_root / '.git').exists():
@@ -209,15 +226,28 @@ def open_catalog(config, stack, data_root=None):
                 raise ValueError('use a direct file path without symbolic links or ..')
             file_stat = path.stat()
             identity = (file_stat.st_dev, file_stat.st_ino)
-            if identity in identities:
+            existing = identities.get(identity)
+            if existing is not None:
+                if alias in discoveries:
+                    catalog[existing].setdefault('locations',[])
+                    ref = locator(project,path)
+                    if ref not in catalog[existing]['locations']:
+                        catalog[existing]['locations'].append(ref)
+                    del catalog[alias]
+                    continue
                 raise ValueError('file is already designated by another alias')
-            identities.add(identity)
             with ExitStack() as opening:
                 db = opening.enter_context(closing(dbopen(path)))
                 db.execute('PRAGMA query_only=ON')
                 db.execute('PRAGMA trusted_schema=OFF')
                 db.execute('BEGIN')
-                layers, ops = capabilities(db)
+                if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
+                    if access is None or not authorized_private(project,path):
+                        raise ValueError('private database requires current project authorization')
+                    layers,ops = ['private'],['private_records']
+                    access[alias] = (project,path,identity)
+                else:
+                    layers, ops = capabilities(db)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:
@@ -226,6 +256,7 @@ def open_catalog(config, stack, data_root=None):
                         raise ValueError('expected ' + ' and '.join(sorted(expected)) + ' schema, found ' + ', '.join(layers))
                 stack.enter_context(opening.pop_all())
             connections[alias] = db
+            identities[identity] = alias
             info.update(layers=layers, tools=ops)
         except OSError:
             info.update(error='cannot access designated KB file', tools=[])
@@ -240,15 +271,7 @@ def launch_paths(config, data_root):
         if config is not None or data_root is not None:
             raise ValueError('bound launcher uses project data.json for catalog configuration')
         owner_file = Path(binding).parent / 'data.json'
-        if not owner_file.exists() and not owner_file.is_symlink():
-            return None, None
-        if owner_file.is_symlink() or not owner_file.is_file():
-            raise ValueError('project data.json must be a regular file')
-        spec = parse_json(owner_file.read_text(encoding='utf-8'))
-        if not isinstance(spec, dict) or spec.keys() - {'data_root', 'catalog'}:
-            raise ValueError('invalid project data.json fields')
-        if any(not isinstance(v, str) or not v.strip() for v in spec.values()):
-            raise ValueError('project data.json requires nonempty paths')
+        spec = read_project_data(owner_file)
         project = owner_file.parent.parent
         return (project / spec['catalog'] if 'catalog' in spec else None,
                 project / spec['data_root'] if 'data_root' in spec else None)
@@ -256,7 +279,23 @@ def launch_paths(config, data_root):
     return config or (settings.path('MCP_CATALOG', setting) if setting else None), data_root or settings.ROOT
 
 
-def catalog_dispatch(catalog, resource_query):
+def private_records(db, term):
+    rows = db.execute(
+        'SELECT record_id,revision,access_scope,kind,content FROM private_record '
+        'WHERE instr(lower(record_id),lower(?))>0 OR instr(lower(content),lower(?))>0 '
+        'ORDER BY record_id,revision',(term,term))
+    results = []
+    for row in rows:
+        result = dict(row)
+        result['references'] = [dict(ref) for ref in db.execute(
+            'SELECT resource_id,resource_revision,snapshot FROM private_reference '
+            'WHERE record_id=? AND revision=? ORDER BY resource_id,resource_revision',
+            (row['record_id'],row['revision']))]
+        results.append(result)
+    return results
+
+
+def catalog_dispatch(catalog, resource_query, access=None):
     def dispatch(databases, name, args):
         if name == 'list_kbs':
             return list(catalog.values())
@@ -270,13 +309,41 @@ def catalog_dispatch(catalog, resource_query):
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}
         db = databases[alias]
+        if name == 'private_records':
+            project,path,identity = access[alias]
+            try:
+                current = path.stat()
+                permitted = identity == (current.st_dev,current.st_ino) and authorized_private(project,path)
+            except (OSError,ValueError):
+                permitted = False
+            if not permitted:
+                raise ValueError('private source access has changed')
+            result = private_records(db, params.get('term',''))
+            return {'kb':alias,'result':result}
         result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
         return {'kb': alias, 'result': result}
     return dispatch
 
 
 def serve_catalog(config, resource_query, data_root=None):
-    config, data_root = launch_paths(config, data_root)
-    with ExitStack() as stack:
-        catalog, connections = open_catalog(config, stack, data_root)
-        serve(connections, catalog_dispatch(catalog, resource_query), schemas=CATALOG_TOOLS)
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    initial_config, initial_root = launch_paths(config, data_root)
+    project = (Path(binding).resolve().parent.parent if binding else initial_root.resolve())
+    with ExitStack() as workspace:
+        session = workspace.enter_context(ExitStack())
+        def refresh(configured, official):
+            nonlocal session
+            session.close()
+            active_access = {}
+            entries, readers = open_catalog(configured, session, official, project=project, access=active_access)
+            return entries, readers, active_access
+        catalog, connections, access = refresh(initial_config, initial_root)
+
+        def dispatch(_, name, args):
+            nonlocal catalog, connections, access
+            if name == 'list_kbs':
+                configured, official = launch_paths(config, data_root)
+                catalog, connections, access = refresh(configured, official)
+            return catalog_dispatch(catalog, resource_query, access)(connections, name, args)
+
+        serve(None, dispatch, schemas=CATALOG_TOOLS)
