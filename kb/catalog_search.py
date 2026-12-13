@@ -79,6 +79,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None):
     resource_sources = [alias for alias, info in catalog.items() if alias in databases and 'get' in info['tools']]
     for alias in selected:
         if alias in PROVIDERS:
+            if args.get('access') == 'live':
+                states.append(dict(kb=alias, outcome='unavailable', match_count=0))
+                continue
             state, rows = query_edition(alias, providers.get(alias), term)
             states.append(state)
             for row in rows:

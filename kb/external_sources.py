@@ -108,11 +108,17 @@ def wikipedia_page(payload):
         raise ValueError('invalid Wikipedia continuation')
     query = payload['query']
     rows = query.get('search', query.get('pages', []))
-    return list(rows.values()) if isinstance(rows, dict) else rows, cursor, None
+    rows = list(rows.values()) if isinstance(rows, dict) else rows
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError('invalid Wikipedia rows')
+    return rows, cursor, None
 
 
 def dbpedia_page(payload, headers):
     """Keep rows when the endpoint reports a partial query result."""
     fields = {name.casefold(): value for name, value in headers.items()}
     partial = 'x-sparql-maxrows' in fields or fields.get('x-sql-state', '').strip() == 'S1TAT'
-    return payload['results']['bindings'], 'incomplete' if partial else 'complete'
+    rows = payload['results']['bindings']
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError('invalid DBpedia rows')
+    return rows, 'incomplete' if partial else 'complete'
