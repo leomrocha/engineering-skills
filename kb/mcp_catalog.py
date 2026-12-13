@@ -129,6 +129,9 @@ def records(db, name, args, *, alias=None):
         matches = [f'instr(lower({field}),lower(?))>0' for field in fields]
         if search == 'facts' and has_subject_forms(db):
             matches.append(FACT_SUBJECT_FORM)
+        if search == 'statements' and 'term_alias' in table_names(db):
+            matches.append('EXISTS (SELECT 1 FROM term_alias a WHERE a.statement_id=t.statement_id '
+                           'AND a.label=? COLLATE NOCASE)')
         filters.append('(' + ' OR '.join(matches) + ')')
         params.extend([term] * len(matches))
     if filters:
