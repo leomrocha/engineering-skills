@@ -20,8 +20,17 @@ from external_sources import dbpedia_page, wikipedia_page
 ENDPOINT = {'dbpedia': 'https://dbpedia.org/sparql',
             'wikipedia': 'https://en.wikipedia.org/w/api.php'}
 TEMPORARY = {429, 500, 502, 503, 504}
-POLICY_FIELDS = {'calls', 'window_seconds', 'attempts_per_page', 'backoff_seconds',
-                 'timeout_seconds', 'user_agent'}
+MINIMUM_INTERVAL_SECONDS = 10
+MAXIMUM_ATTEMPTS_PER_PAGE = 2
+MINIMUM_RETRY_BACKOFF_SECONDS = 5
+POLICY_DEFAULTS = {
+    'calls': 1,
+    'window_seconds': MINIMUM_INTERVAL_SECONDS,
+    'attempts_per_page': MAXIMUM_ATTEMPTS_PER_PAGE,
+    'backoff_seconds': MINIMUM_RETRY_BACKOFF_SECONDS,
+    'timeout_seconds': 20,
+}
+POLICY_FIELDS = POLICY_DEFAULTS.keys() | {'user_agent'}
 
 
 def dbpedia_resource(args):
@@ -63,16 +72,17 @@ def read_policy():
     if path.is_symlink() or not path.is_file() or path.resolve() != path.absolute():
         raise ValueError('shared outbound call policy is unavailable')
     policy = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(policy, dict) or policy.keys() != POLICY_FIELDS:
-        raise ValueError('shared outbound call policy is incomplete')
-    for key in POLICY_FIELDS - {'user_agent'}:
+    if not isinstance(policy, dict) or policy.keys() - POLICY_FIELDS:
+        raise ValueError('shared outbound call policy has invalid fields')
+    policy = POLICY_DEFAULTS | policy
+    for key in POLICY_DEFAULTS:
         value = policy[key]
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError('outbound limits and waits must be finite and positive')
     for key in ('calls', 'attempts_per_page'):
         if type(policy[key]) is not int:
             raise ValueError('outbound call and retry counts must be integers')
-    agent = policy['user_agent']
+    agent = policy.get('user_agent')
     if not isinstance(agent, str) or not re.fullmatch(
             r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+ \((?:https://[A-Za-z0-9./_-]+|[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+)\)',
             agent):
@@ -181,6 +191,7 @@ class SharedQuota:
             now = self.now()
             events = state['events']
             wait = max(0, state['next'].get(provider, 0) - now,
+                       delay_needed(events, now, 1, MINIMUM_INTERVAL_SECONDS),
                        delay_needed(events, now, settings['calls'], settings['window_seconds']))
             if provider == 'wikipedia':
                 # Apply both policies, including the one-request-at-a-time lock above.
@@ -201,9 +212,11 @@ class SharedQuota:
             finished = self.now()
             headers = {key.casefold(): value for key, value in headers.items()}
             api_error = (payload.get('error') or {}).get('code') if isinstance(payload, dict) else None
-            delay = 5 if provider == 'wikipedia' and finished - started > 1 else 0
+            delay = retry_after(headers.get('retry-after'), finished)
+            if provider == 'wikipedia' and finished - started > 1:
+                delay = max(delay, 5)
             if status in TEMPORARY or status is None or api_error == 'maxlag':
-                delay = max(delay, settings['backoff_seconds'], retry_after(headers.get('retry-after'), finished))
+                delay = max(delay, MINIMUM_RETRY_BACKOFF_SECONDS, settings['backoff_seconds'])
             state['next'][provider] = finished + delay
             save()
             return status, headers, payload, api_error
@@ -214,7 +227,8 @@ def query(provider, phrase, quota, send=transport, *, resource=None):
     rows, seen, cursor, trace = [], set(), None, []
     state = dict(kb=provider, access='live', queried=False, attempted=True, match_count=0, outcome='incomplete',
                  used_endpoint=ENDPOINT[provider], limits=dict(calls=settings['calls'],
-                 window_seconds=settings['window_seconds'], scope='local account'), attempts=trace)
+                 window_seconds=settings['window_seconds'], minimum_interval_seconds=MINIMUM_INTERVAL_SECONDS,
+                 scope='local account'), attempts=trace)
 
     if provider == 'dbpedia' and resource is not None:
         state['resource'] = 'http://dbpedia.org/resource/' + resource
@@ -228,7 +242,7 @@ def query(provider, phrase, quota, send=transport, *, resource=None):
     try:
         while True:
             request = request_for(provider, phrase, cursor, settings['user_agent'], resource)
-            for _ in range(settings['attempts_per_page']):
+            for _ in range(min(settings['attempts_per_page'], MAXIMUM_ATTEMPTS_PER_PAGE)):
                 attempt = quota.attempt(provider, request, send)
                 if attempt is None:
                     return result('incomplete', 'outbound wait exceeds the configured timeout')
