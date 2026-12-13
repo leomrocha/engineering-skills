@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -423,6 +424,37 @@ class ExportTests(unittest.TestCase):
             self.assertFalse(report['consistent'])
             reasoning.reason(db, AS_OF)
             self.assertEqual(derived(db, 'ex:x', V, 'owl2rl:cax-dw', 'literal'), 'owl2rl:cax-dw')
+
+    def test_export_does_not_narrow_a_shacl_publisher_property(self):
+        from rdflib import Graph, URIRef
+        from rdflib.namespace import OWL, RDF
+
+        with closing(new_db()) as db:
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('shacl','W3C','SHACL')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed:OC-S016-shacl','shacl','test','fixture','https://www.w3.org/ns/shacl#')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('shacl','ed:OC-S016-shacl','source')")
+            ontology.load(db, dict(namespaces={'sh': 'http://www.w3.org/ns/shacl#'},
+                                   passages=[dict(passage_id='shacl', section_id='shacl', locator='OC-S016-shacl.ttl:10')],
+                                   entities=[dict(entity_id='sh:testProperty',kind='object_property'),
+                                             dict(entity_id='sh:supportedProperty',kind='object_property'),
+                                             dict(entity_id='sh:unrelated',kind='object_property'),
+                                             dict(entity_id='sh:parameter',kind='individual')],
+                                   facts=[dict(row, passage_id='shacl') for row in
+                                          facts(('sh:testProperty','rdf:type','rdf:Property'),
+                                                ('sh:supportedProperty','rdf:type','rdf:Property'),
+                                                ('sh:parameter','rdf:type','sh:Parameter'))]
+                                   +facts(('sh:supportedProperty','rdf:type','owl:ObjectProperty'),
+                                          ('sh:unrelated','rdf:type','rdf:Property'))))
+            graph = Graph().parse(data=ontology.export_turtle(db), format='turtle')
+            shacl = 'http://www.w3.org/ns/shacl#'
+            generic = URIRef(shacl+'testProperty')
+            self.assertIn((generic,RDF.type,RDF.Property),graph)
+            self.assertNotIn((generic,RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'supportedProperty'),RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'unrelated'),RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'parameter'),RDF.type,URIRef(shacl+'Parameter')),graph)
+            self.assertNotIn((URIRef(shacl+'parameter'),RDF.type,OWL.NamedIndividual),graph)
 
     def test_layer_writes_no_digest_record_into_the_knowledge_base(self):
         db = new_db()
