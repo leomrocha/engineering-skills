@@ -378,14 +378,16 @@ def serve_catalog(config, resource_query, data_root=None):
 def complete_external(result, live, phrase, resource):
     try:
         policy, directory = read_policy()
-    except (OSError, ValueError, OverflowError):
+    except (OSError, ValueError, OverflowError) as exc:
         policy = None
+        reason = (str(exc) if type(exc) is ValueError
+                  else 'shared outbound call policy is unavailable or invalid')
     quota = SharedQuota(policy, directory) if policy is not None else None
     for alias in live:
         if quota is None:
             state, rows = dict(kb=alias, access='live', queried=False, attempted=False, match_count=0,
                                outbound_attempts=0, outcome='unavailable',
-                               reason='shared outbound call policy is unavailable'), []
+                               reason=reason), []
         else:
             state, rows = query_live(alias, phrase, quota, resource=resource if alias == 'dbpedia' else None)
         result['sources'] = [state if item['kb'] == alias else item for item in result['sources']]
