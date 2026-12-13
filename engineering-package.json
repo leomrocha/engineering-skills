@@ -106,6 +106,7 @@
     "kb/resource_private.py",
     "kb/resource_rules.py",
     "kb/resource_store.py",
+    "kb/ingestion.py",
     "kb/resources.py",
     "kb/resources.sql",
     "kb/add_depth.py",

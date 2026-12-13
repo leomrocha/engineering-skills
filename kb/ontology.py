@@ -20,7 +20,7 @@ Commands (JSON output):
   definition-coverage FILE   coverage check of a source definition list: each item of FILE without an entity
                              (function definition_list_coverage). FILE: a JSON list of items, or an object with the
                              key items. Item keys: item_id, and entity_id, iri or term
-  verify-extraction FILE [--edition ID] [--format F] [--on DATE]
+  verify-extraction FILE [--edition ID] [--format F] [--on DATE] [--ingestion-run ID]
                              compute text_sha256 and the span count of an extracted file, set span_count and
                              verified_on of each extraction record with that text_sha256. The workflow script runs it;
                              a checker does not run it, because it writes to the knowledge base
@@ -1445,7 +1445,7 @@ def _is_date(value):
         return False
 
 
-def verify_extraction(db, path, fmt=None, edition=None, on=None):
+def verify_extraction(db, path, fmt=None, edition=None, on=None, ingestion_run=None):
     """Compute text_sha256 and the span count of the extracted file path and set verified_on (point 15).
 
     text_sha256: SHA-256 of the file bytes, as passages.py inspect computes it. The command finds each extraction
@@ -1458,12 +1458,34 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     The workflow script runs this command. A checker does not run it: the command writes to the knowledge base that
     the checker reads.
     """
-    if not {'verified_on', 'span_count'} <= set(_columns(db, 'src_extraction_record')):
-        raise ValueError('src_extraction_record has no column verified_on or span_count; run init first')
     on = on or date.today().isoformat()
     if not isinstance(on, str) or not _is_date(on):
         raise ValueError(f'verified_on {on!r} is not a date YYYY-MM-DD')
     digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    if ingestion_run is not None:
+        from ingestion import output_discrepancies
+
+        selected = db.execute("""SELECT edition_id,heading FROM src_ingestion_run WHERE run_id=?
+                                  AND output_sha256=? AND (? IS NULL OR edition_id=?)""",
+                              (ingestion_run, digest, edition, edition)).fetchone()
+        if selected is None:
+            raise ValueError('no matching ingestion run for the edition and output digest')
+        owner, heading = selected
+        used_format = passages.file_format(path, fmt)
+        count = len(cut_spans(path, used_format, heading)[1])
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
+            raise ValueError('extraction output changed while verifying')
+        updated = db.execute("""UPDATE src_ingestion_run SET span_count=?,verified_on=?,verified_format=?
+                                WHERE edition_id=? AND run_id=? AND output_sha256=?""",
+                             (count, on, used_format, owner, ingestion_run, digest))
+        if updated.rowcount != 1:
+            raise ValueError('selected ingestion run changed during verification')
+        conflicts = output_discrepancies(db, owner, ingestion_run)
+        return dict(file=str(path), text_sha256=digest, edition_id=owner, run_id=ingestion_run,
+                    span_count=count, verified_on=on, conflicting_runs=conflicts,
+                    qualification='conflicting-outputs' if conflicts else 'verified-output')
+    if not {'verified_on', 'span_count'} <= set(_columns(db, 'src_extraction_record')):
+        raise ValueError('src_extraction_record has no column verified_on or span_count; run init first')
     where, args = ('edition_id=?', (edition,)) if edition else ('1', ())
     rows = db.execute(f'SELECT edition_id,tool,arguments,heading,text_sha256 FROM src_extraction_record WHERE {where} '
                       'ORDER BY 1,2,3', args).fetchall()
@@ -1484,7 +1506,8 @@ def verify_extraction(db, path, fmt=None, edition=None, on=None):
     for edition_id, tool, arguments, heading, _ in matched:
         count = len(cut_spans(path, fmt, heading)[1])
         write(db, 'src_extraction_record', changes={'span_count': count, 'verified_on': on},
-              where='edition_id=? AND tool=? AND arguments=?', params=(edition_id, tool, arguments))
+              where='edition_id=? AND tool=? AND arguments=? AND text_sha256=?',
+              params=(edition_id, tool, arguments, digest))
         out.append(dict(edition_id=edition_id, tool=tool, arguments=arguments, heading=heading, span_count=count,
                         verified_on=on))
     return dict(file=str(path), text_sha256=digest, verified=out)
@@ -2249,6 +2272,7 @@ def main():
     ve.add_argument('--edition', help='edition ID of the extraction record; default: each record with the digest of FILE')
     ve.add_argument('--format', choices=('html', 'markdown', 'text', 'rdf'), help='format of FILE; default: by extension')
     ve.add_argument('--on', help='date YYYY-MM-DD for verified_on; default: today')
+    ve.add_argument('--ingestion-run', help='verify only the exact independent ingestion run')
     x = sub.add_parser('export-records')
     x.add_argument('records', type=Path)
     x.add_argument('occurrences', type=Path)
@@ -2395,7 +2419,7 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'sql-checks':
             result = gate_sql(db, passages.read_checks()[1] or {}, a.group)
         elif a.action == 'verify-extraction':
-            result = verify_extraction(db, a.file, a.format, a.edition, a.on)
+            result = verify_extraction(db, a.file, a.format, a.edition, a.on, a.ingestion_run)
         elif a.action == 'export-records':
             records, occurrences = export_records(db)
             for path, data in ((a.records, records), (a.occurrences, occurrences)):
