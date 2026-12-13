@@ -97,9 +97,10 @@ class FactAttestationTests(unittest.TestCase):
             first = dict(facts(triple)[0], passage_id=passage_for(pins[0]))
             ontology.load(db, {'facts': [first, *occurrence(pins[1], triple)]})
             hit, = records(db, 'facts', {'term': reasoning.fact_id(*triple)}, alias=ALIAS)
-            add_attestations(db, [hit], ALIAS, pins=pins)
             self.assertEqual([(c['locator'], c['primary']) for c in hit['direct_attestations']],
                              [(pins[0].locator, True), (pins[1].locator, False)])
+            unreviewed, = records(db, 'facts', {'term': reasoning.fact_id(*triple)}, alias='project')
+            self.assertEqual(unreviewed['direct_attestations'], [])
             self.assertEqual(hit['passage_id'], passage_for(pins[0]))
             self.assertEqual(hit['inferred_support'], [])
 
