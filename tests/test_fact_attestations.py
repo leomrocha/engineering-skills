@@ -61,7 +61,9 @@ class FactAttestationTests(unittest.TestCase):
             first = lookup(db)
             self.assertEqual(db.total_changes, before)
             self.assertEqual([v['locator'] for v in first['direct_attestations']], [PINS[0].locator])
+            exported = ontology.export_turtle(db, include_derived=True)
             ontology.load(db, {'facts': occurrence(PINS[1])})
+            self.assertEqual(ontology.export_turtle(db, include_derived=True), exported)
             db.execute('PRAGMA query_only=ON')
             before = db.total_changes
             result = lookup(db)
