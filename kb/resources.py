@@ -146,9 +146,9 @@ def build(source,dest,input_path,review_path,source_seed=None):
     return result
 
 
-def main():
+def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,required=sys.argv[1:2] != ['mcp'])
+    parser.add_argument('--db',type=Path,required=argv[:1] != ['mcp'])
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build')
     for name in ('destination','input','review'):make.add_argument(name,type=Path)
@@ -161,6 +161,16 @@ def main():
     mcp=sub.add_parser('mcp')
     mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
     mcp.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases')
+    return parser
+
+
+def query_command(options, db, raw):
+    require(options.op in ('discover','get','evaluate','select','source'), 'expected a read-only resource query')
+    return query(db,options.op,parse_json(raw))
+
+
+def main():
+    parser=command_parser(sys.argv[1:])
     a=parser.parse_args()
     if a.op=='mcp' and a.db is None:
         from mcp_catalog import serve_catalog
@@ -185,7 +195,7 @@ def main():
             elif a.op=='verify-provenance':result=verify_provenance(db,a.snapshot)
             elif a.op.startswith('private-'):
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
-            else:result=query(db,a.op,parse_json(sys.stdin.read()))
+            else:result=query_command(a,db,sys.stdin.read())
     print(json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False))
 
 

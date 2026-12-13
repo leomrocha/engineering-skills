@@ -65,7 +65,7 @@ REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment','kb_ontology_release'
 
 
 MERGE_RECEIPT = """CREATE TABLE kb_merge_receipt(
-    version TEXT PRIMARY KEY,source_sha256 TEXT NOT NULL,base_sha256 TEXT NOT NULL,
+    version TEXT PRIMARY KEY,source_sha256 TEXT NOT NULL,base_sha256 TEXT NOT NULL,plan_sha256 TEXT NOT NULL,checks_sha256 TEXT,
     original_distribution_sha256 TEXT NOT NULL,current_distribution_sha256 TEXT NOT NULL,
     content_sha256 TEXT)"""
 

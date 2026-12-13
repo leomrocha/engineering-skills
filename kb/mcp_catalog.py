@@ -254,25 +254,27 @@ def launch_paths(config, data_root):
     return config or (settings.path('MCP_CATALOG', setting) if setting else None), data_root or settings.ROOT
 
 
+def catalog_dispatch(catalog, resource_query):
+    def dispatch(databases, name, args):
+        if name == 'list_kbs':
+            return list(catalog.values())
+        alias = args['kb']
+        if alias not in catalog:
+            raise ValueError('unknown KB alias')
+        info = catalog[alias]
+        if 'error' in info:
+            raise ValueError(alias + ': ' + info['error'])
+        if name not in info['tools']:
+            raise ValueError(alias + ' does not support ' + name)
+        params = {key: value for key, value in args.items() if key != 'kb'}
+        db = databases[alias]
+        result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
+        return {'kb': alias, 'result': result}
+    return dispatch
+
+
 def serve_catalog(config, resource_query, data_root=None):
     config, data_root = launch_paths(config, data_root)
     with ExitStack() as stack:
         catalog, connections = open_catalog(config, stack, data_root)
-
-        def dispatch(databases, name, args):
-            if name == 'list_kbs':
-                return list(catalog.values())
-            alias = args['kb']
-            if alias not in catalog:
-                raise ValueError('unknown KB alias')
-            info = catalog[alias]
-            if 'error' in info:
-                raise ValueError(alias + ': ' + info['error'])
-            if name not in info['tools']:
-                raise ValueError(alias + ' does not support ' + name)
-            params = {key: value for key, value in args.items() if key != 'kb'}
-            db = databases[alias]
-            result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
-            return {'kb': alias, 'result': result}
-
-        serve(connections, dispatch, schemas=CATALOG_TOOLS)
+        serve(connections, catalog_dispatch(catalog, resource_query), schemas=CATALOG_TOOLS)

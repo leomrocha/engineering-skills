@@ -64,3 +64,70 @@ class PackagedMergeTest(unittest.TestCase):
                                     input='\n'.join(map(json.dumps, (initialize, ready, list_kbs))) + '\n')
             rows = json.loads(server.stdout.splitlines()[1])['result']['structuredContent']['result']
             self.assertTrue(rows and all(not row.get('error') for row in rows))
+
+    def test_installed_consolidation_import_and_replay_on_synthetic_data(self):
+        import sqlite3
+        import hashlib
+        from contextlib import closing
+        from test_engineering_consolidation import fixture
+
+        with TemporaryDirectory() as directory:
+            project = Path(directory)
+            release = project/'release'
+            archive = project/'runtime.zip'
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ('PYTHONPATH', 'ENGINEERING_SKILLS_RUNTIME', 'ENGINEERING_SKILLS_BINDING')}
+            subprocess.run([sys.executable,'-B',str(ROOT/'scripts/package.py'),'build',str(archive)],
+                           cwd=project,env=env,check=True,capture_output=True)
+            with ZipFile(archive) as package:
+                package.extractall(release)
+            bind = project/'.engineering-skills'
+            bind.mkdir()
+            (bind/'run.py').write_bytes((release/'installers/multiclient/adapter/run.py').read_bytes())
+            version = json.loads((release/'engineering-package.json').read_text())['version']
+            (bind/'binding.json').write_text(json.dumps(dict(code_binding_version=1,package_version=version,
+                                                              runtime_path='release')))
+            checkout = project/'official-fixture'
+            folder = checkout/'kb/engineering'
+            folder.mkdir(parents=True)
+            (bind/'data.json').write_text(json.dumps({'data_root':str(checkout)}))
+            (checkout/'kb/mcp-catalog.json').write_bytes((ROOT/'kb/mcp-catalog.json').read_bytes())
+            source,destination = (folder/'ontology.sqlite3',folder/'engineering.sqlite3')
+            with closing(sqlite3.connect(destination,isolation_level=None)) as db:
+                db.execute('PRAGMA foreign_keys=ON')
+                fixture(db,source)
+            def git(*args):
+                return subprocess.run(['git', '-C', str(checkout), *args], env=env,check=True,
+                                      capture_output=True,text=True).stdout.strip()
+            git('init','-q')
+            git('add','kb')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','Synthetic KB')
+            rev = git('rev-parse','HEAD')
+            witness = project/'witness.json'
+            witness.write_text(json.dumps(dict(facts=['a','d'],resources=[['P',1]])))
+            def sha(path):
+                return hashlib.sha256(path.read_bytes()).hexdigest()
+            source_pin,dest_pin = sha(source),sha(destination)
+            args = [sys.executable,'-B',str(bind/'run.py'),'tools/kb-identity/consolidate_engineering.py',
+                    '--expected-head',rev,'--source-sha256',source_pin,'--destination-sha256',dest_pin,
+                    '--witnesses',str(witness)]
+            def call(*extra):
+                result = subprocess.run([*args,*extra],cwd=project,env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                return json.loads(result.stdout)
+            scan = call()
+            self.assertEqual(scan['mode'],'read-only')
+            self.assertEqual(sha(destination),dest_pin)
+            answer = call('--apply','--plan-sha256',scan['plan_sha256'])
+            self.assertEqual(answer['mode'],'applied')
+            self.assertEqual(answer['ordinary_readback'],scan['ordinary_baseline'])
+            applied = sha(destination)
+            self.assertEqual(sha(source),source_pin)
+            again = call('--apply','--plan-sha256',scan['plan_sha256'])
+            self.assertEqual((again['mode'],again['writes']),('already-applied',0))
+            self.assertEqual(sha(destination),applied)
+            bad_pin = subprocess.run([*args,'--apply','--plan-sha256','0'*64], cwd=project, env=env,
+                                     capture_output=True,text=True)
+            self.assertNotEqual(bad_pin.returncode,0)
+            self.assertIn('no matching successful import',bad_pin.stderr)
+            self.assertEqual(sha(destination),applied)
