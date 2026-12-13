@@ -10,27 +10,62 @@ import re
 import subprocess
 import sys
 
-folder, out = Path(sys.argv[1]), Path(sys.argv[2])
+from common import ROOT, WORK
+
+sys.path.insert(0, str(ROOT / 'kb'))
+from loop_custody import local_path, test_search_roots, validate_test_id
+
+folder, out = [local_path(ROOT, name) for name in sys.argv[1:3]]
+candidate = ROOT
+reviewed = None
+if len(sys.argv) != 3:
+    record = re.fullmatch(r'round-([1-9]\d*)-L([1-9]\d*)', out.parent.name)
+    if (len(sys.argv) != 5 or sys.argv[3] != '--candidate' or sys.argv[4] not in set('1234567') or
+            not record or os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') != '1'):
+        raise SystemExit('invalid secured test candidate')
+    from launcher_phase_git import candidate_path, reviewed_digest
+    candidate = candidate_path(ROOT, *record.groups(), sys.argv[4])
+    reviewed = reviewed_digest(ROOT, *record.groups(), sys.argv[4])
+    if not candidate.is_dir():
+        raise SystemExit('candidate worktree missing')
+work = local_path(ROOT, WORK)
+if not folder.is_relative_to(work / 'test-ids') or not out.is_relative_to(work / 'logs') or out.suffix != '.txt':
+    raise SystemExit('test lists belong in the test-ids folder and test logs belong in the logs folder')
 ids = []
 for path in sorted(folder.glob('*.txt')):
+    local_path(ROOT, path)
     for line in path.read_text(encoding='utf-8').splitlines():
         line = line.strip()
         if line and not line.startswith('#') and line not in ids:
+            validate_test_id(candidate, line)
             ids.append(line)
 counts = {}
 ran = []
 code = 0
 text = 'no test ID\n'
+sandbox_error = None
 if ids:
-    env = dict(os.environ, PYTHONPATH=os.pathsep.join(
-        p for p in ('installers/multiclient/tests', os.environ.get('PYTHONPATH', '')) if p))
-    done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v', *ids], capture_output=True, text=True, env=env)
-    text, code = done.stdout + done.stderr, done.returncode
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(str(p) for p in test_search_roots(ROOT)))
+    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
+        import loop_sandbox
+        try:
+            done = loop_sandbox.run(candidate, ids, verbose=True, snapshot=True)
+            text, code = done.stdout + done.stderr, done.returncode
+        except loop_sandbox.SandboxUnavailable as error:
+            sandbox_error = str(error)
+            text, code = f'Test sandbox unavailable: {error}\n', 126
+    else:
+        done = subprocess.run([sys.executable, '-B', '-m', 'unittest', '-v', *ids], capture_output=True, text=True, env=env)
+        text, code = done.stdout + done.stderr, done.returncode
     ran = re.findall(r'^Ran ([0-9]+) tests? in ', text, re.M)
     summary = re.findall(r'^(?:OK|FAILED)(?: \(([^)]*)\))?$', text, re.M)
     counts = dict(re.findall(r'([a-z]+)=([0-9]+)', summary[-1] or '')) if summary else {}
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text('\n'.join(ids) + '\n\n' + text + '\nEXIT=' + str(code) + '\n', encoding='utf-8')
+if reviewed is not None and reviewed != reviewed_digest(ROOT, *record.groups(), sys.argv[4]):
+    raise SystemExit('candidate changed during secured tests')
 print(json.dumps(dict(ids=len(ids), exit_code=code, tests=int(ran[-1]) if ran else 0,
                       failures=int(counts.get('failures', 0)), errors=int(counts.get('errors', 0)),
-                      skips=int(counts.get('skipped', 0)))))
+                      skips=int(counts.get('skipped', 0)), **({'candidate_sha256': reviewed} if reviewed else {}),
+                      **({'sandbox_unavailable': True, 'reason': sandbox_error}
+                      if sandbox_error else {}))))

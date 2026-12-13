@@ -23,26 +23,27 @@ def violation(name, subject='?x'):
 
 
 def transitive_sql(predicate=None):
-    """Transitive closure through a recursive CTE.
+    """Compose two active edges. The engine's rounds compute the full closure.
 
-    With predicate None, the closure covers every property declared owl:TransitiveProperty and the
-    declaration fact is the first premise. Each derived pair (x, z) cites the first edge (x, y) and the
-    pair (y, z), which is a stored fact or a fact of the same batch.
+    Every premise comes from an active row before this rule's batch. For a
+    declared transitive property the declaration is also a premise.
     """
     if predicate is None:
         declared = ("SELECT subject AS p,fact_id AS decl FROM active_fact WHERE predicate='rdf:type' "
-                    "AND object='owl:TransitiveProperty' AND object_kind='entity'")
-        lead = 'min(decl),'
+                    "AND object='owl:TransitiveProperty' AND object_kind='entity' "
+                    "AND datatype IS NULL AND language IS NULL")
+        lead = 'decl,'
     else:
         declared = "SELECT '" + predicate.replace("'", "''") + "' AS p,NULL AS decl"
         lead = ''
-    return f"""WITH RECURSIVE tp(p,decl) AS ({declared}),
-edge(x,p,y,decl) AS (SELECT f.subject,f.predicate,f.object,tp.decl FROM active_fact f JOIN tp ON f.predicate=tp.p WHERE f.object_kind='entity'),
-reach(x,p,z,y,decl) AS (SELECT x,p,y,y,decl FROM edge UNION SELECT e.x,e.p,r.z,e.y,e.decl FROM edge e JOIN reach r ON r.x=e.y AND r.p=e.p)
-SELECT x AS subject,p AS predicate,z AS object,'entity' AS object_kind,
- json_array({lead}fact_id(x,p,min(y),'entity'),fact_id(min(y),p,z,'entity')) AS premises
-FROM reach GROUP BY x,p,z"""
-
+    return f"""WITH tp(p,decl) AS ({declared}),
+edge(s,p,o,id) AS (SELECT subject,predicate,object,fact_id FROM active_fact
+  WHERE object_kind='entity' AND datatype IS NULL AND language IS NULL),
+witness(s,p,o,decl,left_id,right_id,n) AS (
+  SELECT l.s,l.p,r.o,tp.decl,l.id,r.id,
+    row_number() OVER (PARTITION BY l.s,l.p,r.o ORDER BY l.o,l.id,r.id,tp.decl)
+  FROM tp JOIN edge l ON l.p=tp.p JOIN edge r ON r.s=l.o AND r.p=l.p)
+SELECT s,p,o,'entity',json_array({lead}left_id,right_id) FROM witness WHERE n=1 ORDER BY s,p,o"""
 
 def _members(list_predicate):
     """CTE: members of the RDF lists that are values of list_predicate, with the list facts walked."""

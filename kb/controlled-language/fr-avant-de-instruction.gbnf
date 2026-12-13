@@ -1,0 +1,3 @@
+root ::= instruction " avant de " infinitive-group "."
+instruction ::= "Vérifier la page"
+infinitive-group ::= "la publier"

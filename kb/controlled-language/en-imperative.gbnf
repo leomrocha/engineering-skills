@@ -1,0 +1,4 @@
+root ::= verb " the " object "."
+verb ::= "Read" | "Check"
+object ::= "page" | "denominator" | "page" reference
+reference ::= " of the reference work"

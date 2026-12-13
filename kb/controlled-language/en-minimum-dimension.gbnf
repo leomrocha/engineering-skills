@@ -1,0 +1,5 @@
+root ::= "The minimum " dimension " is " number " mm."
+dimension ::= "bar diameter" | "clear distance between bars" | "guard clearance"
+number ::= integer ("." digit digit?)?
+integer ::= "0" | [1-9] digit? digit?
+digit ::= [0-9]

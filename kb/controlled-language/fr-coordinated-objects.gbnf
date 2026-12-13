@@ -1,0 +1,4 @@
+root ::= "Vérifier " objects "."
+objects ::= page " et " denominator | denominator " et " page
+page ::= "la page"
+denominator ::= "le dénominateur"

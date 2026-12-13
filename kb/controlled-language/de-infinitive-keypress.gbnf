@@ -1,0 +1,2 @@
+root ::= "Bitte die " key " drücken."
+key ::= "Eingabetaste" | "Bestätigungstaste des Tokens"

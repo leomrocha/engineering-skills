@@ -24,6 +24,7 @@ class BindRuntime(unittest.TestCase):
     def make_package(self, root, database):
         files = {
             'kb/engineering/engineering.sqlite3': database,
+            'installers/multiclient/adapter/bind_runtime.py': (ROOT/'installers/multiclient/adapter/bind_runtime.py').read_bytes(),
             'kb/hello.py': b'import json,os\nprint(json.dumps({"runtime": os.environ["ENGINEERING_SKILLS_RUNTIME"]}))\n',
             'installers/multiclient/adapter/run.py': (ROOT / 'installers/multiclient/adapter/run.py').read_bytes(),
             'unlisted.txt': b'outside the manifest',
@@ -68,51 +69,27 @@ class BindRuntime(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
 
-    def test_binding_records_installed_database(self):
+    def test_bind_excludes_database_and_local_environment(self):
+        (self.package/'.env').write_text('PRIVATE=fixture')
+        manifest = self.package/'engineering-package.json'
+        data = json.loads(manifest.read_text())
+        data['files'].append('.env')
+        manifest.write_text(json.dumps(data))
+        result = json.loads(self.bind('--runtime', self.package).stdout)
+        runtime = self.project/result['runtime_path']
+        self.assertFalse(list(runtime.rglob('*.sqlite3')))
+        self.assertFalse((runtime/'.env').exists())
+        self.assertFalse((self.project/'.engineering-skills/data.json').exists())
+        (self.package/'kb/engineering/engineering.sqlite3').write_bytes(b'other fixture')
+        result = json.loads(self.bind('--runtime', self.package).stdout)
+        self.assertEqual(result['status'], 'UNCHANGED')
+
+    def test_disguised_sqlite_file_blocks_code_staging(self):
+        (self.package/'kb/hello.py').write_bytes(b'SQLite format 3\0' + bytes(100))
         run = self.bind('--runtime', self.package)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        binding = json.loads((self.project / '.engineering-skills/binding.json').read_text())
-        self.assertNotIn('database_sha256', binding)
-        self.assertEqual(binding['installed_kb_sha256'], hashlib.sha256(b'synthetic database').hexdigest())
-        self.assertRegex(binding['installed_at'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
-
-    def test_database_change_logs_info_and_keeps_binding(self):
-        self.assertEqual(self.bind('--runtime', self.package).returncode, 0)
-        before = (self.project / '.engineering-skills/binding.json').read_bytes()
-        other = self.make_package(self.work / 'other', b'another database')
-        run = self.bind('--runtime', other)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout)['status'], 'UNCHANGED')
-        self.assertIn('INFO database changed since install', run.stderr)
-        self.assertEqual((self.project / '.engineering-skills/binding.json').read_bytes(), before)
-
-    def test_rerun_keeps_runtime_name_of_binding_with_database_checksum(self):
-        # A binding written before the runtime folder checksum left out the database
-        # names the runtime folder with the checksum with the database and holds database_sha256.
-        bound = json.loads(self.bind('--runtime', self.package).stdout)
-        spec = importlib.util.spec_from_file_location('bind_runtime', SCRIPTS[0])
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        runtime = self.project / bound['runtime_path']
-        legacy = runtime.with_name('9.8.7-' + module.tree_hash(runtime, with_database=True)[:12])
-        self.assertNotEqual(legacy, runtime)
-        runtime.rename(legacy)
-        binding_path = self.project / '.engineering-skills/binding.json'
-        binding = json.loads(binding_path.read_text())
-        binding['runtime_path'] = legacy.relative_to(self.project).as_posix()
-        binding['database_sha256'] = binding.pop('installed_kb_sha256')
-        binding.pop('installed_at')
-        binding_path.write_text(json.dumps(binding, indent=2) + '\n')
-        before = binding_path.read_bytes()
-        for script in SCRIPTS:
-            run = self.bind('--runtime', self.package, script=script)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            result = json.loads(run.stdout)
-            self.assertEqual(result['status'], 'UNCHANGED')
-            self.assertEqual(result['runtime_path'], binding['runtime_path'])
-            self.assertNotIn('INFO database changed since install', run.stderr)
-        self.assertEqual(binding_path.read_bytes(), before)
-        self.assertEqual(list((self.project / '.engineering-skills/runtime').iterdir()), [legacy])
+        self.assertEqual(run.returncode, 2)
+        self.assertIn('unexpected SQLite file', run.stderr)
+        self.assertFalse((self.project/'.engineering-skills').exists())
 
     def test_other_runtime_is_refused(self):
         self.assertEqual(self.bind('--runtime', self.package).returncode, 0)
@@ -132,7 +109,7 @@ class BindRuntime(unittest.TestCase):
         self.assertIn('manifest file missing', json.loads(run.stderr)['error'])
         self.assertFalse((self.project / '.engineering-skills/binding.json').exists())
         self.assertFalse((self.project / '.engineering-skills/run.py').exists())
-        self.assertEqual(list((self.project / '.engineering-skills/runtime').iterdir()), [])
+        self.assertFalse(list((self.project / '.engineering-skills/runtime').glob('*')))
 
     def test_clone_option_is_refused_and_path_binds(self):
         # The script has no clone option. The user binds a cloned repository by its path with --runtime.

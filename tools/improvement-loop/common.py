@@ -84,9 +84,14 @@ def run_paths(loop_dir, run):
     iteration, run_config = options.get('iteration'), options.get('run_config')
     if not isinstance(iteration, str) or not isinstance(run_config, str):
         return default
-    if not Path(iteration).is_file() or not Path(run_config).is_file():
+    iteration, run_config = (ROOT / iteration).absolute(), (ROOT / run_config).absolute()
+    loop_root = (ROOT / loop_dir).absolute()
+    if (iteration.name != 'iteration.json' or run_config.name != 'run-config.json'
+            or iteration.parent != run_config.parent or iteration.parent.parent != loop_root
+            or iteration.resolve() != iteration or run_config.resolve() != run_config):
+        raise ValueError('unfinished run paths must select the iteration and configuration in one loop run folder')
+    if not iteration.is_file() or not run_config.is_file():
         return default
-    iteration, run_config = Path(iteration).resolve(), Path(run_config).resolve()
     return str(iteration), str(run_config), iteration.parent.name
 
 

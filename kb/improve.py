@@ -456,6 +456,7 @@ import threading
 import time
 
 import build
+import loop_custody
 import ontology
 import passages
 import paths
@@ -2958,10 +2959,24 @@ def run_tests(tree, ids, output):
     identifiers of unittest discover -s tests resolve). Result: ids, returncode, ran, passed, output."""
     if not ids:
         return dict(ids=[], returncode=None, ran=0, passed=False, output=None, reason='the change names no test')
+    try:
+        for name in ids:
+            loop_custody.validate_test_id(Path(tree).resolve(), name)
+    except ValueError as error:
+        return dict(ids=ids, returncode=None, ran=0, passed=False, output=None, reason=str(error))
     env = dict(os.environ)
-    env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(Path(tree) / 'tests'), env.get('PYTHONPATH')]))
-    result = subprocess.run([sys.executable, '-B', '-m', 'unittest', *ids], cwd=tree, env=env, capture_output=True,
-                            text=True)
+    env['PYTHONPATH'] = os.pathsep.join(str(p) for p in loop_custody.test_search_roots(tree))
+    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
+        import loop_sandbox
+        try:
+            result = loop_sandbox.run(tree, ids)
+        except loop_sandbox.SandboxUnavailable as error:
+            Path(output).write_text(f'Test sandbox unavailable: {error}\n', encoding='utf-8')
+            return dict(ids=ids, returncode=126, ran=0, passed=False, output=str(output),
+                        sandbox_unavailable=True, reason=str(error))
+    else:
+        result = subprocess.run([sys.executable, '-B', '-m', 'unittest', *ids], cwd=tree, env=env,
+                                capture_output=True, text=True)
     Path(output).write_text(result.stdout + result.stderr, encoding='utf-8')
     ran = RAN_TESTS.search(result.stderr)
     count = int(ran.group(1)) if ran else 0
@@ -2973,8 +2988,13 @@ def trial(root, patch, files, tests, folder):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
     (copy_tracked), then run the tests of the change (change_tests) there. The copy leaves the working tree of root unchanged; the command removes the copy
     after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
-    folder = Path(folder)
-    tree = folder / 'tree'
+    try:
+        folder = loop_custody.local_path(root, folder)
+        tree = loop_custody.local_path(root, folder / 'tree')
+        for name in ('trial.index', 'tests.txt'):
+            loop_custody.local_path(root, folder / name)
+    except ValueError as error:
+        return dict(check=False, check_output=str(error), test_result=None)
     if tree.exists():
         shutil.rmtree(tree)
     folder.mkdir(parents=True, exist_ok=True)
@@ -3000,10 +3020,10 @@ def commit_change(root, files, message):
     if errors:
         raise ValueError('; '.join(errors))
     with COMMIT_LOCK:
-        added = git(root, 'add', '--', *files)
+        added = git(root, '--literal-pathspecs', 'add', '--', *files)
         if added.returncode != 0:
             raise ValueError(f'git add: {added.stderr.strip()}')
-        made = git(root, 'commit', '-q', '--only', '-m', message, '--', *files)
+        made = git(root, '--literal-pathspecs', 'commit', '-q', '--only', '-m', message, '--', *files)
         if made.returncode != 0:
             raise ValueError(f'git commit: {made.stderr.strip() or made.stdout.strip()}')
         return git(root, 'rev-parse', 'HEAD').stdout.strip()
@@ -3012,7 +3032,7 @@ def commit_change(root, files, message):
 def dirty_error(root, files):
     """The refusal text when the working tree or the index of root holds uncommitted changes of the files, else
     None."""
-    dirty = git(root, 'status', '--porcelain', '--', *files)
+    dirty = git(root, '--literal-pathspecs', 'status', '--porcelain', '--', *files)
     if dirty.returncode != 0 or dirty.stdout.strip():
         return (f'the working tree holds uncommitted changes of the files of the change: '
                 f'{dirty.stdout.strip() or dirty.stderr.strip()}')
@@ -3023,7 +3043,7 @@ def revert_patch(root, patch, files):
     """Unstage the files (git reset) and reverse the patch on the working tree of root (git apply --reverse). Result:
     the error text of a failed git command, or None."""
     errors = []
-    reset = git(root, 'reset', '-q', '--', *files)
+    reset = git(root, '--literal-pathspecs', 'reset', '-q', '--', *files)
     if reset.returncode != 0:
         errors.append(f'git reset: {reset.stderr.strip()}')
     reverse = git(root, 'apply', '--reverse', str(Path(patch).resolve()))
@@ -3282,8 +3302,10 @@ def process_change(context, number, finding, target_files):
         result['status'] = 'no change'
         write_json(result_file, result)
         return result
-    patch = Path(change['patch'])
-    patch = patch if patch.is_absolute() else change_file.parent / patch
+    try:
+        patch = loop_custody.sibling_patch(root, change_file, change['patch'])
+    except ValueError as error:
+        return failed(str(error))
     try:
         patch_text = patch.read_text(encoding='utf-8')
     except OSError as error:
@@ -3294,7 +3316,7 @@ def process_change(context, number, finding, target_files):
     result['actual_size'] = patch_size(parsed)
     if not files:
         return failed(f'the patch {patch} names no file')
-    errors = path_errors(files)
+    errors = path_errors(files) or loop_custody.patch_file_errors(root, patch, files)
     if errors:
         return failed('; '.join(errors))
     message = commit_message(iteration, files, change['reason'])
@@ -3449,9 +3471,12 @@ def step_builder_change(context):
 def apply_proposal(root, path, findings=()):
     """Command apply (module text): result (exit code, result dict). findings: the findings files of the option
     --findings. The command writes the result into P-K.apply.json beside the proposal file."""
-    path = Path(path).resolve()
-    proposal = read_json(path, 'proposal file')
+    try:
+        path = loop_custody.local_path(root, path)
+    except ValueError as error:
+        raise Refusal([str(error)]) from error
     out_dir(root, path.parent)
+    proposal = read_json(path, 'proposal file')
     if not isinstance(proposal, dict):
         raise Refusal([f'proposal file {path}: no JSON object'])
     missing = [key for key in PROPOSAL_KEYS if key not in proposal]
@@ -3459,12 +3484,12 @@ def apply_proposal(root, path, findings=()):
         raise Refusal([f'proposal file {path}: key {key} missing' for key in missing])
     if not isinstance(proposal['tests'], list) or not proposal['tests']:
         raise Refusal([f'proposal file {path}: the key tests names no test'])
-    patch = Path(proposal['patch'])
-    patch = patch if patch.is_absolute() else path.parent / patch
-    if not patch.is_file():
-        raise Refusal([f'proposal file {path}: no patch file {patch}'])
+    try:
+        patch = loop_custody.sibling_patch(root, path, proposal['patch'])
+    except ValueError as error:
+        raise Refusal([str(error)]) from error
     files = parse_patch(patch.read_text(encoding='utf-8'))['files']
-    errors = path_errors(files) or ([] if files else [f'the patch {patch} names no file'])
+    errors = path_errors(files) or loop_custody.patch_file_errors(root, patch, files)
     if sorted(files) != sorted(proposal['files']):
         errors.append(f'the files of the patch {files} differ from the key files {proposal["files"]}')
     keys = proposal['finding_keys']
@@ -3477,6 +3502,12 @@ def apply_proposal(root, path, findings=()):
     if errors:
         raise Refusal([f'proposal file {path}: {error}' for error in errors])
     own = path.parents[2] / 'findings.jsonl'
+    try:
+        loop_custody.local_path(root, own)
+        for suffix in ('.apply.json', '.apply.json.part', '.applied.json'):
+            loop_custody.local_path(root, path.with_suffix(suffix))
+    except ValueError as error:
+        raise Refusal([str(error)]) from error
     if own.is_file() and own not in findings_files:
         findings_files.append(own)
     scope = scope_check(root, files, keys, findings_files)
@@ -4308,6 +4339,12 @@ def cleanup_iteration(context):
             remove_path(path, removed)
         except OSError as error:
             errors.append(f'{path}: {error}')
+
+    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
+        result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=[], bytes=0,
+                      errors=[], at=now(), retained='coordinator preserves earlier records')
+        write_json(out / f'iteration-{iteration}' / 'report' / CLEANUP_FILE, result)
+        return result
 
     oldest_kept = iteration - KEEP_ITERATIONS + 1
     for folder in sorted(out.glob('iteration-*')):

@@ -1,0 +1,2 @@
+root ::= "Do not " action "."
+action ::= "claim acceptance from a calculation" | "infer project acceptance from the count of passing items"

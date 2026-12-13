@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS kb_domain(
 CREATE TABLE IF NOT EXISTS kb_entity(
   entity_id TEXT PRIMARY KEY,
   iri TEXT UNIQUE,
-  kind TEXT NOT NULL CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept')),
+  kind TEXT NOT NULL CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept','rdf_property')),
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','deprecated')),
   replaced_by TEXT REFERENCES kb_entity,
   valid_from TEXT,
@@ -261,7 +261,7 @@ CREATE VIEW IF NOT EXISTS entity_definition AS
   FROM current_meaning m JOIN kb_entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
 CREATE VIEW IF NOT EXISTS relation AS
   SELECT f.* FROM current_fact f JOIN current_entity p ON p.entity_id=f.predicate
-  WHERE p.kind IN ('object_property','datatype_property');
+  WHERE p.kind IN ('object_property','datatype_property','rdf_property');
 -- Each fact of the derivation tree of a root fact, once. The recursion keeps no depth, so a fact reached through
 -- many paths is visited once. `ontology.py explain` gives the depth of each step.
 CREATE VIEW IF NOT EXISTS fact_explanation AS

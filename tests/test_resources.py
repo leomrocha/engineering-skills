@@ -45,14 +45,15 @@ class Resources(unittest.TestCase):
         if raw:return r.stdout
         return json.loads(r.stdout)
 
-    def build(self,base,dest,rows,name,parent=None,override=None,ok=True):
+    def build(self,base,dest,rows,name,parent=None,override=None,ok=True,source_seed=None):
         data=b''.join((json.dumps(r)+'\n').encode() for r in rows)
         src=self.folder/'rows';src.write_bytes(data)
         receipt=dict(snapshot=name,parent=parent,author='fixture-author',reviewer='fixture-reviewer',scope='COMMON',
                      reviewed_at='2026-12-03T00:00:00+00:00',content_checked=True,rights_checked=True,dependencies_checked=True,
                      rights_basis='Only synthetic test data and original descriptions.',input_sha256=sha(data),base_sha256=sha(base.read_bytes()))
         review=self.folder/'review';review.write_text(json.dumps(dict(receipt,**(override or {}))))
-        return self.cli('resources',base,'build',dest,src,review,ok=ok)
+        args = ['--source-seed', source_seed] if source_seed is not None else []
+        return self.cli('resources',base,'build',dest,src,review,*args,ok=ok)
 
     def q(self,op,**args):
         return self.cli('resources',self.common,op,data=args)
@@ -78,6 +79,47 @@ class Resources(unittest.TestCase):
         self.assertEqual(self.cli('resources',new,'get',data=dict(id='NewReference'))['source'],'SYN-REVIEWED')
         self.assertEqual(sha(self.common.read_bytes()),old_digest)
         self.assertEqual(self.cli('resources',self.common,'discover',data=dict(term='NewReference')),[])
+
+    def test_verify_provenance_checks_exact_edition_pins_without_writing(self):
+        uri = 'urn:fixture:captured-pdf'
+        source_bytes = b'synthetic source bytes'
+        digest = sha(source_bytes)
+        edition = self.q('source', id='FixtureProtocol')['citation']['edition_id']
+        with sqlite3.connect(self.base.as_uri()+'?mode=ro', uri=True) as db:
+            wrong_edition = db.execute("SELECT edition_id FROM citation_path WHERE statement_id='SYNTHETIC-FIELDS'").fetchone()[0]
+        self.assertNotEqual(edition, wrong_edition)
+        missing_db, complete_db = (self.folder / name for name in ('missing.sqlite3', 'complete.sqlite3'))
+        seed = self.folder / 'representations.json'
+        row = dict(url=uri, sha256=digest, bytes=len(source_bytes), content_type='application/pdf', retrieved='2026-12-03')
+
+        def build_with_row(base, output, rows, snapshot, parent, edition_id):
+            seed.write_text(json.dumps(dict(evidence=[], rules=[], links=[],
+                                            source_representations=[dict(row, edition_id=edition_id)])))
+            self.build(base, output, rows, snapshot, parent,
+                       override=dict(source_seed_sha256=sha(seed.read_bytes())), source_seed=seed)
+
+        direct = dict(self.rows[0], rev=2, details=dict(source_representation_url=uri, source_representation_sha256=digest))
+        inherited = dict(self.rows[1], rev=2, details=dict(official_representation_url=uri))
+        inherited['links'] = [dict(relation='uses', target='Capture', rev=1)]
+        capture = dict(self.rows[1], id='Capture', details=dict(official_representation_url=uri, official_pdf_sha256=digest))
+        no_url = dict(self.rows[1], id='NoURL', details=dict(source_representation_sha256=digest))
+        build_with_row(self.common, missing_db, [direct, inherited, capture, no_url], 'missing', 'v1', wrong_edition)
+        build_with_row(missing_db, complete_db, [dict(self.rows[1], id='Unpinned')], 'complete', 'missing', edition)
+        before = [sha(db.read_bytes()) for db in (missing_db, complete_db)]
+        missing = self.cli('resources', missing_db, 'verify-provenance')
+        self.assertEqual(missing['checked_pins'], 4)
+        self.assertEqual([(r['id'], r['edition_id'], r['sha256'], r['reason']) for r in missing['missing']],
+                         [(key, edition, digest, 'missing_edition_representation')
+                          for key in ('Capture', 'FixtureDefinition', 'FixtureProtocol')] +
+                         [('NoURL', edition, digest, 'missing_representation_url')])
+        complete = self.cli('resources', complete_db, 'verify-provenance')
+        self.assertEqual(complete['checked_pins'], 4)
+        self.assertEqual([r['id'] for r in complete['missing']], ['NoURL'])
+        historical = self.cli('resources', complete_db, 'verify-provenance', '--snapshot', 'v1')
+        self.assertEqual(historical, dict(snapshot='v1', checked_pins=0, missing=[]))
+        source = self.cli('resources', complete_db, 'source', data={'id':'FixtureDefinition'})
+        self.assertEqual(source['citation']['representations'], [row])
+        self.assertEqual([sha(db.read_bytes()) for db in (missing_db, complete_db)], before)
 
     def test_protocol_and_markdown(self):
         cases=[({'method':'inspection'},'fixture','PASS'),({},'fixture','UNKNOWN'),

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -400,6 +401,72 @@ SELECT 'right';
         self.assertEqual(diff['affected']['kb_meaning'], ['mA'])
 
 
+class RdfPropertyMigrationTests(unittest.TestCase):
+    def test_relation_preserves_literal_and_iri_objects_for_generic_property(self):
+        db = new_db()
+        self.addCleanup(db.close)
+        ontology.load(db, dict(
+            namespaces={'ex': 'https://example.test/'},
+            entities=[dict(entity_id='ex:generic', kind='rdf_property')],
+            facts=facts(('ex:source', 'ex:generic', 'ex:target'),
+                        ('ex:source', 'ex:generic', 'ex:target', 'literal')),
+        ))
+        self.assertEqual(db.execute(
+            "SELECT object,object_kind FROM relation WHERE predicate='ex:generic' ORDER BY object_kind"
+        ).fetchall(), [('ex:target', 'entity'), ('ex:target', 'literal')])
+
+    def test_in_place_migration_preserves_table_constraints_views_triggers_and_links(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            relational.build(db, fixture_seed())
+            script=(ROOT/'kb'/'ontology.sql').read_text().replace(
+                ontology.NEW_ENTITY_KIND_CHECK,ontology.OLD_ENTITY_KIND_CHECK).replace(
+                "p.kind IN ('object_property','datatype_property','rdf_property')",
+                "p.kind IN ('object_property','datatype_property')")
+            db.executescript(script)
+            ontology.use_as_of(db,AS_OF)
+            db.execute('PRAGMA foreign_keys=ON')
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('old','class')")
+            db.execute("INSERT INTO kb_namespace(prefix,iri) VALUES('rdf','http://www.w3.org/1999/02/22-rdf-syntax-ns#')")
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('general','General')")
+            db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,reference_title,"
+                       "reference_uri,reference_edition,reference_locator) VALUES"
+                       "('m','old','general','old value','general_reference','title','urn:test','1','1')")
+            db.execute('CREATE INDEX custom_entity_kind ON kb_entity(kind)')
+            db.execute('CREATE VIEW custom_entity_link AS SELECT entity_id FROM kb_entity')
+            db.execute('CREATE TRIGGER custom_entity_guard BEFORE INSERT ON kb_entity '
+                       "WHEN NEW.entity_id='blocked' BEGIN SELECT raise(ABORT,'blocked'); END")
+            db.execute('CREATE TRIGGER custom_relation_guard INSTEAD OF DELETE ON relation '
+                       "BEGIN SELECT raise(ABORT,'read only'); END")
+            db.commit()
+            def schema():
+                return dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT IN ('kb_entity','relation')"))
+            other=schema()
+            initial=list(db.execute('SELECT rowid,* FROM kb_entity'))
+            with ontology.rdf_property_transaction(db,rollback=True):
+                self.assertTrue(ontology.migrate_rdf_property_kind(db))
+                self.assertEqual(schema(),other)
+                self.assertEqual(list(db.execute('SELECT rowid,* FROM kb_entity')),initial)
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('prop','rdf_property')")
+            self.assertEqual(list(db.execute('SELECT rowid,* FROM kb_entity')),initial)
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('prop','rdf_property')")
+            db.rollback()
+            with ontology.rdf_property_transaction(db):
+                self.assertTrue(ontology.migrate_rdf_property_kind(db))
+                self.assertFalse(ontology.migrate_rdf_property_kind(db))
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('prop','rdf_property')")
+            self.assertEqual(schema(),other)
+            self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone(),(1,))
+            self.assertEqual(db.execute('SELECT entity_id FROM kb_meaning').fetchall(),[('old',)])
+            self.assertEqual(db.execute('SELECT entity_id FROM custom_entity_link ORDER BY entity_id').fetchall(),
+                             [('old',),('prop',)])
+            with self.assertRaisesRegex(sqlite3.IntegrityError,'blocked'):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('blocked','rdf_property')")
+            tb=ontology.export_turtle(db)
+            self.assertIn('rdf:Property',tb)
+            self.assertNotIn('owl:ObjectProperty',tb)
+
+
 class ExportTests(unittest.TestCase):
     def test_turtle_export_and_optional_owl_check(self):
         db = new_db()
@@ -423,6 +490,37 @@ class ExportTests(unittest.TestCase):
             self.assertFalse(report['consistent'])
             reasoning.reason(db, AS_OF)
             self.assertEqual(derived(db, 'ex:x', V, 'owl2rl:cax-dw', 'literal'), 'owl2rl:cax-dw')
+
+    def test_export_does_not_narrow_a_shacl_publisher_property(self):
+        from rdflib import Graph, URIRef
+        from rdflib.namespace import OWL, RDF
+
+        with closing(new_db()) as db:
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('shacl','W3C','SHACL')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed:OC-S016-shacl','shacl','test','fixture','https://www.w3.org/ns/shacl#')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('shacl','ed:OC-S016-shacl','source')")
+            ontology.load(db, dict(namespaces={'sh': 'http://www.w3.org/ns/shacl#'},
+                                   passages=[dict(passage_id='shacl', section_id='shacl', locator='OC-S016-shacl.ttl:10')],
+                                   entities=[dict(entity_id='sh:testProperty',kind='object_property'),
+                                             dict(entity_id='sh:supportedProperty',kind='object_property'),
+                                             dict(entity_id='sh:unrelated',kind='object_property'),
+                                             dict(entity_id='sh:parameter',kind='individual')],
+                                   facts=[dict(row, passage_id='shacl') for row in
+                                          facts(('sh:testProperty','rdf:type','rdf:Property'),
+                                                ('sh:supportedProperty','rdf:type','rdf:Property'),
+                                                ('sh:parameter','rdf:type','sh:Parameter'))]
+                                   +facts(('sh:supportedProperty','rdf:type','owl:ObjectProperty'),
+                                          ('sh:unrelated','rdf:type','rdf:Property'))))
+            graph = Graph().parse(data=ontology.export_turtle(db), format='turtle')
+            shacl = 'http://www.w3.org/ns/shacl#'
+            generic = URIRef(shacl+'testProperty')
+            self.assertIn((generic,RDF.type,RDF.Property),graph)
+            self.assertNotIn((generic,RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'supportedProperty'),RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'unrelated'),RDF.type,OWL.ObjectProperty),graph)
+            self.assertIn((URIRef(shacl+'parameter'),RDF.type,URIRef(shacl+'Parameter')),graph)
+            self.assertNotIn((URIRef(shacl+'parameter'),RDF.type,OWL.NamedIndividual),graph)
 
     def test_layer_writes_no_digest_record_into_the_knowledge_base(self):
         db = new_db()
@@ -692,9 +790,9 @@ class ExportMappingTests(unittest.TestCase):
         self.assertNotIn('ex:Thing1', text)
         self.assertIn('<https://example.org/id/T1> rdfs:subClassOf ex:B .', text)
         self.assertEqual(text.count('skos:prefLabel'), 1)
-        self.assertIn('<https://example.org/id/T1> skos:prefLabel "thing"@en .', text)
-        self.assertIn('<https://example.org/id/T1> skos:altLabel "item"@en .', text)
-        self.assertNotIn('skos:altLabel "thing"', text)
+        self.assertIn('<https://example.org/id/T1> skos:prefLabel "item"@en .', text)
+        self.assertIn('<https://example.org/id/T1> skos:altLabel "thing"@en .', text)
+        self.assertNotIn('skos:altLabel "item"', text)
         self.assertNotIn('<https://example.org/id/T1> skos:definition', text)
         self.assertEqual(text.count('kb:hasMeaning'), 2)
 

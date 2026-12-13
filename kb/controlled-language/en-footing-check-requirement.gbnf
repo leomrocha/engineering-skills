@@ -1,0 +1,6 @@
+root ::= "Check the " matched " mm."
+matched ::= bar transition bar lower-bound "8" | spacing transition spacing lower-bound "25"
+bar ::= "bar diameter"
+spacing ::= "clear distance between bars"
+transition ::= ". The "
+lower-bound ::= " shall be at least "
