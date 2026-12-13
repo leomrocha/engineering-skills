@@ -33,6 +33,31 @@ ex:partOf a owl:ObjectProperty ;
 """
 
 
+class PropertyKinds(unittest.TestCase):
+    def test_generic_requires_explicit_property_and_keeps_supported_owl_types(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file=Path(temp)/'properties.ttl'
+            file.write_text("""
+                @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+                @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+                @prefix owl: <http://www.w3.org/2002/07/owl#> .
+                @prefix ex: <https://example.test/> .
+                ex:generic a rdf:Property ; rdfs:range rdfs:Resource .
+                ex:object a rdf:Property, owl:ObjectProperty .
+                ex:data a rdf:Property, owl:DatatypeProperty .
+                ex:annotation a rdf:Property, owl:AnnotationProperty .
+                ex:rangeOnly rdfs:range rdfs:Resource .
+                ex:individual a owl:NamedIndividual .
+            """)
+            parsed=rdfimport.Parsed(file)
+            self.assertEqual(parsed.entities.get('https://example.test/generic'),'rdf_property')
+            self.assertEqual(parsed.entities.get('https://example.test/object'),'object_property')
+            self.assertEqual(parsed.entities.get('https://example.test/data'),'datatype_property')
+            self.assertEqual(parsed.entities.get('https://example.test/annotation'),'annotation_property')
+            self.assertNotIn('https://example.test/rangeOnly',parsed.entities)
+            self.assertEqual(parsed.entities.get('https://example.test/individual'),'individual')
+
+
 class TurtleFile(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -363,8 +388,8 @@ class SubjectWithoutKindType(unittest.TestCase):
             parsed = rdfimport.Parsed(source)
             self.assertEqual(parsed.entities['http://example.org/g1'], 'individual')
             self.assertEqual(parsed.entities['http://example.org/m1'], 'individual')
-            self.assertEqual(parsed.counts()['subjects_without_kind'],
-                             ['http://example.org/n1', 'http://example.org/p1'])
+            self.assertEqual(parsed.entities['http://example.org/p1'], 'rdf_property')
+            self.assertEqual(parsed.counts()['subjects_without_kind'], ['http://example.org/n1'])
             triples = {(f['subject'], f['predicate'], f['object']) for f in parsed.facts.values()}
             self.assertIn(('http://example.org/g1', 'rdf:type', 'http://example.org/Gasket'), triples)
             self.assertIn(('http://example.org/p1', 'rdf:type', 'rdf:Property'), triples)
@@ -381,7 +406,7 @@ class SubjectWithoutKindType(unittest.TestCase):
             self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='http://example.org/g1'"
                                         ).fetchone()[0], 'individual')
             self.assertEqual(sorted({r[0] for r in db.execute('SELECT term FROM fact_unknown_term')}),
-                             ['http://example.org/Material', 'http://example.org/n1', 'http://example.org/p1'])
+                             ['http://example.org/Material', 'http://example.org/n1'])
             db.close()
 
 
