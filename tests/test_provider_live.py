@@ -38,6 +38,28 @@ class ProviderLive(unittest.TestCase):
         self.assertEqual(authorize({'sources': ['wikipedia'], 'access': 'external', 'public_query': 'guard plate'}),
                          ('external', 'guard plate'))
 
+    def test_explicit_dbpedia_resource_scopes_but_preserves_text_match(self):
+        args = dict(sources=['dbpedia'], access='live', public_query='Euler spiral')
+        for bad in ['https://example.org/page', 'Euler_spiral> }', 'Euler/spiral']:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                authorize(dict(args, dbpedia_resource=bad))
+        with self.assertRaises(ValueError):
+            authorize(dict(args, access='external', dbpedia_resource='Euler_spiral'))
+        self.assertEqual(authorize(dict(args, dbpedia_resource='Euler_spiral')), ('live', 'Euler spiral'))
+        queries = []
+
+        def send(request, timeout):
+            queries.append(parse_qs(urlsplit(request.full_url).query)['query'][0])
+            return 200, {}, {'results': {'bindings': []}}
+
+        scoped, _ = query('dbpedia', 'Euler spiral', self.quota(), send, resource='Euler_spiral')
+        unscoped, _ = query('dbpedia', 'Euler spiral', self.quota(), send)
+        self.assertEqual(scoped['resource'], 'http://dbpedia.org/resource/Euler_spiral')
+        self.assertNotIn('resource', unscoped)
+        self.assertIn('VALUES ?entity { <http://dbpedia.org/resource/Euler_spiral> }', queries[0])
+        self.assertNotIn('VALUES', queries[1])
+        self.assertTrue(all('CONTAINS(LCASE(STR(?label)),LCASE("Euler spiral"))' in q for q in queries))
+
     def test_continuation_retry_and_default_quota(self):
         cursor = {'continue': '-||', 'sroffset': 1}
         replies = iter([

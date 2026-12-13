@@ -8,7 +8,7 @@ import sqlite3
 
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
-from provider_live import ENDPOINT, SharedQuota, authorize, query as query_live, read_policy
+from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
 from resource_mcp import SCHEMAS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
@@ -53,7 +53,7 @@ SEARCH = {
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
-    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term access public_query', ''),
+    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term access public_query dbpedia_resource', ''),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
@@ -369,13 +369,13 @@ def serve_catalog(config, resource_query, data_root=None):
                                               and (mode == 'live' or name not in providers)))
                     if live:
                         result = operation(connections, name, args)
-                        return outbound.submit(complete_external, result, live, phrase)
+                        return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args))
             return operation(connections, name, args)
 
         serve(None, dispatch, schemas=CATALOG_TOOLS)
 
 
-def complete_external(result, live, phrase):
+def complete_external(result, live, phrase, resource):
     try:
         policy, directory = read_policy()
     except (OSError, ValueError, OverflowError):
@@ -387,7 +387,7 @@ def complete_external(result, live, phrase):
                                outbound_attempts=0, outcome='unavailable',
                                reason='shared outbound call policy is unavailable'), []
         else:
-            state, rows = query_live(alias, phrase, quota)
+            state, rows = query_live(alias, phrase, quota, resource=resource if alias == 'dbpedia' else None)
         result['sources'] = [state if item['kb'] == alias else item for item in result['sources']]
         result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,

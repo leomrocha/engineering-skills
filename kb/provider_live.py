@@ -24,8 +24,20 @@ POLICY_FIELDS = {'calls', 'window_seconds', 'attempts_per_page', 'backoff_second
                  'timeout_seconds', 'user_agent'}
 
 
+def dbpedia_resource(args):
+    if 'dbpedia_resource' not in args:
+        return None
+    resource = args['dbpedia_resource']
+    if args.get('access') != 'live' or 'dbpedia' not in args.get('sources', ()):
+        raise ValueError('dbpedia_resource requires explicit live DBpedia access')
+    if not re.fullmatch(r'[A-Za-z0-9_().,-]{1,160}', resource):
+        raise ValueError('dbpedia_resource must be a public DBpedia resource name')
+    return resource
+
+
 def authorize(args):
     """Require a separately supplied public phrase and explicit provider names."""
+    dbpedia_resource(args)
     mode = args.get('access', 'local')
     if mode not in {'local', 'external', 'live'}:
         raise ValueError('unknown provider access mode')
@@ -92,7 +104,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request_for(provider, phrase, cursor, agent):
+def request_for(provider, phrase, cursor, agent, resource=None):
     if provider == 'wikipedia':
         fields = dict(action='query', list='search', srsearch=phrase, srlimit='max', format='json',
                       formatversion='2', maxlag='5')
@@ -102,7 +114,8 @@ def request_for(provider, phrase, cursor, agent):
             fields.update(cursor)
     else:
         literal = json.dumps(phrase, ensure_ascii=False)
-        query = ('SELECT DISTINCT ?entity ?label WHERE { '
+        binding = f'VALUES ?entity {{ <http://dbpedia.org/resource/{resource}> }} ' if resource else ''
+        query = ('SELECT DISTINCT ?entity ?label WHERE { ' + binding +
                  '?entity <http://www.w3.org/2000/01/rdf-schema#label> ?label . '
                  f'FILTER(CONTAINS(LCASE(STR(?label)),LCASE({literal}))) ' + '}')
         fields = dict(query=query, format='application/sparql-results+json')
@@ -196,12 +209,15 @@ class SharedQuota:
             return status, headers, payload, api_error
 
 
-def query(provider, phrase, quota, send=transport):
+def query(provider, phrase, quota, send=transport, *, resource=None):
     settings = quota.policy
     rows, seen, cursor, trace = [], set(), None, []
     state = dict(kb=provider, access='live', queried=False, attempted=True, match_count=0, outcome='incomplete',
                  used_endpoint=ENDPOINT[provider], limits=dict(calls=settings['calls'],
                  window_seconds=settings['window_seconds'], scope='local account'), attempts=trace)
+
+    if provider == 'dbpedia' and resource is not None:
+        state['resource'] = 'http://dbpedia.org/resource/' + resource
 
     def result(outcome, reason=None):
         state.update(outcome=outcome, match_count=len(rows), outbound_attempts=len(trace))
@@ -211,7 +227,7 @@ def query(provider, phrase, quota, send=transport):
 
     try:
         while True:
-            request = request_for(provider, phrase, cursor, settings['user_agent'])
+            request = request_for(provider, phrase, cursor, settings['user_agent'], resource)
             for _ in range(settings['attempts_per_page']):
                 attempt = quota.attempt(provider, request, send)
                 if attempt is None:
