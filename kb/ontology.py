@@ -1773,6 +1773,27 @@ def _lit(text, datatype=None, language=None, prefixes=None):
     return f'"{escaped}"'
 
 
+def _shacl_source_types(db, expand):
+    """Return named SHACL subjects with explicit RDF vocabulary types."""
+    from fact_attestations import RDF
+
+    return {
+        (expand(subject), expand(obj))
+        for subject, predicate, obj in db.execute("""
+            SELECT f.subject,f.predicate,f.object FROM kb_fact f
+            JOIN src_source_passage p USING(passage_id)
+            JOIN document_section s USING(section_id)
+            JOIN document_edition e USING(edition_id)
+            JOIN source_document d USING(document_id)
+            WHERE f.origin='asserted' AND f.object_kind='entity'
+              AND f.datatype IS NULL AND f.language IS NULL
+              AND e.edition_id='ed:OC-S016-shacl' AND d.issuer='W3C'
+              AND p.locator GLOB 'OC-S016-shacl.ttl:[0-9]*'
+        """)
+        if expand(predicate) == RDF+'type' and (expand(subject) or '').startswith('http://www.w3.org/ns/shacl#')
+    }
+
+
 def export_turtle(db, include_derived=False):
     """Turtle text of the entities, labels, definitions and facts.
 
@@ -1782,7 +1803,7 @@ def export_turtle(db, include_derived=False):
     meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
     with skos:definition and kb:inDomain.
     """
-    from fact_attestations import OCCURRENCE_PREFIX
+    from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
     prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     lines = [f'@prefix {p}: <{i}> .' for p, i in sorted(prefixes.items())]
@@ -1791,7 +1812,18 @@ def export_turtle(db, include_derived=False):
     def node(term):
         return _iri(iris.get(term, term), prefixes)
     triples = []
+    expand = expand_iris(db)
+    shacl_types = _shacl_source_types(db, expand)
+    generic_properties = {iri for iri, kind in shacl_types if kind == RDF+'Property'}
+    shacl_instances = {iri for iri, kind in shacl_types if kind in
+                       ('http://www.w3.org/ns/shacl#Parameter','http://www.w3.org/ns/shacl#NodeKind')}
     for entity, kind in db.execute('SELECT entity_id,kind FROM kb_entity ORDER BY entity_id'):
+        # SHACL uses RDF properties without imposing an OWL property kind.
+        # Explicit OWL declarations, when present, are exported by the fact loop.
+        if kind in ('object_property', 'datatype_property', 'annotation_property') and expand(entity) in generic_properties:
+            continue
+        if kind == 'individual' and expand(entity) in shacl_instances:
+            continue
         triples.append((node(entity), 'rdf:type', _iri(KIND_CLASS[kind], prefixes)))
     labels = {}
     for entity, label, language, form_type in db.execute(

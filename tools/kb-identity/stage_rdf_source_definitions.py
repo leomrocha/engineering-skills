@@ -137,20 +137,23 @@ def apply(db,data,alternate):
         old[pid] = span['_last_updated_at']
         section = identity('sec',edition,locator)
         write(db,'document_section',(section,edition,locator))
-        write(db,'source_statement',(sid,section,'definition',source['text'],
+        kind = source.get('statement_kind','definition')
+        limits = source.get('limits','Publisher vocabulary wording. No local OWL kind, axiom, or change to the selected meaning.')
+        write(db,'source_statement',(sid,section,kind,source['text'],
                 f"W3C vocabulary description for {source['iri']}",
-                'Publisher vocabulary wording. No local OWL kind, axiom, or change to the selected meaning.',
+                limits,
                 'active','Verified registered source SHA-256 '+source['raw_digest'],None))
         for label,language in sorted({*source['labels'],(source['term'],'zxx'),(source['iri'],'zxx')}):
             write(db,'term_alias',(label,language,sid,section))
         write(db,'src_source_passage',changes={'statement_id':sid},where='passage_id=?',params=(pid,))
-        hit, = retrieve(db,'statements',{'term':source['term']},alias=OWNER)
+        hit, = [r for r in retrieve(db,'statements',{'term':source['term'],'limit':100},alias=OWNER)
+                if r['statement_id']==sid]
         citation = retrieve(db,'passage_source',{'id':pid},alias=OWNER)
-        result, = query(db,Namespace(term=source['term'],method='exact',kind='definition',
+        result, = query(db,Namespace(term=sid,method='exact',kind=kind,
                                     subject=None,discipline=None,publisher=None,edition=edition,source=None,
                                     publication_type=None,latest=False,as_of=None,scope=None,applicability=None))
         if (hit['statement_id'],hit['statement_kind'],hit['statement_text'],hit['locator'],
-                citation['statement_id'],result['statement_id'])!=(sid,'definition',source['text'],locator,sid,sid):
+                citation['statement_id'],result['statement_id'])!=(sid,kind,source['text'],locator,sid,sid):
             raise ValueError('normal statement or definition lookup disagrees with the reviewed source')
 
     if alternate:
