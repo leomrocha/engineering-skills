@@ -435,7 +435,7 @@ def lookup(root, req, cache=None, *, candidate=False):
     selected = read(trusted(root / pointer))
     pin = sha(req["snapshot"])
     require(selected["snapshot"] == pin, "selection_changed")
-    require(req["locale"] == "en" and len(req["items"]) <= 256, "invalid_query")
+    require(req["locale"] == "en", "invalid_query")
     results = []
     # Only a caller-owned draft cache may span calls. Stored values are immutable JSON.
     cache_key = canonical(
@@ -497,11 +497,10 @@ def lookup(root, req, cache=None, *, candidate=False):
                     for r in db.execute(
                         """SELECT DISTINCT u.id FROM unit u,
                     json_each(u.payload,'$.roles') role WHERE u.kind='rule' AND role.value=?
-                    ORDER BY u.id LIMIT 65""",
+                    ORDER BY u.id""",
                         (item["role"],),
                     )
                 ]
-                require(len(ids) <= 64, "role_result_limit")
             elif "unit" in item:
                 ids = [
                     r[0]

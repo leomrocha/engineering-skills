@@ -162,7 +162,7 @@ class Catalog(unittest.TestCase):
                 with self.subTest(alias=alias), closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
                     self.assertNotIn('error', listed[alias])
                     if alias == 'engineering':
-                        hit, = self.call(send, 'discover', kb=alias, term='R-FHWA-METHOD', method='exact')
+                        hit, = self.call(send, 'discover', kb=alias, term='R-FHWA-METHOD', method='exact', history=False)
                         pins = dict(kb=alias, id=hit['id'], rev=hit['rev'])
                         resource = self.call(send, 'get', **pins)
                         source = self.call(send, 'source', **pins)
