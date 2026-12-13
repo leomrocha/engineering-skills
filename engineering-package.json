@@ -104,6 +104,7 @@
     "kb/mcp-catalog.json",
     "kb/mcp_catalog.py",
     "kb/project_catalog.py",
+    "kb/provider_live.py",
     "kb/fact_attestations.py",
     "kb/resource_mcp.py",
     "kb/resource_model.py",

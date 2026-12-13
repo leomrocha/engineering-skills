@@ -1,9 +1,11 @@
 """Exercise provider readers through regular MCP and live response parsing offline."""
 import bz2
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_mcp_catalog import client
 from external_sources import dbpedia_page, wikipedia_page
@@ -28,7 +30,8 @@ class ExternalSources(unittest.TestCase):
                 '<page><title>Beam</title><id>1</id><revision><id>2</id><text>Member</text></revision>'
                 '<revision><id>3</id><text deleted="deleted" /></revision></page></mediawiki>'
             )
-            with client('mcp', '--data-root', project) as send:
+            with patch.dict(os.environ, XDG_CONFIG_HOME=str(project / 'config')), client(
+                    'mcp', '--data-root', project) as send:
                 def call(name, **arguments):
                     reply = send('tools/call', dict(name=name, arguments=arguments))
                     self.assertFalse(reply['isError'], reply)
@@ -49,6 +52,16 @@ class ExternalSources(unittest.TestCase):
                 self.assertEqual(reply['sources'][0]['outcome'], 'unavailable')
                 self.assertEqual(reply['sources'][0]['outbound_attempts'], 0)
                 self.assertEqual(reply['matches'][0]['kb'], 'wikipedia')
+                reply = call('search_kbs', sources=['dbpedia', 'wikipedia'], term='beam',
+                             access='external', public_query='ordinary term')
+                self.assertEqual([source['access'] for source in reply['sources']], ['local', 'local'])
+                self.assertEqual([source['outbound_attempts'] for source in reply['sources']], [0, 0])
+                reply = call('search_kbs', sources=['wikipedia'], access='live', public_query='beam',
+                             term='private record')
+                self.assertEqual(reply['matches'], [])
+                self.assertEqual(reply['sources'][0]['reason'], 'shared outbound call policy is unavailable')
+                self.assertEqual(reply['sources'][0]['outbound_attempts'], 0)
+
 
     def test_wikipedia_continues_after_batchcomplete_and_reports_api_errors(self):
         cursor = {'sroffset': 10, 'continue': '-||'}

@@ -1,4 +1,5 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import sqlite3
 
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
+from provider_live import ENDPOINT, SharedQuota, authorize, query as query_live, read_policy
 import settings
 from resource_mcp import SCHEMAS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
@@ -51,7 +53,7 @@ SEARCH = {
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
-    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term', ''),
+    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term access public_query', ''),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
@@ -311,6 +313,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None):
                                              for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
+            authorize(args)
             return search_kbs(databases, catalog, args, dispatch, records, providers)
         alias = args['kb']
         if alias not in catalog:
@@ -342,7 +345,7 @@ def serve_catalog(config, resource_query, data_root=None):
     binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
     initial_config, initial_root = launch_paths(config, data_root)
     project = (Path(binding).resolve().parent.parent if binding else initial_root.resolve())
-    with ExitStack() as workspace:
+    with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
             nonlocal session
@@ -358,6 +361,38 @@ def serve_catalog(config, resource_query, data_root=None):
                 configured, official = launch_paths(config, data_root)
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
-            return catalog_dispatch(catalog, resource_query, access, providers)(connections, name, args)
+            operation = catalog_dispatch(catalog, resource_query, access, providers)
+            if name == 'search_kbs':
+                mode, phrase = authorize(args)
+                if mode != 'local':
+                    live = list(dict.fromkeys(name for name in args['sources'] if name in ENDPOINT
+                                              and (mode == 'live' or name not in providers)))
+                    if live:
+                        result = operation(connections, name, args)
+                        return outbound.submit(complete_external, result, live, phrase)
+            return operation(connections, name, args)
 
         serve(None, dispatch, schemas=CATALOG_TOOLS)
+
+
+def complete_external(result, live, phrase):
+    try:
+        policy, directory = read_policy()
+    except (OSError, ValueError, OverflowError):
+        policy = None
+    quota = SharedQuota(policy, directory) if policy is not None else None
+    for alias in live:
+        if quota is None:
+            state, rows = dict(kb=alias, access='live', queried=False, attempted=False, match_count=0,
+                               outbound_attempts=0, outcome='unavailable',
+                               reason='shared outbound call policy is unavailable'), []
+        else:
+            state, rows = query_live(alias, phrase, quota)
+        result['sources'] = [state if item['kb'] == alias else item for item in result['sources']]
+        result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
+        result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,
+                                      source_url=state.get('used_endpoint'), retrieved_at=state.get('retrieved_at')) for row in rows)
+    complete = (all(s['outcome'].startswith('complete') for s in result['sources'])
+                and all(link['outcome'] == 'resolved' for link in result['links']))
+    result['outcome'] = 'complete' if complete else 'incomplete'
+    return result
