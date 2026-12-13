@@ -9,7 +9,7 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 Use the project-scoped read-only catalog for installed retrieval. The owner designates the checkout in `.engineering-skills/data.json` as described in the runtime's `kb/RESOURCES.md`. Call `list_kbs` and select an available alias before querying. Use `engineering` for `kb/engineering/ontology.sqlite3`, `ontology-engineering` for `kb/ontology-engineering/ontology.sqlite3`, and `controlled-language` for that domain. On these aliases use `facts`, `passages` and `passage_source`, or `statements` and `statement_source`. Use `engineering-resources` for reviewed procedures, checklists and evaluations. Pass the same alias for the query and the source lookup. Report an unavailable alias and its reason. Local retrieval does not authorize a build, migration or alternate file.
 
-The explicit single-file CLI examples below apply to a caller-selected resource-schema file (`RESOURCE_DB`). The installed catalog tools accept the corresponding arguments plus `kb`.
+**Database of the resource schema.** `RESOURCE_DB` is the path of a database of the resource schema that the caller selects for a single-file CLI command. The installed catalog tools accept the corresponding arguments plus `kb`.
 
 ## Follow an encoded procedure
 

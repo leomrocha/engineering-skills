@@ -7,13 +7,16 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
 from committed_merge import bindings, direct_path, inspect_file, run_comparisons
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 from resource_store import BASE_TABLES, TABLES
+from mcp_catalog import launch_paths
 
 DIGEST = re.compile(r'[a-f0-9]{64}')
 NAME = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*')
@@ -333,9 +336,32 @@ def run(root, plan, receipt_dir, *, apply=False):
             raise
 
 
+def checked_checkout(root, revision, *, apply=False):
+    if root is None:
+        raise ValueError('official data checkout is unavailable in the project binding')
+    root = root.resolve(strict=True)
+    if not (revision or apply):
+        return root
+
+    def git(*args):
+        answer = subprocess.run(['git', '-C', str(root), *args], check=False, capture_output=True, text=True)
+        if answer.returncode:
+            raise ValueError('official data checkout does not provide the requested Git evidence')
+        return answer.stdout.rstrip()
+
+    if not revision or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('apply requires a full expected official Git revision')
+    if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != revision:
+        raise ValueError('official data checkout revision differs')
+    if apply:
+        git('ls-files', '--error-unmatch', '--', *CANONICAL.values())
+    return root
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--checkout', type=Path, required=True)
+    parser.add_argument('--checkout', type=Path, help='direct execution data checkout')
+    parser.add_argument('--expected-head', help='full Git revision of the official data checkout')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--plan', type=Path)
     source.add_argument('--compare', type=Path)
@@ -344,7 +370,11 @@ def main():
     parser.add_argument('--receipt-dir', type=Path)
     parser.add_argument('--apply', action='store_true', help='commit a separately approved final plan')
     args = parser.parse_args()
-    root = args.checkout.resolve(strict=True)
+    try:
+        _, configured = launch_paths(None, args.checkout)
+        root = checked_checkout(configured, args.expected_head, apply=args.apply)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     if args.compare:
         if args.plan_sha256 or args.receipt_dir or args.apply:
             parser.error('--compare accepts only read-only comparison options')
@@ -357,7 +387,7 @@ def main():
     if hashlib.sha256(raw).hexdigest() != args.plan_sha256:
         raise ValueError('approval pin does not match the exact plan digest')
     plan = json.loads(raw)
-    print(json_bytes(run(args.checkout.resolve(strict=True), plan, args.receipt_dir, apply=args.apply)).decode())
+    print(json_bytes(run(root, plan, args.receipt_dir, apply=args.apply)).decode())
 
 
 if __name__ == '__main__':

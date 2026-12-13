@@ -42,6 +42,22 @@ A Skills CLI install (`npx skills add`) copies only the skill directory. The bou
 5. Read the JSON result. `BOUND` lists the created paths. `UNCHANGED` confirms an existing identical binding. Exit code 2 with an `error` field means no binding was changed. The script never replaces a different runtime, helper or binding.
 6. For managed instruction files, client registration, update and rollback, use the multi-client project setup adapter of the package.
 
+## Compare and merge tracked knowledge bases
+
+1. Open the same official data checkout that Knowledge Search uses. In an installed project, use the data root in `.engineering-skills/data.json`. In a source checkout, pass `--checkout CHECKOUT`. Record the full Git revision and the committed input file digests. Close read sessions before an import.
+2. Run the packaged comparison through the project helper. Provide an earlier receipt when checking changed inputs, bindings, or reference dependencies.
+
+   ```sh
+   uv run --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" tools/kb-identity/in_place.py \
+     --expected-head REVISION --compare INPUTS.json
+   ```
+
+3. Read the input locators, typed dispositions and evidence holds. Compare the exact original edition, extraction run, representation digest, passage offsets and graph for any unresolved citation. Keep direct and inferred evidence distinct. Use targeted re-ingestion for a source-backed conflict that survives comparison. Keep unresolved records and stop only the dependent import.
+4. Verify the prepared plan against the comparison and parity receipts. Run `tools/kb-identity/in_place.py --expected-head REVISION --plan PLAN.json --plan-sha256 DIGEST --receipt-dir DIR` through the same helper. The current runner implements identity and reference edits. A plan that adds or consolidates records requires the import procedure and its qualification before execution.
+5. Apply an authorized identity plan by adding `--apply`. The runner verifies tracked paths and commits its transaction only after integrity, reference and exact target checks. Reopen the official file through its ordinary CLI and MCP. Check affected citations, ordered proof links, unaffected results and zero updates on an exact repeat. Save the execution receipt and the source locations for unresolved cases. Keep the destination in place and preserve the source checkpoint in Git.
+
+The [merge checks](../../tools/kb-identity/merge-learning-checks.md) define comparison inputs and receipts. The [transaction runner](../../tools/kb-identity/IN-PLACE.md) defines the identity-only plan and existing replay behavior.
+
 ## Observe an existing source in place
 
 1. When inspection of a supplied representation is authorized, read it at its existing location. Preserve its bytes. Record edition, representation ID, observation date, content type, byte count and SHA-256 separately for each file.
