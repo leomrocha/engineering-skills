@@ -12,6 +12,7 @@ from threading import Event, Thread
 import time
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
 from provider_live import SharedQuota, authorize, query, read_policy, retry_after
@@ -116,6 +117,67 @@ class ProviderLive(unittest.TestCase):
                 self.assertEqual(result['attempts'][0]['status'], 206)
                 self.assertEqual(result['outbound_attempts'], 1)
                 self.assertEqual(returned, rows)
+
+    def test_dbpedia_http_500_anytime_retains_valid_bindings_without_retry(self):
+        rows = [{'label': {'type': 'literal', 'value': 'Euler spiral'}}]
+        body = json.dumps({'head': {'vars': ['label']}, 'results': {'bindings': rows}}).encode()
+        opener = self.enterContext(patch('provider_live.build_opener')).return_value
+        opener.open.side_effect = iter(
+            HTTPError('https://dbpedia.org/sparql', 500, 'Partial Results',
+                      {'x-sql-state': 'S1TAT', 'Accept-Ranges': 'none'}, io.BytesIO(body))
+            for _ in range(2)
+        )
+
+        result, returned = query('dbpedia', 'Euler spiral', self.quota())
+
+        self.assertEqual(result['outcome'], 'incomplete')
+        self.assertEqual(result['reason'], 'DBpedia reported a partial result')
+        self.assertEqual(result['outbound_attempts'], 1)
+        self.assertEqual(returned, rows)
+        self.assertEqual(opener.open.call_count, 1)
+        self.assertIsNone(opener.open.call_args.args[0].get_header('Range'))
+
+    def test_dbpedia_http_500_errors_keep_normal_retry(self):
+        valid = b'{"head":{"vars":[]},"results":{"bindings":[]}}'
+        cases = (
+            ({'Content-Type': 'text/plain'}, b'ordinary server error'),
+            ({'Content-Type': 'application/json'}, valid),
+            ({'X-SQL-State': 'S1TAT'}, b'not JSON'),
+            ({'X-SQL-State': 'S1TAT'}, b'{"results":{"bindings":"invalid"}}'),
+        )
+        opener = self.enterContext(patch('provider_live.build_opener')).return_value
+        for headers, body in cases:
+            with self.subTest(headers=headers, body=body):
+                opener.open.reset_mock()
+                opener.open.side_effect = iter(
+                    HTTPError('https://dbpedia.org/sparql', 500, 'Error', headers, io.BytesIO(body))
+                    for _ in range(2)
+                )
+                result, returned = query('dbpedia', 'Euler spiral', self.quota())
+
+                self.assertEqual(result['outcome'], 'incomplete')
+                self.assertEqual(result['reason'], 'temporary failure and retry allowance exhausted')
+                self.assertEqual(result['outbound_attempts'], 2)
+                self.assertEqual(returned, [])
+                self.assertEqual(opener.open.call_count, 2)
+
+    def test_dbpedia_http_500_body_read_failure_preserves_error_retry(self):
+        class BrokenBody(io.BytesIO):
+            def read(self, *args):
+                raise OSError('connection closed while reading the error body')
+
+        opener = self.enterContext(patch('provider_live.build_opener')).return_value
+        opener.open.side_effect = iter(
+            HTTPError('https://dbpedia.org/sparql', 500, 'Error',
+                      {'X-SQL-State': 'S1TAT'}, BrokenBody())
+            for _ in range(2)
+        )
+
+        result, returned = query('dbpedia', 'Euler spiral', self.quota())
+
+        self.assertEqual(result['reason'], 'temporary failure and retry allowance exhausted')
+        self.assertEqual([entry['status'] for entry in result['attempts']], [500, 500])
+        self.assertEqual(returned, [])
 
     def test_dbpedia_http_206_without_readable_body_stays_incomplete(self):
         def send(request, timeout):

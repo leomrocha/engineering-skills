@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import fcntl
+from http.client import HTTPException
 import json
 import math
 import os
@@ -133,17 +134,34 @@ def request_for(provider, phrase, cursor, agent, resource=None):
                        'Accept': 'application/json' if provider == 'wikipedia' else 'application/sparql-results+json'})
 
 
+def dbpedia_anytime_error(status, headers):
+    return status == 500 and any(
+        name.casefold() == 'x-sql-state' and value.strip() == 'S1TAT'
+        for name, value in headers.items()
+    )
+
+
+def read_json_response(response):
+    try:
+        return json.load(response)
+    except (ValueError, UnicodeError):
+        return None
+
+
 def transport(request, timeout):
     try:
         with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
-            try:
-                payload = json.load(response)
-            except (ValueError, UnicodeError):
-                payload = None
-            return response.status, dict(response.headers), payload
+            return response.status, dict(response.headers), read_json_response(response)
     except HTTPError as error:
         with error:
-            return error.code, dict(error.headers), None
+            headers = dict(error.headers)
+            payload = None
+            if request.full_url.partition('?')[0] == ENDPOINT['dbpedia'] and dbpedia_anytime_error(error.code, headers):
+                try:
+                    payload = read_json_response(error)
+                except (OSError, HTTPException):
+                    pass  # Keep the HTTP status and retry policy for a failed body read.
+            return error.code, headers, payload
     except (URLError, TimeoutError):
         return None, {}, None
 
@@ -250,6 +268,14 @@ def query(provider, phrase, quota, send=transport, *, resource=None):
                 state['queried'] = True
                 trace.append(dict(status=status, api_error=api_error, continuation=cursor is not None))
                 state['retrieved_at'] = datetime.fromtimestamp(quota.now(), timezone.utc).isoformat()
+                if provider == 'dbpedia' and dbpedia_anytime_error(status, headers):
+                    try:
+                        page, _ = dbpedia_page(body, headers)
+                    except (KeyError, TypeError, ValueError):
+                        pass  # An unreadable error body keeps the ordinary retry policy.
+                    else:
+                        rows.extend(page)
+                        return result('incomplete', 'DBpedia reported a partial result')
                 if status not in TEMPORARY and status is not None and api_error != 'maxlag':
                     break
             else:
