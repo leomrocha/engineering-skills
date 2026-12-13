@@ -44,9 +44,16 @@ ORDER BY 1;
 WITH anchor(entity_id) AS (
   SELECT e.entity_id FROM kb_entity e LEFT JOIN kb_namespace n ON n.prefix = 'lime'
   WHERE e.entity_id = 'lime:language' OR e.iri = n.iri || 'language')
-SELECT DISTINCT coalesce(e.iri, f.object) FROM current_fact f JOIN anchor a ON f.subject = a.entity_id
+-- Built-in datatypes can occur as compact references without an entity row.
+SELECT DISTINCT coalesce(e.iri, n.iri || substr(f.object, instr(f.object, ':') + 1), f.object)
+FROM current_fact f JOIN anchor a ON f.subject = a.entity_id
 LEFT JOIN kb_entity e ON e.entity_id = f.object
-WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:range'
+LEFT JOIN kb_namespace n ON n.prefix = substr(f.object, 1, instr(f.object, ':') - 1)
+  AND instr(f.object, ':') BETWEEN 2 AND length(f.object) - 1
+  AND substr(f.object, instr(f.object, ':') + 1) NOT GLOB '*[^A-Za-z0-9_.-]*'
+  AND substr(f.object, -1) <> '.'
+  AND f.object NOT GLOB 'urn:*'
+WHERE f.origin = 'asserted' AND f.predicate = 'rdfs:range' AND f.object_kind = 'entity'
 ORDER BY 1;
 
 -- CQ: CQ-CL-04
