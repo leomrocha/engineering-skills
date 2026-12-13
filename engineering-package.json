@@ -2366,6 +2366,7 @@
     "skills/verified-improvement/logbook.py",
     "tools/kb-identity/committed_merge.py",
     "tools/kb-identity/comparison_inputs.py",
+    "tools/kb-identity/consolidate_engineering.py",
     "tools/kb-identity/graph_gate.py",
     "tools/kb-identity/identity-types.tsv",
     "tools/kb-identity/in_place.py",
