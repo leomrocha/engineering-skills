@@ -73,6 +73,10 @@ def fixture(db, source=':memory:'):
         CREATE VIEW passage_citation AS SELECT title FROM source_document;
         CREATE VIEW legacy_lookup AS SELECT title FROM passage_citation WHERE title='resource';
     """)
+    db.execute("CREATE VIEW fact_explanation AS SELECT 'legacy' AS root_id,'legacy' AS passage_id,"
+               "'legacy' AS rule_passage_id")
+    same_sql, = db.execute("SELECT sql FROM incoming.sqlite_schema WHERE name='fact_source_passage'").fetchone()
+    db.execute(same_sql)
     rebuild_resource_index(db)
     rebuild_index(db)
     db.execute("INSERT INTO snapshot_export_seal(snapshot_id,canonical_rows_sha256) VALUES('review',?)",
@@ -110,6 +114,7 @@ class EngineeringConsolidation(unittest.TestCase):
         db = self.db
         def check(connection):
             self.assertEqual(connection.execute('SELECT * FROM legacy_lookup').fetchall(),[('resource',)])
+            self.assertEqual(connection.execute('SELECT * FROM legacy_fact_source_passage').fetchall(), [('legacy','legacy')])
             self.assertEqual(connection.execute('SELECT title FROM legacy_passage_citation ORDER BY title').fetchall(),
                              [('ontology',),('resource',)])
             self.assertEqual(connection.execute("SELECT premise_fact_id FROM kb_fact_premise WHERE fact_id='d'").fetchall(),
