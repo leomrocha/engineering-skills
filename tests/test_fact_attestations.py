@@ -101,6 +101,98 @@ class FactAttestationTests(unittest.TestCase):
             self.assertEqual(hit['passage_id'], passage_for(pins[0]))
             self.assertEqual(hit['inferred_support'], [])
 
+    def test_direct_occurrence_does_not_change_selected_derivation_or_bm25(self):
+        base = facts((TRIPLE[0], TRIPLE[1], 'urn:fixture:Annotation'),
+                     ('urn:fixture:Annotation', 'rdfs:subClassOf', TRIPLE[2]))
+        target = reasoning.fact_id(*TRIPLE)
+        with closing(new_db()) as db:
+            with db:
+                seed(db, PINS[1])
+            ontology.load(db, {'facts': base})
+            reasoning.reason(db, AS_OF)
+            before = reasoning.explain(db, target)
+            orig = db.execute('SELECT * FROM kb_fact WHERE fact_id=?', (target,)).fetchone()
+            bm25 = "SELECT statement_id,rank FROM statement_fts WHERE statement_fts MATCH 'ontology' ORDER BY 2,1"
+            hits = db.execute(bm25).fetchall()
+            self.assertTrue(hits)
+            db.row_factory = sqlite3.Row
+            first = lookup(db)
+            self.assertEqual(first['direct_attestations'], [])
+            self.assertTrue(first['inferred_support'])
+            db.row_factory = None
+            ontology.load(db, {'facts': occurrence(PINS[1])})
+            self.assertEqual(reasoning.stored_fact_id(db, (*TRIPLE, 'entity', None, None)), target)
+            self.assertEqual(reasoning.explain(db, target), before)
+            self.assertEqual(db.execute('SELECT * FROM kb_fact WHERE fact_id=?', (target,)).fetchone(), orig)
+            reasoning.reason(db, AS_OF)
+            self.assertEqual(reasoning.explain(db, target), before)
+            self.assertEqual(db.execute(bm25).fetchall(), hits)
+            self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA query_only=ON')
+            changed = db.total_changes
+            hit = lookup(db)
+            self.assertEqual(hit['run_id'], first['run_id'])
+            self.assertEqual(hit['origin'], 'derived')
+            self.assertIsNone(hit['passage_id'])
+            self.assertEqual(hit['inferred_support'], first['inferred_support'])
+            citation, = hit['direct_attestations']
+            self.assertEqual((citation['locator'], citation['primary'], citation['evidence_role'],
+                              citation['occurrence_id']),
+                             (PINS[1].locator, False, 'direct-source-occurrence', PINS[1].occurrence_id()))
+            self.assertEqual(db.total_changes, changed)
+
+    def test_derived_fact_rejects_wrong_scope_unreified_passage_and_competing_origins(self):
+        base = facts((TRIPLE[0], TRIPLE[1], 'urn:fixture:Annotation'),
+                     ('urn:fixture:Annotation', 'rdfs:subClassOf', TRIPLE[2]))
+        target = reasoning.fact_id(*TRIPLE)
+        for case in ('wrong-digest', 'wrong-scope', 'passage-only', 'competing-origin'):
+            with self.subTest(case=case), closing(new_db()) as db:
+                with db:
+                    seed(db, PINS[1], wrong_digest=case == 'wrong-digest')
+                ontology.load(db, {'facts': base})
+                reasoning.reason(db, AS_OF)
+                if case == 'passage-only':
+                    with db:
+                        db.execute('UPDATE kb_fact SET passage_id=? WHERE fact_id=?',
+                                   (passage_for(PINS[1]), target))
+                else:
+                    rows = occurrence(PINS[1])
+                    if case == 'wrong-scope':
+                        rows[1]['valid_from'] = '2026-01-01'
+                    ontology.load(db, {'facts': rows})
+                if case == 'competing-origin':
+                    with db:
+                        db.execute("""INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id)
+                                      VALUES('fixture-competing',?,?,?,'entity','asserted',?)""",
+                                   (*TRIPLE, passage_for(PINS[1])))
+                db.row_factory = sqlite3.Row
+                hit = lookup(db)
+                self.assertEqual(hit['origin'], 'derived')
+                self.assertEqual(hit['direct_attestations'], [])
+
+    def test_raw_acquisition_and_old_extraction_remain_distinct(self):
+        pin = PINS[1]
+        with closing(new_db()) as db:
+            db.row_factory = sqlite3.Row
+            with db:
+                seed(db, pin, wrong_digest=True)
+                pid = passage_for(pin)
+                db.execute("""INSERT INTO acquisition_receipt(edition_id,url,sha256,bytes,content_type,retrieved)
+                              VALUES(?,?,?,128,'application/rdf+xml','2026-12-11')""",
+                           (pid, pin.url, pin.sha256))
+            old, = db.execute('SELECT text_sha256 FROM src_extraction_record WHERE edition_id=?', (pid,)).fetchone()
+            self.assertEqual(old, '0'*64)
+            with self.assertRaises(sqlite3.IntegrityError), db:
+                db.execute("""INSERT INTO src_extraction_record
+                              (edition_id,tool,tool_version,arguments,text_sha256,extracted_on,verified_on)
+                              VALUES(?,'kb/passages.py','fixture','cut --format rdf',?,'2026-12-12','2026-12-12')""",
+                           (pid, pin.sha256))
+            ontology.load(db, {'facts': [*facts(TRIPLE), *occurrence(pin)]})
+            self.assertEqual(lookup(db)['direct_attestations'], [])
+            latest, = db.execute('SELECT text_sha256 FROM src_extraction_record WHERE edition_id=?', (pid,)).fetchone()
+            self.assertEqual(latest, old)
+
     def test_occurrence_cannot_override_source_pin_or_triple(self):
         for failure in ('digest', 'locator', 'iri', 'kind', 'extra-role', 'validity'):
             with self.subTest(failure=failure), closing(new_db()) as db:
