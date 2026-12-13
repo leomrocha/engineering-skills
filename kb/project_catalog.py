@@ -27,9 +27,9 @@ def read_project_data(owner_file):
     if owner_file.is_symlink() or not owner_file.is_file():
         raise ValueError('project data.json must be a regular file')
     data = parse_json(owner_file.read_text(encoding='utf-8'))
-    if not isinstance(data, dict) or data.keys() - {'data_root','catalog','inputs','download_root'}:
+    if not isinstance(data, dict) or data.keys() - {'data_root','catalog','inputs','download_root','providers'}:
         raise ValueError('invalid project data.json fields')
-    paths = [v for k,v in data.items() if k != 'inputs']
+    paths = [v for k,v in data.items() if k not in {'inputs','providers'}]
     inputs = data.get('inputs', [])
     if not isinstance(inputs, list) or any(not isinstance(v,str) or not v.strip() for v in paths+inputs):
         raise ValueError('project data.json requires nonempty paths')
