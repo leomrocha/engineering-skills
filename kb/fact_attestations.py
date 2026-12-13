@@ -26,11 +26,14 @@ class SourcePin:
     locator: str
     sha256: str
     validity: tuple = (None, None)
+    raw_sha256: str | None = None
 
     def occurrence_id(self):
         # Local IDs can change. The reviewed triple, source, locator and scope identify the occurrence.
         parts = (self.alias, self.triple, self.issuer, self.title, self.revision, self.url,
                  self.locator, self.sha256, self.validity)
+        if self.raw_sha256 is not None:
+            parts += (self.raw_sha256,)
         digest = hashlib.sha256(json.dumps(parts, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
         return OCCURRENCE_PREFIX + digest
 
@@ -251,12 +254,13 @@ def reviewed_skos_pins(triple, alias):
                  for (title, filename, sha), line in zip(SKOS_SOURCES, lines, strict=True))
 
 
-CITATION = """
-SELECT p.passage_id, s.edition_id, p.locator, d.issuer, d.title, e.revision, e.url
+CITATION_FIELDS = "p.passage_id, s.edition_id, p.locator, d.issuer, d.title, e.revision, e.url"
+CITATION_PATH = """
 FROM src_source_passage p JOIN document_section s USING(section_id)
 JOIN document_edition e USING(edition_id) JOIN source_document d USING(document_id)
 """
 
+CITATION = "SELECT " + CITATION_FIELDS + CITATION_PATH
 PINNED_CITATION = CITATION + """
 WHERE d.issuer=? AND d.title=? AND e.revision=? AND e.url=? AND p.locator=?
 AND EXISTS (
@@ -266,6 +270,38 @@ AND EXISTS (
 )
 LIMIT 2
 """
+
+RDF_VOCABULARY_RAW = '93d52b1a5824c7dd6504ca79c16205c0b740a0ba68b7a14952780f52561186a2'
+RDF_VOCABULARY_OUTPUT = 'fa1f9a72d55e34da9fcd58cc298cd05f280788d347787aacfa7e9cee9c0a05b9'
+RDF_DECLARATION_PINS = tuple(
+    SourcePin('ontology-engineering', (('iri', RDF + term), ('iri', RDF + 'type'), ('iri', RDF + 'Property')),
+              'W3C', 'The RDF Concepts Vocabulary (RDF)', 'Recommendation 2014-02-25', RDF,
+              f'OC-S001-rdf-syntax-ns.ttl:{line}', RDF_VOCABULARY_OUTPUT, raw_sha256=RDF_VOCABULARY_RAW)
+    for term, line in (('type', 32), ('subject', 51), ('predicate', 58), ('object', 65),
+                       ('value', 90), ('first', 108), ('language', 142))
+)
+INGESTED_CITATION = "SELECT " + CITATION_FIELDS + ", i.run_id" + CITATION_PATH + """
+JOIN src_passage_ingestion i ON i.passage_id=p.passage_id AND i.section_id=p.section_id
+  AND i.edition_id=e.edition_id AND i.locator=p.locator AND i.span_sha256=p.span_sha256
+JOIN src_ingestion_run r ON r.edition_id=i.edition_id AND r.run_id=i.run_id AND r.output_sha256=i.output_sha256
+WHERE d.issuer=? AND d.title=? AND e.revision=? AND e.url=? AND p.locator=?
+  AND i.output_sha256=? AND r.raw_sha256=? AND date(r.verified_on)=r.verified_on AND r.span_count>0
+ORDER BY i.run_id
+"""
+
+
+def pinned_citations(db, pin):
+    args = (pin.issuer, pin.title, pin.revision, pin.url, pin.locator, pin.sha256)
+    if pin.raw_sha256 is None:
+        return db.execute(PINNED_CITATION, args).fetchall()
+    from ingestion import output_discrepancies
+
+    if len(db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name IN "
+                      "('src_ingestion_run','src_passage_ingestion')").fetchall()) != 2:
+        return []
+    rows = db.execute(INGESTED_CITATION, (*args, pin.raw_sha256)).fetchall()
+    return [row for row in rows if not output_discrepancies(db, row['edition_id'], row['run_id'])]
+
 
 OCCURRENCE_ROWS = """
 SELECT predicate, object, object_kind, datatype, language, origin, run_id,
@@ -348,7 +384,7 @@ def add_attestations(db, records, alias, pins=None):
     schema = dict(db.execute("SELECT name,type FROM sqlite_schema WHERE name IN "
                              "('kb_namespace','kb_entity','src_extraction_record','fact_source_passage')"))
     use_reviewed = pins is None
-    scoped_pins = tuple(pin for pin in (REVIEWED_SOURCES if use_reviewed else pins) if pin.alias == alias)
+    scoped_pins = tuple(pin for pin in ((*REVIEWED_SOURCES, *RDF_DECLARATION_PINS) if use_reviewed else pins) if pin.alias == alias)
     ready = bool(scoped_pins) and all(schema.get(table) == 'table'
                          for table in ('kb_namespace', 'kb_entity', 'src_extraction_record'))
     expand = iris(db) if ready else None
@@ -373,8 +409,7 @@ def add_attestations(db, records, alias, pins=None):
         for pin in (*scoped_pins, *skos_pins):
             if (triple, validity) != (pin.triple, pin.validity):
                 continue
-            rows = db.execute(PINNED_CITATION,
-                              (pin.issuer, pin.title, pin.revision, pin.url, pin.locator, pin.sha256)).fetchall()
+            rows = pinned_citations(db, pin)
             if len(rows) != 1:
                 continue
             citation = dict(rows[0])
@@ -385,6 +420,8 @@ def add_attestations(db, records, alias, pins=None):
                 if derived and not unique_stored_proposition(db, fact):
                     continue
                 citation.update(sha256=pin.sha256, primary=False)
+                if pin.raw_sha256 is not None:
+                    citation['raw_sha256'] = pin.raw_sha256
                 if derived:
                     citation.update(evidence_role='direct-source-occurrence', occurrence_id=pin.occurrence_id())
                 direct.append(citation)

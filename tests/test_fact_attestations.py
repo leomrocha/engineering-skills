@@ -8,7 +8,7 @@ import unittest
 from rdflib import Graph
 
 from test_ontology import AS_OF, facts, kb_rule, new_db
-from fact_attestations import OCCURRENCE_PREFIX, RDF, REVIEWED_SOURCES, SourcePin, add_attestations, iris, object_term
+from fact_attestations import OCCURRENCE_PREFIX, RDF, REVIEWED_SOURCES, SourcePin, add_attestations, iris, object_term, pinned_citations
 from mcp_catalog import records
 import ontology
 import reasoning
@@ -50,6 +50,31 @@ def lookup(db, alias=ALIAS):
 
 
 class FactAttestationTests(unittest.TestCase):
+    def test_new_ingestion_citation_requires_the_exact_bound_raw_and_output(self):
+        from ingestion import append_extraction, install
+
+        pin = replace(PINS[1], raw_sha256='1' * 64)
+        edition = passage_for(pin)
+        with closing(new_db()) as db:
+            db.row_factory = sqlite3.Row
+            seed(db, pin)
+            self.assertEqual(pinned_citations(db, pin), [])  # Legacy output alone is insufficient.
+            install(db, ontology=True)
+            run = append_extraction(db, '2' * 64, {
+                'edition_id': edition, 'text_sha256': pin.sha256, 'tool': 'fixture',
+                'tool_version': '1', 'arguments': 'fixture', 'heading': None,
+                'extracted_on': AS_OF, 'verified_on': None, 'span_count': None,
+            }, raw_sha256=pin.raw_sha256)
+            db.execute('UPDATE src_source_passage SET span_sha256=? WHERE passage_id=?', ('3' * 64, edition))
+            db.execute('INSERT INTO src_passage_ingestion VALUES(?,?,?,?,?,?,?)',
+                       (edition, edition, edition, run, pin.sha256, pin.locator, '3' * 64))
+            self.assertEqual(pinned_citations(db, pin), [])
+            db.execute('UPDATE src_ingestion_run SET verified_on=?,span_count=1 WHERE run_id=?', (AS_OF, run))
+            self.assertEqual(pinned_citations(db, replace(pin, raw_sha256='4' * 64)), [])
+            self.assertEqual(pinned_citations(db, replace(pin, sha256='4' * 64)), [])
+            citation, = pinned_citations(db,pin)
+            self.assertEqual((citation['passage_id'],citation['run_id']), (edition,run))
+
     def test_two_verified_direct_citations_preserve_legacy_primary(self):
         with closing(new_db()) as db:
             db.row_factory = sqlite3.Row
