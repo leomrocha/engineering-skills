@@ -367,6 +367,7 @@ def main():
     source.add_argument('--compare', type=Path)
     parser.add_argument('--plan-sha256')
     parser.add_argument('--previous-comparison', type=Path)
+    parser.add_argument('--previous-comparison-sha256', help='approved prior receipt digest for reuse')
     parser.add_argument('--receipt-dir', type=Path)
     parser.add_argument('--apply', action='store_true', help='commit a separately approved final plan')
     args = parser.parse_args()
@@ -378,10 +379,16 @@ def main():
     if args.compare:
         if args.plan_sha256 or args.receipt_dir or args.apply:
             parser.error('--compare accepts only read-only comparison options')
-        previous = json.loads(args.previous_comparison.read_bytes()) if args.previous_comparison else None
-        print(json_bytes(run_comparisons(root, json.loads(args.compare.read_bytes()), previous=previous)).decode())
+        prior = args.previous_comparison.read_bytes() if args.previous_comparison else None
+        if args.previous_comparison_sha256 and (prior is None
+                or hashlib.sha256(prior).hexdigest() != args.previous_comparison_sha256):
+            parser.error('previous comparison receipt differs from its approved digest')
+        previous = json.loads(prior) if prior is not None else None
+        print(json_bytes(run_comparisons(root, json.loads(args.compare.read_bytes()), previous=previous,
+                                        previous_verified=bool(args.previous_comparison_sha256))).decode())
         return
-    if not args.plan_sha256 or not args.receipt_dir or args.previous_comparison:
+    if (not args.plan_sha256 or not args.receipt_dir or args.previous_comparison
+            or args.previous_comparison_sha256):
         parser.error('--plan requires --plan-sha256 and --receipt-dir')
     raw = args.plan.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.plan_sha256:
