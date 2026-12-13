@@ -25,11 +25,14 @@ from stage_skos_attestations import LANGUAGE_SHA
 
 ENGINEERING = '776fb2223fc1e7d1f79b36bda18f32d370f53697ec50b851cab39d013290ec64'
 LEDGER_SHA = 'edc477949731fe831a708e2864ca1cd482c05cb73b86da959044575a0fed4d00'
-FILES = {'ed:OC-S001-rdf-syntax-ns':'OC-S001-rdf-syntax-ns.ttl', 'ed:OC-S005-rdfs':'OC-S005-rdfs.ttl'}
+RDF_FILES = {'ed:OC-S001-rdf-syntax-ns':'OC-S001-rdf-syntax-ns.ttl', 'ed:OC-S005-rdfs':'OC-S005-rdfs.ttl'}
+SHACL_FILES = {'ed:OC-S016-shacl':'OC-S016-shacl.ttl'}
+SHACL_BASELINE = '9c6e4533c5df0205c6e3b0c748238a3446b9e2e1'
+SHACL_ONTOLOGY = '4ae042d08ab7464f0ebcb7f331cfd238cd0072a27adbaf43cedcab8d7bdb840b'
 OWNER = 'ontology-engineering'
 
 
-def verified_definitions(archive, inventory, db, root, ledger):
+def verified_definitions(archive, inventory, db, root, ledger, files):
     def index(group, table, key):
         return {r[key]:r for r in records(archive, group, table)}
 
@@ -43,7 +46,7 @@ def verified_definitions(archive, inventory, db, root, ledger):
     forms = index(group,'kb_lexical_form','form_id')
     registry = {r['id']:r for r in map(json.loads,(root/'kb/ontology-engineering/sources.jsonl').read_text().splitlines())}
     sources = {}
-    for edition,filename in FILES.items():
+    for edition,filename in files.items():
         raw = root/'_local/sources'/filename
         pin = registry[edition.removeprefix('ed:')]['sha256']
         if hash_file(raw)!=pin or (edition=='ed:OC-S001-rdf-syntax-ns' and pin!=RDF_VOCABULARY_RAW):
@@ -52,17 +55,23 @@ def verified_definitions(archive, inventory, db, root, ledger):
 
     expand = iris(db)
     targets = {}
+    triple_rule = None
     for meaning in records(archive,group,'kb_meaning'):
         mid = meaning['meaning_id']
         if audit_sha([mid])[:24] not in selected:
             continue
         passage = extracts[meaning['passage_id']]
         edition = sections[passage['section_id']]['edition_id']
-        if edition not in FILES:
+        if edition not in files:
             continue
         parsed, raw_digest = sources[edition]
         iri = expand(meaning['entity_id'])
         locator = f'{parsed.name}:{parsed.lines[iri]}'
+        if edition in SHACL_FILES and not meaning['definition']:
+            if (meaning['meaning_id'],meaning['entity_id'])!=('mean-e0818e4a5a174910a3ebd195','sh:TripleRule'):
+                raise ValueError('unexpected label-only SHACL record')
+            triple_rule=(meaning,iri,locator,parsed)
+            continue
         if (parsed.definitions[iri][0]!=meaning['definition'] or passage['locator']!=locator
                 or meaning['authority']!='domain_passage' or meaning['definition_kind']!='textual'
                 or meaning['domain_id']!=OWNER or meaning['valid_from'] or meaning['valid_until']):
@@ -79,9 +88,28 @@ def verified_definitions(archive, inventory, db, root, ledger):
         result.append(dict(id=mid,term=meaning['entity_id'],iri=iri,text=meaning['definition'],edition=edition,
                            locator=locator,raw_digest=raw_digest,passage_id=meaning['passage_id'],
                            labels=label_rows,legacy_forms=[(r['form_id'],r['form_type']) for r in archived_links]))
-    if len(result)!=11 or sum(len(r['labels']) for r in result)!=11:
+    expected = 3 if files==SHACL_FILES else 11
+    if len(result)!=expected or sum(len(r['labels']) for r in result)!=expected:
         raise ValueError('reviewed definition or lexical link count differs')
-    return result
+    alternate = None
+    if triple_rule:
+        candidate,iri,locator,parsed = triple_rule
+        link, = [r for r in links if r['meaning_id']==candidate['meaning_id']]
+        form = forms[link['form_id']]
+        label = (form['written_form'],form['language'])
+        chosen, = db.execute("SELECT meaning_id,definition,passage_id FROM kb_meaning WHERE entity_id='sh:TripleRule' "
+                             "AND valid_from IS NULL AND valid_until IS NULL").fetchall()
+        if (label not in parsed.labels[iri] or not chosen['definition'] or chosen['passage_id']!=candidate['passage_id']
+                or chosen['passage_id']!=link['passage_id'] or extracts[link['passage_id']]['locator']!=locator
+                or db.execute('SELECT 1 FROM kb_lexical_form WHERE form_id=?',(form['form_id'],)).fetchone()
+                or not db.execute("SELECT 1 FROM kb_meaning_form m JOIN kb_lexical_form f USING(form_id) WHERE "
+                                  "m.meaning_id=? AND m.form_type='canonical' AND f.language=?",
+                                  (chosen['meaning_id'],label[1])).fetchone()):
+            raise ValueError('the exact source label cannot attach to the existing defined meaning')
+        from stage_nasa_definitions import content
+        alternate = dict(iri=iri,meaning_id=chosen['meaning_id'],legacy_meaning_id=candidate['meaning_id'],
+                         passage_id=chosen['passage_id'],form=content(form))
+    return result,alternate
 
 
 def snapshot(db):
@@ -93,7 +121,7 @@ def snapshot(db):
         db.row_factory = saved
 
 
-def apply(db,data):
+def apply(db,data,alternate):
     as_of, = db.execute('SELECT DISTINCT as_of FROM kb_reasoning_run').fetchone()
     ontology.use_as_of(db,as_of)
     graph = ontology.export_turtle(db,include_derived=True)
@@ -125,8 +153,21 @@ def apply(db,data):
                 citation['statement_id'],result['statement_id'])!=(sid,'definition',source['text'],locator,sid,sid):
             raise ValueError('normal statement or definition lookup disagrees with the reviewed source')
 
+    if alternate:
+        form=alternate['form']
+        write(db,'kb_lexical_form',tuple(form.values()),columns=list(form))
+        write(db,'kb_meaning_form',(alternate['meaning_id'],form['form_id'],'synonym',alternate['passage_id']))
+        label,=db.execute("SELECT label FROM entity_label WHERE meaning_id=? AND form_type='synonym' "
+                          "AND label=? AND language=?",(alternate['meaning_id'],form['written_form'],form['language'])).fetchone()
+        if label!=form['written_form']:
+            raise ValueError('the normal ontology reader cannot retrieve the verified lexical form')
+
     db.execute('SAVEPOINT check_old_rows')
     try:
+        if alternate:
+            db.execute("DELETE FROM kb_meaning_form WHERE meaning_id=? AND form_id=? AND form_type='synonym'",
+                       (alternate['meaning_id'],alternate['form']['form_id']))
+            db.execute('DELETE FROM kb_lexical_form WHERE form_id=?',(alternate['form']['form_id'],))
         for source in data:
             pid,sid = source['passage_id'],source['id']
             db.execute('UPDATE src_source_passage SET statement_id=NULL,_last_updated_at=? WHERE passage_id=?',
@@ -140,11 +181,17 @@ def apply(db,data):
         db.execute('ROLLBACK TO check_old_rows')
         db.execute('RELEASE check_old_rows')
 
-    if (graph!=ontology.export_turtle(db,include_derived=True)
+    new_graph = set(ontology.export_turtle(db,include_derived=True).splitlines())
+    original = set(graph.splitlines())
+    expected = set()
+    if alternate:
+        literal = ontology._lit(alternate['form']['written_form'],language=alternate['form']['language'])
+        expected.add(f"<{alternate['iri']}> skos:altLabel {literal} .")
+    if (not original<=new_graph or new_graph-original!=expected
             or db.execute('PRAGMA integrity_check').fetchone()[0]!='ok'
             or db.execute('PRAGMA foreign_key_check').fetchone()):
         raise ValueError('the public domain graph or SQLite integrity differs')
-    return dict(definitions=[{k:r[k] for k in r if k!='text'} for r in data],
+    return dict(definitions=[{k:r[k] for k in r if k!='text'} for r in data],alternate=alternate,
                 ontology_content_sha256=ontology.rows_digest(db))
 
 
@@ -152,31 +199,33 @@ def main():
     parser = ArgumentParser(description=__doc__)
     for name in ('checkout','inventory','archive','ledger','output'):
         parser.add_argument('--'+name,type=Path,required=True)
+    parser.add_argument('--batch',choices=('rdf','shacl'),default='rdf')
     parser.add_argument('--commit-unit',action='store_true')
     args=parser.parse_args()
     root=args.checkout.resolve(strict=True)
+    baseline,before,files = (BASELINE,ONTOLOGY,RDF_FILES) if args.batch=='rdf' else (SHACL_BASELINE,SHACL_ONTOLOGY,SHACL_FILES)
     required={'inventory':INPUTS['inventory'],'archive':INPUTS['archive'],'ledger':LEDGER_SHA}
     if (any(hash_file(getattr(args,k))!=digest for k,digest in required.items())
-            or subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()!=BASELINE):
+            or subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()!=baseline):
         raise ValueError('branch or retained source inputs differ')
     inventory=json.loads(args.inventory.read_bytes())
     pins=inventory['baseline']['tracked']
-    for alias,digest in {OWNER:ONTOLOGY,'engineering':ENGINEERING,'controlled-language':LANGUAGE_SHA}.items():
+    for alias,digest in {OWNER:before,'engineering':ENGINEERING,'controlled-language':LANGUAGE_SHA}.items():
         pins[alias]['sha256']=digest
     paths={alias:verified_db(root,pin) for alias,pin in pins.items()}
     path=paths[OWNER]
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro&immutable=1',uri=True)) as db, ZipFile(args.archive) as archive:
         db.row_factory=sqlite3.Row
-        data=verified_definitions(archive,inventory,db,root,args.ledger)
+        data=verified_definitions(archive,inventory,db,root,args.ledger,files)
     with args.output.open('xb') as output, closing(sqlite3.connect(path.as_uri()+'?mode=rw',uri=True,isolation_level=None)) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA temp_store=MEMORY')
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN IMMEDIATE')
         try:
-            if hash_file(path)!=ONTOLOGY:
+            if hash_file(path)!=before:
                 raise ValueError('canonical file changed before the write lock')
-            result=apply(db,data)
+            result=apply(db,*data)
             for alias,pin in pins.items():
                 if alias!=OWNER:verified_db(root,pin)
             db.execute('COMMIT' if args.commit_unit else 'ROLLBACK')
@@ -184,7 +233,7 @@ def main():
             if db.in_transaction:db.execute('ROLLBACK')
             raise
         digest=hash_file(path)
-        if not args.commit_unit and digest!=ONTOLOGY:
+        if not args.commit_unit and digest!=before:
             raise ValueError('rollback changed canonical bytes')
         result.update(mode='unit-staged' if args.commit_unit else 'rolled-back',sha256=digest,bytes=path.stat().st_size)
         output.write(json_bytes(result)+b'\n')
