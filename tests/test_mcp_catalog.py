@@ -118,7 +118,7 @@ class Catalog(unittest.TestCase):
     def test_shipped_snapshots(self):
         files = {k: KB.parent/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}
         if any(not path.is_file() for path in files.values()):
-            self.skipTest('requires the four source checkout snapshots')
+            self.skipTest('requires the three official databases')
         before = {p: digest(p) for p in files.values()}
         binder = KB.parent/'installers/multiclient/adapter/bind_runtime.py'
         subprocess.run([sys.executable, '-B', binder, '--project', self.root, '--runtime', KB.parent],
@@ -130,7 +130,7 @@ class Catalog(unittest.TestCase):
                 self.assertIn('no designated', row['error'])
         data = self.root/'data'
         (data/'.git').mkdir(parents=True)
-        wrong = data/'kb/engineering/ontology.sqlite3'
+        wrong = data/'kb/engineering/engineering.sqlite3'
         wrong.parent.mkdir(parents=True)
         with closing(sqlite3.connect(wrong)) as db:
             db.executescript((KB/'schema.sql').read_text())
@@ -143,7 +143,7 @@ class Catalog(unittest.TestCase):
         self.config.write_text(json.dumps(dict(project=str(wrong))))
         owner_file.write_text(json.dumps(dict(data_root=str(KB.parent), catalog=self.config.name)))
         deny = subprocess.run([sys.executable, '-B', helper, 'kb/resources.py', '--db',
-                               files['engineering-resources'], 'mcp'], capture_output=True, text=True)
+                               files['engineering'], 'mcp'], capture_output=True, text=True)
         self.assertNotEqual(deny.returncode, 0)
         self.assertIn('bound MCP', deny.stderr)
         private_digest = digest(wrong)
@@ -151,13 +151,17 @@ class Catalog(unittest.TestCase):
             tools = send('tools/list')['tools']
             self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools))
             listed = {r['kb']: r for r in self.call(send, 'list_kbs')}
-            self.assertEqual(set(listed), {'project', 'engineering', 'ontology-engineering', 'controlled-language', 'engineering-resources'})
+            self.assertEqual(set(listed), {'project', 'engineering', 'ontology-engineering', 'controlled-language'})
             self.assertEqual(self.call(send, 'statements', kb='project'), [])
+            retired = send('tools/call', dict(name='discover',arguments={'kb':'engineering-resources'}))
+            self.assertTrue(retired['isError'])
+            self.assertIn('unknown KB alias',retired['content'][0]['text'])
+
             self.assertEqual(digest(wrong), private_digest)
             for alias, path in files.items():
                 with self.subTest(alias=alias), closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
                     self.assertNotIn('error', listed[alias])
-                    if alias == 'engineering-resources':
+                    if alias == 'engineering':
                         hit, = self.call(send, 'discover', kb=alias, term='R-FHWA-METHOD', method='exact')
                         pins = dict(kb=alias, id=hit['id'], rev=hit['rev'])
                         resource = self.call(send, 'get', **pins)
@@ -168,7 +172,6 @@ class Catalog(unittest.TestCase):
                         self.assertEqual(source['indexed_paraphrase'], statement['statement_text'])
                         self.call(send, 'evaluate', **pins)
                         self.call(send, 'select', kb=alias, kind=resource['kind'], scope=resource['scope'], goal=resource['goal'])
-                        continue
                     fact_id, passage_id, locator, edition, revision, url = db.execute("""
                         SELECT f.fact_id,p.passage_id,p.locator,s.edition_id,e.revision,e.url FROM kb_fact f
                         JOIN src_source_passage p USING(passage_id) JOIN document_section s USING(section_id)

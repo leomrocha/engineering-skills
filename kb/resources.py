@@ -108,6 +108,9 @@ def render(db,destination):
 
 
 def build(source,dest,input_path,review_path,source_seed=None):
+    from settings import require_engineering_path
+    require_engineering_path(source, allow_unified=False)
+    require_engineering_path(dest, allow_unified=False)
     require(not dest.exists(),'snapshot destination exists')
     data=input_path.read_bytes()
     review=parse_json(review_path.read_bytes())

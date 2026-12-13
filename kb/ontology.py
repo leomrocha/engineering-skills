@@ -167,6 +167,8 @@ def open_db(path, mode='load', archive=None):
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
+    from settings import require_engineering_path
+    require_engineering_path(path, allow_unified=mode not in ('overwrite','init'))
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')

@@ -14,6 +14,8 @@ from preflight import hash_file, json_bytes
 from row_differences import record_order, row_difference
 
 POLICY = PolicyVersion('sqlite-pk-1', 'typed-key-version-1', 'row-write-time-1', 'sqlite-scalar-1', 'committed-merge-2')
+UNIFIED_CANONICAL = {alias: path for alias, path in CANONICAL.items() if alias != 'engineering-resources'}
+UNIFIED_CANONICAL['engineering'] = CANONICAL['engineering-resources']
 VERSIONED = {'resource_revision': 'revision', 'kb_inference_rule': 'version'}
 
 
@@ -80,13 +82,21 @@ def read_committed(path, observed):
     observed.revalidate(path)
 
 
-def bindings(root):
-    path = direct_path(root, 'kb/mcp-catalog.json')
-    raw = path.read_bytes()
-    if json.loads(raw) != CANONICAL:
+def catalog_paths(raw):
+    paths = json.loads(raw)
+    if paths not in (CANONICAL, UNIFIED_CANONICAL):
         raise ValueError('the active repository catalog differs from canonical paths')
+    return paths
+
+
+def canonical_targets(root):
+    return catalog_paths(direct_path(root, 'kb/mcp-catalog.json').read_bytes())
+
+
+def bindings(root):
+    raw = direct_path(root, 'kb/mcp-catalog.json').read_bytes()
     digest = hashlib.sha256(json_bytes([str(root), hashlib.sha256(raw).hexdigest()])).hexdigest()
-    return {alias: f'mcp-catalog/v1/{digest}/{alias}/{locator}' for alias, locator in CANONICAL.items()}
+    return {alias: f'mcp-catalog/v1/{digest}/{alias}/{locator}' for alias, locator in catalog_paths(raw).items()}
 
 
 def quote(column):
@@ -210,9 +220,10 @@ def run_comparisons(root, manifest, *, previous=None, previous_verified=False):
         raise ValueError('unsupported comparison manifest version')
     selected = manifest['tables']
     binding = bindings(root)
+    canonical = canonical_targets(root)
     targets, observations, paths, views = {}, [], {}, {}
     for alias in sorted(selected):
-        path = direct_path(root, CANONICAL[alias])
+        path = direct_path(root, canonical[alias])
         targets[alias] = path, inspect_file(path)
     for entry in manifest['inputs']:
         alias, locator = entry['database'], entry['locator']

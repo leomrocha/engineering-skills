@@ -58,7 +58,7 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 
 2. **Select the database files at launch.**
 
-   The [canonical catalog](mcp-catalog.json) identifies four files relative to one designated checkout. The alias `engineering-resources` selects `kb/engineering/engineering.sqlite3`. The aliases `engineering`, `ontology-engineering` and `controlled-language` select `kb/ALIAS/ontology.sqlite3`. The reader checks for the required schema at each path. Each missing or incompatible file gets its own status in `list_kbs`.
+   The [canonical catalog](mcp-catalog.json) identifies three files relative to the official checkout. The `engineering` name selects `kb/engineering/engineering.sqlite3`, which supplies both ontology and resource operations. `ontology-engineering` and `controlled-language` select their separate `kb/ALIAS/ontology.sqlite3` files. The catalog rejects the retired name. Each missing or incompatible file gets its own status in `list_kbs`.
 
    In an installed project the owner selects data by creating `.engineering-skills/data.json`. Setup, code upgrade, disable and rollback leave this file with the owner. Example:
 
@@ -66,7 +66,7 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
    {"data_root": "/absolute/path/to/engineering-skills-checkout", "catalog": "project-kbs.json"}
    ```
 
-   Both keys are optional. A relative value starts at the project root. The additional catalog contains only explicitly permitted project KBs, for example `{"my-design":"data/design.sqlite3"}`. Relative database paths start at the catalog's folder. Give direct regular file paths. Each additional name must differ from the four reserved names.
+   Both keys are optional. A relative value starts at the project root. The additional catalog contains only explicitly permitted project KBs, for example `{"my-design":"data/design.sqlite3"}`. Relative database paths start at the catalog's folder. Give direct regular file paths. Each additional name must differ from the official names and the retired name.
 
    Configure the selected project client to launch `uv run python -B /absolute/path/to/project/.engineering-skills/run.py kb/resources.py mcp` over stdio. For a single Codex CLI session, open the project and pass the command overrides below. Appending `mcp get engineering_kb --json` displays the parsed registration. Tool invocation requires a client session.
 
@@ -87,7 +87,7 @@ The sum operation accepts distinct numeric observations in one declared unit. Ea
 
 4. **Query reviewed resources.**
 
-   Select `engineering-resources` for `discover`, `select`, `get`, `evaluate` or `source`. For example, call `discover` with `{"kb":"engineering-resources","method":"exact","term":"R-FHWA-METHOD"}`. Give `source` the same KB name, resource ID and revision from the result. The resource reader checks the common snapshot seal before advertising these tools. The single-file command `uv run python -B kb/resources.py --db RESOURCE_DB mcp` retains the five resource tools and their existing result format.
+   Select `engineering` for `discover`, `select`, `get`, `evaluate` or `source`. For example, call `discover` with `{"kb":"engineering","method":"exact","term":"R-FHWA-METHOD"}`. Give `source` the same KB name, resource ID and revision from the result. The resource reader checks the common snapshot seal before advertising these tools. The single-file command `uv run python -B kb/resources.py --db RESOURCE_DB mcp` retains the five resource tools and their existing result format.
 
 
 5. **Identify an unavailable KB.**

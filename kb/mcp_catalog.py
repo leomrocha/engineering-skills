@@ -189,8 +189,8 @@ CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 def open_catalog(config, stack, data_root=None):
     canonical = read_config(CANONICAL_FILE)
     extra = read_config(config) if config else {}
-    if set(canonical) & {alias.casefold() for alias in extra}:
-        raise ValueError('project catalog cannot redefine a canonical KB alias')
+    if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
+        raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
     paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     catalog = {}
@@ -219,9 +219,11 @@ def open_catalog(config, stack, data_root=None):
                 db.execute('BEGIN')
                 layers, ops = capabilities(db)
                 if alias in canonical:
-                    expected = 'resources' if alias == 'engineering-resources' else 'ontology'
-                    if expected not in layers:
-                        raise ValueError('expected ' + expected + ' schema, found ' + ', '.join(layers))
+                    expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
+                    if alias == 'engineering' and 'engineering-resources' not in canonical:
+                        expected.add('resources')
+                    if not expected.issubset(layers):
+                        raise ValueError('expected ' + ' and '.join(sorted(expected)) + ' schema, found ' + ', '.join(layers))
                 stack.enter_context(opening.pop_all())
             connections[alias] = db
             info.update(layers=layers, tools=ops)

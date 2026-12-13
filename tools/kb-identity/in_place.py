@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
-from committed_merge import bindings, direct_path, inspect_file, run_comparisons
+from committed_merge import UNIFIED_CANONICAL, bindings, canonical_targets, direct_path, inspect_file, run_comparisons
 from resource_store import BASE_TABLES, TABLES
 from mcp_catalog import launch_paths
 
@@ -98,10 +98,11 @@ def validate_shape(plan):
             or plan.get('unresolved_required_semantics') != []
             or set(plan.get('approved_parity_receipts', {})) != GATES
             or any(not DIGEST.fullmatch(value) for value in plan['approved_parity_receipts'].values())
-            or set(plan.get('databases', {})) != set(CANONICAL)):
+            or set(plan.get('databases', {})) not in (set(CANONICAL),set(UNIFIED_CANONICAL))):
         raise ValueError('plan has unresolved semantics or incomplete approval receipts')
+    targets = CANONICAL if 'engineering-resources' in plan['databases'] else UNIFIED_CANONICAL
     for alias, spec in plan['databases'].items():
-        if spec['path'] != CANONICAL[alias] or not DIGEST.fullmatch(spec['sha256']):
+        if spec['path'] != targets[alias] or not DIGEST.fullmatch(spec['sha256']):
             raise ValueError('wrong canonical path or missing file pin')
         if spec['before']['schema_sha256'] != spec['after']['schema_sha256']:
             raise ValueError('identity-only plan cannot change schema')
@@ -251,6 +252,7 @@ def verify_replay_inputs(root, manifest):
 def run(root, plan, receipt_dir, *, apply=False):
     validate_shape(plan)
     verify_receipts(plan, receipt_dir)
+    aliases = {label:sql for label,sql in ALIASES.items() if label in plan['databases']}
     catalog = bindings(root) if plan['version'] == 2 else None
     if catalog is not None and plan.get('bindings') != catalog:
         raise ValueError('canonical destination binding differs from the approved plan')
@@ -269,7 +271,7 @@ def run(root, plan, receipt_dir, *, apply=False):
     mode = 'rw' if write else 'ro'
     uri = paths['engineering'].as_uri() + f'?mode={mode}'
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
-        for owner, alias in ALIASES.items():
+        for owner, alias in aliases.items():
             if alias != 'main':
                 db.execute(f'ATTACH DATABASE ? AS {name(alias)}', (paths[owner].as_uri() + f'?mode={mode}',))
         db.execute('PRAGMA temp_store=MEMORY')
@@ -277,7 +279,7 @@ def run(root, plan, receipt_dir, *, apply=False):
         if not db.execute('PRAGMA foreign_keys').fetchone()[0]:
             raise ValueError('foreign key enforcement unavailable')
         if write:
-            for alias in ALIASES.values():
+            for alias in aliases.values():
                 db.execute(f'PRAGMA {name(alias)}.synchronous=FULL')
         else:
             db.execute('PRAGMA query_only=ON')
@@ -295,7 +297,7 @@ def run(root, plan, receipt_dir, *, apply=False):
                     raise ValueError('comparison did not use the pinned destination bytes')
             elif not initial:
                 verify_replay_inputs(root, plan['comparison']['manifest'])
-            for owner, alias in ALIASES.items():
+            for owner, alias in aliases.items():
                 pin = plan['databases'][owner]
                 db.execute(f'SELECT name FROM {name(alias)}.sqlite_schema LIMIT 1').fetchone()
                 files[owner].revalidate(paths[owner])
@@ -309,9 +311,8 @@ def run(root, plan, receipt_dir, *, apply=False):
                 if not initial:
                     edits[alias] = ()
                     continue
-                if owner == 'engineering-resources' and (
-                        'snapshot_export_seal' in pin['before']['tables']
-                        and any(edit['table'] in set(BASE_TABLES + TABLES) for edit in pin['edits'])):
+                if 'snapshot_export_seal' in pin['before']['tables'] and (
+                        any(edit['table'] in set(BASE_TABLES + TABLES) for edit in pin['edits'])):
                     raise ValueError('identity-only plan cannot rewrite sealed resource data')
                 edits[alias] = edits_for(db, alias, pin)
             receipt = {'rows_rekeyed_or_relinked': {alias: len(rows) for alias, rows in edits.items()},
@@ -321,7 +322,7 @@ def run(root, plan, receipt_dir, *, apply=False):
                     for owner, snapshot in files.items():
                         snapshot.revalidate(paths[owner])
                 elif apply and any(plan['databases'][owner]['before'] != plan['databases'][owner]['after']
-                                   for owner in ALIASES):
+                                   for owner in aliases):
                     raise ValueError('approved target differs but plan contains no edits')
                 db.execute('ROLLBACK')
                 return receipt
@@ -354,7 +355,7 @@ def checked_checkout(root, revision, *, apply=False, targets=None):
     if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != revision:
         raise ValueError('official data checkout revision differs')
     if apply:
-        git('ls-files', '--error-unmatch', '--', *(targets or CANONICAL.values()))
+        git('ls-files', '--error-unmatch', '--', *(targets or canonical_targets(root).values()))
     return root
 
 
