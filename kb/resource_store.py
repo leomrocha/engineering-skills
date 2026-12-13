@@ -65,11 +65,14 @@ REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment','kb_ontology_release'
 
 
 def public_only(db):
+    from ingestion import EXTRACTION_TABLES, RESOURCE_TABLES, validate_layout
+
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES)-derived,
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES)-derived,
             'expected a common knowledge database')
+    validate_layout(db, names)
 
 
 def has_representations(db):

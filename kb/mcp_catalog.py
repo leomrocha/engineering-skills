@@ -97,6 +97,15 @@ def capabilities(db):
     return layers, ops
 
 
+def passage_with_evidence(db, row):
+    from ingestion import passage_evidence
+
+    evidence = passage_evidence(db, row['passage_id'])
+    if evidence:
+        row['ingestion_outputs'] = evidence
+    return row
+
+
 def records(db, name, args, *, alias=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
@@ -104,7 +113,8 @@ def records(db, name, args, *, alias=None):
         row = db.execute(sql + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         if row is None:
             raise ValueError('unknown source ID')
-        return dict(row)
+        result = dict(row)
+        return passage_with_evidence(db, result) if search == 'passages' else result
     limit = args.get('limit', 20)
     offset = args.get('offset', 0)
     if not 1 <= limit <= 100 or offset < 0 or offset > 2**63-1:
@@ -125,6 +135,8 @@ def records(db, name, args, *, alias=None):
         sql += ' WHERE ' + ' AND '.join(filters)
     rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, limit, offset))
     result = [dict(row) for row in rows]
+    if search == 'passages':
+        return [passage_with_evidence(db, row) for row in result]
     return add_attestations(db, result, alias) if name == 'facts' else result
 
 
