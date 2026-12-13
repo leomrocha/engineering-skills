@@ -67,6 +67,7 @@
     "kb/benchmark/version.json",
     "kb/build.py",
     "kb/catalog.py",
+    "kb/catalog_search.py",
     "kb/checks.json",
     "kb/compare.py",
     "kb/controlled_language.py",

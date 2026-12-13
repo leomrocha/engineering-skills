@@ -50,6 +50,7 @@ SEARCH = {
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
+    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term', ''),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
@@ -126,7 +127,7 @@ def statements_with_meanings(db, rows):
     return rows
 
 
-def records(db, name, args, *, alias=None):
+def records(db, name, args, *, alias=None, exact_id=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     if name in SOURCES:
@@ -137,16 +138,15 @@ def records(db, name, args, *, alias=None):
         if search == 'passages':
             return passage_with_evidence(db, result)
         return statements_with_meanings(db, [result])[0]
-    limit = args.get('limit', 20)
+    limit = args.get('limit')
     offset = args.get('offset', 0)
-    if not 1 <= limit <= 100 or offset < 0 or offset > 2**63-1:
-        raise ValueError('expected limit 1..100 and nonnegative SQLite offset')
+    if ((limit is not None and not 1 <= limit <= 2**63-1) or not 0 <= offset <= 2**63-1):
+        raise ValueError('expected a positive SQLite limit and a nonnegative offset')
     term = args.get('term', '')
     params, filters = [], []
-    if search == 'facts':
-        filters.extend(('subject NOT GLOB ?', 'predicate NOT GLOB ?',
-                        "(object_kind='literal' OR object NOT GLOB ?)"))
-        params.extend([OCCURRENCE_PREFIX + '*'] * 3)
+    if exact_id is not None:
+        filters.append(key + '=?')
+        params.append(exact_id)
     if term:
         matches = [f'instr(lower({field}),lower(?))>0' for field in fields]
         if search == 'facts' and has_subject_forms(db):
@@ -158,7 +158,11 @@ def records(db, name, args, *, alias=None):
         params.extend([term] * len(matches))
     if filters:
         sql += ' WHERE ' + ' AND '.join(filters)
-    rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, limit, offset))
+    tail = ''
+    if limit is not None or offset:
+        tail = ' LIMIT ? OFFSET ?'
+        params.extend([limit if limit is not None else -1, offset])
+    rows = db.execute(sql + ' ORDER BY ' + key + tail, params)
     result = [dict(row) for row in rows]
     if search == 'passages':
         return [passage_with_evidence(db, row) for row in result]
@@ -167,6 +171,10 @@ def records(db, name, args, *, alias=None):
     if name == 'facts':
         from scoped_union import add_scoped_union_evidence
 
+        for fact in result:
+            if (fact['subject'].startswith(OCCURRENCE_PREFIX) or fact['predicate'].startswith(OCCURRENCE_PREFIX)
+                    or fact['object_kind']=='entity' and fact['object'].startswith(OCCURRENCE_PREFIX)):
+                fact['record_role'] = 'source-evidence-occurrence'
         return add_scoped_union_evidence(db, add_attestations(db, result, alias), alias)
     return result
 
@@ -299,6 +307,9 @@ def catalog_dispatch(catalog, resource_query, access=None):
     def dispatch(databases, name, args):
         if name == 'list_kbs':
             return list(catalog.values())
+        if name == 'search_kbs':
+            from catalog_search import search_kbs
+            return search_kbs(databases, catalog, args, dispatch, records)
         alias = args['kb']
         if alias not in catalog:
             raise ValueError('unknown KB alias')

@@ -25,6 +25,12 @@ The command stores a reference in the project's `.engineering-skills/data.json`.
 
 Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
 
+## Search more than one knowledge base
+
+Call `search_kbs` with a search term and optional array of source names. Give every source name the user selected. With an empty array or no array, the catalog searches each available local source and reports any unavailable source. It returns all matching records, including historical resource revisions, and follows their stored links. It reports matches, linked records, link outcomes and per-source outcomes separately.
+
+The tool retains result identities and citations in both its MCP text and structured response. A failed source or unresolved link leaves the combined result incomplete. Request current records explicitly when that scope is needed. Review host delivery separately from the catalog’s result.
+
 ## Follow an encoded procedure
 
 The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engineering-skills/run.py`. This helper checks the project binding before running a command from the pinned runtime. When using the original source checkout instead of an installed project, retain the package-root `scripts/` and `kb/` commands. Never assume the installed skill directory is the package root. If the installed binding is missing or its package version does not match, report the missing dependency and keep text-only procedures available. A Skills CLI install copies only the skill directory. With owner authorization for the project write, create a missing binding with `uv run python -B SKILL_DIR/scripts/bind_runtime.py --project "$PROJECT_ROOT" --runtime PACKAGE_ROOT`. `PACKAGE_ROOT` is a local checkout, a cloned repository or an extracted package archive. The script has no clone option. `SKILL_DIR` is the installed directory of this skill. The script never replaces a different binding.

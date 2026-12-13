@@ -307,6 +307,7 @@ class Project:
             "row_write.py",
             "schema.sql",
             "seed.json",
+            "settings.py",
         ):
             shutil.copy(ROOT / "kb" / name, kb / name)
         subprocess.run(
@@ -643,6 +644,21 @@ class PrivateEdition(unittest.TestCase):
             [[r["id"] for r in i["records"]] for i in ans[1:]],
             [["procedure-rule"], ["heading-rule"], []],
         )
+
+    def test_role_lookup_returns_every_matching_rule(self):
+        p = self.p
+        p.s["units"].extend(unit(f"procedure-{i:03}", "rule", roles=["procedure"], **p.s["units"][1]["data"])
+                            for i in range(65))
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=pin)
+        p.publish()
+        item = dict(id="all", role="procedure", domain="fixture", context="fixture", rules_for_role=True)
+        answer = lang.lookup(p.private, p.query(items=[item]))["items"][0]
+        self.assertEqual([row["id"] for row in answer["records"]],[f"procedure-{i:03}" for i in range(65)])
 
     def test_second_promotion_with_stale_previous(self):
         p = self.p

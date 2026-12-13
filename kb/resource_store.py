@@ -442,7 +442,7 @@ def discover(db,args):
         sql+=' JOIN snapshot_member m ON m.resource_id=r.resource_id AND m.revision=r.revision'
         filters.append('m.snapshot_id=?')
         values.append(args['snapshot'])
-    elif not args.get('history'):
+    elif args.get('history') is False:
         filters.append('r.revision=(SELECT MAX(p.revision) FROM resource_revision p WHERE p.resource_id=r.resource_id)')
     for k,col in [('kind','r.kind'),('scope','r.scope'),('goal','r.goal'),('publisher','c.issuer'),('edition','c.edition_id'),('source','c.document_id')]:
         if k=='kind' and args.get(k)=='checklist':
