@@ -82,6 +82,22 @@ class Catalog(unittest.TestCase):
             self.assertFalse(has_subject_forms(db))
             self.assertEqual([row['fact_id'] for row in records(db,'facts',{'term':'sample-subject'})], ['f'])
 
+    def test_statement_search_accepts_exact_alias_without_a_type_axiom(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('d','W3C','RDF')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('e','d','1','test','urn:rdf')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('s','e','line 51')")
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,"
+                       "scope,limits,status,acquisition) VALUES('q','s','definition','A statement subject',"
+                       "'RDF vocabulary','publisher wording','active','fixture')")
+            db.execute("INSERT INTO term_alias(label,language,statement_id,source_section_id) VALUES('rdf:subject','zxx','q','s')")
+            hit, = records(db,'statements',{'term':'RDF:SUBJECT'},alias='ontology-engineering')
+            self.assertEqual((hit['statement_kind'],hit['locator']), ('definition','line 51'))
+            self.assertEqual(records(db,'statements',{'term':'rdf:sub'},alias='ontology-engineering'), [])
+
     def test_shipped_snapshots(self):
         files = {k: KB.parent/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}
         if any(not path.is_file() for path in files.values()):
