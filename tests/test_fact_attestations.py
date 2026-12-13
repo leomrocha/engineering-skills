@@ -8,7 +8,7 @@ import unittest
 from rdflib import Graph
 
 from test_ontology import AS_OF, facts, kb_rule, new_db
-from fact_attestations import OCCURRENCE_PREFIX, RDF, REVIEWED_SOURCES, add_attestations, iris, object_term
+from fact_attestations import OCCURRENCE_PREFIX, RDF, REVIEWED_SOURCES, SourcePin, add_attestations, iris, object_term
 from mcp_catalog import records
 import ontology
 import reasoning
@@ -73,6 +73,33 @@ class FactAttestationTests(unittest.TestCase):
             self.assertEqual(lookup(db, 'project')['direct_attestations'], [])
             self.assertEqual(records(db, 'facts', {'term': PINS[1].occurrence_id()}, alias=ALIAS), [])
             self.assertEqual(db.total_changes, before)
+
+    def test_verified_skos_representations_keep_both_direct_attestations(self):
+        skos = 'http://www.w3.org/2004/02/skos/core'
+        triple = ('skos:semanticRelation', 'rdfs:domain', 'skos:Concept')
+        typed = (('iri', skos+'#semanticRelation'), ('iri', 'http://www.w3.org/2000/01/rdf-schema#domain'),
+                 ('iri', skos+'#Concept'))
+        pins = [
+            SourcePin(ALIAS, typed, 'W3C', 'OC-S013-skos-owl1-dl', 'Recommendation 2009-08-18',
+                      skos, 'OC-S013-skos-owl1-dl.rdf:249',
+                      '6c40895054df0c6584833effc801e1cddc57a04347b617a38efa590ca78a1733'),
+            SourcePin(ALIAS, typed, 'W3C', 'SKOS Vocabulary', 'Recommendation 2009-08-18',
+                      skos, 'OC-S013-skos.rdf:252',
+                      'e79633b8d0564816cee8a99f5c9acf9a0e6fc7257c7209acd684ecad53a89dd6'),
+        ]
+        with closing(new_db()) as db:
+            db.row_factory = sqlite3.Row
+            with db:
+                for pin in pins:
+                    seed(db, pin)
+            first = dict(facts(triple)[0], passage_id=passage_for(pins[0]))
+            ontology.load(db, {'facts': [first, *occurrence(pins[1], triple)]})
+            hit, = records(db, 'facts', {'term': reasoning.fact_id(*triple)}, alias=ALIAS)
+            add_attestations(db, [hit], ALIAS, pins=pins)
+            self.assertEqual([(c['locator'], c['primary']) for c in hit['direct_attestations']],
+                             [(pins[0].locator, True), (pins[1].locator, False)])
+            self.assertEqual(hit['passage_id'], passage_for(pins[0]))
+            self.assertEqual(hit['inferred_support'], [])
 
     def test_occurrence_cannot_override_source_pin_or_triple(self):
         for failure in ('digest', 'locator', 'iri', 'kind', 'extra-role', 'validity'):
