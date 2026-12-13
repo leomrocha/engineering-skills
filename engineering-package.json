@@ -107,6 +107,7 @@
     "kb/resource_rules.py",
     "kb/resource_store.py",
     "kb/ingestion.py",
+    "kb/scoped_union.py",
     "kb/resources.py",
     "kb/resources.sql",
     "kb/add_depth.py",

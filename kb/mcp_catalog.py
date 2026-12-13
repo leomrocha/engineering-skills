@@ -137,7 +137,11 @@ def records(db, name, args, *, alias=None):
     result = [dict(row) for row in rows]
     if search == 'passages':
         return [passage_with_evidence(db, row) for row in result]
-    return add_attestations(db, result, alias) if name == 'facts' else result
+    if name == 'facts':
+        from scoped_union import add_scoped_union_evidence
+
+        return add_scoped_union_evidence(db, add_attestations(db, result, alias), alias)
+    return result
 
 
 def read_config(config):
