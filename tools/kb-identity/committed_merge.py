@@ -7,13 +7,13 @@ import json
 from pathlib import Path
 import sqlite3
 
-from comparison_inputs import (CommittedView, Destination, Input, PolicyVersion, _read_transaction,
+from comparison_inputs import (CommittedView, Comparison, Destination, Input, PolicyVersion, _read_transaction,
                                affected_references, changed_locators, comparisons)
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
 from row_differences import record_order, row_difference
 
-POLICY = PolicyVersion('sqlite-pk-1', 'typed-key-version-1', 'row-write-time-1', 'sqlite-scalar-1', 'committed-merge-1')
+POLICY = PolicyVersion('sqlite-pk-1', 'typed-key-version-1', 'row-write-time-1', 'sqlite-scalar-1', 'committed-merge-2')
 VERSIONED = {'resource_revision': 'revision', 'kb_inference_rule': 'version'}
 
 
@@ -85,7 +85,7 @@ def bindings(root):
     raw = path.read_bytes()
     if json.loads(raw) != CANONICAL:
         raise ValueError('the active repository catalog differs from canonical paths')
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = hashlib.sha256(json_bytes([str(root), hashlib.sha256(raw).hexdigest()])).hexdigest()
     return {alias: f'mcp-catalog/v1/{digest}/{alias}/{locator}' for alias, locator in CANONICAL.items()}
 
 
@@ -154,7 +154,55 @@ def compare_table(candidate, target, table, alias, qualified_citations):
     return changes
 
 
-def run_comparisons(root, manifest, *, previous=None):
+def evidence_artifacts(root, citations):
+    """Record the current bytes of each cited input once, including an unavailable input."""
+    observed = {}
+    for review in citations:
+        entries = [review['candidate'], review['target']]
+        entries.extend(review.get('selected_proof', {}).get('leaves', {}).values())
+        for entry in entries:
+            for locator in (entry['raw_source'], entry['output']):
+                if locator in observed:
+                    continue
+                try:
+                    observed[locator] = hash_file(direct_path(root, locator))
+                except (OSError, ValueError):
+                    observed[locator] = None
+    return observed
+
+
+def receipt_key(value):
+    return Comparison(**{**value, 'policy': PolicyVersion(**value['policy'])})
+
+
+def prior_dependencies(previous, work, edges):
+    if previous is None:
+        return {}, set()
+    jobs = {receipt_key(item['comparison']): item for item in previous['jobs']}
+    old = (tuple((key, item['locators']) for key, item in jobs.items()),
+           tuple(Input(**row) for row in previous['blocked']))
+    changed = changed_locators(old, work)
+    seeds = {json_bytes(list(item)).decode() for item in changed}
+    return jobs, affected_references(seeds, previous['edges'], edges)
+
+
+def reusable(prior, key, locators, citations, affected, edges):
+    if prior is None or prior.get('evidence_holds'):
+        return False
+    former = {json_bytes([key.database, locator]).decode() for locator in prior['locators']}
+    current = {json_bytes([key.database, locator]).decode() for locator in locators}
+    records = {json_bytes(row['key']).decode() for row in prior['changes'] if 'key' in row}
+    if (former | records) & affected:
+        return False
+    # A new location for identical bytes can reuse results unless its location
+    # has independently scoped citation work or participates in a dependency.
+    added = current - former
+    cited = {json_bytes([row['database'], row['input']]).decode() for row in citations}
+    return not added & (cited | {vertex for edge in edges for vertex in edge})
+
+
+
+def run_comparisons(root, manifest, *, previous=None, previous_verified=False):
     """Return a deterministic comparison receipt. Never write a result or an input."""
     from merge_evidence import qualified_citation_keys
 
@@ -184,11 +232,16 @@ def run_comparisons(root, manifest, *, previous=None):
         observations.append(Input(alias, locator, observed.view))
         paths[alias, locator] = path, observed
     destinations = {alias: Destination(binding[alias], state.view) for alias, (_, state) in targets.items()}
+    citations = sorted(manifest.get('citations', ()), key=json_bytes)
+    artifacts = evidence_artifacts(root, citations)
     selector = hashlib.sha256(json_bytes({'tables': {alias: sorted(set(tables))
                                                       for alias, tables in selected.items()},
-                                          'citations': sorted(manifest.get('citations', ()), key=json_bytes)})).hexdigest()
+                                          'citations': citations, 'artifact_bytes': artifacts})).hexdigest()
     work = comparisons(observations, destinations, replace(POLICY, comparison=f'{POLICY.comparison}/{selector}'))
+    edges = {tuple(edge) for edge in manifest.get('edges', ())}
+    prior, affected = prior_dependencies(previous, work, edges)
     jobs = []
+    reused = 0
     with ExitStack() as opened:
         readers = {alias: opened.enter_context(read_committed(*target)) for alias, target in targets.items()}
         for key, locators in work[0]:
@@ -199,8 +252,12 @@ def run_comparisons(root, manifest, *, previous=None):
             for locator in locators:
                 p, state = paths[alias, locator]
                 state.revalidate(p, rehash=False)
+            if previous_verified and reusable(prior.get(key), key, locators, citations, affected, edges):
+                jobs.append({**prior[key], 'locators': locators})
+                reused += 1
+                continue
             with read_committed(path, observed) as candidate:
-                evidence, holds = qualified_citation_keys(candidate, target, alias, manifest.get('citations', ()),
+                evidence, holds = qualified_citation_keys(candidate, target, alias, citations,
                                                            set(locators), root)
                 changes = [item for table in sorted(set(selected[alias]))
                            for item in compare_table(candidate, target, table, alias, evidence)]
@@ -210,19 +267,14 @@ def run_comparisons(root, manifest, *, previous=None):
         observed.revalidate(path)
     if bindings(root) != binding:
         raise ValueError('catalog binding changed during comparison')
-    edges = {tuple(edge) for edge in manifest.get('edges', ())}
+    if evidence_artifacts(root, citations) != artifacts:
+        raise ValueError('source representation or extraction changed during comparison')
     receipt = dict(version=1, jobs=jobs, blocked=[asdict(item) for item in work[1]],
                    bindings=binding, edges=sorted(edges))
     # Round-trip JSON so counts, tuples and dataclasses use one receipt format.
     receipt = json.loads(json_bytes(receipt))
     if previous is not None:
-        old_jobs = tuple((item['comparison'], item['locators']) for item in previous['jobs'])
-        old_blocked = tuple(Input(**row) for row in previous['blocked'])
-        # Restore typed comparison keys before testing equality and edge closure.
-        from comparison_inputs import Comparison
-        old = (tuple((Comparison(**{**k, 'policy': PolicyVersion(**k['policy'])}), locs)
-                     for k, locs in old_jobs), old_blocked)
-        changed = changed_locators(old, work)
-        seeds = {json_bytes(list(item)).decode() for item in changed}
-        receipt['invalidated'] = sorted(affected_references(seeds, previous['edges'], edges))
+        receipt['invalidated'] = sorted(affected)
+    if previous_verified:
+        receipt['reused'] = reused
     return receipt
