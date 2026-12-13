@@ -35,8 +35,8 @@ def build(destination, host):
             manifest['mcpServers'] = './.mcp.json'
         json_file(plugin / extension / 'plugin.json', manifest)
         json_file(plugin / '.mcp.json', dict(mcpServers={
-            'engineering-knowledge': dict(command='uv', args=['run', '--no-sync', '--project', str(ROOT),
-                                                               'python', '-B', launcher, 'mcp'])}))
+            'engineering-knowledge': dict(command='uv', args=['run', '--no-sync', '--offline', '--no-cache',
+                                                               '--project', str(ROOT), 'python', '-B', launcher, 'mcp'])}))
         source = {'source': 'local', 'path': './plugins/' + PACKAGE} if host == 'codex' else './plugins/' + PACKAGE
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
             name='engineering-local', owner={'name': PACKAGE}, plugins=[dict(name=PACKAGE, source=source)]))

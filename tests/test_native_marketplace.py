@@ -1,5 +1,6 @@
 """Verify the native package layout and execute its shared MCP registration."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,6 +34,10 @@ class NativeMarketplace(unittest.TestCase):
             self.assertEqual(*registrations)
 
             spec = registrations[0]
+            self.assertEqual(spec['args'][:4], ['run', '--no-sync', '--offline', '--no-cache'])
+            bad_cache = work / 'cache-file'
+            bad_cache.touch()
+            env = dict(os.environ, UV_CACHE_DIR=str(bad_cache))
             requests = [
                 dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
                 dict(jsonrpc='2.0', method='notifications/initialized'),
@@ -45,7 +50,7 @@ class NativeMarketplace(unittest.TestCase):
             def verify(cwd):
                 stream = subprocess.run([spec['command'], *spec['args']], cwd=cwd,
                                         input='\n'.join(map(json.dumps, requests)) + '\n',
-                                        capture_output=True, text=True, timeout=20, check=True)
+                                        capture_output=True, text=True, timeout=20, check=True, env=env)
                 _, inventory, resource = [json.loads(line)['result'] for line in stream.stdout.splitlines()]
                 result = inventory['structuredContent']['result']
                 self.assertEqual({entry['kb'] for entry in result}, {
