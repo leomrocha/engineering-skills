@@ -1782,6 +1782,8 @@ def export_turtle(db, include_derived=False):
     meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
     with skos:definition and kb:inDomain.
     """
+    from scoped_union import PRIVATE_UNION_PREFIX
+
     prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     lines = [f'@prefix {p}: <{i}> .' for p, i in sorted(prefixes.items())]
     iris = dict(db.execute('SELECT entity_id,iri FROM kb_entity WHERE iri IS NOT NULL'))
@@ -1826,6 +1828,9 @@ def export_turtle(db, include_derived=False):
     for s, p, o, kind, datatype, language in db.execute(
             f'SELECT subject,predicate,object,object_kind,datatype,language FROM kb_fact WHERE origin IN {origins} '
             'AND predicate<>? ORDER BY subject,predicate,object', (reasoning.VIOLATION,)):
+        terms = (s, p, o) if kind == 'entity' else (s, p)
+        if any(term.startswith(PRIVATE_UNION_PREFIX) for term in terms):
+            continue
         obj = node(o) if kind == 'entity' else _lit(o, datatype, language, prefixes)
         triples.append((node(s), node(p), obj))
     lines += [f'{s} {p} {o} .' for s, p, o in sorted(set(triples))]
