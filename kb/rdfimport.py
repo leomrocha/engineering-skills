@@ -89,7 +89,8 @@ KINDS = ((OWL.Class, 'class'), (RDFS.Class, 'class'), (OWL.ObjectProperty, 'obje
          (RDFS.Datatype, 'datatype'), (SKOS.Concept, 'concept'), (OWL.NamedIndividual, 'individual'),
          (OWL.SymmetricProperty, 'object_property'), (OWL.TransitiveProperty, 'object_property'),
          (OWL.InverseFunctionalProperty, 'object_property'), (OWL.AsymmetricProperty, 'object_property'),
-         (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'))
+         (OWL.ReflexiveProperty, 'object_property'), (OWL.IrreflexiveProperty, 'object_property'),
+         (RDF.Property, 'rdf_property'))
 CLASS_ENDPOINTS = (RDFS.subClassOf, OWL.equivalentClass, OWL.disjointWith)
 VOCABULARIES = (str(RDF), str(RDFS), str(OWL), str(XSD))
 

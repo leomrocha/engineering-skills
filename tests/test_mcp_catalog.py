@@ -97,6 +97,23 @@ class Catalog(unittest.TestCase):
             hit, = records(db,'statements',{'term':'RDF:SUBJECT'},alias='ontology-engineering')
             self.assertEqual((hit['statement_kind'],hit['locator']), ('definition','line 51'))
             self.assertEqual(records(db,'statements',{'term':'rdf:sub'},alias='ontology-engineering'), [])
+            self.assertNotIn('ontology_meaning', hit)
+            db.executescript((KB/'ontology.sql').read_text())
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('rdf:subject','rdf_property')")
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','RDF')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator) VALUES('p','s','line 51')")
+            db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) "
+                       "VALUES('q','rdf:subject','d','A statement subject','domain_passage','p')")
+            hit, = records(db,'statements',{'term':'rdf:subject'})
+            self.assertNotIn('ontology_meaning', hit)  # Matching ID and wording alone do not entail a link.
+            db.execute("UPDATE src_source_passage SET statement_id='q' WHERE passage_id='p'")
+            hit, = records(db,'statements',{'term':'rdf:subject'})
+            self.assertEqual((hit['ontology_meaning']['entity_id'], hit['ontology_meaning']['kind']),
+                             ('rdf:subject', 'rdf_property'))
+            self.assertEqual(records(db,'statement_source',{'id':'q'})['ontology_meaning'], hit['ontology_meaning'])
+            db.execute("UPDATE kb_meaning SET definition='Different scoped wording' WHERE meaning_id='q'")
+            self.assertNotIn('ontology_meaning', records(db,'statement_source',{'id':'q'}))
+
 
     def test_shipped_snapshots(self):
         files = {k: KB.parent/v for k, v in json.loads((KB/'mcp-catalog.json').read_text()).items()}

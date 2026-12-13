@@ -106,6 +106,24 @@ def passage_with_evidence(db, row):
     return row
 
 
+def statements_with_meanings(db, rows):
+    if not {'kb_meaning', 'kb_entity', 'src_source_passage'} <= table_names(db):
+        return rows
+    for row in rows:
+        if row['statement_kind'] != 'definition':
+            continue
+        linked = db.execute("""
+            SELECT m.meaning_id,e.entity_id,e.iri,e.kind,m.domain_id,m.authority,
+                   m.passage_id,m.valid_from,m.valid_until
+            FROM kb_meaning m JOIN kb_entity e USING(entity_id)
+            JOIN src_source_passage p USING(passage_id)
+            WHERE m.meaning_id=? AND p.statement_id=? AND m.definition=?
+        """, (row['statement_id'], row['statement_id'], row['statement_text'])).fetchone()
+        if linked is not None:
+            row['ontology_meaning'] = dict(linked)
+    return rows
+
+
 def records(db, name, args, *, alias=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
@@ -114,7 +132,9 @@ def records(db, name, args, *, alias=None):
         if row is None:
             raise ValueError('unknown source ID')
         result = dict(row)
-        return passage_with_evidence(db, result) if search == 'passages' else result
+        if search == 'passages':
+            return passage_with_evidence(db, result)
+        return statements_with_meanings(db, [result])[0]
     limit = args.get('limit', 20)
     offset = args.get('offset', 0)
     if not 1 <= limit <= 100 or offset < 0 or offset > 2**63-1:
@@ -140,6 +160,8 @@ def records(db, name, args, *, alias=None):
     result = [dict(row) for row in rows]
     if search == 'passages':
         return [passage_with_evidence(db, row) for row in result]
+    if search == 'statements':
+        return statements_with_meanings(db, result)
     if name == 'facts':
         from scoped_union import add_scoped_union_evidence
 

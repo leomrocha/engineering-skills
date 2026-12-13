@@ -88,7 +88,7 @@ list and the path of the file under the key defects_file. Key 'lists' of the fil
 of the key 'review' of structure get the names 'review.NAME'.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date
 import hashlib
 import json
@@ -121,7 +121,7 @@ BUILTIN = ('rdf', 'rdfs', 'owl', 'xsd')
 GENERAL = 'general'
 KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object_property': 'owl:ObjectProperty',
               'datatype_property': 'owl:DatatypeProperty', 'annotation_property': 'owl:AnnotationProperty',
-              'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept'}
+              'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept', 'rdf_property': 'rdf:Property'}
 
 
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
@@ -505,10 +505,90 @@ def upgrade_marks(db):
     return True
 
 
+OLD_ENTITY_KIND_CHECK = (
+    "CHECK(kind IN ('class','individual','object_property','datatype_property','annotation_property','datatype','concept'))"
+)
+NEW_ENTITY_KIND_CHECK = OLD_ENTITY_KIND_CHECK.replace("'concept'", "'concept','rdf_property'")
+
+
+def _entity_ddl(db):
+    row = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='table' AND name='kb_entity'").fetchone()
+    return row[0] if row else None
+
+
+@contextmanager
+def rdf_property_transaction(db, *, rollback=False):
+    """Own the in-place SQLite migration and any dependent writes as one transaction."""
+    if db.in_transaction:
+        raise ValueError('RDF property migration requires a connection with no active transaction')
+    foreign_keys = db.execute('PRAGMA foreign_keys').fetchone()[0]
+    legacy = db.execute('PRAGMA legacy_alter_table').fetchone()[0]
+    db.execute('PRAGMA foreign_keys=OFF')
+    db.execute('PRAGMA legacy_alter_table=ON')
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            yield
+            if db.execute('PRAGMA main.foreign_key_check').fetchone():
+                raise ValueError('RDF property transaction breaks a foreign key')
+            db.execute('ROLLBACK' if rollback else 'COMMIT')
+        except BaseException:
+            if db.in_transaction:
+                db.execute('ROLLBACK')
+            raise
+    finally:
+        db.execute(f'PRAGMA legacy_alter_table={legacy}')
+        db.execute(f'PRAGMA foreign_keys={foreign_keys}')
+
+
+def migrate_rdf_property_kind(db):
+    """Expand the kind CHECK in the existing database and preserve the other schema objects."""
+    ddl = _entity_ddl(db)
+    if ddl is None or NEW_ENTITY_KIND_CHECK in ddl:
+        return False
+    if not db.in_transaction or db.execute('PRAGMA foreign_keys').fetchone()[0]:
+        raise ValueError('run the RDF property migration inside rdf_property_transaction')
+    if ddl.count(OLD_ENTITY_KIND_CHECK) != 1:
+        raise ValueError('unsupported kb_entity kind constraint')
+    target = re.sub(r'^CREATE TABLE ["\[]?kb_entity["\]]?\s*\(', 'CREATE TABLE kb_entity_kind_upgrade(', ddl, count=1)
+    if target == ddl:
+        raise ValueError('unsupported kb_entity declaration')
+    dependents = [r[0] for r in db.execute(
+        "SELECT sql FROM main.sqlite_schema WHERE tbl_name='kb_entity' AND type IN ('index','trigger') "
+        "AND sql IS NOT NULL ORDER BY type,name")]
+    columns = 'rowid,' + ','.join(all_columns(db, 'kb_entity'))
+    db.execute(target.replace(OLD_ENTITY_KIND_CHECK, NEW_ENTITY_KIND_CHECK, 1))
+    db.execute(f'INSERT INTO kb_entity_kind_upgrade({columns}) SELECT {columns} FROM kb_entity')
+    before, = db.execute('SELECT count(*) FROM kb_entity').fetchone()
+    after, = db.execute('SELECT count(*) FROM kb_entity_kind_upgrade').fetchone()
+    if before != after or db.execute(f'SELECT {columns} FROM kb_entity EXCEPT '
+                                    f'SELECT {columns} FROM kb_entity_kind_upgrade').fetchone():
+        raise ValueError('the RDF property migration would alter a stored entity')
+    db.execute('DROP TABLE kb_entity')
+    db.execute('ALTER TABLE kb_entity_kind_upgrade RENAME TO kb_entity')
+    for statement in dependents:
+        db.execute(statement)
+    relation = db.execute("SELECT sql FROM main.sqlite_schema WHERE type='view' AND name='relation'").fetchone()
+    if relation and "'rdf_property'" not in relation[0]:
+        old_filter = "p.kind IN ('object_property','datatype_property')"
+        if relation[0].count(old_filter) != 1:
+            raise ValueError('unsupported relation view filter')
+        triggers = [r[0] for r in db.execute(
+            "SELECT sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name='relation' ORDER BY name")]
+        db.execute('DROP VIEW relation')
+        db.execute(relation[0].replace(old_filter, "p.kind IN ('object_property','datatype_property','rdf_property')", 1))
+        for trigger in triggers:
+            db.execute(trigger)
+    return True
+
+
 def create(db):
     """Create or upgrade the layer. Returns the row counts of the form decision upgrade when that step ran."""
     upgraded = upgrade(db)
     db.executescript((ROOT / 'ontology.sql').read_text())
+    if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
+        with rdf_property_transaction(db):
+            migrate_rdf_property_kind(db)
     # A table of a database of before the row time columns gets them (row_write.add_time_columns).
     add_time_columns(db)
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
