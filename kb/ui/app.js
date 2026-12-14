@@ -18,7 +18,7 @@ const line = (...parts) => el('div','line',...parts);
 const bar = (...parts) => el('div','bar',...parts);
 const warn = text => el('div','warning',text);
 const countText = (n,one,many=one+'s') => n+' '+(n === 1 ? one : many);
-const words = s => ({search_kbs:'Search knowledge bases',list_kbs:'List knowledge bases',get:'Read resource',
+const words = s => ({browse:'Browse records',open_record:'Open record',search_kbs:'Search knowledge bases',list_kbs:'List knowledge bases',get:'Read resource',
   statement_source:'Read statement',passage_source:'Read passage',proof:'Read stored proof'})[s] || String(s || '').replaceAll(/[-_]/g, ' ').replace(/^./, a => a.toUpperCase());
 const raw = value => el('pre','',JSON.stringify(value, null, 2));
 const technical = value => el('details','', el('summary','','Technical details'),raw(value));
@@ -38,7 +38,8 @@ function triple([s,p,o],kind) {
     p === 'rdf:type' ? 'has type' : entity(p).split(':').at(-1).replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase();
   return [entity(s),predicate,kind === 'entity' ? entity(o) : o].join(' ');
 }
-function title(row) {
+function title(row) { return String(recordTitle(row)); }
+function recordTitle(row) {
   const r = row.record;
   if (r.subject && r.predicate) return triple([r.subject,r.predicate,r.object],r.object_kind);
   return r.statement_text || r.title || r.summary || r.label || r.content || r.indexed_paraphrase ||
@@ -71,54 +72,154 @@ async function call(name, args = {}) {
   return {id, data:reply.structuredContent.result};
 }
 
-let view = 0, work, previous, log = [], selected, cachedLog = '', searchSerial = 0;
-const tabs = [...document.querySelectorAll('nav button')];
-function navigate(index) {
-  view = index;
-  $('explore').hidden = !!view;
-  $('monitor').hidden = !view;
-  tabs.forEach((tab,i) => {
-    if (i === index) tab.setAttribute('aria-current','page');
-    else tab.removeAttribute('aria-current');
-  });
-  document.title = tabs[index].textContent + ' · Engineering Skills';
-  $('heading').textContent = tabs[index].textContent;
-  if (view) monitor();
+let work, log = [], selected, cachedLog = '', searchSerial = 0, paused = false;
+let lastObservation, disconnected = false, view = 0, purple = false;
+const observed = new Map();
+const routes = {green:{page:'home'},purple:{page:'live'}};
+const state = () => purple ? routes.purple : routes.green;
+const monitorKey = () => (purple?'mcp':'user')+view;
+const filters = new Map();
+function savePage() {
+  if (view) filters.set(monitorKey(),{selected,find:$('find').value,start:$('start').value,end:$('end').value,
+    top:$('inspector').scrollTop,event:$('inspector').dataset.event,call:$('inspector').dataset.call});
+  if (state().page === 'records' && work) {
+    work.listTop = $('results').scrollTop;
+    work.readTop = $('reader').scrollTop;
+    work.details = !!$('reader').querySelector(':scope > details[open]');
+  }
+  state().scroll = window.scrollY;
 }
-tabs.forEach((tab,i) => tab.onclick = () => {
-  selected = null;
-  $('find').value = '';
-  navigate(i);
-});
+function route(page, asMcp = purple, pin = null, restore = false) {
+  savePage();
+  purple = asMcp;
+  const scope = state();
+  scope.page = page;
+  view = page === 'live' ? 1 : page === 'history' ? 2 : 0;
+  document.body.classList.toggle('mcp',purple);
+  $('green').setAttribute('aria-pressed',String(!purple));
+  $('purple').setAttribute('aria-pressed',String(purple));
+  $('identity').textContent = purple?'MCP · Context trail':'User · Workbench';
+  const links = purple ? [['live','Live activity'],['history','History']] :
+    [['home','Home'],['browse','Browse'],['search','Search'],['live','My activity'],['history','My history']];
+  if (scope.work) links.push(['records',purple?'Request records':'My records']);
+  $('routes').replaceChildren(...links.map(([dest,name]) => button(name,() => route(dest),
+    dest === page ? 'active' : '')));
+  $('monitor').hidden = !view;
+  $('explore').hidden = !!view;
+  $('search').hidden = purple;
+  $('home').hidden = !['home','search'].includes(page);
+  $('browse').hidden = page !== 'browse';
+  $('workspace').hidden = page !== 'records';
+  $('notice').textContent = '';
+  const heading = links.find(([dest])=>dest===page)?.[1] || 'Explore';
+  document.title = heading+' · Engineering Skills';
+  $('route-title').replaceChildren();
+  if (view) {
+    $('heading').textContent = purple ? (view===1?'Live MCP calls':'MCP history') :
+      (view===1?'My activity':'My history');
+    $('range').hidden = view !== 2;
+    const f = filters.get(monitorKey()) || {};
+    selected = pin || f.selected;
+    for (const field of ['find','start','end']) $(field).value = pin?'':f[field]||'';
+    monitor();
+    $('inspector').scrollTop = pin?0:f.top||0;
+  } else if (page === 'records') {
+    work = scope.work;
+    render();
+    $('results').scrollTop = work.listTop||0;
+    $('reader').scrollTop = work.readTop||0;
+  } else {
+    $('route-title').append(label('Knowledge base · Read only'),el('h1','',page==='browse'?'Browse records':
+      page==='search'?'Search all local sources':'Explore engineering knowledge'));
+    if (page === 'browse' && !$('browse').childElementCount) showCatalog();
+    if (page === 'search') $('term').focus();
+  }
+  window.scrollTo(0, restore ? scope.scroll || 0 : 0);
+}
+$('green').onclick = () => route(routes.green.page,false,null,true);
+$('purple').onclick = () => route(routes.purple.page,true,null,true);
 
+let available = [], browseSerial = 0;
+function showCatalog() {
+  browseSerial++;
+  $('browse').replaceChildren(h('Select a knowledge base'),...available.map(catalogButton));
+}
+function catalogButton(info) {
+  const card = button('',() => {
+    route('browse',false);
+    browse(info.kb);
+  },'catalog-card');
+  card.append(label('Knowledge base'),el('strong','',words(info.kb)),sub(info.error ||
+    info.layers?.map(words).join(' · ') || info.edition),el('span','',info.error?'Inspect status →':'Browse records →'));
+  return card;
+}
 async function catalogs() {
   try {
     const {data} = await call('list_kbs');
+    available = data;
     const last = $('source').value;
     $('source').length = 1;
-    $('catalog').replaceChildren(bar(h('Local sources'),button('Refresh catalog',catalogs)));
-    for (const info of data) {
-      $('source').add(new Option(words(info.kb),info.kb));
-      $('catalog').append(line(el('strong','',words(info.kb)),
-        sub(info.error || info.layers?.map(words).join(' · ') || info.edition)));
-    }
+    $('catalog').replaceChildren(bar(h('Browse a knowledge base'),button('Refresh catalog',catalogs)),
+      el('div','catalog-grid',...data.map(catalogButton)));
+    for (const info of data) $('source').add(new Option(words(info.kb),info.kb));
     $('source').value = last;
+    if (!data.length) $('catalog').append(warn('No catalogs available.'));
+    if (!$('browse').querySelector('.browse-list')) showCatalog();
   } catch (e) {
     $('catalog').replaceChildren(warn(e.message),button('Retry catalog',catalogs));
   }
 }
-function showHome() {
-  $('workspace').hidden = true;
-  $('home').hidden = false;
-  $('notice').textContent = '';
+async function browse(kb,kind,offset=0) {
+  const marker = ++browseSerial, box = $('browse');
+  box.replaceChildren(sub('Opening '+words(kb)+'…'));
+  $('notice').textContent = 'Opening '+words(kb)+'…';
+  try {
+    const {data} = await call('browse',{kb,offset,...(kind?{kind}:{})});
+    if (marker !== browseSerial) return;
+    const list = el('div','browse-list');
+    const types = line(...Object.entries(data.counts).map(([k,n]) =>
+      button(words(k)+' · '+n,()=>browse(kb,k),data.kind===k?'active':'')));
+    const total = data.counts[data.kind] || 0;
+    const prev = button('Previous page',()=>browse(kb,kind || data.kind,offset-30));
+    const next = button('Next page',()=>browse(kb,data.kind,offset+30));
+    prev.disabled = !offset;
+    next.disabled = offset+data.rows.length>=total;
+    box.replaceChildren(bar(el('h2','',words(kb)),button('All knowledge bases',showCatalog)),
+      types,bar(sub(total ? (offset+1)+'–'+(offset+data.rows.length)+' of '+total : 'No records in this collection'),line(prev,next)),list);
+    if (!Object.values(data.counts).some(Boolean)) list.append(sub('This knowledge base has no browsable records.'));
+    for (const row of data.rows) {
+      const b = button('',()=>openExact(row,b,true),'row');
+      b.append(el('strong','',title(row)),sub([words(row.record.kind || row.kind),
+        row.record.locator || row.record.scope,row.revision?'Revision '+row.revision:''].filter(Boolean).join(' · ')));
+      list.append(b);
+    }
+    $('notice').textContent = '';
+  } catch (e) {
+    if (marker !== browseSerial) return;
+    $('notice').textContent = words(kb)+' unavailable · '+e.message;
+    box.replaceChildren(button('Retry '+words(kb),()=>browse(kb,kind,offset)),button('All knowledge bases',showCatalog));
+  }
 }
-for (const [type,name,description,term,kb] of examples) {
-  const b = button('', () => {
-    $('search').reset();
-    $('source').value = kb;
-    search({term,sources:[kb],access:'local'});
-  });
-  b.append(label(type),el('strong','',name + ' →'),sub(description));
+async function openExact(row,b,fromBrowse=false) {
+  const serial = ++searchSerial;
+  b.disabled = true;
+  b.querySelector('.warning')?.remove();
+  const args = {kb:row.kb,kind:row.kind,id:row.id,...(row.revision?{rev:row.revision}:{})};
+  try {
+    const {id,data} = await call('open_record',args);
+    if (serial === searchSerial) {
+      if(!data.matches.length) throw Error('No record in reply');
+      const name = title(data.matches[0]);
+      openResult(id,args,data,0,{name,fromBrowse});
+    }
+  } catch (e) {
+    b.append(warn('Cannot open '+(b.querySelector('strong')?.textContent || words(row.kb))+' · '+e.message));
+  } finally { b.disabled=false; }
+}
+for (const [type,name,description,id,kb] of examples) {
+  const kind = id.startsWith('fact-')?'fact':id.startsWith('psg:')?'passage':'resource';
+  const b = button('',()=>openExact({id,kb,kind,revision:kind==='resource'?1:null},b));
+  b.append(label(type),el('strong','',name+' →'),sub(description));
   $('examples').append(b);
 }
 $('search').onsubmit = e => {
@@ -133,7 +234,7 @@ $('search').onsubmit = e => {
 };
 async function search(args) {
   const serial = ++searchSerial;
-  $('notice').textContent = 'Searching… Follow the request in Live activity.';
+  $('notice').textContent = 'Searching… Follow the request in My activity.';
   try {
     const {id,data} = await call('search_kbs',args);
     if (serial === searchSerial) openResult(id,args,data);
@@ -146,9 +247,7 @@ const key = row => JSON.stringify([row.kb,row.kind,row.id,row.revision ?? null])
 const relation = edge => edge.relation?.startsWith('proof-premise-') ?
   'Premise ' + (Number(edge.relation.split('-').at(-1))+1) : words(edge.relation || 'Link');
 const premise = e => e.relation?.startsWith('proof-premise-');
-function openResult(id,args,data,from = 0) {
-  if (from && work && !work.from) previous = work;
-  if (!from) previous = null;
+function openResult(id,args,data,from = 0,options={}) {
   const rows = [...data.matches,...data.linked];
   const records = new Map(), edges = new Map();
   for (const row of rows) {
@@ -172,22 +271,34 @@ function openResult(id,args,data,from = 0) {
     }
     edges.set(k,outgoing);
   }
-  work = {id,args,data,from,records,edges,extra:new Map(),traces:new Map(),trail:[]};
-  $('notice').textContent = '';
-  $('home').hidden = true;
-  $('workspace').hidden = false;
-  choose(records.keys().next().value,true);
+  const w = {id,args,data,from,records,edges,extra:new Map(),traces:new Map(),trail:[],...options};
+  w.root = w.focus = records.keys().next().value;
+  initViewport(w);
+  const dest = from ? state() : routes.green;
+  if (from && dest.work && !dest.work.from) dest.previous = dest.work;
+  if (!from) dest.previous = null;
+  dest.work = w;
+  if (from || !purple && !view) route('records',from ? purple : false);
 }
-function choose(k,origin = false,remember = true) {
+function initViewport(w) {
+  w.depth = 1;
+  w.proofOnly = (w.edges.get(w.root) || []).some(premise);
+  w.camera = {x:0,y:0,z:1};
+  w.expanded = new Set();
+  w.positions = new Map();
+}
+function choose(k,origin = false) {
   const w = work;
-  if (remember && w.focus && (w.focus !== k || origin))
-    w.trail.push([w.root,w.focus,w.depth,w.proofOnly]);
-  if (origin) {
-    w.root = k;
-    w.depth = 1;
-    w.proofOnly = (w.edges.get(k) || []).some(premise);
+  if (!w.records.has(k)) return;
+  if (w.focus && (w.focus !== k || origin)) {
+    const {root,focus,depth,proofOnly,camera,expanded,positions} = w;
+    w.trail.push({root,focus,depth,proofOnly,camera:{...camera},expanded:new Set(expanded),positions:new Map(positions),
+      listTop:$('results').scrollTop,readTop:$('reader').scrollTop,details:!!$('reader').querySelector(':scope > details[open]')});
   }
+  if (origin) {w.root = k;initViewport(w);}
   w.focus = k;
+  w.details = false;
+  w.edge = null;
   render();
 }
 function sourceSummary(s) {
@@ -196,6 +307,7 @@ function sourceSummary(s) {
     s.match_count == null ? '' : countText(s.match_count,'match','matches') + (certain ? '' : ' returned');
   const section = el('div','',line(el('strong','',words(s.kb)),pill(s.outcome),sub(count)));
   if (s.outbound_attempts != null) section.append(sub(countText(s.outbound_attempts,'outbound attempt')));
+  if (!certain && !s.match_count) section.append(sub('0 delivered rows'));
   if (s.reason) section.append(sub(s.reason));
   for (const gap of s.gaps || []) section.append(sub(words(gap.record_type) + ' · ' + gap.reason));
   return section;
@@ -204,34 +316,61 @@ function render() {
   const w = work;
   const {data,records,focus,root} = w;
   const back = button('← Back',() => {
-    [w.root,w.focus,w.depth,w.proofOnly] = w.trail.pop();
+    Object.assign(w,w.trail.pop());
+    w.edge = null;
     render();
+    $('reader').scrollTop = w.readTop;
+    $('results').scrollTop = w.listTop;
   });
   back.disabled = !w.trail.length;
   const request = button(w.from ? 'Return to request' : 'Inspect request',() => {
-    selected = w.id;
-    $('find').value = '';
-    navigate(w.from || 2);
+    if (w.from) {
+      const f = filters.get((purple?'mcp':'user')+w.from);
+      if (f) f.selected = w.id;
+      route(w.from === 1?'live':'history');
+    } else route('history',false,w.id);
   });
-  const controls = line(back,request,button('Examples',showHome));
-  if (previous) controls.append(button('Restore search',() => {work=previous;previous=null;render();}));
-  $('context').replaceChildren(bar(el('h2','',(w.from?'Original reply · ':'Search · ') + titleOf(w.args)),controls),
+  const controls = line(back,request);
+  if (!purple) controls.append(button('Examples',()=>route('home')));
+  if (w.fromBrowse) controls.prepend(button('Return to browse',()=>route('browse')));
+  if (state().previous) controls.append(button('Restore search',() => {
+    state().work=state().previous;state().previous=null;route('records');
+  }));
+  const head = w.name || titleOf(w.args);
+  const path = w.from ? (w.from===1?'Live':'History')+' / '+(purple?'MCP call':'My request')+' / Original reply' :
+    w.fromBrowse?'Browse / '+words(w.args.kb):w.name?'Example':'Search · BM25';
+  $('context').replaceChildren(label(path),bar(el('h2','',head),controls),
     line(pill(data.outcome),sub(countText(data.matches.length,'match','matches')+' · '+countText(data.linked.length,'linked record')),
       ...data.sources.map(sourceSummary)));
   if (data.outcome !== 'complete') $('context').append(warn('Incomplete reply. Available records remain below.'));
   const gaps = data.links.filter(e => e.outcome !== 'resolved');
   if (gaps.length) $('context').append(warn(gaps.length+' unresolved links. Inspect the originating record.'));
+  if (w.from) $('context').append(sub('Original request · '+w.context));
+  if (data.requested) $('context').append(sub('Requested · '+(data.requested.map(words).join(', ')||'All local sources')+
+    '   /   Selected · '+data.selected.map(words).join(', ')));
   $('context').append(technical({arguments:w.args,sources:data.sources,gaps}));
   const list = $('results'), top = list.scrollTop;
+  list.parentElement.classList.toggle('wide',!!w.wide);
   list.replaceChildren(h('Matches'));
   if (!data.matches.length) list.append(sub(data.outcome === 'complete' ? 'No matches in this reply.' : 'This reply returned no records.'));
   let i = 0;
   for (const [k,row] of records) {
     if (i === data.matches.length) list.append(h('Linked records'));
     const isMatch = i++ < data.matches.length;
-    const b = button(title(row).length > 125 ? title(row).slice(0,122)+'…' : title(row),() => choose(k,isMatch), 'row'+(focus===k?' active':''));
+    const b = button(title(row).length > 125 ? title(row).slice(0,122)+'…' : title(row),() => choose(k,isMatch && k!==root && !w.positions.has(k)), 'row'+(focus===k?' active':''));
     b.append(sub((k===root?'Origin · ':'')+(w.extra.has(k)?'Later read · ':'')+words(row.kind)+' · '+words(row.kb)));
     if (row.kind === 'passage' && row.record.locator) b.append(sub(row.record.locator.replace(/^#\/texts\/\d+ /,'')));
+    if (row.revision != null) b.append(sub('Revision '+row.revision));
+    if (row.bm25 != null) {
+      const phrase = w.args.term?.toLowerCase().split(/\s+/)[0] || '';
+      const text = [row.record.summary,row.record.goal,row.record.statement_text,row.record.citation?.statement_text,
+        row.record.content,row.record.wikitext,row.record.title].find(s=>typeof s==='string' && s.toLowerCase().includes(phrase));
+      if (text && text !== title(row)) {
+        const index = text.toLowerCase().indexOf(phrase);
+        b.append(sub(text.slice(Math.max(0,index-30),index+90)));
+      }
+      b.append(sub('BM25 · '+row.bm25.toFixed(3)));
+    }
     list.append(b);
   }
   list.scrollTop = top;
@@ -244,115 +383,213 @@ function render() {
   }
 }
 
+
 function graph() {
-  const w = work;
-  const panel = $('relationships');
-  const old = $('graph');
-  const out = k => (w.edges.get(k) || []).filter(e => !w.proofOnly || premise(e));
-  // Use breadth-first coordinates. Nodes keep their coordinates as depth changes.
-  // Every edge remains available in the selection list, including cycles.
-  const tree = el('div','tree');
-  const locations = new Map([[w.root,{level:0}]]);
-  const columns = [];
+  const w = work, panel = $('relationships');
+  const out = k => (w.edges.get(k)||[]).filter(e => !w.proofOnly || premise(e));
+  const visible = new Map([[w.root,0]]);
   let deeper = false;
-  for (const [k,point] of locations) {
-    const {level} = point;
-    columns[level] ??= [];
-    columns[level].push(k);
-    if (level >= w.depth) {
-      if (out(k).length) deeper = true;
+  for (const [key,d] of visible) {
+    const children = out(key).filter(e => e.to && !visible.has(e.to));
+    if (d >= w.depth && !w.expanded.has(key)) {
+      if (children.length) deeper = true;
       continue;
     }
-    for (const e of out(k)) {
-      if (!locations.has(e.to)) locations.set(e.to,{level:level+1});
-    }
+    for (const e of children) visible.set(e.to,d+1);
   }
-  const height = 118, width = 190, rows = Math.max(...columns.map(c => c.length));
-  const svg = (tag,attrs) => {
-    const node = document.createElementNS('http://www.w3.org/2000/svg',tag);
-    for (const [name,value] of Object.entries(attrs)) node.setAttribute(name,value);
-    return node;
+  const svg = (tag,attrs={}) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
+    return n;
   };
-  const extent = Math.max(2,columns.length)*width-53;
-  const map = svg('svg',{width:extent,height:rows*height+20,
-    viewBox:[0,0,extent,rows*height+20].join(' '),'aria-label':'Directed record links'});
-  tree.append(map);
-  columns.forEach((column,d) => column.forEach((k,i) => {
-    const p = locations.get(k);
-    p.x = 6 + width*d;
-    p.y = 10 + height*i;
-    if (!d && columns[1]?.length>1) p.y += height/2;
+  const map = svg('svg',{viewBox:'0 0 660 470','aria-label':'Record neighborhood'});
+  const scene = svg('g');
+  const defs = svg('defs'), arrow = svg('marker',{id:'direction',viewBox:'0 0 10 10',
+    refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'});
+  arrow.append(svg('path',{d:'M0 0 L10 5 L0 10Z',fill:'#64748b'}));
+  defs.append(arrow);map.append(defs,scene);
+  const viewport = el('div','',map);
+  viewport.id = 'graph';
+  const points = w.positions;
+  if (!points.has(w.root)) points.set(w.root,{x:0,y:0});
+  // Persist positions across branch changes. A new ring never moves the previous one.
+  for (const d of new Set(visible.values())) {
+    const layer = [...visible].filter(([k,n])=>n===d && !points.has(k));
+    layer.forEach(([key],i) => {
+      const angle = layer.length===2 ? (d===1?[-2.6,-.54]:[2.68,.46])[i] :
+        -Math.PI/2 + (i*2*Math.PI/layer.length);
+      let radius = Math.max(145+65*d,layer.length*148/(2*Math.PI));
+      const point = () => ({x:Math.cos(angle)*radius,y:Math.sin(angle)*radius});
+      // Spread small adjacent levels into different sectors so arrows remain readable.
+      const sectors = [[],[[-219,-126],[90,-162]],[[248,-16],[66,151]],[[-204,120]]];
+      const slot = layer.length<=2 && sectors[d]?.[i];
+      let p = slot ? {x:slot[0],y:slot[1]} : point();
+      while ([...points.values()].some(o=>Math.hypot(o.x-p.x,o.y-p.y)<130)) {
+        radius+=145;
+        p=point();
+      }
+      points.set(key,p);
+    });
+  }
+  function move(dx=0,dy=0,scale=1) {
+    const c = w.camera;
+    c.x+=dx;c.y+=dy;c.z=Math.max(.06,Math.min(4,c.z*scale));
+    scene.setAttribute('transform','translate('+(330+c.x)+' '+(220+c.y)+') scale('+c.z+')');
+    map.dataset.camera = JSON.stringify(c);
+  }
+  function center() {
+    const ps = [...visible.keys()].map(k=>points.get(k));
+    const x = ps.map(p=>p.x), y = ps.map(p=>p.y);
+    const z = Math.min(1.12,630/(Math.max(...x)-Math.min(...x)+170),445/(Math.max(...y)-Math.min(...y)+128));
+    w.camera = {ready:true,x:-z*(Math.max(...x)+Math.min(...x))/2,y:-z*(Math.max(...y)+Math.min(...y))/2,z};
+    move();
+  }
+  let drag;
+  map.onpointerdown = e => {
+    if (e.target.closest('[role=button]')) return;
+    map.setPointerCapture(e.pointerId);
+    drag = [e.clientX,e.clientY];
+  };
+  map.onpointermove = e => {
+    if (!drag) return;
+    const ratio = 660/map.getBoundingClientRect().width;
+    move((e.clientX-drag[0])*ratio,(e.clientY-drag[1])*ratio);
+    drag=[e.clientX,e.clientY];
+  };
+  map.onpointerup = map.onpointercancel = map.onlostpointercapture = () => {drag=null;};
+  map.onwheel = e => {e.preventDefault();move(0,0,e.deltaY<0?1.15:1/1.15);};
+  function target(name,cls,fn) {
+    const g = svg('g',{role:'button',tabindex:0,'aria-label':name,class:cls});
+    g.onclick = fn;
+    g.onkeydown = e => {if (['Enter',' '].includes(e.key)) {e.preventDefault();fn();}};
+    return g;
+  }
+  function textAt(x,y,content,cls='') {
+    const t = svg('text',{x,y,class:cls,'text-anchor':'middle'});
+    t.textContent = content;
+    return t;
+  }
+  const edgeLabels = [];
+  const occupied=[...visible.keys()].flatMap(k=>{
+    const {x,y}=points.get(k);
+    return [[x,y,35,35],[x,y+54,83,16]];
+  });
+  function placeLabel(p,dx,dy) {
+    for(const offset of [0,-20,20,-38,38,-58,58]) {
+      for(const t of [.5,.4,.6,.3,.7]) {
+        const x=p.x+dx*t+(Math.abs(dx)<Math.abs(dy)?offset:0);
+        const y=p.y+dy*t+(Math.abs(dx)>=Math.abs(dy)?offset:0);
+        if(occupied.every(([u,v,a,b])=>Math.abs(u-x)>a+57 || Math.abs(v-y)>b+15)) {
+          occupied.push([x,y,55,13]);
+          return [x,y];
+        }
+      }
+    }
+    return [p.x+dx/2,p.y+dy/2];
+  }
+  const edgeInfo = el('div','edge-info');
+  function inspect(source,e) {
+    w.edge = [source,e];
+    const from = w.records.get(source), to = w.records.get(e.to);
+    edgeInfo.replaceChildren(label(premise(e)?'Stored premise':'Stored relationship'),
+      button(words(from.kb)+' · '+title(from),()=>choose(source),'row'),el('strong','',relation(e)+' →'),
+      to ? button(words(to.kb)+' · '+title(to),()=>choose(e.to),'row') : warn(e.reason||'Target unavailable'));
+    if (to && w.extra.has(e.to)) edgeInfo.append(sub('Later exact read'));
+    if (!to && e.target?.[0] && ['resource','statement','passage','fact'].includes(e.target[1]))
+      edgeInfo.append(button('Read exact target',ev=>exact(w,e,ev.currentTarget)));
+    edgeInfo.append(technical({source:source.startsWith('[')?JSON.parse(source):source,target:e.target,relation:e.relation}));
+    if (edgeInfo.isConnected) edgeInfo.scrollIntoView({block:'nearest'});
+  }
+  for (const [key] of visible) {
+    const p = points.get(key);
+    for (const e of out(key)) {
+      if (!visible.has(e.to) || key===e.to) continue;
+      const q=points.get(e.to), dx=q.x-p.x, dy=q.y-p.y, len=Math.hypot(dx,dy);
+      const g = target(relation(e),'graph-edge',()=>inspect(key,e));
+      g.append(svg('line',{x1:p.x+dx*33/len,y1:p.y+dy*33/len,
+        x2:q.x-dx*34/len,y2:q.y-dy*34/len,'marker-end':'url(#direction)'}));
+      scene.append(g);
+      const note=target(relation(e)+' · inspect endpoints','edge-label',()=>inspect(key,e));
+      const [x,y]=placeLabel(p,dx,dy);
+      const name = relation(e);
+      note.append(svg('rect',{x:x-55,y:y-13,width:110,height:26,rx:8}),
+        textAt(x,y+4,name.length>17?name.slice(0,16)+'…':name));
+      const prominent=key===w.focus || e.to===w.focus;
+      if (visible.size>7 && !prominent) {
+        note.classList.add('secondary');
+        const reveal=()=>note.classList.remove('secondary');
+        g.onmouseenter=g.onfocus=note.onfocus=reveal;
+        g.onmouseleave=g.onblur=note.onblur=()=>note.classList.add('secondary');
+      }
+      edgeLabels.push(note);
+    }
+  }
+  scene.append(...edgeLabels);
+  for (const [k] of visible) {
+    const row=w.records.get(k), p=points.get(k);
+    const name=row?title(row):'Unavailable target';
+    const g=target(name,'node'+(k===w.focus?' selected':'')+(k===w.root?' origin':'')+(!row?' missing':''),
+      ()=>{if(row) choose(k);else for(const [s,edges] of w.edges) for(const e of edges) if(e.to===k) inspect(s,e);});
+    g.setAttribute('transform','translate('+p.x+' '+p.y+')');
+    if(k===w.root) g.append(svg('circle',{r:33,class:'ring'}));
+    g.append(svg('circle',{r:26}),textAt(0,6,row ? words(row.kind)[0] : '?','symbol'));
+    const caption=row?.kind==='passage' && row.record.locator ? row.record.locator.replace(/^#\/texts\/\d+ /,'') : name;
+    const clean = caption.replace(/\s+/g,' ');
+    const first = clean.slice(0,21).replace(/\s+\S*$/,'') || clean.slice(0,21);
+    const rest = clean.slice(first.length).trim();
+    g.append(textAt(0,49,first),textAt(0,65,rest.length>20?rest.slice(0,19)+'…':rest));
+    if(row) {
+      g.onmouseenter=()=>{if(k!==w.focus){w.hoverTop=$('reader').scrollTop;reader(k);}};
+      g.onmouseleave=()=>{if(k!==w.focus){reader();$('reader').scrollTop=w.hoverTop;}};
+    }
+    scene.append(g);
+  }
+  const minus=button('−',()=>{w.depth--;w.expanded.clear();graph();});
+  const plus=button('+',()=>{w.depth++;graph();});
+  minus.disabled=w.depth<=1;plus.disabled=!deeper;
+  minus.setAttribute('aria-label','Decrease depth');plus.setAttribute('aria-label','Increase depth');
+  const tools=line(button('Center viewport',center),button('Zoom in',()=>move(0,0,1.25)),button('Zoom out',()=>move(0,0,.8)));
+  for(const [name,dx,dy] of [['←',-45,0],['→',45,0],['↑',0,-45],['↓',0,45]]) {
+    const b=button(name,()=>move(dx,dy));b.setAttribute('aria-label','Pan '+name);tools.append(b);
+  }
+  const wide = button(w.wide?'Restore panels':'Enlarge graph',()=>{
+    w.wide=!w.wide;
+    graph();
+  });
+  tools.prepend(wide);
+  panel.parentElement.classList.toggle('wide',!!w.wide);
+  panel.replaceChildren(bar(h(w.proofOnly?'Stored premises':'Record relationships'),
+    el('div','controls',minus,el('strong','','Depth '+w.depth),plus)),
+    sub('Origin · '+title(w.records.get(w.root))),tools,viewport,
+    sub('◎ Origin   ● Selection   → '+(w.proofOnly?'Ordered premise':'Stored link')+' · Drag to pan'),edgeInfo);
+  if (!w.camera.ready) {
+    w.camera = {ready:true,x:0,y:0,z:.94};
+    if (visible.size>5) center();
+  }
+  move();
+  if (w.edge) inspect(...w.edge);
+  const actions=line();
+  if ((w.edges.get(w.root)||[]).some(premise)) actions.append(button(w.proofOnly?'Show all links':'Show premises only',()=>{
+    w.proofOnly=!w.proofOnly;w.positions.clear();w.camera.ready=false;graph();
   }));
-  const nodes = [], labels = [];
-  for (const [k,p] of locations) {
-    const row = w.records.get(k);
-    const box = svg('foreignObject',{x:p.x,y:p.y,width:125,height:106});
-    const text = row ? title(row) : 'Target unavailable';
-    const b = button('',() => choose(k),'node'+(w.focus===k?' active':''));
-    b.disabled = !row;
-    b.title = text;
-    b.setAttribute('aria-label',text);
-    b.append(sub((!p.level ? 'Origin' : words(row?.record.origin || row?.kind)) +
-      (w.extra.has(k) ? ' · Later read' : '')),el('span','',text));
-    box.append(b);
-    nodes.push(box);
-    if (p.level >= w.depth) continue;
-    for (const edge of out(k)) {
-      const dest = locations.get(edge.to);
-      if (!dest || dest.level !== p.level+1) continue;
-      const x = p.x+125, y = p.y+53, end = dest.y+53;
-      const link = svg('path',{d:'M '+x+' '+y+' C '+(x+24)+' '+y+' '+(x+17)+' '+end+' '+(x+59)+' '+end,
-        fill:'none',stroke:'#627f9e','stroke-width':1.5});
-      map.append(link,svg('path',{d:'M '+(x+57)+' '+(end-4)+' l 8 4 -8 4 z',fill:'#536e90'}));
-      const note = svg('foreignObject',{x,y:end-34,width:65,height:33});
-      note.append(el('div','arrow',relation(edge)));
-      labels.push(note);
-    }
-  }
-  map.append(...labels,...nodes);
-  const minus = button('−',() => {w.depth--;graph();});
-  const plus = button('+',() => {w.depth++;graph();});
-  minus.disabled = w.depth <= 1;
-  plus.disabled = !deeper;
-  minus.setAttribute('aria-label','Decrease depth');
-  plus.setAttribute('aria-label','Increase depth');
-  const canvas = el('div','',tree);
-  canvas.id = 'graph';
-  canvas.tabIndex = 0;
-  const controls = el('div','controls',minus,el('strong','','Depth '+w.depth),plus);
-  panel.replaceChildren(bar(h(w.proofOnly?'Stored premises':'Record relationships'),controls),
-    sub('Origin · '+ title(w.records.get(w.root))));
-  if ((w.edges.get(w.root)||[]).some(premise)) {
-    panel.append(button(w.proofOnly?'Show all links':'Show premises only',() => {
-      w.proofOnly = !w.proofOnly;
-      graph();
-    }));
-  }
-  panel.append(canvas);
-  if (old) {
-    canvas.scrollLeft = old.scrollLeft;
-    canvas.scrollTop = old.scrollTop;
-  }
-  if (w.depth > 1 && canvas.scrollWidth > canvas.clientWidth)
-    panel.append(sub('Scroll across the graph to follow the arrows.'));
-  panel.append(h('Selected record'),el('strong','',title(w.records.get(w.focus))));
-  if (w.focus !== w.root) panel.append(button('Make origin',() => choose(w.focus,true)));
-  const edges = [...(w.edges.get(w.focus) || [])].sort((a,b) => Number(premise(b))-Number(premise(a)));
+  if(w.focus!==w.root) actions.append(button('Open as origin',()=>choose(w.focus,true)));
+  if(out(w.focus).some(e=>!visible.has(e.to))) actions.append(button('Expand branch',()=>{
+    w.expanded.add(w.focus);graph();
+  }));
+  panel.append(actions,h('Selected record'),el('strong','',title(w.records.get(w.focus))));
+  const edges = w.edges.get(w.focus)||[];
   if (!edges.length) panel.append(sub('No outgoing links in this reply.'));
-  for (const edge of edges) {
-    const row = w.records.get(edge.to);
-    if (row) {
-      panel.append(button(relation(edge)+' → '+title(row).slice(0,110),() => choose(edge.to),'row'));
-    } else {
-      panel.append(warn(relation(edge)+' · '+(edge.reason || 'Target unavailable')));
-      if (edge.target?.[0] && ['resource','statement','passage'].includes(edge.target[1]))
-        panel.append(button('Read exact target',e => exact(w,edge,e.currentTarget)));
+  for (const [source,links] of w.edges) for (const e of links) {
+    if (source!==w.focus && e.to!==w.focus) continue;
+    const outgoing=source===w.focus, key=outgoing?e.to:source, row=w.records.get(key);
+    const pair = el('div','pair',button((outgoing?'→ ':'← ')+relation(e),()=>inspect(source,e),'edge-action'));
+    if (row) pair.append(button(title(row).slice(0,100),()=>choose(key),'row'));
+    else {
+      pair.append(warn(e.reason||'Target unavailable'));
+      if (e.target?.[0] && ['resource','statement','passage','fact'].includes(e.target[1]))
+        pair.append(button('Read exact target',ev=>exact(w,e,ev.currentTarget)));
     }
-  }
-  for (const [k,links] of w.edges) for (const edge of links) {
-    if (edge.to === w.focus && w.records.has(k)) {
-      panel.append(button(relation(edge)+' ← '+title(w.records.get(k)).slice(0,100),() => choose(k),'row'));
-    }
+    panel.append(pair);
   }
 }
 
@@ -360,6 +597,22 @@ async function exact(w,edge,b) {
   const [kb,kind,id,rev] = edge.target;
   b.disabled = true;
   try {
+    if (kind==='fact') {
+      const {data,id:later}=await call('open_record',{kb,id,kind});
+      for(const row of [...data.matches,...data.linked]) {
+        if(w.records.has(key(row))) continue;
+        w.records.set(key(row),row);
+        w.extra.set(key(row),later);
+      }
+      for (const link of data.links) {
+        const source=JSON.stringify(link.source);
+        if(!w.extra.has(source)) continue;
+        if(!w.edges.has(source)) w.edges.set(source,[]);
+        w.edges.get(source).push({...link,to:JSON.stringify(link.target)});
+      }
+      if (work===w) choose(edge.to);
+      return;
+    }
     const response = await call({resource:'get',statement:'statement_source',passage:'passage_source'}[kind],
       {kb,id,...(rev != null && kind === 'resource' ? {rev} : {})});
     const record = response.data.result;
@@ -377,18 +630,28 @@ async function exact(w,edge,b) {
   }
 }
 
-function proofTrace(data) {
-  const result = el('div','',h('Stored proof · separate read'));
+function proofTrace(data,later=false) {
+  const result = el('div','trace',h(later?'Stored proof · separate read':'Stored proof · original reply'));
+  const steps = new Map();
+  if (data.derivations?.length) {
+    data.derivations.forEach((item,i)=>result.append(el('details','',el('summary','','Derivation '+(i+1)),proofTrace(item,later))));
+    return result;
+  }
   for (const step of data.steps) {
     const text = triple(step.triple,step.object_kind);
     const rule = step.rule;
-    result.append(el('strong','',text),sub(rule ?
+    const heading=el('strong','',text);
+    heading.tabIndex=-1;
+    steps.set(step.fact_id,heading);
+    result.append(heading,sub(rule ?
       (rule.id==='owl2rl:scm-sco'?'Subclass transitivity':'Inference rule')+' · version '+rule.version :
       words(step.origin)));
     const list = el('ol');
     for (const id of step.premises) {
       const part = data.steps.find(x => x.fact_id === id);
-      list.append(el('li','',part?triple(part.triple,part.object_kind):'Premise unavailable'));
+      list.append(el('li','',part?button(triple(part.triple,part.object_kind),()=>{
+        steps.get(id).focus();steps.get(id).scrollIntoView({block:'nearest'});
+      },'row'):'Premise unavailable'));
     }
     result.append(list);
   }
@@ -397,11 +660,12 @@ function proofTrace(data) {
   return result;
 }
 
-function reader() {
-  const w = work, k = w.focus;
+function reader(preview=null) {
+  const w = work, k = preview || w.focus;
   const row = w.records.get(k), r = row.record, p = $('reader');
   const description = r.goal || r.summary || r.indexed_paraphrase || r.content || r.wikitext;
   p.replaceChildren(label(words(row.kb)+' / '+words(r.kind || row.kind)),el('h2','',title(row)));
+  if (preview) p.prepend(label('Preview · click to select'));
   if (w.extra.has(k)) p.prepend(warn('Later exact read. The original reply remains unchanged.'));
   if (description && description !== title(row)) p.append(el('p','lead',description));
   if (r.outcome) p.append(h('Evaluation'),el('strong','',words(r.outcome)));
@@ -424,7 +688,7 @@ function reader() {
         p.append(part ? button(relation(e)+' · '+title(part),() => choose(e.to),'row') : warn('Premise unavailable'));
       }
     } else p.append(sub('This reply supplies no proof premises.'));
-    if (w.traces.has(k)) p.append(proofTrace(w.traces.get(k)));
+    if (w.traces.has(k)) p.append(proofTrace(w.traces.get(k),true));
     else if (r.origin === 'derived') p.append(button('Read stored rule and proof',async e => {
       const b = e.currentTarget;
       b.disabled = true;
@@ -442,6 +706,13 @@ function reader() {
         p.append(h('Asserted passage'),cite(w.records.get(e.to).record));
     }
   }
+  const related=(w.edges.get(k)||[]).filter(e=>['source-statement','asserted-passage','direct_attestations','inferred_support'].includes(e.relation));
+  for (const edge of related) {
+    const source=w.records.get(edge.to);
+    if (!source) continue;
+    const caption=source.record.locator?.replace(/^#\/texts\/\d+ /,'') || title(source).slice(0,85);
+    p.append(button('Read '+words(source.kind).toLowerCase()+' · '+caption,()=>choose(edge.to),'source-link'));
+  }
   for (const field of ['prerequisites','exceptions','stop','output','acceptance','next_action'])
     if (r[field]) p.append(h(words(field)),el('p','',r[field]));
   if (r.steps?.some(step => step.action) || r.checklist?.length) {
@@ -458,12 +729,15 @@ function reader() {
     }
   }
   if (row.kind === 'resource' && !r.rule && !r.rule_proof) p.append(sub('This record supplies no inference proof.'));
-  p.append(technical({record:row,links:w.edges.get(k),laterRead:w.extra.get(k)}));
+  const info = technical({record:row,links:w.edges.get(k),laterRead:w.extra.get(k)});
+  info.open = !preview && !!w.details;
+  info.ontoggle = ()=>{if(info.isConnected && !preview) w.details=info.open;};
+  p.append(info);
   p.scrollTop = 0;
 }
 
 function resultView(request,data) {
-  if (request.tool === 'search_kbs') return data;
+  if (['search_kbs','open_record'].includes(request.tool)) return data;
   if (!data?.kb || data.result == null) return null;
   const kind = ({get:'resource',source:'source',statement_source:'statement',passage_source:'passage',
     statements:'statement',passages:'passage',facts:'fact',discover:'resource',select:'selection',
@@ -475,6 +749,7 @@ function resultView(request,data) {
 // A request owns every event in its journal. Group only by explicit event
 // type and source. Do not infer calls between operations from their timing.
 const sourceEvents = new Map([
+  ['Exact record lookup','Exact record lookup'],
   ['Catalog search','Catalog search'], ['Catalog outcome','Catalog search'],
   ['Local edition lookup','Local edition lookup'], ['Local edition outcome','Local edition lookup'],
   ['Provider lookup','Provider lookup'], ['Provider outcome','Provider lookup']
@@ -513,6 +788,7 @@ function callGraph(request, panel) {
   const nodes = [];
   const note = el('small','call-note','Select a node to inspect its events in the log.');
   function highlight(node) {
+    panel.dataset.event=node.indices[0];
     panel.dataset.call = node.kind + '-' + node.indices[0];
     for (const [other,b] of nodes) b.setAttribute('aria-pressed',String(other === node));
     const selectedRows = new Set(node.indices);
@@ -555,45 +831,87 @@ function callGraph(request, panel) {
     el('div','call-scroll',root),note);
 }
 
+
+const utc = value => new Date(value).toISOString().replace('T',' ').replace('Z',' UTC');
+const identity = r => (r.session?'Session '+r.session:r.origin==='MCP'?'Unscoped':'Browser') +
+  (r.rpc_id!=null?' · Request '+r.rpc_id:'')+' · '+utc(r.started);
 function monitor() {
-  const needle = $('find').value.toLowerCase();
-  const items = log.filter(r => (view === 1 || r.outcome !== 'running') &&
-    JSON.stringify(r).toLowerCase().includes(needle));
+  const needle = $('find').value.trim().toLowerCase();
+  const from = $('start').value ? Date.parse($('start').value+'Z') : -Infinity;
+  const until = $('end').value ? Date.parse($('end').value+'Z')+999 : Infinity;
+  const scope = log.filter(r=>r.origin===(purple?'MCP':'Browser') && (view===1 || r.outcome!=='running'));
+  const times=scope.flatMap(r=>r.events.map(e=>Date.parse(e.utc))).filter(Number.isFinite);
+  $('coverage').textContent=times.length?'Retained events · '+utc(Math.min(...times))+' – '+utc(Math.max(...times)):'No retained events';
+  const matches=(r,e)=> {
+    const time=Date.parse(e.utc||r.started);
+    return from<=time && time<=until &&
+      (JSON.stringify([r.id,r.session,r.rpc_id,r.tool,r.args,r.outcome,e])+identity(r)+titleOf(r.args)).toLowerCase().includes(needle);
+  };
+  const items=scope.filter(r=>r.events.some(e=>matches(r,e)));
   if (view === 1) items.sort((a,b) => Number(b.outcome === 'running')-Number(a.outcome === 'running'));
   const list = $('requests'), panel = $('inspector');
   list.replaceChildren(h(view === 1?'Active and recent calls':'Completed calls'));
   const current = items.find(r => r.id === selected) || (!selected && items[0]);
   for (const item of items) {
     const b = button('',() => {selected = item.id;monitor();},'row'+(current===item?' active':''));
-    b.append(bar(sub(item.origin+' · '+new Date(item.started).toLocaleTimeString()),pill(item.outcome)),
-      el('strong','',titleOf(item.args)||words(item.tool)),sub(words(item.tool)));
+    b.append(bar(sub(item.origin+' · '+utc(item.started).slice(11)),pill(item.outcome)),
+      el('strong','',titleOf(item.args)||words(item.tool)),sub(words(item.tool)),sub(identity(item)));
     list.append(b);
   }
   if (!current) {
-    panel.replaceChildren(h(selected?'Request unavailable in this view':'No calls to display'),
-      sub('This view includes only calls that reach this server.'));
+    panel.replaceChildren(h(selected?'Request unavailable in this view':scope.length?'No matching event':'No calls to display'),
+      sub(purple?'Connect a Streamable HTTP client to '+location.origin+'/mcp. Independent stdio calls are outside this log.':'Browse or search to see your own calls here.'));
     if (selected) panel.append(button('Return to list',() => {selected=null;monitor();}));
     return;
   }
   const r = current;
-  const signature = r.id + '-' + r.events.length + '-' + r.retained;
+  const signature = [r.id,r.events.length,r.retained,needle,from,until,monitorKey()].join('|');
   if (panel.dataset.signature === signature && panel.querySelector('.event')) return;
   const open = panel.dataset.item === r.id ? [...panel.querySelectorAll('.event')].map(e => e.open) : [];
   panel.dataset.signature = signature;
-  if (panel.dataset.item !== r.id) delete panel.dataset.call;
+  if (panel.dataset.item !== r.id) {
+    delete panel.dataset.call;
+    delete panel.dataset.event;
+    const saved=filters.get(monitorKey());
+    if(saved?.selected===r.id) {
+      if(saved.call) panel.dataset.call=saved.call;
+      if(saved.event) panel.dataset.event=saved.event;
+    }
+  }
   panel.dataset.item = r.id;
   panel.replaceChildren(bar(label(r.origin+' / '+words(r.tool)),pill(r.outcome)),
-    el('h2','',titleOf(r.args)||words(r.tool)),
-    sub(new Date(r.started).toLocaleString()+' · '+(Array.isArray(r.args.sources) && r.args.sources.map(words).join(', ') ||
-      (r.tool==='search_kbs'?'All local sources':words(r.args.kb)))));
+    el('h2','',titleOf(r.args)||words(r.tool)),sub(identity(r)),
+    sub('Requested · '+(Array.isArray(r.args.sources) && r.args.sources.map(words).join(', ') ||
+      (r.tool==='search_kbs'?'All local sources':words(r.args.kb)||'Catalog'))));
+  if (r.args.term && titleOf(r.args)!==r.args.term) panel.append(sub('Query · '+r.args.term));
+  const timing=el('details','timing',el('summary','','Event timing · milliseconds from receipt'));
   const logHeading = h('Observed operations');
-  panel.append(logHeading,sub('Times measure milliseconds since this request reached the tool handler.'));
+  panel.append(timing,logHeading,sub('Event times are relative to receipt by this tool handler.'));
   r.events.forEach((event,i) => {
-    const row = el('details','event',el('summary','',event.ms+' ms · '+event.label +
-      (event.kb ? ' · '+words(event.kb) : '') + (event.outcome?' · '+words(event.outcome):'')));
-    row.open = open[i] || false;
-    row.ontoggle = () => { if (row.open && row.isConnected) selected = r.id; };
+    const message=event.ms+' ms · '+event.label +
+      (event.kb ? ' · '+words(event.kb) : '') + (event.outcome?' · '+words(event.outcome):'');
+    const row = el('details','event',el('summary','',message));
+    const mark=el('meter');
+    mark.max=Math.max(1,r.events.at(-1).ms);mark.value=event.ms;
+    const tick=button(message,()=>{
+      delete panel.dataset.call;
+      for(const b of panel.querySelectorAll('.call-node')) b.setAttribute('aria-pressed','false');
+      for(const e of panel.querySelectorAll('.event')) e.classList.toggle('call-event',e===row);
+      selected=r.id;
+      panel.dataset.event=i;
+      row.open=true;
+      row.scrollIntoView({block:'nearest'});
+      row.querySelector('summary').focus();
+    },'row');
+    tick.append(mark);
+    timing.append(tick);
+    row.open = open[i] || panel.dataset.event===String(i);
+    row.querySelector('summary').onclick=()=>{selected=r.id;panel.dataset.event=i;};
     if (event.reason) row.append(warn(event.reason));
+    if(event.utc) row.append(sub('Recorded · '+utc(event.utc)));
+    const seen=observed.get(r.id)?.[i];
+    if(seen) row.append(sub('First seen here · '+utc(seen)));
+    if((needle || isFinite(from) || isFinite(until)) && matches(r,event)) row.classList.add('found');
     row.append(technical(event));
     panel.append(row);
     if (event.kb && event.outcome) panel.append(sourceSummary(event));
@@ -604,6 +922,7 @@ function monitor() {
   if (r.retained) {
     panel.append(button('Open original reply',async e => {
       const b = e.currentTarget;
+      selected = r.id;
       b.disabled = true;
       try {
         const reply = await read('/api/replies/'+r.id);
@@ -612,44 +931,71 @@ function monitor() {
         const block = el('section','',h('Original reply'));
         if (reply.isError) block.append(warn(reply.content[0].text));
         else if (r.tool === 'proof') block.append(proofTrace(data));
-        else if (r.tool === 'list_kbs') for (const entry of data)
+        else if (r.tool === 'browse') {
+          block.append(sub(words(data.kb)+' · '+countText(data.rows.length,'row')));
+          for(const row of data.rows) block.append(el('strong','',title(row)));
+        } else if (r.tool === 'list_kbs') for (const entry of data)
           block.append(line(words(entry.kb),sub(entry.error || entry.layers?.map(words).join(', ') || '')));
         else {
           const result = resultView(r,data);
           if (result) {
-            block.append(...result.sources.map(sourceSummary),
+            block.append(sub(countText(result.matches.length,'match','matches')+' · '+countText(result.linked.length,'linked record')),...result.sources.map(sourceSummary),
               button('Explore original records',() => {
                 searchSerial++;
                 selected = r.id;
-                openResult(r.id,r.args,result,view);
-                navigate(0);
+                const event=r.events[panel.dataset.event];
+                const range=[$('start').value,$('end').value].filter(Boolean).join(' – ');
+                const trail=[identity(r),event?.label,event?.utc,range && range+' UTC'].filter(Boolean);
+                openResult(r.id,r.args,result,view,{context:trail.join(' / ')});
               },'primary'));
           }
         }
         block.append(technical(reply));
         b.replaceWith(block);
+        block.scrollIntoView({block:'nearest'});
       } catch (e) {b.after(warn(e.message));b.disabled=false;}
     },'primary'));
   } else if (r.outcome !== 'running') panel.append(warn('Original reply unavailable. Inspection never runs the query.'));
   panel.append(technical(r));
 }
-$('find').oninput = () => {selected=null;monitor();};
+
+for(const field of ['find','start','end']) $(field).oninput=()=>{selected=null;monitor();};
+$('clear').onclick=()=>{$('start').value=$('end').value='';selected=null;monitor();};
+function status() {
+  const running=log.filter(r=>r.outcome==='running').length;
+  const message=paused?'Display paused':disconnected?'Disconnected · current state unknown':running?running+' running':'Connected';
+  $('connection').textContent = message;
+  $('observer').textContent = 'Engineering Skills · '+location.host+' · '+message+
+    (lastObservation?' · Last observation '+utc(lastObservation):'');
+  $('pause').textContent=paused?'Resume display':'Pause display';
+}
+$('pause').onclick=()=>{paused=!paused;status();};
 async function refresh() {
   try {
+    if(paused) return;
     const next = await read('/api/activity');
-    const running = next.filter(r => r.outcome==='running').length;
-    $('connection').textContent = running?'● '+running+' running':'● Local server';
-    const signature = JSON.stringify(next.map(r => [r.id,r.events.length,r.retained]));
+    if(paused) return;
+    disconnected=false;
+    lastObservation=Date.now();
+    for(const id of observed.keys()) if(!next.some(r=>r.id===id)) observed.delete(id);
+    for(const r of next) {
+      const times=observed.get(r.id)||[];
+      while(times.length<r.events.length) times.push(lastObservation);
+      observed.set(r.id,times);
+    }
+    const signature = JSON.stringify(next.map(r => [r.id,r.events.length,r.retained,r.outcome]));
     if (signature !== cachedLog) {
       log = next;
       cachedLog = signature;
       if (view) monitor();
     }
   } catch {
-    $('connection').textContent = 'Disconnected · retrying';
+    disconnected=true;
   } finally {
+    status();
     setTimeout(refresh,400);
   }
 }
+route('home',false);
 refresh();
 catalogs();

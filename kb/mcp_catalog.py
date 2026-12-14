@@ -364,6 +364,18 @@ def coordinator(config, resource_query, data_root=None):
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
+            if name in ('browse','open_record'):
+                from catalog_ranking import browse, PROJECTIONS
+                from catalog_search import open_record, TOOLS
+                alias = args['kb']
+                if alias not in connections:
+                    raise ValueError(catalog.get(alias,{}).get('error','Unknown catalog'))
+                kinds = [TOOLS[t] for t in catalog[alias]['tools'] if t in TOOLS]
+                if name == 'browse':
+                    return browse(connections[alias],alias,kinds,args)
+                if args['kind'] not in kinds or args['kind'] not in PROJECTIONS:
+                    raise ValueError('Record type unavailable')
+                return open_record(connections,operation,records,args,observe)
             if name == 'search_kbs':
                 mode, phrase = authorize(args)
                 if mode != 'local':
@@ -371,7 +383,7 @@ def coordinator(config, resource_query, data_root=None):
                                               and (mode == 'live' or name not in providers)))
                     if live:
                         result = operation(connections, name, args)
-                        return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args), observe)
+                        return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args), observe, args.get('term',''))
             return operation(connections, name, args)
 
         def proof(alias, identifier):
@@ -397,7 +409,7 @@ def serve_catalog(config, resource_query, data_root=None):
         serve(None, dispatch, schemas=CATALOG_TOOLS)
 
 
-def complete_external(result, live, phrase, resource, observe=None):
+def complete_external(result, live, phrase, resource, observe=None, term=None):
     try:
         policy, directory = read_policy()
     except (OSError, ValueError, OverflowError) as exc:
@@ -420,6 +432,9 @@ def complete_external(result, live, phrase, resource, observe=None):
         result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,
                                       source_url=state.get('used_endpoint'), retrieved_at=state.get('retrieved_at')) for row in rows)
+    if term is not None:
+        from catalog_ranking import rank
+        rank(result['matches'], term or phrase)
     complete = (all(s['outcome'].startswith('complete') for s in result['sources'])
                 and all(link['outcome'] == 'resolved' for link in result['links']))
     result['outcome'] = 'complete' if complete else 'incomplete'

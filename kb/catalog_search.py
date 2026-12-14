@@ -2,6 +2,7 @@
 from collections import deque
 import sqlite3
 
+from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
@@ -75,7 +76,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     providers = providers or {}
     selected = requested or [*catalog, *providers]
     term = args.get('term','')
-    queue, known, matches, states, links = deque(), {}, [], [], []
+    known, matches, states = {}, [], []
     resource_sources = [alias for alias, info in catalog.items() if alias in databases and 'get' in info['tools']]
     for alias in selected:
         if alias in PROVIDERS:
@@ -122,7 +123,22 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                     state['match_count'] += 1
                     if key not in known:
                         known[key] = candidate
-                        queue.append(key)
+                # Preserve all legacy hits even when an optional projection fails.
+                if term and kind != 'private':
+                    seen = {node(alias,kind,c) for c in candidates}
+                    for ident, rev in partial_candidates(databases[alias],kind,term):
+                        key = alias,kind,ident,rev
+                        if key in seen:
+                            continue
+                        try:
+                            candidate = resolve(key,databases,dispatch,records)
+                        except ERRORS as problem:
+                            gaps.append(dict(record_type=kind,reason=str(problem)))
+                            continue
+                        matches.append(shaped(key,candidate))
+                        state['match_count'] += 1
+                        if key not in known:
+                            known[key] = candidate
             except ERRORS as error:
                 gaps.append(dict(record_type=kind,reason=str(error)))
         state['outcome'] = 'incomplete' if gaps else 'complete_with_results' if state['match_count'] else 'complete_no_match'
@@ -130,6 +146,16 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
             state['gaps'] = gaps
         if observe:
             observe('Catalog outcome', **state)
+    rank(matches, term)
+    expanded, links = expand(databases,dispatch,records,resource_sources,known,observe)
+    complete = (all(s['outcome'].startswith('complete') for s in states)
+                and all(link['outcome']=='resolved' for link in links))
+    return dict(requested=requested, selected=selected, sources=states, matches=matches, linked=expanded, links=links,
+                skipped=[], outcome='complete' if complete else 'incomplete')
+
+
+def expand(databases,dispatch,records,resource_sources,known,observe):
+    queue, links = deque(known), []
     if observe and queue:
         observe('Follow stored links', origins=len(queue))
     expanded = []
@@ -157,7 +183,17 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                     link.update(outcome='unavailable',reason=str(problem))
         except ERRORS as problem:
             links.append(dict(source=key,outcome='incomplete',reason=str(problem)))
-    complete = (all(s['outcome'].startswith('complete') for s in states)
-                and all(link['outcome']=='resolved' for link in links))
-    return dict(requested=requested, selected=selected, sources=states, matches=matches, linked=expanded, links=links,
-                skipped=[], outcome='complete' if complete else 'incomplete')
+    return expanded, links
+
+
+def open_record(databases,dispatch,records,args,observe):
+    alias,kind = args['kb'],args['kind']
+    key = alias,kind,args['id'],args.get('rev')
+    if observe:
+        observe('Exact record lookup',kb=alias)
+    row = resolve(key,databases,dispatch,records)
+    key = node(alias,kind,row)
+    expanded, links = expand(databases,dispatch,records,[],{key:row},observe)
+    return dict(requested=[alias],selected=[alias],matches=[shaped(key,row)],linked=expanded,links=links,
+                sources=[dict(kb=alias,match_count=1,outcome='complete_with_results')],
+                outcome='complete' if all(e['outcome']=='resolved' for e in links) else 'incomplete')

@@ -1,136 +1,214 @@
-# Engineering Skills local interface implementation plan
+# Engineering Skills browser and MCP monitor · implementation plan
 
-## Current server
+## Current behavior and scope
 
-The portable checkout supplies commit `4b991b6`. Local commit `2c248f5` applies both files from the `4f0d6ab` patch. The Git index matches both output object names in the diff. The archive supplies no commit object for `4f0d6ab`.
+Codex checked the clean branch `ui/local-explorer` at `951d47a757e33010cd35cff0cd3e2408bde56658` on 14 December 2026. All three database digests matched the previous receipts. [Home](../kb/ui/index.html) lists catalogs without browse actions. [Catalog search](../kb/catalog_search.py) appends matches in source and type order. [Resource discovery](../kb/resource_store.py) uses full tokens or exact fields. The local coordinator returned 25 hits for `foot` but no resources and zero for `foot press`. All four example IDs resolved here. These observations cannot determine what failed on Leo’s installation.
 
-Server observations
+Leo assigns green to user actions and purple to actual Model Context Protocol (MCP) activity. One server, coordinator, graph renderer, reader and journal support both destinations. Green starts at Home and permits browsing, searching and inspecting the reader’s own queries. Purple starts at MCP Live or History. It accepts no independent KB search. Its query, results, record, graph and proof all belong to a specific observed request. Browser actions never appear as agent calls. The earlier server and monitor plan remains in Git at the starting commit.
 
-1. [Catalog](../kb/mcp_catalog.py#L344) opens query-only connections and dispatches local reads and outbound futures. [Standard input and output](../kb/resource_mcp.py#L63) serves Model Context Protocol (MCP) version `2025-06-18`. The installed Python SDK `1.29.0` supports `2025-11-25`. [Provider imports](../kb/external_sources.py#L7) currently require RDFLib even for local SQLite reads. This computer lacks RDFLib.
-2. [Catalog search](../kb/catalog_search.py#L21) supplies directed links, ordered premises and separate match and expansion lists. [Proof reader](../kb/reasoning.py#L375) supplies stored rule versions. The tracked records confirm the B2 result, the writing example and two immediate CIDOC premises. The supplied patch receipt supersedes the earlier NASA failure in the revised review.
-3. The existing server sends final replies. Neither the review illustrations nor earlier tests supply session history.
+## Inputs and standards
 
-## Proposition for implementation
+1. Original 17-page review and companion Graph workbench and Context trail workflows. Pages 1 and 17 define scope and review choices. Pages 2–16 map to the checks below.
+2. Revised 12-page review and five companion files. Pages 1–3 supply the content hierarchy, evidence boundaries and historic NASA failure. The current NASA read supplies both links and three citations.
+3. [MCP June transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [November transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) govern HTTP sessions, negotiation and loopback checks. Keep the native stdio command. Distinguish session identity from a request number. Display no bearer session tokens.
+4. [SQLite FTS5 section 5.1.1](https://www.sqlite.org/fts5.html#the_bm25_function) describes length normalization. Separate indexes have different statistics. Compute a single BM25 ranking over the direct result set for each query, with positive inverse document frequency, saturation 1.2 and length coefficient 0.75. Keep source scope and linked evidence independent of rank.
+5. [RDF triples](https://www.w3.org/TR/rdf11-concepts/#section-triples), [OWL rule semantics](https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules) and [WCAG 2.2](https://www.w3.org/TR/WCAG22/#dragging-movements) guide directed labels, stored premises and alternatives to dragging.
 
-The dependency order follows the data flow from dispatch to observations to rendering to end-to-end checks. Codex will write, review and correct this work on `ui/local-explorer`. The work excludes builds, database copies, writes, provider trials, publication and changes to other checkouts.
+## Implementation and acceptance checks
 
-
-## 1. **Server shares the coordinator between browser and MCP**
-
-**What**
-
-One loopback process serves the browser and Streamable HTTP. The existing standard input and output command remains available.
-
-**Why**
-
-Agents and people need the same catalog behavior and observation boundary.
-
-**Goal**
-
-Both clients obtain the same results for the same arguments.
-
-**Inputs**
-
-1. Catalog tool schemas and the existing resource query.
-2. Issuer transport specifications for [June](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [November](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), checked 14 December 2026.
-
-**How**
-
-1. Isolate the RDFLib import in the local file reader. Extract a context manager from `kb/mcp_catalog.py`. Keep SQLite work on its owning thread and let provider futures complete independently.
-2. Add `kb/local_ui.py` and optional web dependencies in `pyproject.toml`. Use the SDK at `/mcp`, static assets at `/`, and a read-only browser tool endpoint. Check Host and Origin. Bind to `127.0.0.1`.
-3. Pass caller arguments through the existing validator. Leave source selection to the caller. Omission retains the catalog default.
-
-**Expected output**
-
-The native launcher and an SDK client each initialize, list tools and query the tracked catalog. A foreign origin fails before dispatch.
+The dependency order follows catalog access, result identity, graph and reading controls, observation, then browser verification. Each point states the entry, current gap, intended action, evidence and check. Codex will make local commits only.
 
 
-## 2. **Explorer presents the result and its evidence**
+## 1. **Home opens each knowledge base without a search**
 
-**What**
+**What and why**
 
-One Explore screen combines the workbench and context trail in `kb/ui/`.
+Green Home replaces passive labels with catalog entries. A reader can start without knowing a term. Original pages 1, 2, 7 and revised page 12 supply the entry workflow.
 
-**Why**
+**Inputs and actions**
 
-A reader needs to inspect another record without losing the question, original result or graph origin.
+1. Use `list_kbs` and fixed read-only projections in the shared coordinator. Page through stable record identities by available kind. Count actual rows. Distinguish an empty catalog, an unreadable catalog and an unavailable record.
+2. Open a selected identity through the existing exact resolver and link expansion. Preserve source, kind, page and scroll position. Return to Browse without another lookup.
 
-**Goal**
+**Expected output and check**
 
-Readers can trace both NASA relationships and two levels of the stored proof.
-
-**Inputs**
-
-1. Revised figures 4–9 and 12, original graph and trail workflows, and the five companion files.
-2. [RDF triples](https://www.w3.org/TR/rdf11-concepts/#section-triples) and [OWL 2 Profiles, section 4.3](https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules), checked 14 December 2026.
-
-**How**
-
-1. Keep all matches and linked records. Render resource goals, conditions, equations, passage summaries, statements and fact triples beside issuer links and locators. Collapse machine fields under Technical details.
-2. Key records by catalog, kind, identity and revision. Draw directed links from source to target. Label premise order and separate direct evidence from support. Show rule versions from stored traces. Change depth locally. Preserve origin, selection history and the initiating request.
-3. Retain incomplete outcomes. Allow explicit exact reads of known missing targets as separate operations with their own provenance. Never infer missing edges.
-
-**Expected output**
-
-Browser checks compare the B2 inputs and pressure, writing passage, NASA chain, citations and CIDOC premises against the same local records.
+From a fresh Home page open Engineering, Ontology Engineering and Controlled Language. Select an actual record in each with the search box empty. Test page changes, Back, empty and unavailable sources.
 
 
-## 3. **Monitor draws each observed call and retains its log and reply**
+## 2. **Shared search ranks partial terms**
 
-**What**
+**What and why**
 
-Live activity and History share a per-request call graph and a chronological log. The inspector at `3f59aa2` shows events only. This revision adds graph navigation to [the inspector](../kb/ui/app.js) and [its layout](../kb/ui/style.css).
+Green Search owns the editable query. Purple shows the original query and its supplied source list. Original pages 2, 4, 9 and 11 require readable results. Full keyword tokens omit partial resources.
 
-**Why**
+**Inputs and actions**
 
-A reader needs to see which tool the client called and which operations the tool reached. Timestamps alone cannot establish ownership. Knowledge base relationships and stored proof describe records separately.
+1. Extend `search_kbs` in `kb/catalog_search.py` with partial candidates from existing read-only fields. Keep legacy keyword, substring, aliases, exact IDs, pinned revisions and private-source checks. Match all space-separated fragments. Keep the existing default and every named source.
+2. Rank the union of direct matches after source collection, including available provider rows. Resolve ties by identity. Never prune or rerank the linked list. Show matching excerpts and retain every page.
+3. Preserve exact source tools and browser/MCP parity. Do not create an index or write a database.
 
-**Goal**
+**Expected output and check**
 
-A reader sees a running call, selects its source, inspects the corresponding events and opens the final reply without replay.
-
-**Inputs**
-
-1. The existing [session journal](../kb/local_ui.py) identifies the client type, tool, arguments, request, elapsed milliseconds, outcome and retained reply.
-2. [Catalog search](../kb/catalog_search.py) and [provider dispatch](../kb/mcp_catalog.py) report source events and the start of link expansion to that request.
-
-**How**
-
-1. Draw the client-to-tool arrow for the selected request. Attach only the source operations and link expansion that its own journal reports. Group source events by operation and source. Never connect sibling operations by time or infer a provider network call from a lookup.
-2. Refresh the graph with the existing activity feed. Show running and final tool states. Where the journal supplies only a start event, identify that observation without assigning an end time.
-3. Let the reader select a node to open its log entries and retain that selection across updates. Keep the complete event list, unknown counts, unavailable replies and bounded history. Preserve original replies and the return path from Explore. Exclude private reasoning and separate processes.
-4. Extend the gated Chromium and MCP test in `tests/test_local_ui.py`. Check actual edges before and after release, event selection in both views, final reply equality and the request count. Repeat browser parity and Host and Origin checks.
-
-**Expected output**
-
-Chromium shows the client, tool and catalog search during a paused local lookup. The completed graph adds the observed expansion. History presents the same relationships. Selecting nodes and reading the original reply issue no tool calls.
+Find footing records with `foot` and `foot press`. Repeat to compare rank and ties. Check exact ID, no match, errors, all-local and explicit sources, incomplete sources and a reference BM25 calculation.
 
 
-## 4. **Verification checks the local entry points and packages the changes**
+## 3. **Green workbench exposes graph controls**
 
-**What**
+**What and why**
 
-Exercise the launch command, browser and MCP clients. Document the handoff.
+Original page 2 and revised pages 5–6 require navigable neighborhoods. The current column diagram lacks a viewport, hover and selectable edges.
 
-**Why**
+**Inputs and actions**
 
-Leo needs a repeatable local review with evidence for the current checkpoint.
+1. Enter from Browse, Search or an example. Draw radial nodes and directed, named edges from the actual `links`. Distinguish origin ring, selection, preview, unavailable target and no links. Keep matches and linked records accessible separately.
+2. Preview on pointer entry and restore on exit. Select a list item or node to pin it. Select an edge to read both endpoints. Support drag, directional buttons, zoom and Center viewport. Expand a single branch or increase depth. Keep existing positions stable.
+3. Open as origin and restore earlier origin, focus and viewport on Back.
 
-**Goal**
+**Expected output and check**
 
-Local checks establish coverage and identify exclusions.
+Start without a term, follow a real chain two levels, inspect an edge, move the viewport, change origin and restore it. Verify preview and selection independently.
 
-**Inputs**
 
-1. Three tracked SQLite files and their initial SHA-256 values.
-2. Existing focused tests and new `tests/test_local_ui.py` integration checks.
+## 4. **Purple Context trail keeps the MCP request**
 
-**How**
+**What and why**
 
-1. Exercise the native launcher and Streamable HTTP. Compare exact source reads and stored proof with the catalog.
-2. Exercise browser selection, depth, technical disclosure, activity and history. Use an isolated fixture for partial responses. Check independent recovery and database hashes.
-3. Review scoped diffs. Save local commits, patch ZIP checkpoints and a Markdown handoff with commands and test receipts.
+Original page 9 and revised pages 7–9 show record reading within a context. The existing inspector sends every reply into the same green workspace.
 
-**Expected output**
+**Inputs and actions**
 
-Each ZIP contains only scoped changes from the patch baseline. The handoff identifies commands, versions, results, limitations and commit subjects. No check implies author acceptance.
+1. Start in purple Live or History, select the observed MCP request and open its retained result. Keep query, outcome, source context, event, and route visible beside the reader. Keep green state independently.
+2. Open the graph, a statement or a passage. Toggle Technical details without hiding the citation. Return to the exact source request. A separate exact read of a named unresolved target must carry a later-read label. Never replace the original.
+
+**Expected output and check**
+
+Trace NASA, a source and a passage from retained replies. Return to the same event and original green query. Exercise the historical missing-target state with a labeled fixture.
+
+
+## 5. **Purple dense graph distinguishes neighbors**
+
+**What and why**
+
+Original page 16 needs distinct endpoints despite identical titles. Some existing passage titles repeat.
+
+**Inputs and actions**
+
+1. Use the same graph and keyed record list for a retained MCP result. Show KB, kind, locator and revision for disambiguation. Keep full identities in Technical details. Support incoming and outgoing edge selection and branch expansion.
+2. Keep all rows reachable when the canvas shows only the current neighborhood. Restore previous graph state from the trail.
+
+**Expected output and check**
+
+Open two distinct same-title records in real evidence and a synthetic dense case. Verify endpoint identity, expansion and return.
+
+
+## 6. **Home examples open exact content and sources**
+
+**What and why**
+
+Revised pages 4, 7 and 9 require the B2 inputs, result, writing example and citation before metadata. The old cards depended on search success.
+
+**Inputs and actions**
+
+1. Resolve each card directly against its current KB and identity. Use its pinned revision when applicable. Attach lookup errors to the card and keep other cards usable.
+2. Present actual scope, source, units, equation, example and available checks. Keep IDs, raw values and hashes behind Technical details.
+
+**Expected output and check**
+
+Use the ordinary launch command and fresh pages for all four examples. Verify the B2 publisher link and page, language passage and closed disclosure. Simulate one missing record and open another.
+
+
+## 7. **Both readers inspect stored proof**
+
+**What and why**
+
+Original pages 6 and 13 and revised pages 5–6 require rule revision and ordered premises. Execution logs cannot establish an inference.
+
+**Inputs and actions**
+
+1. Follow premise links in recorded order from the selected conclusion. Preserve each missing position. Use the existing proof reader for explicit additional evidence and show the rule revision and available citations. Keep separate derivations distinct when supplied. The tracked trace schema keys one rule per fact.
+2. Keep the record visible when proof is absent. Restore the green graph or purple request without replay.
+
+**Expected output and check**
+
+Follow the custody conclusion through two levels in both contexts. Check premise order, citation, no-proof and missing-premise states. Compare with underlying stored evidence.
+
+
+## 8. **Live displays observed operations by caller**
+
+**What and why**
+
+Original pages 3 and 10 and revised page 11 require a live observer with timing and event navigation. The journal already draws calls but lacks pause, scoped session display and observation time.
+
+**Inputs and actions**
+
+1. Keep the green route for the reader’s requests. Purple lists only actual HTTP MCP calls. Use the SDK session identity when available, request identity, query, source list and server times. Preserve compatibility for unscoped requests.
+2. Show server, last observation in UTC, call graph, timing, node selection and exact event. Draw only recorded ownership. Display start-only observations as such. Pause display without affecting work. Mark current state unknown on disconnect and retain the last observation.
+
+**Expected output and check**
+
+Gate a local HTTP MCP lookup. Select a live source, pause, release, resume, disconnect and reconnect. Check exact events, scoped duplicate request numbers, final outcomes and green activity.
+
+
+## 9. **Each workspace preserves mixed results**
+
+**What and why**
+
+Original pages 4 and 11 and revised page 10 require usable records alongside incomplete sources. A missing response cannot establish zero matches.
+
+**Inputs and actions**
+
+1. Use source outcomes, delivered counts, gaps and requested versus selected sources from the original reply. Keep successes open beside errors and make all rows reachable.
+2. Show separate diagnostics only under their own observed request. Preserve the purple trail and green search independently.
+
+**Expected output and check**
+
+Exercise a local unavailable alias and labeled mixed and timeout fixtures. Compare incomplete zero delivered rows with a completed no-match reply.
+
+
+## 10. **History locates an exact log event**
+
+**What and why**
+
+Original pages 5 and 12 require time and session navigation. Existing free text omits time intervals and exact event observations.
+
+**Inputs and actions**
+
+1. Search each caller’s retained activity by UTC interval, session, request and event. Display actual retained coverage separately from the chosen range. Show event message, recorded time and browser observation time.
+2. Preserve range and selection through the reply route. Distinguish empty history, no matching event, missing original and disconnected observer.
+
+**Expected output and check**
+
+Find an actual MCP call by session and time. Inspect an event and restore it after opening its reply. Repeat in green for an own query.
+
+
+## 11. **Inspector opens retained replies without replay**
+
+**What and why**
+
+Original pages 5, 12–13 and revised page 10 require the original result and evidence. A fresh lookup cannot substitute for it.
+
+**Inputs and actions**
+
+1. Read retained arguments, reply and outcome using the existing journal endpoints. Open the exact retained revision. Keep the original visible if a record or proof cannot open.
+2. Keep explicit later reads separate. Restore the query, result list, graph and event on return.
+
+**Expected output and check**
+
+Compare the original structured reply with the SDK response and count requests before and after inspection. Verify missing replies and unavailable evidence independently.
+
+
+## 12. **Cross-screen tests and local launch**
+
+**What and why**
+
+Original pages 7–8 and 14–15 and revised page 12 join the workflows. Green Home, Browse, Search and own activity stay separate from purple MCP Live, History and original replies. Labels distinguish stored relationships, proof and observed calls independently of color.
+
+**Inputs and actions**
+
+1. Apply the scoped diff to a clean Git checkout at `951d47a`. Use Linux or Linux under Windows with the tracked KBs, Python 3.12 and uv. The environment owner can provision the declared UI requirements with `uv sync --extra ui` on a fresh installation. Agents install nothing. The existing shared environment needs no sync.
+2. From the root run `uv run --no-project --offline --no-cache "$(command -v python)" -B kb/local_ui.py` with the prepared environment active. Open `http://127.0.0.1:8765/` and point the MCP client to `http://127.0.0.1:8765/mcp`. Keep native stdio independent.
+3. Exercise the public entry points in Chromium and SDK tests. Capture actual screens. Verify Host, Origin, caller scope, exact reads, failure recovery, no replay, all three database hashes and patch replay. No database copy, build, external provider, benchmark or publication.
+
+**Expected output and check**
+
+Commit scoped changes and deliver the plan, handoff, test receipts, browser images and patch privately. Report unverified installation conditions separately. The checks do not establish Leo’s own acceptance.

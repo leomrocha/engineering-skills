@@ -6,6 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -26,7 +27,9 @@ from resource_mcp import tool_error, tool_result, tools_list, validate_arguments
 from resources import query
 
 ASSETS = Path(__file__).with_name('ui')
-BROWSER_TOOLS = {**CATALOG_TOOLS, 'proof': ('Inspect stored proof', 'kb id', 'kb id')}
+BROWSER_TOOLS = {**CATALOG_TOOLS,
+                 'browse': ('Browse a local catalog', 'kb kind offset', 'kb'),
+                 'open_record': ('Read a record and its links', 'kb kind id rev', 'kb kind id'), 'proof': ('Inspect stored proof', 'kb id', 'kb id')}
 
 
 class Journal:
@@ -38,10 +41,10 @@ class Journal:
         self.replies = OrderedDict()
         self.size = 0
 
-    def begin(self, origin, tool, args, rpc_id):
+    def begin(self, origin, tool, args, rpc_id, session=None):
         key = uuid4().hex
         with self.lock:
-            self.entries[key] = dict(id=key, origin=origin, tool=tool, args=args, rpc_id=rpc_id,
+            self.entries[key] = dict(id=key, origin=origin, tool=tool, args=args, rpc_id=rpc_id, session=session,
                                      started=datetime.now(timezone.utc).isoformat(),
                                      events=[], outcome='running', retained=False)
         return key
@@ -102,6 +105,8 @@ def application(port):
     server = Server('engineering-resource-reader', version='1')
     manager = StreamableHTTPSessionManager(server, stateless=True, json_response=True,
                                            security_settings=security)
+    sessions = StreamableHTTPSessionManager(server, json_response=True, security_settings=security,
+                                            session_idle_timeout=1800)
     journal = Journal()
     pending = set()
 
@@ -114,18 +119,18 @@ def application(port):
             catalog = coordinator(None, query)
             app.state.dispatch, app.state.proof = await app.state.run(catalog.__enter__)
             try:
-                async with manager.run():
+                async with manager.run(), sessions.run():
                     yield
             finally:
                 await asyncio.gather(*pending, return_exceptions=True)
                 await app.state.run(lambda: catalog.__exit__(None, None, None))
 
-    async def execute(origin, name, args, rpc_id):
-        key = journal.begin(origin, name, args, rpc_id)
+    async def execute(origin, name, args, rpc_id, session):
+        key = journal.begin(origin, name, args, rpc_id, session)
         start = monotonic()
 
         def event(label, **fields):
-            return dict(label=label, ms=round((monotonic() - start) * 1000, 2), **fields)
+            return dict(label=label, utc=datetime.now(timezone.utc).isoformat(), ms=round((monotonic() - start) * 1000, 2), **fields)
 
         def observe(label, **fields):
             journal.event(key, event(label, **fields))
@@ -146,7 +151,7 @@ def application(port):
             if isinstance(value, Future):
                 value = await asyncio.wrap_future(value)
             reply = await asyncio.to_thread(tool_result, value)
-            outcome = value['outcome'] if name == 'search_kbs' else 'complete'
+            outcome = value['outcome'] if name in ('search_kbs','open_record') else 'complete'
             final = event('Reply ready', outcome=outcome)
             if name == 'search_kbs':
                 final.update(matches=len(value['matches']), links=len(value['links']),
@@ -158,9 +163,9 @@ def application(port):
         journal.finish(key, final, reply, outcome, size)
         return dict(id=key, reply=reply)
 
-    async def call(origin, name, args, rpc_id=None):
+    async def call(origin, name, args, rpc_id=None, session=None):
         # A client disconnect must not leave an active query in the journal forever.
-        task = asyncio.create_task(execute(origin, name, args, rpc_id))
+        task = asyncio.create_task(execute(origin, name, args, rpc_id, session))
         pending.add(task)
         task.add_done_callback(pending.discard)
         return await asyncio.shield(task)
@@ -171,12 +176,46 @@ def application(port):
 
     @server.call_tool(validate_input=False)
     async def invoke(name, arguments):
-        result = await call('MCP', name, arguments, server.request_context.request_id)
+        context = server.request_context
+        token = context.request.headers.get('mcp-session-id') if context.request else None
+        # Never expose a transport token through the browser's inspection API.
+        session = sha256(token.encode()).hexdigest()[:16] if token else None
+        result = await call('MCP', name, arguments, context.request_id, session)
         return types.CallToolResult(**result['reply'])
 
     class Transport:
         async def __call__(self, scope, receive, send):
-            await manager.handle_request(scope, receive, send)
+            # Support existing stateless calls as well as SDK-negotiated sessions.
+            if Headers(scope=scope).get('mcp-session-id'):
+                return await sessions.handle_request(scope, receive, send)
+            if scope['method'] == 'POST':
+                chunks = bytearray()
+                while True:
+                    message = await receive()
+                    if message['type'] == 'http.disconnect':
+                        return
+                    chunks.extend(message.get('body', b''))
+                    if len(chunks) > manager.max_request_body_size:
+                        return await PlainTextResponse('Request too large',413)(scope,receive,send)
+                    if not message.get('more_body'):
+                        break
+                try:
+                    payload = json.loads(chunks)
+                except (ValueError, UnicodeError):
+                    payload = None
+                initial = isinstance(payload,dict) and payload.get('method') == 'initialize'
+                body = bytes(chunks)
+
+                async def replay_body():
+                    nonlocal body
+                    if body is None:
+                        return await receive()
+                    data, body = body, None
+                    return dict(type='http.request',body=data,more_body=False)
+
+                transport = sessions if initial else manager
+                return await transport.handle_request(scope, replay_body, send)
+            return await manager.handle_request(scope, receive, send)
 
     async def browser(request):
         if request.headers.get('content-type', '').split(';')[0] != 'application/json':

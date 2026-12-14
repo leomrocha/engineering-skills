@@ -32,18 +32,24 @@ FACT = 'fact-45eb95e104fec10b97e15359'
 
 
 @asynccontextmanager
-async def launch(gate=None):
+async def launch(gate=None, ordinary=False):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
+    if ordinary:
+        port = 8765
     url = f'http://127.0.0.1:{port}'
     if gate:
         server = uvicorn.Server(uvicorn.Config(application(port), host='127.0.0.1',
                                                 port=port, log_level='warning', access_log=False))
         task = asyncio.create_task(server.serve())
     else:
-        process = await asyncio.create_subprocess_exec(sys.executable, '-B', 'kb/local_ui.py',
-                                                       '--port', str(port), cwd=ROOT)
+        command = [sys.executable, '-B', 'kb/local_ui.py']
+        if ordinary:
+            command = ['uv','run','--no-project','--offline','--no-cache',shutil.which('python'),*command[1:]]
+        else:
+            command.extend(['--port', str(port)])
+        process = await asyncio.create_subprocess_exec(*command, cwd=ROOT, start_new_session=True)
     try:
         async with httpx.AsyncClient(base_url=url, trust_env=False, timeout=30) as client:
             for _ in range(200):
@@ -75,7 +81,8 @@ async def launch(gate=None):
             server.should_exit = True
             await task
         elif process.returncode is None:
-            process.terminate()
+            import signal
+            os.killpg(process.pid, signal.SIGTERM)
             await process.wait()
 
 
@@ -215,7 +222,7 @@ class Interface(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(catalog_search,'resolve',pause):
             async with launch(release) as (client,page,mcp):
-                await page.get_by_text('Live activity',exact=True).click()
+                await page.locator('#purple').click()
                 pending = asyncio.create_task(tool(mcp,'search_kbs',NASA))
                 panel = page.locator('#inspector')
                 graph = panel.locator('.call-graph')
@@ -241,6 +248,11 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                     await expect(marked).to_have_count(1)
                     await expect(marked).to_contain_text('Catalog search')
                     await expect(marked).to_have_attribute('open','')
+                    await page.locator('#pause').click()
+                    await expect(page.locator('#observer')).to_contain_text('Display paused')
+                    if os.getenv('UI_EVIDENCE'):
+                        await panel.evaluate('p=>p.scrollTop=0')
+                        await page.screenshot(path=os.path.join(os.environ['UI_EVIDENCE'],'08-live.png'))
                     self.assertFalse(pending.done())
                     log = (await client.get('/api/activity')).json()
                     active = log[0]
@@ -248,6 +260,8 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 finally:
                     release.set()
                 result = await pending
+                await expect(tool_node).to_contain_text('Running')
+                await page.locator('#pause').click()
                 await expect(panel).to_contain_text('Reply ready')
                 finished = (await client.get('/api/activity')).json()[0]
                 self.assertEqual(finished['id'],active['id'])
@@ -265,6 +279,11 @@ class Interface(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([e['label'] for e in finished['events']], [
                     'Request received','Dispatch query','Catalog search','Catalog outcome',
                     'Follow stored links','Reply ready'])
+                await page.route('**/api/activity',lambda route:route.abort())
+                await expect(page.locator('#observer')).to_contain_text('current state unknown')
+                await page.unroute('**/api/activity')
+                await expect(page.locator('#observer')).to_contain_text('Connected')
+                await expect(source).to_have_attribute('aria-pressed','true')
                 await page.get_by_text('History',exact=True).click()
                 await check_edges(final_edges)
                 await graph.locator('[data-kind=client]').click()
