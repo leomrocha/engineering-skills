@@ -14,7 +14,7 @@ BUILD = ROOT / 'installers/native/build.py'
 class NativeMarketplace(unittest.TestCase):
     def test_host_layouts_share_read_only_catalog_launcher(self):
         with tempfile.TemporaryDirectory() as folder:
-            work = Path(folder)
+            work = Path(folder).resolve()  # macOS: /var links to /private/var; build.py refuses a linked parent
             registrations = []
             for host, suffix, marketplace in [
                 ('codex', '.codex-plugin', '.agents/plugins'),
