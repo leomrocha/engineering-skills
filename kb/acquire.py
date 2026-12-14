@@ -15,6 +15,24 @@ holds no byte, or when the command cannot read the file at --path, the command w
 "status": "invalid-source" and "reason" (the cause as text, for example "HTTP status 404" or "empty file"). sha256
 is then null when no readable file exists. The command prints the result and exits with code 2. A later call that
 reads the file removes both keys. An entry without the mark holds neither key. No database row holds the mark.
+Archive: a file whose name ends with one of ARCHIVE_SUFFIXES (.zip, .tgz, .tar.gz, .tar.bz, .tar.bz2, .7z) is an
+archive. After the entry of the archive gets its sha256, the command unpacks the archive into the folder beside it
+whose name is the archive name without the suffix (Loinc_2.83.zip -> Loinc_2.83/). Each regular file of the archive
+becomes one entry of the source list: the id ARCHIVE_ID--MEMBER with '--' for each '/' of the member name
+(member_id: A1 and rules/x.json give A1--rules--x.json), the path of the unpacked file, its sha256, the title,
+publisher, edition, url, download_url and licence of the archive entry, and the keys archive (the id of the archive
+entry) and member (the member name without '.' parts and empty parts). The archive entry gets the key unpacked (the
+folder, stored like path). A folder member gives no entry. The command writes no file and no entry for a member with
+an absolute name, a drive name, a '..' part, a link, another kind than a regular file, a name that repeats an
+earlier name after Unicode NFC normalization and case folding, a parent path that is a file, or an id of an entry of
+another source: the result lists it under refused with the reason, and stderr gets one line per refused member. The
+exit code stays 0 for refused members. An existing unpacked file stays as it is: the command reads its sha256, and
+the result gives differs true when the member has other bytes. A read failure of the archive or of one member gives
+the archive entry the invalid source mark with the reason "unpack failed: ...". The environment holds no 7z reader:
+a .7z archive gets the mark with the reason "unpack failed: no 7z reader in the environment". A member entry of an
+earlier call that the call does not give again gets the mark with the reason "member absent from the archive" or
+"archive is an invalid source"; the result lists it under marked_members. The keys archive, member and unpacked
+appear only in the entries that hold a value for them. The command sets no size limit and no member count limit.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
        [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT]
 """
@@ -24,13 +42,17 @@ import hashlib
 import http.client
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import ssl
+import stat
 import sys
+import tarfile
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 LIMIT = 64 * 1024**2
 INVALID_SOURCE = 'invalid-source'  # value of the key status of an entry whose file code cannot download or read
@@ -118,12 +140,13 @@ def acquire(url, save=None):
 ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'sha256',
                 'extraction')
 MARK_FIELDS = ('status', 'reason')  # keys of the invalid source mark; an entry holds them only with the mark
+ARCHIVE_FIELDS = ('archive', 'member', 'unpacked')  # keys of an archive entry and of its member entries
 
 
 def entry_record(entry):
-    """The keys of ENTRY_FIELDS of entry, and the keys of MARK_FIELDS that hold a value."""
+    """The keys of ENTRY_FIELDS of entry, and the keys of MARK_FIELDS and ARCHIVE_FIELDS that hold a value."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
-    record.update({key: entry[key] for key in MARK_FIELDS if entry.get(key) is not None})
+    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS if entry.get(key) is not None})
     return record
 
 
@@ -191,15 +214,197 @@ def write_source_list(list_file, entries):
 
 def upsert_entry(list_file, entry):
     """Add the entry, or replace the entry with the same id. Returns 'added' or 'updated'."""
+    return upsert_entries(list_file, [entry])[0]
+
+
+def upsert_entries(list_file, new_entries):
+    """Add each entry, or replace the entry with the same id, in one write of the source list.
+    Returns one action per entry: 'added' or 'updated'."""
     entries = read_source_list(list_file)
-    for index, old in enumerate(entries):
-        if old['id'] == entry['id']:
-            entries[index] = entry
-            write_source_list(list_file, entries)
-            return 'updated'
-    entries.append(entry)
+    index = {entry['id']: number for number, entry in enumerate(entries)}
+    actions = []
+    for entry in new_entries:
+        if entry['id'] in index:
+            entries[index[entry['id']]] = entry
+            actions.append('updated')
+        else:
+            index[entry['id']] = len(entries)
+            entries.append(entry)
+            actions.append('added')
     write_source_list(list_file, entries)
-    return 'added'
+    return actions
+
+
+def stored_path(destination, list_file):
+    """The value of the key path for the file destination: relative to the folder of the source list, or absolute
+    when the file or the source list lies outside the repository root and the relative path starts with '..'."""
+    destination = Path(destination).absolute()
+    list_dir = Path(list_file).absolute().parent
+    stored = os.path.relpath(destination, list_dir)
+    if stored.startswith('..') and not (inside(destination, ROOT) and inside(list_dir, ROOT)):
+        stored = str(destination)
+    return stored
+
+
+ARCHIVE_SUFFIXES = ('.tar.bz2', '.tar.bz', '.tar.gz', '.tgz', '.zip', '.7z')  # longest suffix first
+
+
+class UnpackFailed(ValueError):
+    """The archive cannot be read. The message is the reason of the invalid source mark."""
+
+
+def archive_suffix(path):
+    """The archive suffix of the file name of path (lowercase match), or None."""
+    name = Path(path).name.lower()
+    return next((suffix for suffix in ARCHIVE_SUFFIXES if name.endswith(suffix) and len(name) > len(suffix)), None)
+
+
+def unpack_folder(archive):
+    """The folder of the unpacked files: the archive name without its suffix, beside the archive."""
+    archive = Path(archive)
+    return archive.with_name(archive.name[:-len(archive_suffix(archive))])
+
+
+def member_parts(name):
+    """The path parts of the member name, or the reason to refuse the member."""
+    text = name.replace('\\', '/')
+    if '\x00' in text:
+        return None, 'name holds a NUL character'
+    if text.startswith('/'):
+        return None, 'absolute name'
+    if len(text) > 1 and text[1] == ':':
+        return None, 'drive name'
+    parts = [part for part in PurePosixPath(text).parts if part not in ('', '.')]
+    if '..' in parts:
+        return None, "name holds a '..' part"
+    if not parts:
+        return None, 'empty name'
+    return parts, None
+
+
+def archive_members(archive):
+    """Yield (name, kind, open_member) for each member of the archive. kind is 'file', 'folder', 'link' or 'other'.
+    open_member() returns a binary stream of a member of kind 'file'. UnpackFailed for an archive that the
+    environment cannot read."""
+    suffix = archive_suffix(archive)
+    try:
+        if suffix == '.zip':
+            with zipfile.ZipFile(archive) as bundle:
+                for info in bundle.infolist():
+                    mode = info.external_attr >> 16
+                    if info.is_dir():
+                        kind = 'folder'
+                    elif stat.S_ISLNK(mode):
+                        kind = 'link'
+                    elif stat.S_IFMT(mode) in (0, stat.S_IFREG):  # 0: the archive gives no file type
+                        kind = 'file'
+                    else:
+                        kind = 'other'
+                    yield info.filename, kind, (lambda info=info: bundle.open(info))
+        elif suffix == '.7z':
+            raise UnpackFailed('no 7z reader in the environment')
+        else:
+            with tarfile.open(archive, 'r:*') as bundle:
+                for member in bundle:
+                    if member.isdir():
+                        kind = 'folder'
+                    elif member.issym() or member.islnk():
+                        kind = 'link'
+                    elif member.isfile():
+                        kind = 'file'
+                    else:
+                        kind = 'other'
+                    yield member.name, kind, (lambda member=member: bundle.extractfile(member))
+    except UnpackFailed:
+        raise
+    except (zipfile.BadZipFile, tarfile.TarError, EOFError, OSError, RuntimeError, NotImplementedError) as error:
+        raise UnpackFailed(str(error) or type(error).__name__) from error
+
+
+def write_member(stream, destination):
+    """Write the bytes of stream to destination through a temporary file in its folder; return the sha256.
+    os.link fails when the destination appeared meanwhile: no file is replaced."""
+    digest = hashlib.sha256()
+    temporary = tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.unpack-', delete=False)
+    try:
+        with temporary:
+            while chunk := stream.read(65536):
+                digest.update(chunk)
+                temporary.write(chunk)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.link(temporary.name, destination)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
+    return digest.hexdigest()
+
+
+def member_id(archive_id, member):
+    """The source-list id of a member: the archive id, '--' and the member name with '--' for each '/'.
+    The build uses an id as a file name: the id holds no '/'. Example: A1 and rules/x.json give A1--rules--x.json."""
+    return f"{archive_id}--{member.replace('/', '--')}"
+
+
+def member_digest(stream):
+    """SHA-256 of the bytes of stream."""
+    digest = hashlib.sha256()
+    while chunk := stream.read(65536):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def unpack(archive):
+    """Unpack the archive into unpack_folder(archive). Returns (folder, files, refused). files lists
+    {member, path, sha256, written, differs} for each regular file: written is False for a file that existed,
+    differs is True when that file has other bytes than the member. refused lists {member, reason}.
+    UnpackFailed for an archive or a member that the environment cannot read."""
+    folder = unpack_folder(archive)
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise UnpackFailed(f'unpack folder is no plain folder: {folder}')
+    folder.mkdir(exist_ok=True)
+    files, refused, seen = [], [], set()
+    for name, kind, open_member in archive_members(archive):
+        if kind == 'folder':
+            continue
+        parts, reason = member_parts(name)
+        # One key per name on a disk that ignores case or Unicode normalization (APFS, NTFS).
+        key = unicodedata.normalize('NFC', '/'.join(parts)).casefold() if parts else None
+        if reason is None and kind == 'link':
+            reason = 'link member'
+        elif reason is None and kind == 'other':
+            reason = 'member is no regular file'
+        elif reason is None and key in seen:
+            reason = 'repeated member name'
+        if reason is not None:
+            refused.append(dict(member=name, reason=reason))
+            continue
+        member = '/'.join(parts)
+        seen.add(key)
+        destination = folder.joinpath(*parts)
+        # resolve() follows an existing link of a parent folder: the check runs before mkdir creates a folder.
+        if not inside(destination, folder):
+            refused.append(dict(member=name, reason='path leaves the unpack folder'))
+            continue
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        except (FileExistsError, NotADirectoryError):
+            refused.append(dict(member=name, reason='a parent path is a file'))
+            continue
+        if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+            refused.append(dict(member=name, reason='existing path is no regular file'))
+            continue
+        try:
+            with open_member() as stream:
+                if destination.exists():
+                    digest = sha256_file(destination)
+                    files.append(dict(member=member, path=destination, sha256=digest, written=False,
+                                      differs=member_digest(stream) != digest))
+                else:
+                    files.append(dict(member=member, path=destination, sha256=write_member(stream, destination),
+                                      written=True, differs=False))
+        except (zipfile.BadZipFile, tarfile.TarError, EOFError, RuntimeError, NotImplementedError, OSError) as error:
+            raise UnpackFailed(f'member {name}: {error}' if str(error) else f'member {name}: {type(error).__name__}') from error
+    return folder, files, refused
 
 
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
@@ -226,11 +431,9 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
                 digest = sha256_file(destination)
         except OSError as error:
             status, reason = INVALID_SOURCE, f'read failed: {error.strerror or error}'
-    list_dir = Path(list_file).absolute().parent
-    stored = os.path.relpath(destination, list_dir)
-    if stored.startswith('..') and not (inside(destination, ROOT) and inside(list_dir, ROOT)):
-        stored = str(destination)
-    old = next((e for e in read_source_list(list_file) if e['id'] == entry_id), {})
+    stored = stored_path(destination, list_file)
+    existing = {e['id']: e for e in read_source_list(list_file)}
+    old = existing.get(entry_id, {})
     given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence)
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
     entry['extraction'] = old.get('extraction')
@@ -238,7 +441,41 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
         entry[key] = value if value is not None else old.get(key)
     if entry['url'] is None:
         entry['url'] = download_url
-    return dict(action=upsert_entry(list_file, entry), downloaded=downloaded, entry=entry_record(entry))
+    members, refused, missing = [], [], []
+    if status is None and archive_suffix(destination):
+        try:
+            folder, files, refused = unpack(destination)
+        except UnpackFailed as error:
+            entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {error}')
+        else:
+            entry['unpacked'] = stored_path(folder, list_file)
+            for item in files:
+                new_id = member_id(entry_id, item['member'])
+                other = existing.get(new_id, {})
+                if other and other.get('archive') != entry_id:
+                    refused.append(dict(member=item['member'], reason=f'id {new_id} belongs to another entry'))
+                    continue
+                members.append(dict(
+                    id=new_id, path=stored_path(item['path'], list_file), title=entry['title'],
+                    publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
+                    download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
+                    extraction=other.get('extraction'), archive=entry_id, member=item['member'],
+                    written=item['written'], differs=item['differs']))
+    # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
+    given_ids = {m['id'] for m in members}
+    for old_member in existing.values():
+        if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
+            reason = ('archive is an invalid source' if entry.get('status') else 'member absent from the archive')
+            missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
+    actions = upsert_entries(list_file, [entry] + members + missing)
+    result = dict(action=actions[0], downloaded=downloaded, entry=entry_record(entry))
+    if 'unpacked' in entry:
+        result['members'] = [dict(id=m['id'], action=action, written=m['written'], differs=m['differs'])
+                             for m, action in zip(members, actions[1:])]
+        result['refused'] = refused
+    if missing:
+        result['marked_members'] = [m['id'] for m in missing]
+    return result
 
 
 def main(argv=None):
@@ -256,6 +493,8 @@ def main(argv=None):
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
                    args.edition, args.url, args.licence)
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    for item in result.get('refused', []):
+        print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)
     if result['entry'].get('status') == INVALID_SOURCE:
         print(json.dumps({'error': f"{INVALID_SOURCE}: {result['entry']['reason']}"}), file=sys.stderr)
         sys.exit(2)

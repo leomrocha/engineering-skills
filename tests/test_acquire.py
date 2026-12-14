@@ -4,12 +4,17 @@ import hashlib
 import importlib.util
 import io
 import json
+import shutil
 from pathlib import Path
 import subprocess
+import stat
 import sys
+import tarfile
 import tempfile
+import unicodedata
 import unittest
 from unittest import mock
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Load by path so that kb/ module names do not enter sys.path for other tests.
@@ -184,6 +189,234 @@ class Acquire(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(path.read_bytes(), b'owner bytes')
         self.assertEqual(json.loads(run.stdout)['downloaded'], False)
+
+
+# Repository files as archive members: small files that exist in every checkout.
+MEMBER_FILES = {'checks.json': ROOT / 'kb' / 'checks.json', 'rules/triage_rules.json': ROOT / 'kb' / 'triage_rules.json'}
+TAR_MODES = {'.tgz': 'w:gz', '.tar.gz': 'w:gz', '.tar.bz': 'w:bz2', '.tar.bz2': 'w:bz2'}
+
+
+def tar_entry(name, kind=tarfile.REGTYPE, data=b'', target=''):
+    info = tarfile.TarInfo(name)
+    info.type, info.size, info.linkname = kind, len(data) if kind == tarfile.REGTYPE else 0, target
+    return info, (io.BytesIO(data) if kind == tarfile.REGTYPE else None)
+
+
+def make_archive(path, entries):
+    """Write the archive path from entries: (name, bytes) for a regular file, or (TarInfo or ZipInfo, bytes)."""
+    suffix = acquire.archive_suffix(path)
+    if suffix == '.zip':
+        with zipfile.ZipFile(path, 'w') as bundle:
+            for name, data in entries:
+                bundle.writestr(name, data)
+    else:
+        with tarfile.open(path, TAR_MODES[suffix]) as bundle:
+            for name, data in entries:
+                info, stream = (name, io.BytesIO(data)) if isinstance(name, tarfile.TarInfo) else tar_entry(name, data=data)
+                bundle.addfile(info, stream)
+
+
+class Unpack(unittest.TestCase):
+    """kb/acquire.py unpacks an archive source and registers each member file."""
+    URL = 'local file: generated test archive'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name).resolve()
+        self.listing = self.work / 'sources.jsonl'
+        self.members = {name: path.read_bytes() for name, path in MEMBER_FILES.items()}
+
+    def fetch(self, archive):
+        return acquire.fetch(self.URL, archive, self.listing, 'A1', title='Bundle', publisher='Publisher',
+                             edition='1', licence='not stated')
+
+    def test_each_suffix_unpacks_and_registers_members(self):
+        for suffix in ('.zip', '.tgz', '.tar.gz', '.tar.bz', '.tar.bz2'):
+            with self.subTest(suffix=suffix):
+                self.listing.unlink(missing_ok=True)
+                archive = self.work / f'bundle{suffix}'
+                make_archive(archive, list(self.members.items()))
+                result = self.fetch(archive)
+                self.assertEqual(result['refused'], [])
+                self.assertEqual(result['entry']['unpacked'], 'bundle')
+                self.assertEqual(result['entry']['sha256'], hashlib.sha256(archive.read_bytes()).hexdigest())
+                entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+                self.assertEqual(set(entries), {'A1', 'A1--checks.json', 'A1--rules--triage_rules.json'})
+                for name, data in self.members.items():
+                    entry = entries[acquire.member_id('A1', name)]
+                    self.assertEqual(entry['path'], f'bundle/{name}')
+                    self.assertEqual((self.work / entry['path']).read_bytes(), data)
+                    self.assertEqual(entry['sha256'], hashlib.sha256(data).hexdigest())
+                    self.assertEqual((entry['archive'], entry['member']), ('A1', name))
+                    self.assertEqual((entry['title'], entry['publisher'], entry['edition'], entry['licence']),
+                                     ('Bundle', 'Publisher', '1', 'not stated'))
+                    self.assertNotIn('unpacked', entry)
+                self.assertNotIn('archive', entries['A1'])
+                shutil.rmtree(self.work / 'bundle')
+
+    def test_repeated_call_writes_no_byte_and_keeps_existing_file(self):
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, list(self.members.items()))
+        self.fetch(archive)
+        before = self.listing.read_text()
+        owner = self.work / 'bundle' / 'checks.json'
+        owner.write_bytes(b'owner bytes')
+        result = self.fetch(archive)
+        self.assertEqual([(m['written'], m['differs']) for m in result['members']], [(False, True), (False, False)])
+        self.assertEqual(owner.read_bytes(), b'owner bytes')
+        entry = next(e for e in acquire.read_source_list(self.listing) if e['id'] == 'A1--checks.json')
+        self.assertEqual(entry['sha256'], hashlib.sha256(b'owner bytes').hexdigest())
+        owner.write_bytes(self.members['checks.json'])
+        self.fetch(archive)
+        self.assertEqual(self.listing.read_text(), before)
+
+    def test_unsafe_members_are_refused(self):
+        archive = self.work / 'bundle.tar.gz'
+        data = self.members['checks.json']
+        make_archive(archive, [
+            ('../escape.json', data), ('/absolute.json', data), ('safe.json', data),
+            tar_entry('link.json', tarfile.SYMTYPE, target='/etc/passwd'),
+            tar_entry('hard.json', tarfile.LNKTYPE, target='safe.json'),
+            tar_entry('fifo', tarfile.FIFOTYPE), ('safe.json', data)])
+        result = self.fetch(archive)
+        reasons = {r['member']: r['reason'] for r in result['refused']}
+        self.assertEqual(reasons, {'../escape.json': "name holds a '..' part", '/absolute.json': 'absolute name',
+                                   'link.json': 'link member', 'hard.json': 'link member',
+                                   'fifo': 'member is no regular file', 'safe.json': 'repeated member name'})
+        self.assertEqual([m['id'] for m in result['members']], ['A1--safe.json'])
+        self.assertFalse((self.work / 'escape.json').exists())
+        self.assertEqual(sorted(p.name for p in (self.work / 'bundle').iterdir()), ['safe.json'])
+
+    def test_zip_link_member_is_refused(self):
+        archive = self.work / 'bundle.zip'
+        info = zipfile.ZipInfo('link.json')
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            bundle.writestr(info, '/etc/passwd')
+            bundle.writestr('safe.json', b'{}')
+        result = self.fetch(archive)
+        self.assertEqual(result['refused'], [{'member': 'link.json', 'reason': 'link member'}])
+        self.assertFalse((self.work / 'bundle' / 'link.json').exists())
+
+    def test_link_folder_inside_unpack_folder_is_refused(self):
+        outside = self.work / 'outside'
+        outside.mkdir()
+        (self.work / 'bundle').mkdir()
+        (self.work / 'bundle' / 'rules').symlink_to(outside, target_is_directory=True)
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, list(self.members.items()))
+        result = self.fetch(archive)
+        self.assertEqual(result['refused'], [{'member': 'rules/triage_rules.json',
+                                              'reason': 'path leaves the unpack folder'}])
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_unreadable_archive_gets_invalid_source_mark(self):
+        for name, data, reason in [('bad.zip', b'no zip bytes', 'unpack failed: File is not a zip file'),
+                                   ('bad.tar.bz2', b'no tar bytes', 'unpack failed: '),
+                                   ('bundle.7z', b"7z\xbc\xaf'\x1c", 'unpack failed: no 7z reader in the environment')]:
+            with self.subTest(name=name):
+                archive = self.work / name
+                archive.write_bytes(data)
+                result = acquire.fetch(self.URL, archive, self.listing, name)
+                self.assertEqual(result['entry']['status'], acquire.INVALID_SOURCE)
+                self.assertTrue(result['entry']['reason'].startswith(reason), result['entry']['reason'])
+                self.assertEqual(result['entry']['sha256'], hashlib.sha256(data).hexdigest())
+                self.assertNotIn('members', result)
+                run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', archive,
+                                      '--source-list', self.listing, '--id', name], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2)
+
+    def test_archive_without_regular_file(self):
+        archive = self.work / 'empty.tgz'
+        make_archive(archive, [(tar_entry('folder', tarfile.DIRTYPE)[0], b'')])
+        result = self.fetch(archive)
+        self.assertEqual((result['members'], result['refused']), ([], []))
+        self.assertEqual([e['id'] for e in acquire.read_source_list(self.listing)], ['A1'])
+
+    def test_member_entries_pass_through_extract(self):
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, [('docs/a.md', b'# Alpha\n\nText one.\n'), ('other/a.md', b'# Beta\n\nText two.\n')])
+        self.fetch(archive)
+        out = self.work / 'out'
+        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'extract.py', '--source-list', self.listing,
+                              '--out', out], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        manifest = json.loads((out / 'manifest.json').read_text())
+        items = manifest['files']
+        classes = {item['id']: item['class'] for item in items}
+        self.assertEqual(classes, {'A1': 'unsupported', 'A1--docs--a.md': 'docling', 'A1--other--a.md': 'docling'})
+        self.assertTrue((out / 'docling' / 'A1--docs--a.md.json').is_file())
+        self.assertTrue((out / 'docling' / 'A1--other--a.md.json').is_file())
+
+    def test_names_that_meet_on_one_disk_path(self):
+        archive = self.work / 'bundle.zip'
+        nfd = unicodedata.normalize('NFD', 'caf\u00e9.txt')
+        make_archive(archive, [('A.txt', b'1'), ('a.txt', b'2'), ('caf\u00e9.txt', b'3'), (nfd, b'4'),
+                               ('a/./b.txt', b'5'), ('a//b.txt', b'6'), ('x', b'7'), ('x/y', b'8'),
+                               ('../up.txt', b'9'), ('/abs.txt', b'9'), ('c:d.txt', b'9')])
+        result = self.fetch(archive)
+        reasons = {r['member']: r['reason'] for r in result['refused']}
+        self.assertEqual(reasons, {'a.txt': 'repeated member name', nfd: 'repeated member name',
+                                   'a//b.txt': 'repeated member name', 'x/y': 'a parent path is a file',
+                                   '../up.txt': "name holds a '..' part", '/abs.txt': 'absolute name',
+                                   'c:d.txt': 'drive name'})
+        self.assertEqual(sorted(m['id'] for m in result['members']),
+                         sorted(['A1--A.txt', 'A1--caf\u00e9.txt', 'A1--a--b.txt', 'A1--x']))
+
+    def test_damaged_member_marks_archive(self):
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, [('a.txt', b'alpha bytes ' * 50)])
+        data = bytearray(archive.read_bytes())
+        info = zipfile.ZipFile(archive).infolist()[0]
+        start = info.header_offset + 30 + len(info.filename.encode())
+        data[start] ^= 0xFF
+        archive.write_bytes(bytes(data))
+        result = self.fetch(archive)
+        self.assertEqual(result['entry']['status'], acquire.INVALID_SOURCE)
+        self.assertTrue(result['entry']['reason'].startswith('unpack failed: member a.txt'), result['entry']['reason'])
+
+    def test_changed_archive_marks_old_member_entries(self):
+        archive = self.work / 'bundle.tgz'
+        make_archive(archive, [('one.txt', b'1'), ('two.txt', b'2')])
+        self.fetch(archive)
+        archive.unlink()
+        make_archive(archive, [('one.txt', b'1')])
+        result = self.fetch(archive)
+        self.assertEqual(result['marked_members'], ['A1--two.txt'])
+        entry = next(e for e in acquire.read_source_list(self.listing) if e['id'] == 'A1--two.txt')
+        self.assertEqual((entry['status'], entry['reason']), (acquire.INVALID_SOURCE, 'member absent from the archive'))
+        archive.write_bytes(b'damaged')
+        result = self.fetch(archive)
+        self.assertEqual(sorted(result['marked_members']), ['A1--one.txt', 'A1--two.txt'])
+
+    def test_member_id_of_another_entry_is_refused(self):
+        other = self.work / 'other.txt'
+        other.write_text('other')
+        acquire.fetch(self.URL, other, self.listing, 'A1--one.txt')
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, [('one.txt', b'1')])
+        run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', archive,
+                              '--source-list', self.listing, '--id', 'A1'], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)['refused'],
+                         [{'member': 'one.txt', 'reason': 'id A1--one.txt belongs to another entry'}])
+        self.assertIn('"refused"', run.stderr)
+        entry = next(e for e in acquire.read_source_list(self.listing) if e['id'] == 'A1--one.txt')
+        self.assertEqual(entry['path'], 'other.txt')
+
+    def test_plain_file_has_no_archive_keys(self):
+        path = self.work / 'notes.md'
+        path.write_text('# Notes\n')
+        result = acquire.fetch(self.URL, path, self.listing, 'N1')
+        self.assertNotIn('members', result)
+        self.assertEqual(set(result['entry']), set(acquire.ENTRY_FIELDS))
+
+    def test_archive_suffix_match(self):
+        self.assertEqual([acquire.archive_suffix(n) for n in
+                          ('A.TAR.BZ2', 'a.tar.bz', 'a.tgz', 'a.zip', 'a.7z', 'a.tar', '.zip', 'a.gz')],
+                         ['.tar.bz2', '.tar.bz', '.tgz', '.zip', '.7z', None, None, None])
+        self.assertEqual(acquire.unpack_folder(Path('x/Loinc_2.83.zip')), Path('x/Loinc_2.83'))
 
 
 if __name__ == '__main__':
