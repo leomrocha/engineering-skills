@@ -152,16 +152,19 @@ goes back to the maps agent. The map of a generic JSON source always waits for k
 the option (kb/table_import.py map_blocks).
 
 Step verify-extraction. The text file of an edition is the DoclingDocument file, or for an RDF source the RDF/XML
-text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
-For an RDF/XML source file, the text file is the source file. For a Turtle source file, rdf_text writes the RDF/XML
-copy OUT/terms-input/ID.rdf with rdflib, because kb/passages.py format rdf reads RDF/XML only. rdf_text writes the
+text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_store (RDF/XML, N-Triples or Turtle).
+An RDF/XML file and an N-Triples file stream into a TripleStore; a Turtle file loads whole into one rdflib Graph. For
+an RDF/XML source file, the text file is the source file. For a Turtle source file and an N-Triples source file,
+rdf_text writes the RDF/XML copy OUT/terms-input/ID.rdf, because kb/passages.py format rdf reads RDF/XML only: rdflib
+writes the copy of a Turtle file, and kb/rdfimport.py write_rdfxml writes the copy of an N-Triples file one subject at
+a time. rdf_text writes the
 copy only when the copy does not exist: the order of the triples in an rdflib serialization changes from one process
 to the next, and a new copy gets a new SHA-256. The extraction record of an edition
 holds the tool kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
 `cut --format docling` or `cut --format rdf`, the heading null, text_sha256 (the SHA-256 of the text file) and
 extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. Then
 verify_extraction counts the spans of the text file and sets span_count and verified_on. The step checks each edition,
-also after the failure of another edition. An RDF file that read_graph cannot read is an error of its edition.
+also after the failure of another edition. An RDF file that read_store cannot read is an error of its edition.
 The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
 without_text lists each file of manifest.json without a DoclingDocument file that is no RDF source, with the reason:
 kb/passages.py has no cut of a file of that class, or of a row file (a database source or a table source). When an
@@ -672,18 +675,25 @@ def run_reasoner(db):
 
 def rdf_text(out, source_id, source):
     """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
-    read_graph reads it as RDF/XML, else the copy OUT/terms-input/ID.rdf. The function writes the copy only when it
-    does not exist. Result: (graph, format of the source file, text file). ValueError when read_graph cannot read the
-    source file."""
-    graph, fmt = rdfimport.read_graph(source)
-    if fmt == 'xml':
-        return graph, fmt, Path(source)
-    folder = Path(out) / TERMS_INPUT_DIR
-    folder.mkdir(parents=True, exist_ok=True)
-    text = folder / f'{source_id}.rdf'
-    if not text.exists():
-        text.write_text(graph.serialize(format='xml'), encoding='utf-8')
-    return graph, fmt, text
+    read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.rdf. The function writes the copy only when it
+    does not exist. Result: (format of the source file, text file). ValueError when read_store cannot read the source
+    file."""
+    graph, fmt = rdfimport.read_store(source, lines=False)
+    try:
+        if fmt == 'xml':
+            return fmt, Path(source)
+        folder = Path(out) / TERMS_INPUT_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        text = folder / f'{source_id}.rdf'
+        if not text.exists():
+            if isinstance(graph, rdfimport.TripleStore):
+                rdfimport.write_rdfxml(graph, text)
+            else:
+                text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+        return fmt, text
+    finally:
+        if isinstance(graph, rdfimport.TripleStore):
+            graph.close()
 
 
 def verify_extractions(db, out, source_list, on=None):
@@ -714,9 +724,9 @@ def verify_extractions(db, out, source_list, on=None):
                         raise ValueError(f"no entry {entry['id']} in the source list {source_list}")
                     source = acquire.entry_path(source_list, entries[entry['id']])
                     try:
-                        path = rdf_text(out, entry['id'], source)[2]
+                        path = rdf_text(out, entry['id'], source)[1]
                     except ValueError as error:
-                        raise ValueError(f'kb/rdfimport.py read_graph cannot read the source file: {error}') from None
+                        raise ValueError(f'kb/rdfimport.py read_store cannot read the source file: {error}') from None
                     fmt, arguments = 'rdf', RDF_CUT
                     digest = acquire.sha256_file(path)
                 if not connection.execute('SELECT 1 FROM document_edition WHERE edition_id=?', (edition,)).fetchone():

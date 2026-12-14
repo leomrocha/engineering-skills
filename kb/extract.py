@@ -24,8 +24,9 @@ Commands (the first argument; the default is extract):
         PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of the PDF.
       Docling reads text documents, image documents and PDF files only. A structured source (RDF, a database, a
         table, a spreadsheet) gets no DoclingDocument file.
-      .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
-        They are not converted.
+      .ttl, .nt, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
+        They are not converted. kb/rdfimport.py streams an N-Triples file and an RDF/XML file and loads a Turtle
+        file whole.
       .sqlite3, .sqlite, .db: database sources (database_rows). A file with the 16 bytes of the SQLite header
         gets class `structured`: the reader writes one row file OUT/rows/<id>.jsonl (write_row_file) and the
         manifest keys "rows", "rows_sha256", "database" and "database_gaps". A file without the header gets class
@@ -154,7 +155,7 @@ WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
 DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
-STRUCTURED = (".ttl", ".owl", ".rdf")  # suffixes of an RDF source: kb/rdfimport.py reads the file
+STRUCTURED = (".ttl", ".nt", ".owl", ".rdf")  # suffixes of an RDF source: kb/rdfimport.py reads the file
 DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_rows)
 DATABASE_HEADER = b"SQLite format 3\x00"  # first 16 bytes of a SQLite database file
 DATABASE_BATCH_ROWS = 10000  # rows per fetch, with no limit on the number of fetches
@@ -365,19 +366,18 @@ def markdown_metadata(text):
 
 
 def rdf_metadata(path, errors=None):
-    """Annotations of the first owl:Ontology subject, read with rdflib. A .ttl file is Turtle. An .owl or .rdf
-    file is RDF/XML, else Turtle. errors: a list that takes the parse error of each syntax when no syntax parses."""
+    """Annotations of the first owl:Ontology subject, read with rdflib. A .ttl file is Turtle. A .nt file is
+    N-Triples. An .owl or .rdf file is RDF/XML, else Turtle. An N-Triples file and an RDF/XML file stream into a
+    kb/rdfimport.py TripleStore; a Turtle file loads whole into an rdflib Graph (kb/rdfimport.py parse_format).
+    errors: a list that takes the parse error of each syntax when no syntax parses."""
     import rdfimport
-    from rdflib import Graph, Literal, URIRef
-    from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS
     out = blank_metadata()
     suffix = Path(path).suffix.lower()
     graph, failures = None, []
-    for syntax in (("turtle",) if suffix == ".ttl" else ("xml", "turtle")):
+    for syntax in {".ttl": ("turtle",), ".nt": ("nt",)}.get(suffix, ("xml", "turtle")):
         try:
-            graph = Graph()
             # Base file:///FILE (as kb/rdfimport.py): rdf:about="" names no folder of the machine.
-            graph.parse(str(path), format=syntax, publicID=rdfimport.default_base(path))
+            graph = rdfimport.parse_format(path, syntax, lines=False)
             break
         except Exception as error:  # rdflib raises parser errors of several unrelated classes
             failures.append(f"{syntax}: {type(error).__name__}: {' '.join(str(error).split())[:300]}")
@@ -386,6 +386,17 @@ def rdf_metadata(path, errors=None):
         if errors is not None:
             errors.extend(failures)
         return out
+    try:
+        return _ontology_metadata(graph, out)
+    finally:
+        if isinstance(graph, rdfimport.TripleStore):
+            graph.close()
+
+
+def _ontology_metadata(graph, out):
+    """Fill out with the annotations of the first owl:Ontology subject of graph (rdf_metadata)."""
+    from rdflib import Literal, URIRef
+    from rdflib.namespace import DC, DCTERMS, OWL, RDF, RDFS
     subjects = sorted(graph.subjects(RDF.type, OWL.Ontology), key=str)
     if not subjects:
         return out

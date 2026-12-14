@@ -1,7 +1,7 @@
 """Match RDF/XML source locators to scoped base resolution."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase, mock
+from unittest import TestCase
 
 from rdflib import URIRef
 
@@ -34,8 +34,6 @@ class SWRLBaseTests(TestCase):
             self.assertEqual(set(local), set(expected))
             graph, _ = rdfimport.read_graph(file, base)
             self.assertTrue(all(URIRef(name) in set(graph.subjects()) for name in expected))
-            with mock.patch.object(rdfimport, 'etree', None):
-                self.assertEqual(rdfimport.xml_lines(file, base), local)
             for wrong in ('file:///source.owl', 'https://cache.example/source.owl',
                           'https://mirror.example/redirect/source.owl'):
                 self.assertFalse(set(expected) & rdfimport.xml_lines(file, wrong).keys())

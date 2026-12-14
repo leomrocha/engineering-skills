@@ -1,0 +1,40 @@
+@prefix ex: <http://example.org/stream/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://example.org/stream> a owl:Ontology ;
+    rdfs:label "Stream fixture"@en .
+
+ex:Part a owl:Class ;
+    rdfs:label "Part"@en , "Pièce"@fr ;
+    skos:definition "A piece of a system."@en , "Un élément d'un système."@fr ;
+    skos:example "A bolt."@en .
+
+ex:Bolt a owl:Class ;
+    rdfs:label "Bolt"@en ;
+    rdfs:subClassOf ex:Part ,
+        [ a owl:Restriction ; owl:onProperty ex:partOf ; owl:someValuesFrom ex:Assembly ] ,
+        [ a owl:Restriction ; owl:onProperty ex:hasHead ; owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ;
+          owl:onClass ex:Head ] ;
+    owl:disjointWith ex:Nut .
+
+ex:Fastener a owl:Class ;
+    rdfs:comment "A part that joins parts." ;
+    owl:equivalentClass [ owl:unionOf ( ex:Bolt ex:Nut ) ] .
+
+ex:partOf a owl:ObjectProperty ;
+    rdfs:domain ex:Part ;
+    owl:propertyChainAxiom ( ex:partOf ex:partOf ) .
+
+ex:hasHead a owl:ObjectProperty .
+
+ex:Assembly a owl:Class .
+
+ex:bolt1 a ex:Bolt ;
+    rdfs:label "Bolt 1" .
+
+[] a owl:AllDisjointClasses ;
+    owl:members ( ex:Bolt ex:Nut ex:Assembly ) .

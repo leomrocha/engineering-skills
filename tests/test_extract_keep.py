@@ -210,6 +210,21 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual((entry["class"], entry["docling"], entry["rows"]), ("structured", None, "rows/dbx.jsonl"))
         self.assertEqual(entry["rows_sha256"], extract.sha256_file(out / "rows" / "dbx.jsonl"))
 
+    def test_earlier_unsupported_entry_of_an_ntriples_source_gets_a_new_extraction(self):
+        source = ROOT / "tests" / "fixtures" / "rdf-stream" / "stream.nt"
+        (self.tmp / "src").mkdir()
+        shutil.copy(source, self.tmp / "src" / "graph.nt")
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        acquire.write_source_list(listing, [dict(id="nt", path="src/graph.nt")])
+        manifest = extract.main(listing, out)
+        self.assertEqual(manifest["files"][0]["class"], "structured")
+        manifest["files"][0]["class"] = "unsupported"
+        extract.write_json(out / "manifest.json", manifest)
+        again = extract.main(listing, out)
+        self.assertEqual((again["extracted"], again["kept"]), (["nt"], []))
+        self.assertEqual(again["files"][0]["class"], "structured")
+        self.assertEqual(again["files"][0]["metadata"]["title"], "Stream fixture")
+
     def test_database_row_file_moved_aside_gives_a_new_read(self):
         listing, out, first = self.database_source()
         shutil.move(out / "rows" / "dbx.jsonl", self.aside / "dbx.jsonl")

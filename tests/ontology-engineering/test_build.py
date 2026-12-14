@@ -211,7 +211,7 @@ class BuildTest(unittest.TestCase):
     def test_verify_extraction_fails_on_an_unreadable_structured_file(self):
         self.build()
         self.add_source('f.ttl', 'this is not RDF <<<')
-        with self.assertRaisesRegex(ValueError, 'ed:f: kb/rdfimport.py read_graph cannot read the source file'):
+        with self.assertRaisesRegex(ValueError, 'ed:f: kb/rdfimport.py read_store cannot read the source file'):
             build.verify_extractions(self.db, self.out, self.listing)
 
     def test_terms_documents_give_the_import_reason_to_an_unreadable_structured_file(self):

@@ -1,4 +1,4 @@
-"""RDF import: read an RDF/XML or Turtle file and write kb_ rows that cite a src_source_passage row.
+"""RDF import: read an RDF/XML, N-Triples or Turtle file and write kb_ rows that cite a src_source_passage row.
 
 Commands (JSON output):
   count FILE...                      print the counts of one or more files
@@ -7,7 +7,20 @@ Commands (JSON output):
                                      document_section row that each passage of FILE cites; D is the
                                      kb_domain row of the meanings (kb/load_sources.py seed writes it)
 
-rdflib reads the file into triples. Own code rebuilds from the blank-node triples:
+rdflib reads the file into triples. Formats: RDF/XML (.owl, .rdf, .xml), N-Triples (.nt), Turtle (.ttl). A file that
+fails in the format of its suffix gets the other formats (read_store). An .nt file gets the format nt only: a fallback
+to Turtle would load the whole file into memory. The N-Triples reader skips a byte order mark at the start of the file,
+and a parse error names FILE:LINE.
+Streaming: an N-Triples file streams through the W3CNTriplesParser of rdflib with a sink, and an RDF/XML file streams
+through the SAX parser of rdflib with a store that receives each triple. Each triple goes to the table triple of a
+TripleStore: a private temporary SQLite database that SQLite deletes when the store closes. The primary key of the table
+starts with the subject, so the table groups the triples by subject; the key also removes duplicate triples. The key
+holds the language tag in lowercase (RDF 1.1 compares language tags with no regard to case), and the store keeps the
+tag of the first triple, as an rdflib Graph does. The subject lines go to the table subject_line of the same database.
+write_rdfxml writes the RDF/XML text of a TripleStore one subject at a time. A Turtle file loads whole into one rdflib Graph: the Turtle
+parser of rdflib has no streaming mode, and the machine provides the memory for the file. Parsed reads the TripleStore
+and the Graph through the same methods, so the three formats of one graph give equal records.
+Own code rebuilds from the blank-node triples:
   restrictions: owl:someValuesFrom, owl:allValuesFrom, owl:hasValue, owl:hasSelf, owl:cardinality,
                 owl:minCardinality, owl:maxCardinality, the qualified forms of the three cardinalities
   class expressions: owl:unionOf, owl:intersectionOf, owl:complementOf, owl:oneOf
@@ -36,8 +49,9 @@ namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full 
 Base: rdflib resolves a relative IRI against the xml:base or @base of the file, else against file:///FILE (FILE is the
 file name), so an IRI holds no folder of the machine. write --base sets another base.
 
-Locator: FILE:LINE. RDF/XML: the line of the top-level element of the owning named subject (lxml gives the line;
-without lxml the expat parser of the standard library gives it). Turtle: the line of the subject statement.
+Locator: FILE:LINE. RDF/XML: the line of the top-level element of the owning named subject (the expat parser of the
+standard library reads the file as a stream and gives the line; lxml gives a line one too high after line 65536).
+N-Triples: the line of the first triple of the subject. Turtle: the line of the subject statement.
 A blank node takes the line of the named subject that owns it. A node without a line (a blank node without a named
 owner, a subject that the line scan does not find) gets the locator FILE; counts() gives the count as 'unlocated'.
 An ordered list (owl:propertyChainAxiom) becomes one node with the facts rdf:_1, rdf:_2, ... per member.
@@ -52,24 +66,25 @@ import sqlite3
 import sys
 from urllib.parse import quote, urljoin
 import xml.parsers.expat
+from xml.sax.saxutils import escape, quoteattr
 
 from rdflib import BNode, Graph, Literal, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, SKOS, XSD
+from rdflib.parser import create_input_source
+from rdflib.plugins.parsers.ntriples import ParseError, W3CNTriplesParser
+from rdflib.plugins.parsers.rdfxml import create_parser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ontology
 import passages
 from relational import identity
 
-try:
-    from lxml import etree
-except ImportError:  # the standard library gives the same lines
-    etree = None
-
 OBO = 'http://purl.obolibrary.org/obo/'
 IAO_DEFINITION = URIRef(OBO + 'IAO_0000115')
 PREFIXES = dict(ontology.NAMESPACES, obo=OBO)
-EXTENSIONS = {'.owl': 'xml', '.rdf': 'xml', '.xml': 'xml', '.ttl': 'turtle'}
+EXTENSIONS = {'.owl': 'xml', '.rdf': 'xml', '.xml': 'xml', '.ttl': 'turtle', '.nt': 'nt'}
+STREAMED = ('nt', 'xml')  # formats that stream into a TripleStore; a Turtle file loads whole into an rdflib Graph
+FALLBACK = ('xml', 'turtle')  # formats that a file gets after a failure in the format of its suffix; .nt gets none
 
 RESTRICTION_VALUES = {
     'owl:someValuesFrom': OWL.someValuesFrom, 'owl:allValuesFrom': OWL.allValuesFrom, 'owl:hasValue': OWL.hasValue,
@@ -116,17 +131,333 @@ def default_base(path):
     return 'file:///' + quote(Path(path).name)
 
 
-def read_graph(path, base=None):
-    """Return (graph, format). A file that fails in the format of its suffix gets the other format."""
+def formats(path):
+    """Formats that read_graph and read_store try, in order: the format of the suffix, then the other formats of
+    FALLBACK. An .nt file gets the format nt only, so the file always streams."""
     first = _format(path)
-    for fmt in (first, 'turtle' if first == 'xml' else 'xml'):
+    if first == 'nt':
+        return (first,)
+    return (first,) + tuple(fmt for fmt in FALLBACK if fmt != first)
+
+
+def read_graph(path, base=None):
+    """Return (graph, format): the whole file in one rdflib Graph. A file that fails in the format of its suffix gets
+    the other formats (formats). The tools of tools/kb-identity call this function; Parsed and kb/build.py rdf_text
+    read the file with read_store."""
+    for fmt in formats(path):
         graph = Graph()
         try:
             graph.parse(str(path), format=fmt, publicID=base or default_base(path))
             return graph, fmt
         except Exception as error:  # rdflib raises many parser errors
             last = error
-    raise ValueError(f'{path}: neither RDF/XML nor Turtle ({last})')
+    raise ValueError(f'{path}: no format of {", ".join(formats(path))} reads the file ({last})')
+
+
+def read_store(path, base=None, lines=True):
+    """Return (graph, format): a TripleStore for a format of STREAMED, else an rdflib Graph. A file that fails in the
+    format of its suffix gets the other formats (formats). lines: as parse_format."""
+    for fmt in formats(path):
+        try:
+            return parse_format(path, fmt, base, lines), fmt
+        except Exception as error:  # rdflib raises many parser errors
+            last = error
+    raise ValueError(f'{path}: no format of {", ".join(formats(path))} reads the file ({last})')
+
+
+def parse_format(path, fmt, base=None, lines=True):
+    """Graph of path in the format fmt. A format of STREAMED streams into a new TripleStore, with the subject lines when
+    lines is true; else an rdflib Graph holds the whole file. A parse error closes the store and goes to the caller."""
+    base = base or default_base(path)
+    if fmt not in STREAMED:
+        graph = Graph()
+        graph.parse(str(path), format=fmt, publicID=base)
+        return graph
+    store = TripleStore()
+    try:
+        if fmt == 'nt':
+            _stream_ntriples(path, store)
+        else:
+            source = create_input_source(source=str(path), publicID=base, format='xml')
+            try:
+                create_parser(source, store).parse(source)
+            finally:
+                source.close()
+            if lines:
+                for iri, line, top in xml_subject_lines(path, base):
+                    store.add_line(iri, line, top)
+        store.finish()
+    except BaseException:
+        store.close()
+        raise
+    return store
+
+
+class _NTriplesLines(W3CNTriplesParser):
+    """W3CNTriplesParser that reads one line of a text file at a time and counts the lines. The text file reads the
+    line ends LF, CR LF and CR (universal newlines)."""
+
+    number = 0
+
+    def readline(self):
+        text = self.file.readline()
+        if not text:
+            return None
+        self.number += 1
+        return text.rstrip('\r\n')
+
+
+class _NTriplesSink:
+    """Sink of the N-Triples parser: each triple goes to the store, with the line of its subject."""
+
+    def __init__(self, store):
+        self.store = store
+        self.parser = None
+
+    def triple(self, s, p, o):
+        self.store.add((s, p, o))
+        if isinstance(s, URIRef):
+            self.store.add_line(str(s), self.parser.number, True)
+
+
+def _stream_ntriples(path, store):
+    """Stream an N-Triples file into store. The codec utf-8-sig skips a byte order mark. A parse error names
+    FILE:LINE."""
+    sink = _NTriplesSink(store)
+    sink.parser = _NTriplesLines(sink)
+    with open(path, encoding='utf-8-sig', newline=None) as handle:
+        try:
+            sink.parser.parse(handle)
+        except ParseError as error:
+            raise ParseError(f'{path}:{sink.parser.number}: {error}') from None
+
+
+# ---------------------------------------------------------------- triple store
+
+def _encode(node):
+    """(kind, value, datatype, language) of a term: kind 0 IRI, 1 blank node, 2 literal; '' for no datatype and no
+    language."""
+    if isinstance(node, Literal):
+        return 2, str(node), str(node.datatype or ''), node.language or ''
+    return (1 if isinstance(node, BNode) else 0), str(node), '', ''
+
+
+def _decode(kind, value, datatype='', language=''):
+    if kind == 0:
+        return URIRef(value)
+    if kind == 1:
+        return BNode(value)
+    return Literal(value, lang=language or None, datatype=URIRef(datatype) if datatype else None)
+
+
+class TripleStore:
+    """Triples of one file in a private temporary SQLite database (the file name ''): SQLite keeps the pages in memory
+    up to the cache size, writes the other pages to a temporary file and deletes the file at close. The methods follow
+    the rdflib Graph methods that Parsed, kb/extract.py rdf_metadata and kb/scoped_union.py call. add() keeps the
+    triples in batches of BATCH; finish() writes the last batch and the indexes of the queries. The column
+    o_language_key holds the language tag in lowercase and belongs to the primary key; the column o_language holds the
+    tag of the first triple."""
+
+    BATCH = 10000
+    COLUMNS = 's_kind,s,p,o_kind,o,o_datatype,o_language'
+
+    def __init__(self):
+        self.db = sqlite3.connect('')
+        self.db.executescript(
+            'PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;'
+            'CREATE TABLE triple(s_kind INTEGER, s TEXT, p TEXT, o_kind INTEGER, o TEXT, o_datatype TEXT, '
+            'o_language_key TEXT, o_language TEXT, '
+            'PRIMARY KEY(s_kind,s,p,o_kind,o,o_datatype,o_language_key)) WITHOUT ROWID;'
+            'CREATE TABLE subject_line(iri TEXT PRIMARY KEY, top INTEGER, line INTEGER) WITHOUT ROWID;')
+        self.triples_pending, self.lines_pending, self.prefixes = [], [], {}
+        self.lines = _Lines(self)
+
+    # -- writes
+    def add(self, triple):
+        s, p, o = triple
+        o = _encode(o)
+        self.triples_pending.append(_encode(s)[:2] + (str(p),) + o[:3] + (o[3].lower(), o[3]))
+        if len(self.triples_pending) >= self.BATCH:
+            self._write_triples()
+
+    def bind(self, prefix, namespace, override=True, replace=False):
+        if override or prefix not in self.prefixes:
+            self.prefixes[prefix] = str(namespace)
+
+    def add_line(self, iri, line, top):
+        """Line of a subject IRI. The first top line wins; a top line wins over a nested line; the first nested line
+        wins over a later nested line."""
+        self.lines_pending.append((iri, int(bool(top)), line))
+        if len(self.lines_pending) >= self.BATCH:
+            self._write_lines()
+
+    def _write_triples(self):
+        with self.db:
+            self.db.executemany('INSERT OR IGNORE INTO triple(s_kind,s,p,o_kind,o,o_datatype,o_language_key,'
+                                'o_language) VALUES(?,?,?,?,?,?,?,?)',
+                                self.triples_pending)
+        self.triples_pending = []
+
+    def _write_lines(self):
+        with self.db:
+            self.db.executemany('INSERT INTO subject_line(iri,top,line) VALUES(?,?,?) ON CONFLICT(iri) DO UPDATE '
+                                'SET top=excluded.top,line=excluded.line WHERE subject_line.top<excluded.top',
+                                self.lines_pending)
+        self.lines_pending = []
+
+    def finish(self):
+        self._write_triples()
+        self._write_lines()
+        with self.db:
+            self.db.execute('CREATE INDEX triple_p ON triple(p,o_kind,o)')
+            self.db.execute('CREATE INDEX triple_o ON triple(o_kind,o,o_datatype,o_language_key)')
+
+    def close(self):
+        self.db.close()
+
+    # -- reads
+    def _rows(self, columns, pattern, distinct=False, order=''):
+        clauses, args = [], []
+        s, p, o = pattern
+        if s is not None:
+            clauses.append('s_kind=? AND s=?')
+            args += _encode(s)[:2]
+        if p is not None:
+            clauses.append('p=?')
+            args.append(str(p))
+        if o is not None:
+            clauses.append('o_kind=? AND o=? AND o_datatype=? AND o_language_key=?')
+            o = _encode(o)
+            args += o[:3] + (o[3].lower(),)
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        return self.db.execute(f'SELECT {"DISTINCT " if distinct else ""}{columns} FROM triple{where}{order}', args)
+
+    def triples(self, pattern):
+        for s_kind, s, p, o_kind, o, datatype, language in self._rows(self.COLUMNS, pattern):
+            yield _decode(s_kind, s), URIRef(p), _decode(o_kind, o, datatype, language)
+
+    def __iter__(self):
+        return self.triples((None, None, None))
+
+    def __len__(self):
+        return self.db.execute('SELECT count(*) FROM triple').fetchone()[0]
+
+    def __contains__(self, triple):
+        return self._rows('1', triple).fetchone() is not None
+
+    def subjects(self, predicate=None, object=None, unique=False):
+        for kind, value in self._rows('s_kind,s', (None, predicate, object), unique):
+            yield _decode(kind, value)
+
+    def predicates(self, subject=None, object=None, unique=False):
+        for (value,) in self._rows('p', (subject, None, object), unique):
+            yield URIRef(value)
+
+    def objects(self, subject=None, predicate=None, unique=False):
+        for row in self._rows('o_kind,o,o_datatype,o_language', (subject, predicate, None), unique):
+            yield _decode(*row)
+
+    def subject_predicates(self, object=None, unique=False):
+        for kind, value, p in self._rows('s_kind,s,p', (None, None, object), unique):
+            yield _decode(kind, value), URIRef(p)
+
+    def subject_objects(self, predicate=None, unique=False):
+        for s_kind, s, *o in self._rows('s_kind,s,o_kind,o,o_datatype,o_language', (None, predicate, None), unique):
+            yield _decode(s_kind, s), _decode(*o)
+
+    def predicate_objects(self, subject=None, unique=False):
+        for p, *o in self._rows('p,o_kind,o,o_datatype,o_language', (subject, None, None), unique):
+            yield URIRef(p), _decode(*o)
+
+    def value(self, subject=None, predicate=RDF.value, object=None, default=None, any=True):
+        """First term of the one free position of the pattern, as rdflib Graph.value; default without a match."""
+        if object is None:
+            found = next(self.objects(subject, predicate), None)
+        elif predicate is None:
+            found = next(self.predicates(subject, object), None)
+        else:
+            found = next(self.subjects(predicate, object), None)
+        return default if found is None else found
+
+    def namespaces(self):
+        for prefix, namespace in self.prefixes.items():
+            yield prefix, URIRef(namespace)
+
+    def blank_parents(self):
+        """(subject, object) of each triple with a blank node object and an IRI or blank node subject, in the order of
+        the subject text, the predicate text and the object text (Parsed._parents)."""
+        for s_kind, s, o in self.db.execute('SELECT s_kind,s,o FROM triple WHERE o_kind=1 AND s_kind IN (0,1) '
+                                            'ORDER BY s,p,o,s_kind'):
+            yield _decode(s_kind, s), BNode(o)
+
+
+def write_rdfxml(store, path):
+    """Write the RDF/XML text of a TripleStore to path, one rdf:Description element per subject in the order of the
+    primary key of the table triple. The function reads one triple at a time and keeps only the namespaces of the
+    predicates in memory. The elements follow the rdflib serializer of format xml: rdf:nodeID for a blank node,
+    rdf:resource for an IRI object, xml:lang and rdf:datatype for a literal. The function writes a temporary file and
+    renames it to path, so a failure leaves no partial file."""
+    names = Graph().namespace_manager
+    qnames = {}
+    for predicate in store.predicates(unique=True):
+        prefix, namespace, local = names.compute_qname_strict(predicate)
+        qnames[str(predicate)] = (prefix, namespace, f'{prefix}:{local}' if prefix else local)
+    bindings = {prefix: str(namespace) for prefix, namespace, _ in qnames.values()}
+    bindings['rdf'] = RDF_NS
+    path = Path(path)
+    partial = path.with_name(path.name + '.partial')
+    try:
+        with open(partial, 'w', encoding='utf-8') as out:
+            out.write('<?xml version="1.0" encoding="utf-8"?>\n<rdf:RDF\n')
+            for prefix, namespace in sorted(bindings.items()):
+                out.write(f'   xmlns:{prefix}="{namespace}"\n' if prefix else f'   xmlns="{namespace}"\n')
+            out.write('>\n')
+            current = None
+            for s_kind, s, p, o_kind, o, datatype, language in store.db.execute(
+                    f'SELECT {store.COLUMNS} FROM triple WHERE s_kind IN (0,1) ORDER BY s_kind,s,p,o_kind,o,o_datatype,'
+                    'o_language_key'):
+                if (s_kind, s) != current:
+                    if current is not None:
+                        out.write('  </rdf:Description>\n')
+                    current = (s_kind, s)
+                    out.write(f'  <rdf:Description rdf:nodeID="{s}">\n' if s_kind == 1 else
+                              f'  <rdf:Description rdf:about={quoteattr(s)}>\n')
+                qname = qnames[p][2]
+                if o_kind == 2:
+                    attributes = (f' xml:lang={quoteattr(language)}' if language else '') + (
+                        f' rdf:datatype={quoteattr(datatype)}' if datatype else '')
+                    out.write(f'    <{qname}{attributes}>{escape(o, {chr(13): "&#13;"})}</{qname}>\n')
+                elif o_kind == 1:
+                    out.write(f'    <{qname} rdf:nodeID="{o}"/>\n')
+                else:
+                    out.write(f'    <{qname} rdf:resource={quoteattr(o)}/>\n')
+            if current is not None:
+                out.write('  </rdf:Description>\n')
+            out.write('</rdf:RDF>\n')
+        partial.replace(path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+class _Lines:
+    """Subject IRI to line, read from the table subject_line of a TripleStore."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def get(self, iri, default=None):
+        row = self.store.db.execute('SELECT line FROM subject_line WHERE iri=?', (iri,)).fetchone()
+        return default if row is None else row[0]
+
+    def __getitem__(self, iri):
+        line = self.get(iri)
+        if line is None:
+            raise KeyError(iri)
+        return line
+
+    def __contains__(self, iri):
+        return self.get(iri) is not None
 
 
 # ---------------------------------------------------------------- lines
@@ -135,22 +466,17 @@ RDF_NS = str(RDF)
 XML_NS = 'http://www.w3.org/XML/1998/namespace'
 
 
+XML_CHUNK = 1 << 20  # bytes per read of the expat parser
+
+
 def _xml_elements(path, document_base=None):
-    """List of (depth, base, about, id, line) per element. lxml gives the line; expat is the fallback."""
-    rows = []
+    """(depth, base, about, id, line) per element, in document order. The expat parser of the standard library reads
+    XML_CHUNK bytes at a time and gives the line of the start tag. lxml is not used: after line 65536, lxml sourceline
+    gives a line one too high."""
     document_base = document_base or default_base(path)
-    if etree is not None:
-        def walk(element, depth, base):
-            base = urljoin(base, element.get('{%s}base' % XML_NS, ''))
-            rows.append((depth, base, element.get('{%s}about' % RDF_NS), element.get('{%s}ID' % RDF_NS),
-                         element.sourceline))
-            for child in element:
-                if isinstance(child.tag, str):
-                    walk(child, depth + 1, base)
-        walk(etree.parse(str(path)).getroot(), 0, document_base)
-        return rows
-    parser = xml.parsers.expat.ParserCreate(namespace_separator=' ')
     stack = []
+    parser = xml.parsers.expat.ParserCreate(namespace_separator=' ')
+    rows = []
 
     def start(name, attrs):
         base = urljoin(stack[-1] if stack else document_base, attrs.get(XML_NS + ' base', ''))
@@ -159,16 +485,21 @@ def _xml_elements(path, document_base=None):
                      parser.CurrentLineNumber))
     parser.StartElementHandler = start
     parser.EndElementHandler = lambda name: stack.pop()
-    parser.Parse(Path(path).read_bytes(), True)
-    return rows
+    with open(path, 'rb') as handle:
+        while True:
+            chunk = handle.read(XML_CHUNK)
+            parser.Parse(chunk, not chunk)
+            yield from rows
+            rows.clear()
+            if not chunk:
+                return
 
 
-def xml_lines(path, document_base=None):
-    """IRI to line. A top-level element (child of rdf:RDF) wins over a nested element. A relative IRI resolves against
-    the xml:base of the element, else against document_base (the base that read_graph gives rdflib)."""
-    document_base = document_base or default_base(path)
-    top, nested = {}, {}
-    for depth, base, about, rid, line in _xml_elements(path, document_base):
+def xml_subject_lines(path, document_base=None):
+    """(IRI, line, top) of each element with rdf:about or rdf:ID below the root element; top is true for a top-level
+    element (child of rdf:RDF). A relative IRI resolves against the xml:base of the element, else against document_base
+    (the base that read_store gives rdflib)."""
+    for depth, base, about, rid, line in _xml_elements(path, document_base or default_base(path)):
         if depth == 0:
             continue
         if about is not None:
@@ -177,7 +508,14 @@ def xml_lines(path, document_base=None):
             iri = urljoin(base, '#' + rid)
         else:
             continue
-        (top if depth == 1 else nested).setdefault(iri, line)
+        yield iri, line, depth == 1
+
+
+def xml_lines(path, document_base=None):
+    """IRI to line. A top-level element (child of rdf:RDF) wins over a nested element (xml_subject_lines)."""
+    top, nested = {}, {}
+    for iri, line, is_top in xml_subject_lines(path, document_base):
+        (top if is_top else nested).setdefault(iri, line)
     return {**nested, **top}
 
 
@@ -207,14 +545,15 @@ def turtle_lines(path, graph):
 # ---------------------------------------------------------------- parse
 
 class Parsed:
-    """Result of one file: entities, expressions, facts, definitions and counts."""
+    """Result of one file: entities, expressions, facts, definitions and counts. graph: a TripleStore for an N-Triples
+    file and an RDF/XML file, an rdflib Graph for a Turtle file (read_store). close() closes the TripleStore."""
 
     def __init__(self, path, prefixes=None, base=None):
         self.path = Path(path)
         self.name = self.path.name
         self.prefixes = dict(PREFIXES, **(prefixes or {}))
-        self.graph, self.format = read_graph(path, base)
-        self.lines = xml_lines(path, base) if self.format == 'xml' else turtle_lines(path, self.graph)
+        self.graph, self.format = read_store(path, base)
+        self.lines = self.graph.lines if isinstance(self.graph, TripleStore) else turtle_lines(path, self.graph)
         self.entities = {}      # iri -> kind
         self.expressions = []   # dicts: id, kind, detail, owner, line
         self.facts = {}         # fact key -> dict
@@ -231,11 +570,20 @@ class Parsed:
         self._axioms()
         self._annotations()
 
+    def close(self):
+        """Close the TripleStore of an N-Triples file or an RDF/XML file. self.lines needs the open store."""
+        if isinstance(self.graph, TripleStore):
+            self.graph.close()
+
     # -- helpers
     def _parents(self):
-        for s, p, o in sorted(self.graph, key=lambda t: (str(t[0]), str(t[1]), str(t[2]))):
-            if isinstance(o, BNode) and isinstance(s, (URIRef, BNode)):
-                self.parents.setdefault(o, s)
+        if isinstance(self.graph, TripleStore):
+            pairs = self.graph.blank_parents()
+        else:
+            pairs = ((s, o) for s, p, o in sorted(self.graph, key=lambda t: (str(t[0]), str(t[1]), str(t[2])))
+                     if isinstance(o, BNode) and isinstance(s, (URIRef, BNode)))
+        for s, o in pairs:
+            self.parents.setdefault(o, s)
 
     def owner(self, node):
         """Named subject that owns a node, or None."""
@@ -474,7 +822,11 @@ class Parsed:
 
 
 def count(path):
-    return Parsed(path).counts()
+    parsed = Parsed(path)
+    try:
+        return parsed.counts()
+    finally:
+        parsed.close()
 
 
 # ---------------------------------------------------------------- write
@@ -618,7 +970,11 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
                              '(kb/load_sources.py seed --domain)')
         ontology.create(db)
         parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base)
-        data = records(parsed, section_id, domain_id)
+        try:
+            data = records(parsed, section_id, domain_id)
+            counts = parsed.counts()
+        finally:
+            parsed.close()
         stored = {r[0] for r in db.execute('SELECT fact_id FROM kb_fact')}
         from reasoning import fact_id
         data['facts'] = [f for f in data['facts'] if fact_id(
@@ -636,7 +992,7 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
             languages = sum(ontology.merge_meaning_values(db, m) for m in held)
     finally:
         db.close()
-    return dict(result, counts=parsed.counts(), meanings_with_new_values=languages)
+    return dict(result, counts=counts, meanings_with_new_values=languages)
 
 
 def main(argv=None):

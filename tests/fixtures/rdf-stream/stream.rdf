@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rdf:RDF
+  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  xmlns:owl="http://www.w3.org/2002/07/owl#"
+  xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+  xmlns:skos="http://www.w3.org/2004/02/skos/core#"
+  xmlns:ex="http://example.org/stream/"
+>
+  <owl:Class rdf:about="http://example.org/stream/Fastener">
+    <rdfs:comment>A part that joins parts.</rdfs:comment>
+    <owl:equivalentClass>
+      <rdf:Description rdf:nodeID="b1">
+        <owl:unionOf rdf:parseType="Collection">
+          <rdf:Description rdf:about="http://example.org/stream/Bolt"/>
+          <rdf:Description rdf:about="http://example.org/stream/Nut"/>
+        </owl:unionOf>
+      </rdf:Description>
+    </owl:equivalentClass>
+  </owl:Class>
+  <ex:Bolt rdf:about="http://example.org/stream/bolt1">
+    <rdfs:label>Bolt 1</rdfs:label>
+  </ex:Bolt>
+  <owl:AllDisjointClasses rdf:nodeID="b2">
+    <owl:members rdf:parseType="Collection">
+      <rdf:Description rdf:about="http://example.org/stream/Bolt"/>
+      <rdf:Description rdf:about="http://example.org/stream/Nut"/>
+      <rdf:Description rdf:about="http://example.org/stream/Assembly"/>
+    </owl:members>
+  </owl:AllDisjointClasses>
+  <owl:Ontology rdf:about="http://example.org/stream">
+    <rdfs:label xml:lang="en">Stream fixture</rdfs:label>
+  </owl:Ontology>
+  <owl:Class rdf:about="http://example.org/stream/Part">
+    <rdfs:label xml:lang="en">Part</rdfs:label>
+    <rdfs:label xml:lang="fr">Pièce</rdfs:label>
+    <skos:definition xml:lang="en">A piece of a system.</skos:definition>
+    <skos:definition xml:lang="fr">Un élément d'un système.</skos:definition>
+    <skos:example xml:lang="en">A bolt.</skos:example>
+  </owl:Class>
+  <owl:Class rdf:about="http://example.org/stream/Bolt">
+    <rdfs:label xml:lang="en">Bolt</rdfs:label>
+    <rdfs:subClassOf rdf:resource="http://example.org/stream/Part"/>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="b3">
+        <owl:onProperty rdf:resource="http://example.org/stream/partOf"/>
+        <owl:someValuesFrom rdf:resource="http://example.org/stream/Assembly"/>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="b4">
+        <owl:onProperty rdf:resource="http://example.org/stream/hasHead"/>
+        <owl:qualifiedCardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:qualifiedCardinality>
+        <owl:onClass rdf:resource="http://example.org/stream/Head"/>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <owl:disjointWith rdf:resource="http://example.org/stream/Nut"/>
+  </owl:Class>
+  <owl:ObjectProperty rdf:about="http://example.org/stream/partOf">
+    <rdfs:domain rdf:resource="http://example.org/stream/Part"/>
+    <owl:propertyChainAxiom rdf:parseType="Collection">
+      <rdf:Description rdf:about="http://example.org/stream/partOf"/>
+      <rdf:Description rdf:about="http://example.org/stream/partOf"/>
+    </owl:propertyChainAxiom>
+  </owl:ObjectProperty>
+  <owl:Class rdf:about="http://example.org/stream/Assembly"/>
+  <owl:ObjectProperty rdf:about="http://example.org/stream/hasHead"/>
+</rdf:RDF>

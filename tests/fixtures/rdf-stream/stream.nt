@@ -1,0 +1,48 @@
+<http://example.org/stream/Assembly> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .
+<http://example.org/stream/Bolt> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .
+<http://example.org/stream/Bolt> <http://www.w3.org/2000/01/rdf-schema#label> "Bolt"@en .
+<http://example.org/stream/Bolt> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <http://example.org/stream/Part> .
+<http://example.org/stream/Bolt> <http://www.w3.org/2000/01/rdf-schema#subClassOf> _:b1 .
+<http://example.org/stream/Bolt> <http://www.w3.org/2000/01/rdf-schema#subClassOf> _:b2 .
+<http://example.org/stream/Bolt> <http://www.w3.org/2002/07/owl#disjointWith> <http://example.org/stream/Nut> .
+<http://example.org/stream/Fastener> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .
+<http://example.org/stream/Fastener> <http://www.w3.org/2000/01/rdf-schema#comment> "A part that joins parts." .
+<http://example.org/stream/Fastener> <http://www.w3.org/2002/07/owl#equivalentClass> _:b3 .
+<http://example.org/stream/Part> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Class> .
+<http://example.org/stream/Part> <http://www.w3.org/2000/01/rdf-schema#label> "Part"@en .
+<http://example.org/stream/Part> <http://www.w3.org/2000/01/rdf-schema#label> "Pièce"@fr .
+<http://example.org/stream/Part> <http://www.w3.org/2004/02/skos/core#definition> "A piece of a system."@en .
+<http://example.org/stream/Part> <http://www.w3.org/2004/02/skos/core#definition> "Un élément d'un système."@fr .
+<http://example.org/stream/Part> <http://www.w3.org/2004/02/skos/core#example> "A bolt."@en .
+<http://example.org/stream/bolt1> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://example.org/stream/Bolt> .
+<http://example.org/stream/bolt1> <http://www.w3.org/2000/01/rdf-schema#label> "Bolt 1" .
+<http://example.org/stream/hasHead> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#ObjectProperty> .
+<http://example.org/stream/partOf> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#ObjectProperty> .
+<http://example.org/stream/partOf> <http://www.w3.org/2000/01/rdf-schema#domain> <http://example.org/stream/Part> .
+<http://example.org/stream/partOf> <http://www.w3.org/2002/07/owl#propertyChainAxiom> _:b4 .
+<http://example.org/stream> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Ontology> .
+<http://example.org/stream> <http://www.w3.org/2000/01/rdf-schema#label> "Stream fixture"@en .
+_:b1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Restriction> .
+_:b1 <http://www.w3.org/2002/07/owl#onProperty> <http://example.org/stream/partOf> .
+_:b1 <http://www.w3.org/2002/07/owl#someValuesFrom> <http://example.org/stream/Assembly> .
+_:b5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/Nut> .
+_:b5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:b6 .
+_:b6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/Assembly> .
+_:b6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:b2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Restriction> .
+_:b2 <http://www.w3.org/2002/07/owl#onClass> <http://example.org/stream/Head> .
+_:b2 <http://www.w3.org/2002/07/owl#onProperty> <http://example.org/stream/hasHead> .
+_:b2 <http://www.w3.org/2002/07/owl#qualifiedCardinality> "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> .
+_:b3 <http://www.w3.org/2002/07/owl#unionOf> _:b7 .
+_:b7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/Bolt> .
+_:b7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:b8 .
+_:b8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/Nut> .
+_:b8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:b4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/partOf> .
+_:b4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:b9 .
+_:b9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/partOf> .
+_:b9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+_:b10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#AllDisjointClasses> .
+_:b10 <http://www.w3.org/2002/07/owl#members> _:b11 .
+_:b11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <http://example.org/stream/Bolt> .
+_:b11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:b5 .
