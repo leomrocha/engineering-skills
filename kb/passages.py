@@ -809,9 +809,10 @@ def _definitions(db, mapping, items, as_of, document, need_text):
     condition, dates = current_filter(db, as_of)
     current = f' AND {condition}' if condition else ''
     columns = [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')]
-    # The first value of the column definitions: the definition that the cited passage gives. A layer without the
-    # column definitions gives the column definition.
-    definition_column = ('COALESCE(json_extract(m.definitions,\'$[0]."@value"\'),\'\')' if 'definitions' in columns
+    # The first value of the column definitions: the definition that the cited passage gives. A meaning with no item
+    # in definitions gives the column definition (the rule of the view entity_definition). A layer without the column
+    # definitions gives the column definition.
+    definition_column = ('COALESCE(json_extract(m.definitions,\'$[0]."@value"\'),m.definition,\'\')' if 'definitions' in columns
                          else 'm.definition' if 'definition' in columns else "''")
     by_passage = {}
     for item in items:
