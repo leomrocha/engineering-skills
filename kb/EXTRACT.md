@@ -1,4 +1,6 @@
-# Extracting sources to DoclingDocument files
+# Extracting sources to DoclingDocument files and row files
+
+Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument file: RDF, CSV, TSV, XML, XLS, XLSX, other spreadsheets, Parquet and SQLite files. `kb/rdfimport.py` reads an RDF source. `kb/extract.py` writes the rows of a database source or a table source into a row file for the code import of the build.
 
 ## Commands
 
@@ -19,11 +21,13 @@ The command reads each file at the `path` of each entry. It never downloads. Wit
 - `.html`, `.htm`, `.md`: Docling converts the file to `OUT/docling/<id>.json`.
 - `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read window files with the pages of the PDF, never the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.
 - `.ttl`, `.owl`, `.rdf`: the manifest lists the file with class `structured` for `kb/rdfimport.py`. No conversion happens.
-- `.sqlite3`, `.sqlite`, `.db`: database sources. A file whose first 16 bytes hold the SQLite header gets class `docling`. The reader (function `database_document`) writes `OUT/docling/<id>.json` and the manifest keys `database` and `database_gaps` (section "Database sources"). A file without the header gets class `unsupported` and the key `class_reason` with the text `no SQLite header`.
-- `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.tabs`, `.xml`: table sources. The reader (function `table_document`) writes `OUT/docling/<id>.json` and the manifest keys `tools` and `table`. An `.xml` file without the root element `ClaML` gets class `unsupported` and the key `class_reason` with the text `no ClaML root element`.
+- `.sqlite3`, `.sqlite`, `.db`: database sources. A file whose first 16 bytes hold the SQLite header gets class `structured`. The reader (function `database_rows`) writes the row file `OUT/rows/<id>.jsonl` and the manifest keys `rows`, `rows_sha256`, `database` and `database_gaps` (section "Database sources"). Docling reads no database source. A file without the header gets class `unsupported` and the key `class_reason` with the text `no SQLite header`.
+- `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.tabs`, `.xml`: table sources of class `structured`. The reader (function `table_rows`) writes the row file `OUT/rows/<id>.jsonl` and the manifest keys `rows`, `rows_sha256`, `tools`, `table` (`{table, rows, read, header}` per table) and `notes`. Docling reads no table source. An `.xml` file without the root element `ClaML` gets class `unsupported` and the key `class_reason` with the text `no ClaML root element`.
 - Other suffixes (for example `.java`, `.jsp`): the manifest lists the file with class `unsupported`. No conversion happens.
 
 The command writes `OUT/manifest.json`.
+
+Row file `OUT/rows/<id>.jsonl` (function `write_row_file`): JSON Lines, one line per row, in table order and in row order. Each line holds the keys `table` (the table name), `locator` (the row locator) and `columns` (the list `[COLUMN, VALUE]` of each column with a value, in column order). A column name can repeat in one row. The reader writes the lines to a temporary file and replaces the row file only after the read count of each table equals its row count. The code import of the build reads the row file. No agent step reads it.
 
 The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for each entry with a file that code cannot read, and leaves the entry out of `OUT/manifest.json`. The line holds the keys `time`, `id`, `path`, `"status": "invalid-source"` and `reason`. Causes: the entry holds the invalid source mark of `kb/acquire.py` (the line copies its `reason`), the local path holds no file (`file missing`), the file holds no byte (`empty file`), or a read of the file fails (`read failed: ...`). The command writes the mark into no other file and into no database row. After a mark, the command continues with the next entry.
 
@@ -32,7 +36,7 @@ The command appends one line to the log `OUT/extract-log.jsonl` (JSON Lines) for
 The command `kb/extract.py extract` reads `OUT/manifest.json` of the earlier run when the file exists. It keeps the finished extraction of each source whose file did not change (function `kept_entry`). The command `kb/build.py --rerun extract` therefore converts only the new and the changed sources. Rules:
 
 1. Kept entry: the earlier manifest holds an entry with the same `id`, the same `source_sha256` as the SHA-256 of the file now, the same `file` and the same `class`. The command copies the earlier entry and runs no metadata read of the file. Each non-empty value of `title`, `publisher`, `edition`, `url`, `licence` and `download_url` of the source list entry replaces the value of `metadata`.
-2. Kept entry of an HTML, Markdown or database file: the keys `docling` and `docling_sha256` stay when the file `OUT/<docling>` exists and its SHA-256 equals `docling_sha256`. The command runs no conversion. When the file does not exist or has another SHA-256, the command converts the source again, as for a new entry.
+2. Kept entry of an HTML or Markdown file: the keys `docling` and `docling_sha256` stay when the file `OUT/<docling>` exists and its SHA-256 equals `docling_sha256`. Kept entry of a database or table file: the keys `rows` and `rows_sha256` stay when the row file `OUT/<rows>` exists and its SHA-256 equals `rows_sha256`. The command runs no conversion. When the file does not exist or has another SHA-256, the command reads the source again, as for a new entry. An earlier entry of class `docling` of a database or table file has another class: the command reads the source again.
 3. Kept PDF entry: the key `pdf` stays, with `path` set to the absolute path of the file now. The keys `docling`, `docling_sha256` and `pdf_gaps` stay when the DoclingDocument file exists with that SHA-256. Else the command sets `docling` to null and removes `docling_sha256` and `pdf_gaps`. The assembly of the build then writes the file again from the agent outputs.
 4. An entry with another `source_sha256`, another `file` or another `class`, and an entry that the earlier manifest does not hold, goes through the extraction of item "Converting the sources". A changed file under an existing id is another edition: register it with a new id.
 5. The manifest holds the keys `extracted` and `kept` beside `run_date` and `files`. `extracted` lists the ids that the run read and converted or listed anew. `kept` lists the ids of the kept entries with no conversion in this run. Both lists follow the order of the source list. Each id of `files` is in one of them.
@@ -40,7 +44,7 @@ The command `kb/extract.py extract` reads `OUT/manifest.json` of the earlier run
 
 An entry with the invalid source mark gets its log line and no manifest entry, also when the earlier manifest holds it. The command prints `N entries listed, K kept`.
 
-New conversion of one source: move its DoclingDocument file `OUT/docling/<id>.json` aside, then run the command again. For an HTML, Markdown or database source, the command then converts that source again and lists its id under `extracted`. For a PDF, the command sets `docling` to null, and the assembly of the build writes the file again from the agent outputs.
+New conversion of one source: move its DoclingDocument file `OUT/docling/<id>.json` aside, or for a database or table source its row file `OUT/rows/<id>.jsonl`, then run the command again. For an HTML, Markdown, database or table source, the command then reads that source again and lists its id under `extracted`. For a PDF, the command sets `docling` to null, and the assembly of the build writes the file again from the agent outputs.
 
 4. **Planning the PDF sequences**
 
@@ -52,11 +56,11 @@ The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `sourc
 
 `uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE spans`
 
-The step reads the DoclingDocument files. The locator of a span is the value of the meta key `source__locator` of its section header or title when the header holds it, for example `part {"part_id":7}` for a row of a database source. Else the locator is the document item reference of the header plus the page, for example `#/texts/12 p.3`. The span key and the anchor stay the document item reference.
+The step reads the DoclingDocument files. It reads no row file. The locator of a span is the value of the meta key `source__locator` of its section header or title when the header holds it. A DoclingDocument file of a database source of an earlier version of `kb/extract.py` holds the key, for example `part {"part_id":7}`. `kb/extract.py` now writes a row file for a database source. Else the locator is the document item reference of the header plus the page, for example `#/texts/12 p.3`. The span key and the anchor stay the document item reference.
 
 ## Output format
 
-`DoclingDocument` (`docling_core.types.doc.DoclingDocument`, docling-core 2.110.0) is the output format of every extraction, for each source type. Text, tables and pictures of a PDF go into this format:
+`DoclingDocument` (`docling_core.types.doc.DoclingDocument`, docling-core 2.110.0) is the output format of the extraction of a text document, an image document and a PDF file. A structured source gets no DoclingDocument file. Text, tables and pictures of a PDF go into this format:
 
 - `TextItem`: `label`, `text`, `orig`, `prov`. The labels `title`, `section_header`, `list_item`, `code` and `formula` use the subclasses `TitleItem`, `SectionHeaderItem`, `ListItem`, `CodeItem` and `FormulaItem` of `TextItem`.
 - `TableItem`: `data` with `table_cells`, `num_rows` and `num_cols`; `captions`.
@@ -78,7 +82,7 @@ The step extracts no text.
 
 ## Database sources
 
-`kb/extract.py extract` reads a source with the suffix `.sqlite3`, `.sqlite` or `.db` and the SQLite header with the function `database_document`. The function writes one DoclingDocument file `OUT/docling/<id>.json`. A build never opens the source database after the extraction: the steps and the agents read the DoclingDocument file.
+`kb/extract.py extract` reads a source with the suffix `.sqlite3`, `.sqlite` or `.db` and the SQLite header with the function `database_rows`. The function writes one row file `OUT/rows/<id>.jsonl` and no DoclingDocument file. The steps after the extraction never open the source database: the code import of the build reads the row file.
 
 
 1. **Read-only open**
@@ -88,54 +92,44 @@ The step extracts no text.
 
 2. **Schema from the file**
 
-   The reader takes the objects of `PRAGMA table_list` of the schema `main` (SQLite 3.37 or later). It reads each object of the type `table` whose name does not start with `sqlite_`, in name order. Of each table, it reads the columns of `PRAGMA table_xinfo` with `hidden` 0, in table order. A generated column gives no line. No rule of one database or one domain exists in the reader.
+   The reader takes the objects of `PRAGMA table_list` of the schema `main` (SQLite 3.37 or later). It reads each object of the type `table` whose name does not start with `sqlite_`, in name order. Of each table, it reads the columns of `PRAGMA table_xinfo` with `hidden` 0, in table order. A generated column gives no column of the row. No rule of one database or one domain exists in the reader.
 
 
 3. **Objects that the reader does not read**
 
-   The reader reads no row of these objects: a virtual table (the rows come from a module), a shadow table (index data of a virtual table), a view (the rows repeat rows of tables) and an internal table (a name that starts with `sqlite_`). The title span and the manifest key `database.not_read` list each of them with its name, its type and the reason.
+   The reader reads no row of these objects: a virtual table (the rows come from a module), a shadow table (index data of a virtual table), a view (the rows repeat rows of tables) and an internal table (a name that starts with `sqlite_`). The manifest key `database.not_read` lists each of them with its name, its type and the reason.
 
 
 4. **Row key and row locator**
 
-   The row key is the declared primary key, in key order. A table without a declared primary key takes the SQLite row number under the first name of `rowid`, `_rowid_`, `oid` that is no column name of the table. A table with no free name gives no row and goes into `database_gaps.tables_without_row_key`. SQLite accepts a NULL value in a declared key column of a rowid table that has no `INTEGER PRIMARY KEY`. When a row of such a table holds a NULL key value, the reader adds the free row number name to the key of the table, for example `lot {"lot_code":null,"rowid":4}`. Each row locator then stays unique. The table goes into `database_gaps.tables_with_null_key`. The reader reads the rows in key order. The row locator is the table name, one space, then the JSON object from each key column name to its value, for example `part {"part_id":7}` or `note {"rowid":3}`. The header item of the row holds the locator in the meta key `source__locator`. `src_source_passage.locator` then names the row, and `kb/ontology.py compare-editions` pairs the rows of 2 editions of a database by their key. The row number of a table without a primary key stays valid for one file: the SHA-256 of the source list entry names that file.
+   The row key is the declared primary key, in key order. A table without a declared primary key takes the SQLite row number under the first name of `rowid`, `_rowid_`, `oid` that is no column name of the table. A table with no free name gives no row and goes into `database_gaps.tables_without_row_key`. SQLite accepts a NULL value in a declared key column of a rowid table that has no `INTEGER PRIMARY KEY`. When a row of such a table holds a NULL key value, the reader adds the free row number name to the key of the table, for example `lot {"lot_code":null,"rowid":4}`. Each row locator then stays unique. The table goes into `database_gaps.tables_with_null_key`. The reader reads the rows in key order. The row locator is the table name, one space, then the JSON object from each key column name to its value, for example `part {"part_id":7}` or `note {"rowid":3}`. The key `locator` of the line of the row file holds it. The row number of a table without a primary key stays valid for one file: the SHA-256 of the source list entry names that file.
 
 
 5. **Value text**
 
-   An integer and a real number give their Python text (`str`). A text value gives its text. A binary value gives `<binary value: N bytes, SHA-256 HEX>`. A NULL value gives no line. A binary key value takes its value text in the row locator.
+   An integer and a real number give their Python text (`str`). A text value gives its text. A binary value gives `<binary value: N bytes, SHA-256 HEX>`. A NULL value gives no column. A binary key value takes its value text in the row locator.
 
 
 6. **Reading all rows**
 
-   The reader fetches up to `DATABASE_BATCH_ROWS` (10000) rows at a time from one ordered cursor per table until the cursor returns no rows. The batch size sets no total row limit. The reader writes document items to a temporary file, compares each keyed table's processed count with SQLite `COUNT(*)`, then writes the body references and replaces the destination file. A failure leaves the previous document intact. The extraction log identifies the source and, for row processing failures, the table and row count. The reader continues with the next source. The passage reader still loads the whole document.
+   The reader fetches up to `DATABASE_BATCH_ROWS` (10000) rows at a time from one ordered cursor per table until the cursor returns no rows. The batch size sets no total row limit. The reader writes the lines of the row file to a temporary file, compares the processed count of each keyed table with SQLite `COUNT(*)`, then replaces the destination file. A failure leaves the previous row file intact. The extraction log identifies the source and, for row processing failures, the table and row count. The reader continues with the next source.
 
-   The next extraction run regenerates a database document when the earlier manifest reports an incomplete keyed table, even when both hashes match. A table without a usable row key keeps its gap and does not by itself trigger another extraction. For a build that already finished extraction, use `--rerun extract`.
-
-
-7. **Manifest keys `database` and `database_gaps`**
-
-   `database.tables` holds `{table, rows, read, key}` per table: the row count, the count of rows read and the key column names. `database.not_read` holds `{name, type, reason}` per object that the reader does not read. `database_gaps.truncated_tables` holds `{table, rows, read}` per table with `read` below `rows`. `database_gaps.tables_without_row_key` holds the names of the tables with no row key. `database_gaps.tables_with_null_key` holds the names of the tables whose key takes the row number because of a NULL key value. `tools` holds the SQLite library version and the docling-core version. `docling_sha256` holds the SHA-256 of the DoclingDocument file. Two runs on the same file give the same bytes.
+   The next extraction run reads the database again when the earlier manifest reports an incomplete keyed table, even when both hashes match. A table without a usable row key keeps its gap and does not by itself trigger another extraction. For a build that already finished extraction, use `--rerun extract`.
 
 
-8. **One passage for the whole database**
+7. **Manifest keys `rows`, `database` and `database_gaps`**
 
-   The title item holds the file name and the locator `(database)`. Its text item holds the line `tables: N`, one line `table NAME: rows R, rows read M` per table and one line `not read: TYPE NAME (REASON)` per object that the reader does not read.
-
-
-9. **One passage per table with its schema text**
-
-   One section header of level 1 per table holds the text `table NAME` and the locator `NAME`. Its text item holds the `CREATE` text of the table from `sqlite_schema`, then the lines `rows: R` and `rows read: M`.
+   `rows` holds the row file `rows/<id>.jsonl` and `rows_sha256` its SHA-256. `docling` is null. `database.tables` holds `{table, rows, read, key, columns, sql}` per table: the row count, the count of rows read, the key column names, the column names and the `CREATE` text of the table from `sqlite_schema`. `database.not_read` holds `{name, type, reason}` per object that the reader does not read. `database_gaps.truncated_tables` holds `{table, rows, read}` per table with `read` below `rows`. `database_gaps.tables_without_row_key` holds the names of the tables with no row key. `database_gaps.tables_with_null_key` holds the names of the tables whose key takes the row number because of a NULL key value. `tools` holds the SQLite library version. Two runs on the same file give the same bytes.
 
 
-10. **One passage per row**
+8. **One line per row**
 
-    One section header of level 2 per row holds the row locator as text and as locator. Its text item holds one line `COLUMN: VALUE` per column with a value. A row with only NULL values has no text item.
+   Each row gives one line of the row file: `{"table": NAME, "locator": LOCATOR, "columns": [[COLUMN, VALUE], ...]}`. A row with only NULL values gives an empty list `columns`.
 
 
-11. **Read failure**
+9. **Read failure**
 
-    A `sqlite3` error of the read (a damaged file, an encrypted file) gives one line of `OUT/extract-log.jsonl` with the reason `read failed: ...` and no manifest entry. The run continues with the next entry.
+   A `sqlite3` error of the read (a damaged file, an encrypted file) gives one line of `OUT/extract-log.jsonl` with the reason `read failed: ...` and no manifest entry. The run continues with the next entry.
 
 ## Plan and windows
 
@@ -216,7 +210,7 @@ A person adds a source to a built knowledge base with the command option `--reru
 
 2. **Work that the run keeps**
 
-   - The DoclingDocument file of each unchanged source (keep rule of `kb/extract.py extract`). The record of the build step `extract` holds the manifest keys `extracted` and `kept`.
+   - The DoclingDocument file or the row file of each unchanged source (keep rule of `kb/extract.py extract`). The record of the build step `extract` holds the manifest keys `extracted` and `kept`.
    - The PDF windows and the agent outputs of each PDF. The step `pdf` opens no window of a finished PDF.
    - The assembly of each assembled PDF. When the named step of the newest rerun lies before the step `pdf` (`init`, `extract`, `plan` or `seed`), the steps `pdf-stitch` and `pdf-assemble` work only on each PDF whose manifest entry holds no `docling` value. The record of `pdf-assemble` holds the `pdf_gaps` of each PDF: the result of `assemble` for an assembled PDF, and the manifest key `pdf_gaps` for a kept PDF.
    - Each record of the database.
@@ -235,7 +229,7 @@ A person adds a source to a built knowledge base with the command option `--reru
 
 5. **Repetition of finished work**
 
-   - A move of `OUT/docling/ID.json` aside gives a new conversion of the source `ID`, or a new assembly of the PDF `ID`.
+   - A move of `OUT/docling/ID.json` aside gives a new conversion of the source `ID`, or a new assembly of the PDF `ID`. A move of the row file `OUT/rows/ID.jsonl` aside gives a new read of the database or table source `ID`.
    - `kb/build.py --rerun pdf-assemble` assembles each PDF again.
 
 ## PDF extraction by agents

@@ -1,4 +1,6 @@
-"""Extraction of the sources of a source list to DoclingDocument files, PDF metadata and the PDF extraction state.
+"""Extraction of the sources of a source list to DoclingDocument files, row files, PDF metadata and the PDF
+extraction state. Docling reads text documents, image documents and PDF files only; a structured source gets a row
+file or goes to kb/rdfimport.py.
 
 Commands (the first argument; the default is extract):
   extract  --source-list FILE --out DIR [--extractions DIR]
@@ -20,30 +22,29 @@ Commands (the first argument; the default is extract):
         Producer, CreationDate and ModDate; an empty string for an absent value; the dates in the PDF form
         D:YYYYMMDDHHmmSS). The step extracts no text. Agents read window files with the pages of the PDF, never the
         PDF file (kb/EXTRACT.md); the function assemble writes the DoclingDocument file of the PDF.
+      Docling reads text documents, image documents and PDF files only. A structured source (RDF, a database, a
+        table, a spreadsheet) gets no DoclingDocument file.
       .ttl, .owl, .rdf: structured files. The manifest lists them with class `structured` for kb/rdfimport.py.
         They are not converted.
-      .sqlite3, .sqlite, .db: database sources (database_document). A file with the 16 bytes of the SQLite header
-        gets class `docling`: the reader writes one DoclingDocument JSON file OUT/docling/<id>.json and the manifest
-        keys "database" and "database_gaps". A file without the header gets class `unsupported` and the key
-        class_reason "no SQLite header". Rules of the reader: read-only open (URI mode=ro and immutable=1,
-        query_only ON, trusted_schema OFF, no extension); each object of type table of PRAGMA table_list of the
-        schema main whose name does not start with sqlite_, in name order; no row of a virtual table, a shadow
-        table, a view or an internal table (the title item lists each of them with its reason); the columns of
-        PRAGMA table_xinfo with hidden 0; row key: the declared primary key, else the first free name of rowid,
-        _rowid_, oid; a rowid table with a NULL value in its declared key adds the free name to its key; rows in
-        key order until the cursor ends; row locator: the table name,
-        one space and the JSON object of the row key, in the item meta key source__locator. One title item for
-        the database, one section header of level 1 per table with the schema text and the row counts, one
-        section header of level 2 per row with one line COLUMN: VALUE per column with a value. A binary value
-        becomes <binary value: N bytes, SHA-256 HEX>; a NULL value gives no line. A sqlite3 error of the read
-        gives the invalid source mark with the reason "read failed: ...".
-      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml, .json: table sources (table_document). The reader writes one
-        DoclingDocument JSON file OUT/docling/<id>.json with the same items as a database source: one title item
-        (locator "(file)"), one summary text, one section header of level 1 per table, one section header of level 2
-        per row with the row locator in the item meta key source__locator, one text per row with one line
-        COLUMN: VALUE per column with a value. The manifest entry gets class `docling` and the keys docling,
-        docling_sha256, tools (library and version) and table (the list {table, rows, read}). The reader publishes
-        the file only when read equals rows for each table. Readers:
+      .sqlite3, .sqlite, .db: database sources (database_rows). A file with the 16 bytes of the SQLite header
+        gets class `structured`: the reader writes one row file OUT/rows/<id>.jsonl (write_row_file) and the
+        manifest keys "rows", "rows_sha256", "database" and "database_gaps". A file without the header gets class
+        `unsupported` and the key class_reason "no SQLite header". Rules of the reader: read-only open (URI mode=ro
+        and immutable=1, query_only ON, trusted_schema OFF, no extension); each object of type table of PRAGMA
+        table_list of the schema main whose name does not start with sqlite_, in name order; no row of a virtual
+        table, a shadow table, a view or an internal table; the columns of PRAGMA table_xinfo with hidden 0; row
+        key: the declared primary key, else the first free name of rowid, _rowid_, oid; a rowid table with a NULL
+        value in its declared key adds the free name to its key; rows in key order until the cursor ends; row
+        locator: the table name, one space and the JSON object of the row key. The key database.tables lists
+        {table, rows, read, key, columns, sql} per table and database.not_read each object that the reader does not
+        read, with its reason. A binary value becomes <binary value: N bytes, SHA-256 HEX>; a NULL value gives no
+        column. A sqlite3 error of the read gives the invalid source mark with the reason "read failed: ...".
+      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml, .json: table sources (table_rows). The reader writes one row
+        file OUT/rows/<id>.jsonl (write_row_file), in the format of a database source. The manifest entry gets class
+        `structured` and the keys rows, rows_sha256, tools (library and version), table (the list {table, rows,
+        read, header}; header: the lines of the table, for example the column names or the schema text) and notes
+        (the lines of the file that no table holds). The reader publishes the file only when read equals rows for
+        each table. Readers:
         .csv: separator from csv.Sniffer on the first 64 KiB among , ; tab |, else a comma; .tsv: tab. UTF-8, a
           byte order mark removed. One table named after the file; the first CSV record gives the column names; row
           locator FILE {"row":N}, N from 1 for the first CSV record after the column names (a quoted field with a
@@ -58,7 +59,7 @@ Commands (the first argument; the default is extract):
           with a column Code gives BLOCK {"code":CODE}, or BLOCK {"code":CODE,"row":N} when a code repeats in the
           block.
         .xml with the root element ClaML: a pyexpat pass with no DTD load refuses an entity declaration, counts the
-          rows and reads Meta, Identifier and Title into the summary; xml.etree.ElementTree.iterparse reads the
+          rows and reads Meta, Identifier and Title into the notes; xml.etree.ElementTree.iterparse reads the
           tables Modifier (Modifier {"code":CODE}), ModifierClass (ModifierClass {"modifier":M,"code":CODE}) and
           Class (Class {"code":CODE}); a table with a repeated or a missing locator value adds the key row (N from 1
           in the table) to each row locator. Row lines: kind, usage, SuperClass, SubClass, ModifiedBy,
@@ -67,17 +68,22 @@ Commands (the first argument; the default is extract):
           the key class_reason "no ClaML root element". The root check of a .xml file stops at the root element and
           accepts an entity declaration before it.
         An error of a reader gives the invalid source mark with the reason "read failed: ...". A write error of the
-        DoclingDocument file gives the invalid source mark with the reason "table output failed: ...".
+        row file gives the invalid source mark with the reason "table output failed: ...".
+      Row file: JSON Lines, one line per row in table order and row order, with the keys table (the table name),
+        locator (the row locator) and columns (the list [COLUMN, VALUE] of each column with a value, in column
+        order). The code import of the build reads the row file.
       Other suffixes (for example .java, .jsp): the manifest lists them with class `unsupported`.
       Writes OUT/manifest.json: per entry the id, file, class, metadata (title, publisher, edition, url, licence,
-      download_url, sha256), the DoclingDocument file and, for a PDF, the key "pdf".
+      download_url, sha256), the DoclingDocument file, for a database or table source the row file, and, for a PDF,
+      the key "pdf".
       Keep rule (kept_entry): the command reads OUT/manifest.json of the earlier run when it exists. An entry with
       the same id, the same source_sha256 as the file now, the same file and the same class keeps its earlier
       manifest entry: no metadata read and no conversion. Each non-empty value of title, publisher, edition, url,
-      licence and download_url of the source list entry replaces the value of metadata. An HTML, Markdown,
-      database or table entry keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that
-      SHA-256; a database also needs full counts for each keyed table, and a table source needs read equal to rows
-      for each table of its key table. Otherwise the command converts it again. For a table source, the keep rule
+      licence and download_url of the source list entry replaces the value of metadata. An HTML or Markdown entry
+      keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that SHA-256. A database or table
+      entry keeps its keys rows and rows_sha256 only when OUT/<rows> exists with that SHA-256; a database also needs
+      full counts for each keyed table, and a table source needs read equal to rows for each table of its key
+      table. Otherwise the command converts it again. For a table source, the keep rule
       runs before the class check: a kept table entry keeps its class and gets no read of the file. A kept PDF
       entry keeps the key pdf with the path of the file now, and keeps docling, docling_sha256 and pdf_gaps only
       when its DoclingDocument file exists with that SHA-256; else docling is null and the assembly of the build
@@ -142,25 +148,16 @@ DOCLING_DIR = "docling"
 EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of the invalid sources, one JSON object per line
 PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
+ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
+# Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
 DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
-STRUCTURED = (".ttl", ".owl", ".rdf")
-DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_document)
+STRUCTURED = (".ttl", ".owl", ".rdf")  # suffixes of an RDF source: kb/rdfimport.py reads the file
+DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_rows)
 DATABASE_HEADER = b"SQLite format 3\x00"  # first 16 bytes of a SQLite database file
 DATABASE_BATCH_ROWS = 10000  # rows per fetch, with no limit on the number of fetches
-# Media type of the origin of the DoclingDocument of a database source: DocumentOrigin of docling-core 2.110.0
-# refuses application/vnd.sqlite3 and application/x-sqlite3.
-DATABASE_MIMETYPE = "application/octet-stream"
-LOCATOR_META = "source__locator"  # item meta key of a header: the span locator (kb/passages.py LOCATOR_META)
-DATABASE_LOCATOR = "(database)"  # locator of the title item of a database source
-# Suffixes of a table source (table_document): CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML.
+# Suffixes of a table source (table_rows): CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML.
 TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".tabs", ".xml")
-TABLE_LOCATOR = "(file)"  # locator of the title item of a table source
-# Media type of the origin of the DoclingDocument of a table source. DocumentOrigin of docling-core 2.110.0 refuses
-# application/vnd.apache.parquet.
-TABLE_MIMETYPES = {".csv": "text/csv", ".tsv": "text/tab-separated-values",
-                   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                   ".xls": "application/vnd.ms-excel", ".parquet": "application/octet-stream",
-                   ".tabs": "text/plain", ".xml": "application/xml"}
+ROW_SUFFIXES = DATABASE_SUFFIXES + TABLE_SUFFIXES  # suffixes of a source of class structured with a row file
 CSV_SNIFF_BYTES = 65536  # bytes of a .csv file that csv.Sniffer reads to find the separator
 CSV_SEPARATORS = ",;\t|"  # separators of a .csv file that csv.Sniffer accepts
 TABS_TABLE_NAMES = ("file", "codes")  # table names of the first two blocks of a .tabs file
@@ -432,12 +429,25 @@ def source_metadata(src, entry, errors=None, digest=None):
 
 
 def entry_class(src):
-    """Class of the source file src from its suffix only. The function reads no file. main sets the class
-    unsupported for a database file without the SQLite header and an .xml file without the ClaML root element."""
+    """Class of the source file src from its suffix only. The function reads no file. Class docling: a text document
+    or a PDF file (DOCLING_SUFFIXES). Class structured: an RDF file (STRUCTURED), a database source or a table source
+    (ROW_SUFFIXES). Docling reads no structured source. main sets the class unsupported for a database file without
+    the SQLite header and an .xml file without the ClaML root element."""
     suffix = src.suffix.lower()
-    if suffix in DOCLING_SUFFIXES or suffix in DATABASE_SUFFIXES or suffix in TABLE_SUFFIXES:
+    if suffix in DOCLING_SUFFIXES:
         return "docling"
-    return "structured" if suffix in STRUCTURED else "unsupported"
+    return "structured" if suffix in STRUCTURED or suffix in ROW_SUFFIXES else "unsupported"
+
+
+def rdf_entry(entry):
+    """True when the manifest entry entry is an RDF source: class structured and a suffix of STRUCTURED."""
+    return entry.get("class") == "structured" and Path(entry["file"]).suffix.lower() in STRUCTURED
+
+
+def row_entry(entry):
+    """True when the manifest entry entry is a database source or a table source: class structured and a suffix of
+    ROW_SUFFIXES. Its row file is OUT/<rows>."""
+    return entry.get("class") == "structured" and Path(entry["file"]).suffix.lower() in ROW_SUFFIXES
 
 
 def has_database_header(src):
@@ -474,23 +484,12 @@ INTERNAL_REASON = "internal table"  # reason of an object whose name starts with
 ROW_NUMBER_NAMES = ("rowid", "_rowid_", "oid")  # names of the SQLite row number, in order of choice
 
 
-def _document_template(src, source_id, digest, mimetype):
-    """Let Docling supply its schema version, origin and empty document fields."""
-    from docling_core.types.doc import DoclingDocument
-    from docling_core.types.doc.document import DocumentOrigin
-    document = DoclingDocument(name=source_id, origin=DocumentOrigin(
-        mimetype=mimetype, binary_hash=int(digest[:16], 16), filename=src.name))
-    return document.model_dump(mode="json", by_alias=True, exclude_none=True)
-
-
-def _database_template(src, source_id, digest):
-    return _document_template(src, source_id, digest, DATABASE_MIMETYPE)
-
-
 def _publish(target, write):
-    """Call write(output) on a temporary file beside target, then replace target with the file. An error of write
-    leaves target as it was."""
+    """Create the folder of target when it does not exist. Call write(output) on a temporary file beside target,
+    then replace target with the file. An error of write leaves target as it was. database_rows and table_rows call
+    this function, so a run without a database source or a table source creates no folder OUT/rows/."""
     target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         temp = Path(folder) / target.name
         with temp.open("w", encoding="utf-8") as output:
@@ -498,10 +497,9 @@ def _publish(target, write):
         temp.replace(target)
 
 
-def database_document(src, source_id, target, digest):
-    """Stream a read-only SQLite source into one Docling JSON file. Return database and database_gaps.
-    Publish the file only after every keyed table matches its source count."""
-    template = _database_template(src, source_id, digest)
+def database_rows(src, target):
+    """Stream the rows of a read-only SQLite source into the row file target (write_row_file). Return database and
+    database_gaps. Publish the file only after every keyed table matches its source count."""
     if sqlite3.sqlite_version_info < (3, 37, 0):
         raise ValueError(f"PRAGMA table_list needs SQLite 3.37 or later; the library is {sqlite3.sqlite_version}")
     src = Path(src)
@@ -538,16 +536,15 @@ def database_document(src, source_id, target, digest):
                 without_key.append(name)
             table = {"table": name, "rows": count, "read": 0, "key": key, "key_sql": key_sql,
                      "sql": sql[0] if sql else "", "columns": columns}
-            table.update(expected=count if key else 0, header=[table["sql"]],
+            table.update(expected=count if key else 0,
                          rows_of=(lambda table=table: _database_rows(connection, table)) if key else None)
             tables.append(table)
-        summary = [f"not read: {o['type']} {o['name']} ({o['reason']})" for o in not_read]
-        _publish(target, lambda output: _write_rows(output, template, src.name, DATABASE_LOCATOR, summary, tables,
-                                                    (sqlite3.Error, OSError), _database_failure))
+        _publish(target, lambda output: write_row_file(output, tables, (sqlite3.Error, OSError),
+                                                       _database_failure))
     finally:
         connection.close()
-    database = {"tables": [{key: t[key] for key in ("table", "rows", "read", "key")} for t in tables],
-                "not_read": not_read}
+    database = {"tables": [{key: t[key] for key in ("table", "rows", "read", "key", "columns", "sql")}
+                           for t in tables], "not_read": not_read}
     gaps = {"truncated_tables": [{key: t[key] for key in ("table", "rows", "read")} for t in tables
                                  if t["read"] < t["rows"]],
             "tables_without_row_key": without_key, "tables_with_null_key": null_key}
@@ -559,71 +556,38 @@ def _database_failure(message, error):
     return type(error)(message) if error is not None else sqlite3.DatabaseError(message)
 
 
-def _write_rows(output, template, title, title_locator, notes, tables, catch, failure):
-    """Write one DoclingDocument JSON file of row data to the text stream output. Write texts first so the body
-    references need only the final item count.
-    Items: one title item with the text title and the locator title_locator; one summary text with the table count,
-    one line per table with its row counts, then the lines of notes; per table one section header of level 1 (text
-    "table NAME", locator NAME) and one text with the lines of header and the row counts; per row one section header
-    of level 2 (text and locator: the row locator) and one text with one line COLUMN: VALUE per pair, when the row
-    holds a pair.
+def write_row_file(output, tables, catch, failure):
+    """Write the row file of a database source or a table source to the text stream output: JSON Lines, one line
+    per row, in table order and in row order. A line holds the keys table (the table name), locator (the row
+    locator) and columns (the list [COLUMN, VALUE] of each column with a value, in column order; a column name can
+    repeat). The file holds no DoclingDocument.
     tables: a list of dicts with the keys table (the name), rows (the row count of the source), expected (the rows
-    that the writer must read), header (list of lines), read (0) and rows_of (None, or a function that returns an
-    iterator of (locator, [(column, value text)])). The writer counts each row in the key read.
+    that the writer must read), read (0) and rows_of (None, or a function that returns an iterator of
+    (locator, [(column, value text)])). The writer counts each row in the key read.
     catch: the exception classes of a row read that failure(message, error) turns into the raised exception. A
     read count that differs from expected raises failure(message, None)."""
-    count = 0
-
-    def add(label, text, locator=None, level=None):
-        nonlocal count
-        item = {"self_ref": f"#/texts/{count}", "parent": {"$ref": "#/body"}, "children": [],
-                "content_layer": "body", "label": label, "prov": [], "orig": text, "text": text}
-        if locator is not None:
-            item["meta"] = {LOCATOR_META: locator}
-        if level is not None:
-            item["level"] = level
-        if count:
-            output.write(",")
-        output.write(json.dumps(item, ensure_ascii=False))
-        count += 1
-
-    output.write('{"texts":[')
-    add("title", title, title_locator)
-    # The summary precedes the rows. Check each promised count before publishing.
-    summary = [f"tables: {len(tables)}"]
-    summary.extend(f"table {table['table']}: rows {table['rows']}, rows read {table['expected']}" for table in tables)
-    summary.extend(notes)
-    add("text", "\n".join(summary))
     for table in tables:
         name, expected = table["table"], table["expected"]
-        add("section_header", f"table {name}", name, 1)
-        add("text", "\n".join(list(table["header"]) + [f"rows: {table['rows']}", f"rows read: {expected}"]))
         if table["rows_of"] is None:
             continue
         try:
             for locator, pairs in table["rows_of"]():
-                add("section_header", locator, locator, 2)
-                if pairs:
-                    add("text", "\n".join(f"{column}: {value}" for column, value in pairs))
+                output.write(json.dumps({"table": name, "locator": locator,
+                                         "columns": [[column, value] for column, value in pairs]},
+                                        ensure_ascii=False, separators=(",", ":")) + "\n")
                 table["read"] += 1
         except catch as error:
             raise failure(f"table {name}, {table['read']} of {expected} rows: {error}", error) from error
         if table["read"] != expected:
             raise failure(f"table {name}, {table['read']} of {expected} rows: count mismatch", None)
-    output.write('],"body":{"children":[')
-    for index in range(count):
-        if index:
-            output.write(",")
-        output.write('{"$ref":"#/texts/%d"}' % index)
-    output.write("]")
-    for key, value in template["body"].items():
-        if key != "children":
-            output.write("," + json.dumps(key) + ":" + json.dumps(value, ensure_ascii=False))
-    output.write("}")
-    for key, value in template.items():
-        if key not in ("texts", "body"):
-            output.write("," + json.dumps(key) + ":" + json.dumps(value, ensure_ascii=False))
-    output.write("}")
+
+
+def read_row_file(path):
+    """Iterator of the lines of the row file path (write_row_file) as dicts, in file order."""
+    with open(path, encoding="utf-8") as stream:
+        for line in stream:
+            if line.strip():
+                yield json.loads(line)
 
 
 def _database_rows(connection, table):
@@ -648,11 +612,11 @@ class TableReadError(ValueError):
 
 
 class TableOutputError(Exception):
-    """A write failure of the DoclingDocument file of a table source."""
+    """A write failure of the row file of a table source."""
 
 
 class _TableOutput:
-    """Text stream of the DoclingDocument file of a table source: an OSError of a write raises TableOutputError."""
+    """Text stream of the row file of a table source: an OSError of a write raises TableOutputError."""
 
     def __init__(self, stream):
         self.stream = stream
@@ -769,7 +733,7 @@ def _delimited_tables(src):
                 yield _row_locator(src.name, ["row"], [number]), _pairs(columns, [_cell_text(f) for f in fields])
 
     header = ["columns: " + ", ".join(columns), "separator: " + json.dumps(separator)]
-    return {"mimetype": TABLE_MIMETYPES[src.suffix.lower()], "tools": {"csv": platform.python_version()},
+    return {"tools": {"csv": platform.python_version()},
             "notes": [], "tables": [_table(src.name, rows, header, rows_of)]}
 
 
@@ -821,7 +785,7 @@ def _xlsx_tables(src):
         notes = [f"not read: chartsheet {sheet.title}" for sheet in book.chartsheets]
     finally:
         book.close()
-    return {"mimetype": TABLE_MIMETYPES[".xlsx"], "tools": {"openpyxl": openpyxl.__version__}, "notes": notes,
+    return {"tools": {"openpyxl": openpyxl.__version__}, "notes": notes,
             "tables": _sheet_tables(names, sheet_rows)}
 
 
@@ -843,7 +807,7 @@ def _xls_tables(src):
         names = list(book.sheet_names())
     finally:
         book.release_resources()
-    return {"mimetype": TABLE_MIMETYPES[".xls"], "tools": {"xlrd": xlrd.__version__}, "notes": [],
+    return {"tools": {"xlrd": xlrd.__version__}, "notes": [],
             "tables": _sheet_tables(names, sheet_rows)}
 
 
@@ -873,7 +837,7 @@ def _parquet_tables(src):
         finally:
             reader.close()
 
-    return {"mimetype": TABLE_MIMETYPES[".parquet"], "tools": {"pyarrow": pyarrow.__version__}, "notes": [],
+    return {"tools": {"pyarrow": pyarrow.__version__}, "notes": [],
             "tables": [_table(src.name, rows, schema.split("\n"), rows_of)]}
 
 
@@ -938,7 +902,7 @@ def _tabs_tables(src):
 
     tables = [_table(tabs_table_name(index), block["rows"], ["columns: " + ", ".join(block["columns"])],
                      lambda index=index: rows_of(index)) for index, block in enumerate(blocks)]
-    return {"mimetype": TABLE_MIMETYPES[".tabs"], "tools": _python_tools(), "notes": [], "tables": tables}
+    return {"tools": _python_tools(), "notes": [], "tables": tables}
 
 
 class _StopScan(Exception):
@@ -1070,7 +1034,7 @@ def _claml_pairs(element, marks):
 
 def _claml_tables(src):
     """ClaML reader. A pyexpat pass checks the file (no entity declaration), counts the rows and reads Meta,
-    Identifier and Title into the summary. Then xml.etree.ElementTree.iterparse reads each table in one more pass.
+    Identifier and Title into the notes. Then xml.etree.ElementTree.iterparse reads each table in one more pass.
     Tables: Modifier (row locator Modifier {"code":CODE}), ModifierClass (row locator ModifierClass
     {"modifier":M,"code":CODE}) and Class (row locator Class {"code":CODE}). A table with a repeated or a missing
     locator value gives each row the key row (N from 1 in the table) after its keys."""
@@ -1100,7 +1064,7 @@ def _claml_tables(src):
     tables = [_table(tag, scan["counts"].get(tag, 0), [f"element: {tag}"],
                      lambda tag=tag, keys=keys: rows_of(tag, keys)) for tag, keys in CLAML_TABLES]
     notes = [f"ClaML version: {scan['root_attributes'].get('version')}"] + scan["notes"]
-    return {"mimetype": TABLE_MIMETYPES[".xml"], "tools": {"xml.etree.ElementTree": platform.python_version()},
+    return {"tools": {"xml.etree.ElementTree": platform.python_version()},
             "notes": notes, "tables": tables}
 
 
@@ -1115,20 +1079,20 @@ def table_class(src):
     return None
 
 
-def table_document(src, source_id, target, digest):
-    """Write the DoclingDocument JSON file target of the table source src (TABLE_READERS by suffix). Returns (tables,
-    tools): tables is the list {table, rows, read}, tools the library and its version. Publish the file only after
-    each table matches its row count; else raise TableReadError and keep target as it was. An OSError of the output
-    file raises TableOutputError."""
+def table_rows(src, target):
+    """Write the row file target (write_row_file) of the table source src (TABLE_READERS by suffix). Returns (tables,
+    tools, notes): tables is the list {table, rows, read, header}, tools the library and its version, notes the
+    lines of the file that no table holds. Publish the file only after each table matches its row count; else raise
+    TableReadError and keep target as it was. An OSError of the output file raises TableOutputError."""
     src = Path(src)
     spec = TABLE_READERS[src.suffix.lower()](src)
-    template = _document_template(src, source_id, digest, spec["mimetype"])
     try:
-        _publish(target, lambda output: _write_rows(_TableOutput(output), template, src.name, TABLE_LOCATOR,
-                                                    spec["notes"], spec["tables"], (Exception,), _table_failure))
+        _publish(target, lambda output: write_row_file(_TableOutput(output), spec["tables"], (Exception,),
+                                                       _table_failure))
     except OSError as error:
         raise TableOutputError(error_text(error)) from error
-    return [{key: table[key] for key in ("table", "rows", "read")} for table in spec["tables"]], spec["tools"]
+    tables = [{key: table[key] for key in ("table", "rows", "read", "header")} for table in spec["tables"]]
+    return tables, spec["tools"], spec["notes"]
 
 
 def error_text(error):
@@ -1207,6 +1171,16 @@ def docling_file_holds(out_dir, entry):
     return path.is_file() and sha256_file(path) == entry.get("docling_sha256")
 
 
+def rows_file_holds(out_dir, entry):
+    """True when the manifest entry entry names a row file OUT/<rows> that exists and whose SHA-256 equals the key
+    rows_sha256 of the entry."""
+    name = entry.get("rows")
+    if not name:
+        return False
+    path = Path(out_dir) / name
+    return path.is_file() and sha256_file(path) == entry.get("rows_sha256")
+
+
 def earlier_entries(out_dir):
     """{id: entry} of OUT/manifest.json of the earlier run, or {} when the file does not exist."""
     path = Path(out_dir) / "manifest.json"
@@ -1220,9 +1194,10 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     source again (module text, command extract, keep rule). earlier is the entry of the earlier manifest with the id
     of item, or None. The function keeps the entry when it has the same source_sha256 as digest, the same file name
     and the same class kind. A kept entry gets each non-empty value of METADATA_FIELDS of item in its metadata. An
-    entry of an HTML, Markdown, database or table file needs its DoclingDocument file with the recorded SHA-256; else
-    the function returns None. A database entry also needs full counts for each keyed table, and a table entry
-    needs the value of read equal to rows for each table of its key table. A kept PDF entry gets the path of src in
+    entry of an HTML or Markdown file needs its DoclingDocument file with the recorded SHA-256, and an entry of a
+    database or table file needs its row file with the recorded SHA-256 (rows_file_holds); else the function returns
+    None. A database entry also needs full counts for each keyed table, and a table entry needs the value of read
+    equal to rows for each table of its key table. A kept PDF entry gets the path of src in
     the key pdf; without its DoclingDocument file it gets docling null and loses the keys docling_sha256 and
     pdf_gaps. The function reads no metadata of the
     file and converts nothing."""
@@ -1232,7 +1207,10 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     pdf = src.suffix.lower() == ".pdf"
     if pdf and not earlier.get("pdf"):
         return None
-    if kind == "docling" and src.suffix.lower() in DATABASE_SUFFIXES:
+    rows = kind == "structured" and src.suffix.lower() in ROW_SUFFIXES
+    if rows and not rows_file_holds(out_dir, earlier):
+        return None
+    if kind == "structured" and src.suffix.lower() in DATABASE_SUFFIXES:
         tables = (earlier.get("database") or {}).get("tables")
         if tables is None or any(t["key"] and t["read"] != t["rows"] for t in tables):
             return None
@@ -1240,7 +1218,7 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
         if any(t["table"] not in gaps.get("tables_without_row_key", [])
                for t in gaps.get("truncated_tables", [])):
             return None
-    if kind == "docling" and src.suffix.lower() in TABLE_SUFFIXES:
+    if kind == "structured" and src.suffix.lower() in TABLE_SUFFIXES:
         tables = earlier.get("table")
         if tables is None or any(t["read"] != t["rows"] for t in tables):
             return None
@@ -1275,15 +1253,18 @@ def main(source_list, out_dir, extractions=None):
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
     no manifest entry, also when the earlier manifest holds the entry. A sqlite3 error of the read of a database
     source gives the same line with the reason "read failed: ...". The function then continues with the next entry.
+    Docling reads no structured source. A database source (database_rows) and a table source (table_rows) get class
+    structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
-    (TABLE_SUFFIXES) goes through table_class and table_document. An .xml file without the ClaML root element gets class
-    unsupported and the key class_reason. A reader error gives the reason "read failed: ...". A table document
-    write error gives the
-    reason "table output failed: ...". A table entry holds the keys docling, docling_sha256, tools and table.
+    (TABLE_SUFFIXES) goes through table_class and table_rows. An .xml file without the ClaML root element gets class
+    unsupported and the key class_reason. A reader error gives the reason "read failed: ...". A row file
+    write error gives the reason
+    "table output failed: ...". A table entry holds the keys rows, rows_sha256, tools, table and notes.
     Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
     the same id, the same source_sha256, the same file and the same class keeps its earlier manifest entry with no
-    metadata read and no conversion, and, for an HTML, Markdown, database or table file, when its DoclingDocument
-    file exists with the recorded SHA-256. A table source takes the class of its earlier entry for this check, so a
+    metadata read and no conversion, and, for an HTML or Markdown file, when its DoclingDocument file exists with the
+    recorded SHA-256, for a database or table file, when its row file exists with the recorded SHA-256. A table
+    source takes the class of its earlier entry for this check, so a
     kept table entry gets no read of the file. A kept PDF keeps its key pdf; without its DoclingDocument file it gets
     docling null. Each other entry goes through the
     extraction. The manifest key extracted lists the ids that the run read and converted or listed anew; the key
@@ -1320,7 +1301,7 @@ def main(source_list, out_dir, extractions=None):
             # The keep rule comes first: a kept table entry needs no read of the file.
             previous = earlier.get(item["id"]) or {}
             if previous.get("source_sha256") == digest and previous.get("file") == src.name \
-                    and (previous.get("class") == "docling" or previous.get("class_reason")):
+                    and (previous.get("class") == "structured" or previous.get("class_reason")):
                 entry = kept_entry(previous, item, src, digest, previous.get("class"), out_dir)
             if entry is None:
                 try:
@@ -1339,10 +1320,10 @@ def main(source_list, out_dir, extractions=None):
                 documents[item["id"]] = out_dir / entry["docling"]
             continue
         database_record = None
-        if database and kind == "docling":
+        if database and kind == "structured":
+            target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
-                target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-                database_record = database_document(src, item["id"], target, digest)
+                database_record = database_rows(src, target)
             except OSError as error:
                 log_invalid_source(out_dir, item["id"], src, f"database output failed: {error}")
                 continue
@@ -1350,10 +1331,10 @@ def main(source_list, out_dir, extractions=None):
                 log_invalid_source(out_dir, item["id"], src, f"read failed: {error}")
                 continue
         table_record = None
-        if table and kind == "docling":
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
+        if table and kind == "structured":
+            target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
-                table_record = table_document(src, item["id"], target, digest)
+                table_record = table_rows(src, target)
             except TableOutputError as error:
                 log_invalid_source(out_dir, item["id"], src, f"table output failed: {error_text(error)}")
                 continue
@@ -1369,19 +1350,18 @@ def main(source_list, out_dir, extractions=None):
         entry["docling"] = None
         if database_record is not None:
             record, gaps = database_record
-            entry["tools"] = {"sqlite3": sqlite3.sqlite_version, "docling-core": version("docling-core")}
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
+            entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
+            entry["rows"] = str(target.relative_to(out_dir))
+            entry["rows_sha256"] = sha256_file(target)
             entry["database"] = record
             entry["database_gaps"] = gaps
-            documents[item["id"]] = target
         elif table_record is not None:
-            tables, tools = table_record
-            entry["tools"] = dict(tools, **{"docling-core": version("docling-core")})
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
+            tables, tools, notes = table_record
+            entry["tools"] = tools
+            entry["rows"] = str(target.relative_to(out_dir))
+            entry["rows_sha256"] = sha256_file(target)
             entry["table"] = tables
-            documents[item["id"]] = target
+            entry["notes"] = notes
         elif kind == "structured":
             entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
         elif kind == "unsupported":

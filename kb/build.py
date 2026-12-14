@@ -25,13 +25,15 @@ OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
-  extract       Code. kb/extract.py extract: DoclingDocument files of HTML, Markdown and database sources (SQLite
-                files, kb/EXTRACT.md section "Database sources") and of table sources (CSV, TSV, XLSX, XLS, Parquet,
-                .tabs and ClaML XML files, kb/extract.py table_document, manifest key table),
-                manifest.json with the PDF metadata (key pdf). The
-                record of the step holds database_gaps: the key database_gaps of manifest.json for each database
-                source with a truncated table or a table without a row key (database_gaps), and the keys extracted
-                and kept of manifest.json (the ids that the run extracted anew and the ids of the kept entries).
+  extract       Code. kb/extract.py extract: DoclingDocument files of HTML and Markdown sources, row files
+                OUT/rows/ID.jsonl of database sources (SQLite files, kb/EXTRACT.md section "Database sources") and of
+                table sources (CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML files, kb/extract.py
+                table_rows, manifest key table), manifest.json with the PDF metadata (key pdf). Docling reads text
+                documents, image documents and PDF files only: a database source, a table source and an RDF source
+                get class structured and no DoclingDocument file. The record of the step holds database_gaps: the
+                key database_gaps of manifest.json for each database source with a truncated table or a table
+                without a row key (database_gaps), and the keys extracted and kept of manifest.json (the ids that
+                the run extracted anew and the ids of the kept entries).
   plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
   seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
   pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
@@ -60,17 +62,18 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 index OUT/spans/maps/_index.json in the format that kb/ontology.py gate reads.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
   verify-extraction
-                Code. For each edition with a DoclingDocument file (OUT/docling/ID.json) or of class structured
+                Code. For each edition with a DoclingDocument file (OUT/docling/ID.json) or of an RDF source
                 (RDF/XML text file, rdf_text): the extraction record of the edition (tool kb/passages.py, arguments
                 `cut --format docling` or `cut --format rdf`, text_sha256 of the text file), then kb/ontology.py verify_extraction, which sets
                 span_count and verified_on (verify_extractions).
-  rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each source of class structured in
-                manifest.json that the step imports (import_structured). The key imported of the build state holds
-                {source id: source_sha256 of the manifest entry}, outside the key records, so that rerun_from keeps
-                it. The step imports a source when imported holds no equal digest for its id, or when the named step
-                of the newest rerun is rdfimport. After each import the step sets the digest. The record of the step
-                is {"files": [imported ids], "kept": [ids without a new import]}. A build state of an earlier
-                version has no key imported: the step imports each source one time and writes the key.
+  rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each RDF source (class structured, a suffix
+                of kb/extract.py STRUCTURED) in manifest.json that the step imports (import_structured). The key
+                imported of the build state holds {source id: source_sha256 of the manifest entry}, outside the key
+                records, so that rerun_from keeps it. The step imports a source when imported holds no equal digest
+                for its id, or when the named step of the newest rerun is rdfimport. After each import the step sets
+                the digest. The record of the step is {"files": [imported ids], "kept": [ids without a new import]}.
+                A build state of an earlier version has no key imported: the step imports each source one time and
+                writes the key.
   clear-derived Code. kb/reasoning.py clear_derived: deletes the derived facts, the traces and the reasoning runs of an
                 earlier step reason (section Reasoning steps below).
   terms, decision-review, meanings, facts, checks
@@ -103,8 +106,8 @@ derived facts of the earlier round until this step deletes them. Then the checks
 the agents read asserted facts only (skills/knowledge-curation/SKILL.md, section "Step order"). The record of the step
 holds the count of deleted rows of each table.
 
-Step verify-extraction. The text file of an edition is the DoclingDocument file, or for a file of class structured
-the RDF/XML text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
+Step verify-extraction. The text file of an edition is the DoclingDocument file, or for an RDF source the RDF/XML
+text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
 For an RDF/XML source file, the text file is the source file. For a Turtle source file, rdf_text writes the RDF/XML
 copy OUT/terms-input/ID.rdf with rdflib, because kb/passages.py format rdf reads RDF/XML only. rdf_text writes the
 copy only when the copy does not exist: the order of the triples in an rdflib serialization changes from one process
@@ -113,11 +116,12 @@ holds the tool kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA
 `cut --format docling` or `cut --format rdf`, the heading null, text_sha256 (the SHA-256 of the text file) and
 extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. Then
 verify_extraction counts the spans of the text file and sets span_count and verified_on. The step checks each edition,
-also after the failure of another edition. A structured file that read_graph cannot read is an error of its edition.
+also after the failure of another edition. An RDF file that read_graph cannot read is an error of its edition.
 The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
-without_text lists each file of manifest.json without a DoclingDocument file and of another class than structured,
-with the reason: kb/passages.py has no cut of a file of that class. When an edition has an error, the step fails after
-the check of every edition and stays unfinished; the records of the other editions stay.
+without_text lists each file of manifest.json without a DoclingDocument file that is no RDF source, with the reason:
+kb/passages.py has no cut of a file of that class, or of a row file (a database source or a table source). When an
+edition has an error, the step fails after the check of every edition and stays unfinished; the records of the other
+editions stay.
 
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
@@ -125,8 +129,8 @@ and find read, or null), format (docling, rdf or null), map (the map file from s
 reason (null, or the cause of a null text), term_run (false when view document_without_term_run holds the
 document, else true) and recognition (false when view document_without_recognition holds the document, else true). A
 document without a passage has term_run true and recognition true, and its reason as before. A file of class docling has text OUT/docling/ID.json, format docling and
-map OUT/spans/maps/ID.json. A database source is a file of class docling: the steps after step extract read its
-DoclingDocument file and never open the database file. A file of class structured has the text file of rdf_text
+map OUT/spans/maps/ID.json. A database source and a table source are files of class structured with a row file and
+no DoclingDocument file: they have text null and the reason of a row file. An RDF source has the text file of rdf_text
 (the RDF/XML source file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
 OUT/terms-input/ID.map.json maps the IRI of each span of the text file (the span locator) to a passage of section
 sec:ID. The passage of a span is the passage of the line of its IRI in the source file (locator FILE:LINE, as step
@@ -134,8 +138,8 @@ rdfimport writes it), or the passage with the IRI as locator when the source fil
 top-level element with that rdf:about value. Two spans with the same IRI map to one passage. Step rdfimport writes a passage only for a line that a fact or a
 meaning cites. term_documents writes each passage of a span that the database does not hold, so the map holds each
 span. The entry holds spans (the span count of the text file), mapped (the count of spans with a map entry) and added (the count of
-passages that term_documents wrote). A file of another class, or a structured file that read_graph cannot read, has
-text null and a reason.
+passages that term_documents wrote). A file of another class, or an RDF file that read_graph cannot read, has text
+null and a reason.
 
 Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
 triage rule gives (kb/triage.py); it needs no review. A reader agent reads the source text of a form decision and
@@ -147,7 +151,7 @@ OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch
 each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null), the
 DoclingDocument file of the document (or null) and sources (function form_locations): the text files that hold the
 written form, each with document_id, file, format (docling or rdf) and the keys of at most SPAN_KEY_LIMIT spans that
-hold it. The text file of a document is its DoclingDocument file, or for class structured its RDF/XML text file
+hold it. The text file of a document is its DoclingDocument file, or for an RDF source its RDF/XML text file
 (review_texts, rdf_text). A decision of a document searches the text file of its document. A decision without
 document (document_id '', a decision of the merged list of all sources) searches the text files of all documents
 and gets at most LOCATION_LIMIT of them. sources is null when the document has no text file, and an empty list when
@@ -288,6 +292,9 @@ GATE_STEP = 'gate'
 TERMS_INPUT_DIR = 'terms-input'
 # Arguments of the extraction record of a DoclingDocument file and of an RDF/XML text file (step verify-extraction).
 DOCLING_CUT = 'cut --format docling'
+# Reason of a database source or a table source without a text file: Docling reads no structured source.
+ROW_FILE_REASON = ('class structured, row file: Docling reads no structured source; kb/passages.py has no cut of a '
+                   'row file')
 RDF_CUT = 'cut --format rdf'
 REVIEW_STEP = 'decision-review'
 AGENT_STEPS = {
@@ -373,9 +380,10 @@ def run_program(script, *arguments):
 
 
 def structured_sources(out, entries):
-    """Entries of the source list that manifest.json lists with class structured."""
+    """Entries of the source list that manifest.json lists as RDF sources (kb/extract.py rdf_entry). A database
+    source and a table source of class structured hold a row file and no RDF text."""
     manifest = json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))
-    ids = {item['id'] for item in manifest['files'] if item['class'] == 'structured'}
+    ids = {item['id'] for item in manifest['files'] if extract.rdf_entry(item)}
     return [entry for entry in entries if entry['id'] in ids]
 
 
@@ -402,13 +410,13 @@ def pdf_work(out, state):
 
 
 def import_structured(db, source_list, out, domain, state=None):
-    """Step rdfimport (module text). Add the section row of each structured source to import, then run
+    """Step rdfimport (module text). Add the section row of each RDF source to import, then run
     kb/rdfimport.py write. state: the build state, or None for a state without imports. The key imported of state
-    ({source id: source_sha256 of the manifest entry}) names the imported files. The step imports a structured source
+    ({source id: source_sha256 of the manifest entry}) names the imported files. The step imports an RDF source
     when imported holds no equal digest for its id, or when the named step of the newest rerun is rdfimport
     (rerun_step). After each import the step sets the digest and writes the build state (with out). Result:
     {"files": [imported ids], "kept": [ids without a new import]}."""
-    manifest = {item['id']: item for item in extract.read_manifest(out)['files'] if item['class'] == 'structured'}
+    manifest = {item['id']: item for item in extract.read_manifest(out)['files'] if extract.rdf_entry(item)}
     entries = structured_sources(out, acquire.read_source_list(source_list))
     write = state is not None
     state = state if state is not None else {}
@@ -437,7 +445,7 @@ def import_structured(db, source_list, out, domain, state=None):
 
 def database_gaps(out):
     """The record of step extract (module text): the key database_gaps of each entry of OUT/manifest.json that holds
-    a truncated table or a table without a row key (kb/extract.py database_document). Result: {ID: GAPS}."""
+    a truncated table or a table without a row key (kb/extract.py database_rows). Result: {ID: GAPS}."""
     return {entry['id']: entry['database_gaps'] for entry in extract.read_manifest(out)['files']
             if any((entry.get('database_gaps') or {}).get(key) for key in ('truncated_tables',
                                                                            'tables_without_row_key'))}
@@ -572,10 +580,11 @@ def verify_extractions(db, out, source_list, on=None):
     with closing(ontology.open_db(db, 'load')) as connection:
         for entry in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']:
             edition = 'ed:' + entry['id']
-            if not entry.get('docling') and entry['class'] != 'structured':
+            if not entry.get('docling') and not extract.rdf_entry(entry):
                 without_text.append(dict(edition_id=edition, file=entry['file'], **{'class': entry['class']},
-                                         reason=f"class {entry['class']}: kb/passages.py has no cut of a file of this "
-                                                'class for kb/ontology.py verify_extraction'))
+                                         reason=ROW_FILE_REASON if extract.row_entry(entry) else
+                                         f"class {entry['class']}: kb/passages.py has no cut of a file of this "
+                                         'class for kb/ontology.py verify_extraction'))
                 continue
             try:
                 if entry.get('docling'):
@@ -629,13 +638,15 @@ def term_documents(out, source_list, db):
             if item.get('docling'):
                 document.update(text=str(out / item['docling']), format='docling',
                                 map=str(out / 'spans' / 'maps' / f"{item['id']}.json"))
-            elif item['class'] == 'structured' and source is not None:
+            elif extract.rdf_entry(item) and source is not None:
                 try:
                     copy = rdf_text(out, item['id'], source)
                 except (OSError, ValueError) as error:
                     document['reason'] = f'kb/rdfimport.py read_graph cannot read the source file: {error}'
                 else:
                     document.update(structured_input(connection, out, item['id'], source, *copy))
+            elif extract.row_entry(item):
+                document['reason'] = ROW_FILE_REASON
             else:
                 document['reason'] = f"class {item['class']}: kb/passages.py has no cut of this file"
             documents.append(document)
@@ -846,15 +857,15 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
 
 
 def review_texts(out, source_list):
-    """The text file of each document of OUT/manifest.json that has one: the DoclingDocument file, or for class
-    structured the RDF/XML text file (rdf_text). Result: document ID to (path, format)."""
+    """The text file of each document of OUT/manifest.json that has one: the DoclingDocument file, or for an RDF
+    source the RDF/XML text file (rdf_text). Result: document ID to (path, format)."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)} if source_list else {}
     texts = {}
     for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
         if item.get('docling') and (out / item['docling']).is_file():
             texts['doc:' + item['id']] = (out / item['docling'], 'docling')
-        elif item['class'] == 'structured' and item['id'] in entries:
+        elif extract.rdf_entry(item) and item['id'] in entries:
             try:
                 texts['doc:' + item['id']] = (rdf_text(out, item['id'],
                                                        acquire.entry_path(source_list, entries[item['id']]))[2], 'rdf')
