@@ -5,9 +5,10 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from test_merge_learning_evidence import ROOT
-from committed_merge import compare_table, direct_path, inspect_file, no_sidecars
+from committed_merge import compare_table, direct_path, inspect_file, no_sidecars, run_comparisons
 from in_place import apply_edits, edits_for, row_sha, state
 from ingestion import install
 from merge_evidence import (PassageLink, checked_fact, checked_fact_source, checked_selected_proof,
@@ -43,6 +44,24 @@ class CommittedMerge(TestCase):
             self.assertEqual(result[3]['changed'], ('expiry',))
             self.assertEqual(target.execute("SELECT expiry FROM resource_revision WHERE id='c'").fetchone(),
                              ('2026-01-03',))
+
+    def test_approved_receipt_reuses_exact_input_and_rechecks_changed_dependency(self):
+        locator = 'kb/engineering/engineering.sqlite3'
+        manifest = dict(version=1, tables={'engineering': ['kb_domain']},
+                        inputs=[dict(database='engineering', locator=locator, sha256=hash_file(ROOT/locator))])
+        baseline = run_comparisons(ROOT, manifest)
+        with patch('committed_merge.compare_table', wraps=compare_table) as compare:
+            cached = run_comparisons(ROOT, manifest, previous=baseline, previous_verified=True)
+            self.assertEqual(cached['reused'], 1)
+            compare.assert_not_called()
+            key = baseline['jobs'][0]['changes'][0]['key']
+            from preflight import json_bytes
+            edge = ['changed-reference', json_bytes(key).decode()]
+            changed = run_comparisons(ROOT, {**manifest, 'edges': [edge]}, previous=baseline,
+                                      previous_verified=True)
+            self.assertEqual(changed['reused'], 0)
+            self.assertEqual(changed['invalidated'], [edge[1]])
+            compare.assert_called_once()
 
     def test_actual_canonical_main_file_and_sidecar_admission(self):
         with TemporaryDirectory() as directory:

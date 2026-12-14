@@ -167,6 +167,8 @@ def open_db(path, mode='load', archive=None):
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
+    from settings import require_engineering_path
+    require_engineering_path(path, allow_unified=mode not in ('overwrite','init'))
     if mode == 'init':
         if path.exists():
             raise ValueError(f'{path}: the file exists; init creates a new file (--overwrite replaces it)')
@@ -468,7 +470,9 @@ def upgrade(db):
         finally:
             db.execute('PRAGMA foreign_keys=ON')
     upgrade_extractions(db, script)
-    drop_removed_tables(db, script)
+    from resource_store import merge_receipt_contract
+    if not merge_receipt_contract(db):
+        drop_removed_tables(db, script)
     return upgrade_decisions(db, script)
 
 
@@ -2347,7 +2351,7 @@ def gate(db_path, folder, inputs=None):
     return out
 
 
-def main():
+def command_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
@@ -2414,6 +2418,23 @@ def main():
     ga.add_argument('--maps-index', type=Path, help='map index file')
     ga.add_argument('--map-root', action='append', default=[], metavar='NAME=FOLDER',
                     help='folder of one root of the map index')
+    return parser, check_parsers
+
+
+def query_command(args, db):
+    if args.action != 'query' or args.update or args.overwrite or args.archive:
+        raise ValueError('expected a read-only ontology query')
+    return query(db, args.sql)
+
+
+def explain_command(args, db):
+    if args.action != 'explain' or args.update or args.overwrite or args.archive:
+        raise ValueError('expected a read-only ontology proof query')
+    return reasoning.explain(db, args.fact_id)
+
+
+def main():
+    parser, check_parsers = command_parser()
     a = parser.parse_args()
     passages.use_checks(a.checks or passages.kb_checks(a.db))
     if a.action == 'gate':
@@ -2519,9 +2540,9 @@ def _run(a, db, data, as_of, writes, values):
         elif a.action == 'reason':
             result = reasoning.reason(db, as_of)
         elif a.action == 'explain':
-            result = reasoning.explain(db, a.fact_id)
+            result = explain_command(a, db)
         elif a.action == 'query':
-            result = query(db, a.sql)
+            result = query_command(a, db)
         elif a.action == 'cq':
             result = competency(db, a.file)
         elif a.action == 'closure':

@@ -61,3 +61,27 @@ def flag(key, option=False, pairs=None, default=False):
     if text in ('true', 'false'):
         return text == 'true'
     raise ValueError(f'.env {key}={pairs.get(key)}: the value is neither true nor false')
+
+
+def engineering_layout(path):
+    """Identify the two official Engineering paths in a checkout that completed consolidation."""
+    import json
+
+    path = Path(path).resolve()
+    if path.parent.name != 'engineering' or path.parent.parent.name != 'kb':
+        return None
+    catalog = path.parent.parent/'mcp-catalog.json'
+    if not catalog.is_file():
+        return None
+    entries = json.loads(catalog.read_text())
+    if entries.get('engineering') != 'kb/engineering/engineering.sqlite3' or 'engineering-resources' in entries:
+        return None
+    return {'ontology.sqlite3':'retired', 'engineering.sqlite3':'unified'}.get(path.name)
+
+
+def require_engineering_path(path, *, allow_unified=True):
+    state = engineering_layout(path)
+    if state == 'retired':
+        raise ValueError('the Engineering ontology path has retired; use kb/engineering/engineering.sqlite3')
+    if state == 'unified' and not allow_unified:
+        raise ValueError('use the in-place Knowledge Curation procedure for the unified Engineering database')

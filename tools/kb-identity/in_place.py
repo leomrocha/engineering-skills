@@ -7,13 +7,16 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
 
 from graph_gate import CANONICAL
 from preflight import hash_file, json_bytes
-from committed_merge import bindings, direct_path, inspect_file, run_comparisons
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "kb"))
+from committed_merge import UNIFIED_CANONICAL, bindings, canonical_targets, direct_path, inspect_file, run_comparisons
 from resource_store import BASE_TABLES, TABLES
+from mcp_catalog import launch_paths
 
 DIGEST = re.compile(r'[a-f0-9]{64}')
 NAME = re.compile(r'[a-zA-Z_][a-zA-Z_0-9]*')
@@ -95,10 +98,11 @@ def validate_shape(plan):
             or plan.get('unresolved_required_semantics') != []
             or set(plan.get('approved_parity_receipts', {})) != GATES
             or any(not DIGEST.fullmatch(value) for value in plan['approved_parity_receipts'].values())
-            or set(plan.get('databases', {})) != set(CANONICAL)):
+            or set(plan.get('databases', {})) not in (set(CANONICAL),set(UNIFIED_CANONICAL))):
         raise ValueError('plan has unresolved semantics or incomplete approval receipts')
+    targets = CANONICAL if 'engineering-resources' in plan['databases'] else UNIFIED_CANONICAL
     for alias, spec in plan['databases'].items():
-        if spec['path'] != CANONICAL[alias] or not DIGEST.fullmatch(spec['sha256']):
+        if spec['path'] != targets[alias] or not DIGEST.fullmatch(spec['sha256']):
             raise ValueError('wrong canonical path or missing file pin')
         if spec['before']['schema_sha256'] != spec['after']['schema_sha256']:
             raise ValueError('identity-only plan cannot change schema')
@@ -248,6 +252,7 @@ def verify_replay_inputs(root, manifest):
 def run(root, plan, receipt_dir, *, apply=False):
     validate_shape(plan)
     verify_receipts(plan, receipt_dir)
+    aliases = {label:sql for label,sql in ALIASES.items() if label in plan['databases']}
     catalog = bindings(root) if plan['version'] == 2 else None
     if catalog is not None and plan.get('bindings') != catalog:
         raise ValueError('canonical destination binding differs from the approved plan')
@@ -266,7 +271,7 @@ def run(root, plan, receipt_dir, *, apply=False):
     mode = 'rw' if write else 'ro'
     uri = paths['engineering'].as_uri() + f'?mode={mode}'
     with closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
-        for owner, alias in ALIASES.items():
+        for owner, alias in aliases.items():
             if alias != 'main':
                 db.execute(f'ATTACH DATABASE ? AS {name(alias)}', (paths[owner].as_uri() + f'?mode={mode}',))
         db.execute('PRAGMA temp_store=MEMORY')
@@ -274,7 +279,7 @@ def run(root, plan, receipt_dir, *, apply=False):
         if not db.execute('PRAGMA foreign_keys').fetchone()[0]:
             raise ValueError('foreign key enforcement unavailable')
         if write:
-            for alias in ALIASES.values():
+            for alias in aliases.values():
                 db.execute(f'PRAGMA {name(alias)}.synchronous=FULL')
         else:
             db.execute('PRAGMA query_only=ON')
@@ -292,7 +297,7 @@ def run(root, plan, receipt_dir, *, apply=False):
                     raise ValueError('comparison did not use the pinned destination bytes')
             elif not initial:
                 verify_replay_inputs(root, plan['comparison']['manifest'])
-            for owner, alias in ALIASES.items():
+            for owner, alias in aliases.items():
                 pin = plan['databases'][owner]
                 db.execute(f'SELECT name FROM {name(alias)}.sqlite_schema LIMIT 1').fetchone()
                 files[owner].revalidate(paths[owner])
@@ -306,9 +311,8 @@ def run(root, plan, receipt_dir, *, apply=False):
                 if not initial:
                     edits[alias] = ()
                     continue
-                if owner == 'engineering-resources' and (
-                        'snapshot_export_seal' in pin['before']['tables']
-                        and any(edit['table'] in set(BASE_TABLES + TABLES) for edit in pin['edits'])):
+                if 'snapshot_export_seal' in pin['before']['tables'] and (
+                        any(edit['table'] in set(BASE_TABLES + TABLES) for edit in pin['edits'])):
                     raise ValueError('identity-only plan cannot rewrite sealed resource data')
                 edits[alias] = edits_for(db, alias, pin)
             receipt = {'rows_rekeyed_or_relinked': {alias: len(rows) for alias, rows in edits.items()},
@@ -318,7 +322,7 @@ def run(root, plan, receipt_dir, *, apply=False):
                     for owner, snapshot in files.items():
                         snapshot.revalidate(paths[owner])
                 elif apply and any(plan['databases'][owner]['before'] != plan['databases'][owner]['after']
-                                   for owner in ALIASES):
+                                   for owner in aliases):
                     raise ValueError('approved target differs but plan contains no edits')
                 db.execute('ROLLBACK')
                 return receipt
@@ -333,31 +337,65 @@ def run(root, plan, receipt_dir, *, apply=False):
             raise
 
 
+def checked_checkout(root, revision, *, apply=False, targets=None):
+    if root is None:
+        raise ValueError('official data checkout is unavailable in the project binding')
+    root = root.resolve(strict=True)
+    if not (revision or apply):
+        return root
+
+    def git(*args):
+        answer = subprocess.run(['git', '-C', str(root), *args], check=False, capture_output=True, text=True)
+        if answer.returncode:
+            raise ValueError('official data checkout does not provide the requested Git evidence')
+        return answer.stdout.rstrip()
+
+    if not revision or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('apply requires a full expected official Git revision')
+    if Path(git('rev-parse', '--show-toplevel')).resolve() != root or git('rev-parse', 'HEAD') != revision:
+        raise ValueError('official data checkout revision differs')
+    if apply:
+        git('ls-files', '--error-unmatch', '--', *(targets or canonical_targets(root).values()))
+    return root
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument('--checkout', type=Path, required=True)
+    parser.add_argument('--checkout', type=Path, help='direct execution data checkout')
+    parser.add_argument('--expected-head', help='full Git revision of the official data checkout')
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--plan', type=Path)
     source.add_argument('--compare', type=Path)
     parser.add_argument('--plan-sha256')
     parser.add_argument('--previous-comparison', type=Path)
+    parser.add_argument('--previous-comparison-sha256', help='approved prior receipt digest for reuse')
     parser.add_argument('--receipt-dir', type=Path)
     parser.add_argument('--apply', action='store_true', help='commit a separately approved final plan')
     args = parser.parse_args()
-    root = args.checkout.resolve(strict=True)
+    try:
+        _, configured = launch_paths(None, args.checkout)
+        root = checked_checkout(configured, args.expected_head, apply=args.apply)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     if args.compare:
         if args.plan_sha256 or args.receipt_dir or args.apply:
             parser.error('--compare accepts only read-only comparison options')
-        previous = json.loads(args.previous_comparison.read_bytes()) if args.previous_comparison else None
-        print(json_bytes(run_comparisons(root, json.loads(args.compare.read_bytes()), previous=previous)).decode())
+        prior = args.previous_comparison.read_bytes() if args.previous_comparison else None
+        if args.previous_comparison_sha256 and (prior is None
+                or hashlib.sha256(prior).hexdigest() != args.previous_comparison_sha256):
+            parser.error('previous comparison receipt differs from its approved digest')
+        previous = json.loads(prior) if prior is not None else None
+        print(json_bytes(run_comparisons(root, json.loads(args.compare.read_bytes()), previous=previous,
+                                        previous_verified=bool(args.previous_comparison_sha256))).decode())
         return
-    if not args.plan_sha256 or not args.receipt_dir or args.previous_comparison:
+    if (not args.plan_sha256 or not args.receipt_dir or args.previous_comparison
+            or args.previous_comparison_sha256):
         parser.error('--plan requires --plan-sha256 and --receipt-dir')
     raw = args.plan.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.plan_sha256:
         raise ValueError('approval pin does not match the exact plan digest')
     plan = json.loads(raw)
-    print(json_bytes(run(args.checkout.resolve(strict=True), plan, args.receipt_dir, apply=args.apply)).decode())
+    print(json_bytes(run(root, plan, args.receipt_dir, apply=args.apply)).decode())
 
 
 if __name__ == '__main__':

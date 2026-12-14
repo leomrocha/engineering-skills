@@ -12,7 +12,7 @@
   {
    "name": "engineering",
    "kb": "kb/engineering",
-   "db": "kb/engineering/ontology.sqlite3",
+   "db": "kb/engineering/engineering.sqlite3",
    "build_out": "tmp/build-engineering",
    "loop_dir": "tmp/improvement-loop/loops/engineering",
    "staging": "kb/engineering/sources-staged.jsonl",

@@ -100,6 +100,8 @@ def main():
     inference.add_argument('case',type=Path)
     inference.add_argument('--project-run',type=Path)
     args = parser.parse_args()
+    from settings import require_engineering_path
+    require_engineering_path(args.db, allow_unified=args.action not in ('build','migrate-03'))
     uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
     with sqlite3.connect(uri,uri=True) as db:
         db.execute('PRAGMA foreign_keys=ON')

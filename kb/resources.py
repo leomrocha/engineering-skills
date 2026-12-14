@@ -108,6 +108,9 @@ def render(db,destination):
 
 
 def build(source,dest,input_path,review_path,source_seed=None):
+    from settings import require_engineering_path
+    require_engineering_path(source, allow_unified=False)
+    require_engineering_path(dest, allow_unified=False)
     require(not dest.exists(),'snapshot destination exists')
     data=input_path.read_bytes()
     review=parse_json(review_path.read_bytes())
@@ -146,9 +149,9 @@ def build(source,dest,input_path,review_path,source_seed=None):
     return result
 
 
-def main():
+def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db',type=Path,required=sys.argv[1:2] != ['mcp'])
+    parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source']))
     sub=parser.add_subparsers(dest='op',required=True)
     make=sub.add_parser('build')
     for name in ('destination','input','review'):make.add_argument(name,type=Path)
@@ -158,10 +161,28 @@ def main():
     for name in ('private-init','private-add','private-list','private-impact'):
         sub.add_parser(name).add_argument('private_file',type=Path)
     for name in ('discover','get','evaluate','select','source'):sub.add_parser(name)
+    add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
+    add.add_argument('path',type=Path)
     mcp=sub.add_parser('mcp')
     mcp.add_argument('--config',type=Path,help='JSON object mapping KB aliases to database files')
     mcp.add_argument('--data-root',type=Path,help='checkout containing canonical kb/ databases')
+    return parser
+
+
+def query_command(options, db, raw):
+    require(options.op in ('discover','get','evaluate','select','source'), 'expected a read-only resource query')
+    return query(db,options.op,parse_json(raw))
+
+
+def main():
+    parser=command_parser(sys.argv[1:])
     a=parser.parse_args()
+    if a.op=='add-source':
+        from project_catalog import add_path
+        binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+        project = Path(binding).resolve().parent.parent if binding else Path.cwd().resolve()
+        print(json.dumps(add_path(project,a.path),sort_keys=True))
+        return
     if a.op=='mcp' and a.db is None:
         from mcp_catalog import serve_catalog
         serve_catalog(a.config,query,a.data_root)
@@ -185,7 +206,7 @@ def main():
             elif a.op=='verify-provenance':result=verify_provenance(db,a.snapshot)
             elif a.op.startswith('private-'):
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
-            else:result=query(db,a.op,parse_json(sys.stdin.read()))
+            else:result=query_command(a,db,sys.stdin.read())
     print(json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False))
 
 

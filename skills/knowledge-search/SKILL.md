@@ -7,9 +7,29 @@ description: Find versioned engineering resources, follow protocols and checklis
 
 ## Select the knowledge base of a question
 
-Use the project-scoped read-only catalog for installed retrieval. The owner designates the checkout in `.engineering-skills/data.json` as described in the runtime's `kb/RESOURCES.md`. Call `list_kbs` and select an available alias before querying. Use `engineering` for `kb/engineering/ontology.sqlite3`, `ontology-engineering` for `kb/ontology-engineering/ontology.sqlite3`, and `controlled-language` for that domain. On these aliases use `facts`, `passages` and `passage_source`, or `statements` and `statement_source`. Use `engineering-resources` for reviewed procedures, checklists and evaluations. Pass the same alias for the query and the source lookup. Report an unavailable alias and its reason. Local retrieval does not authorize a build, migration or alternate file.
+Use the project-scoped read-only catalog for installed retrieval. The owner designates the checkout in `.engineering-skills/data.json` as described in the runtime's `kb/RESOURCES.md`. Call `list_kbs` and select an available alias before querying. Use `engineering` for `kb/engineering/engineering.sqlite3`, `ontology-engineering` for `kb/ontology-engineering/ontology.sqlite3`, and `controlled-language` for that domain. On these aliases use `facts`, `passages` and `passage_source`, or `statements` and `statement_source`. The `engineering` alias also provides reviewed procedures, checklists and evaluations. Pass the same alias for the query and the source lookup. Report an unavailable alias and its reason. Local retrieval does not authorize a build, migration or alternate file.
 
-The explicit single-file CLI examples below apply to a caller-selected resource-schema file (`RESOURCE_DB`). The installed catalog tools accept the corresponding arguments plus `kb`.
+**Database of the resource schema.** `RESOURCE_DB` is the path of a database of the resource schema that the caller selects for a single-file CLI command. The installed catalog tools accept the corresponding arguments plus `kb`.
+
+## Discover project knowledge bases
+
+Call `list_kbs` before selecting a source. The catalog discovers SQLite knowledge bases in the project's `kb/` directory and its descendants. It reads the file header and schema. It lists each physical file once and records its discovered locations. Run `list_kbs` again after adding a file or changing configuration. A corrupt or unsupported source has its own diagnostic.
+
+Register a permitted file or directory once through the installed helper.
+
+```sh
+uv run --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py add-source PATH
+```
+
+The command stores a reference in the project's `.engineering-skills/data.json`. It preserves the existing official binding and any explicit catalog. Set `download_root` to an existing authorized downloaded-data directory when the project has one. The repository does not identify an existing default for that directory. A discovered format without an installed reader reports its access gap.
+
+Owner-only private files inside an authorized project directory can offer `private_records`. This operation returns matching records and their stored resource links. The catalog rejects private paths outside the project and rechecks access before reading. Keep private receipts with their project.
+
+## Search more than one knowledge base
+
+Call `search_kbs` with a search term and optional array of source names. Give every source name the user selected. With an empty array or no array, the catalog searches each available local source and reports any unavailable source. It returns all matching records, including historical resource revisions, and follows their stored links. It reports matches, linked records, link outcomes and per-source outcomes separately.
+
+The tool retains result identities and citations in both its MCP text and structured response. A failed source or unresolved link leaves the combined result incomplete. Request current records explicitly when that scope is needed. Review host delivery separately from the catalog’s result.
 
 ## Follow an encoded procedure
 
@@ -17,7 +37,7 @@ The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engin
 
 1. Enter through `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/package.py route mechanical-engineer --mode local-retrieval`, substituting the selected profile. When installed, use the project helper; from the source checkout, use its package-root scripts. A role-only route waits for a task.
 
-2. For catalog retrieval call `discover` with `kb: engineering-resources`. For explicit single-file CLI retrieval send JSON on stdin to `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py --db "$RESOURCE_DB" discover`. Search by goal, subject, publisher, edition and resource kind. Protocols, checklists, tools, materials, components and tolerances have distinct uses. A search hit helps locate candidates. Read the scope before selecting one. Example: `{"term":"verification preparation","publisher":"NASA","kind":"checklist","snapshot":"nasa-base-03"}`.
+2. For catalog retrieval call `discover` with `kb: engineering`. For explicit single-file CLI retrieval send JSON on stdin to `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/resources.py --db "$RESOURCE_DB" discover`. Search by goal, subject, publisher, edition and resource kind. Protocols, checklists, tools, materials, components and tolerances have distinct uses. A search hit helps locate candidates. Read the scope before selecting one. Example: `{"term":"verification preparation","publisher":"NASA","kind":"checklist","snapshot":"nasa-base-03"}`.
 
 3. Pin the selected snapshot, resource ID and revision. Use `get` to read prerequisites, ordered steps, observations, checklist items and acceptance criteria. Use `select` to compare candidates for a stated kind, goal and scope; carry any uncovered constraints to their owner. Discovery and selection authorize no provider action.
 
