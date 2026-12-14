@@ -23,7 +23,7 @@ def targets(db, key, record):
     if kind=='resource':
         yield 'source-statement',(alias,'statement',record['source'],None)
         for link in record['links']:
-            yield link['relation'],(alias,'resource',link['target_id'],link['target_revision'])
+            yield link['relation'],(alias,'resource',link['target'],link['rev'])
     elif kind=='fact':
         if record.get('passage_id'):
             yield 'asserted-passage',(alias,'passage',record['passage_id'],None)
