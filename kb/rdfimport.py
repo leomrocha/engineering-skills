@@ -21,7 +21,9 @@ rdflib reads the file into triples. Own code rebuilds from the blank-node triple
             fact_unknown_term lists it, and counts() lists it in subjects_without_kind.
   types: one rdf:type fact per type of an entity or of a subject without a kind
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
-  meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment); an entity
+  meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment), with one
+            definition for each language tag of the first of these predicates with a value (key definitions; a literal
+            without a tag gets 'und') and the skos:example literals (key examples); an entity
             with an rdfs:label and no definition gets a meaning with the definition '' and its labels as forms; the
             load gives it the mark of the case definition_missing (kb/marks.py). write() compares the meanings with
             the current meanings of the knowledge base in the domain: a meaning with the definition '' of an entity
@@ -217,6 +219,8 @@ class Parsed:
         self.expressions = []   # dicts: id, kind, detail, owner, line
         self.facts = {}         # fact key -> dict
         self.definitions = {}   # iri -> (text, language)
+        self.language_definitions = {}  # iri -> [{'@value': text, '@language': tag}], one value per language
+        self.examples = {}      # iri -> [{'@value': text, '@language': tag}] of skos:example
         self.labels = defaultdict(list)  # iri -> [(text, language)]
         self.without_kind = set()  # IRIs of the named subjects without a kind (see _entities)
         self.memo = {}
@@ -437,7 +441,18 @@ class Parsed:
                                key=lambda o: ((o.language or 'en') != 'en', str(o)))
                 if texts:
                     self.definitions[iri] = (str(texts[0]), texts[0].language or 'en')
+                    # One definition for each language (SKOS Primer section 2.4): the first text of the sort order of
+                    # each tag. The text of self.definitions comes first. A literal without a tag gets 'und'.
+                    values = {}
+                    for o in texts:
+                        if str(o):
+                            values.setdefault(o.language or ontology.UNDETERMINED, str(o))
+                    self.language_definitions[iri] = [{'@value': text, '@language': tag} for tag, text in values.items()]
                     break
+            examples = sorted({(str(o), o.language or ontology.UNDETERMINED) for o in self.graph.objects(subject, SKOS.example)
+                               if isinstance(o, Literal) and str(o)})
+            if examples:
+                self.examples[iri] = [{'@value': text, '@language': tag} for text, tag in examples]
 
     # -- counts
     def counts(self):
@@ -499,7 +514,10 @@ def records(parsed, section_id, domain_id=ontology.GENERAL):
         mid = identity('mean', entity, domain_id, text or '')
         line = parsed.lines.get(iri)
         meaning = dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition=text or '',
-                       authority='domain_passage', passage_id=passage(line))
+                       definitions=parsed.language_definitions.get(iri, []), authority='domain_passage',
+                       passage_id=passage(line))
+        if parsed.examples.get(iri):
+            meaning['examples'] = parsed.examples[iri]
         meanings.append(meaning)
         canonical_languages = set()
         for label, language in sorted(set(parsed.labels[iri]), key=lambda item: (item[1], item[0])):
@@ -521,16 +539,17 @@ def _as_of(db_path):
 def _merge_empty_definitions(db, data, domain_id, as_of):
     """Compare the new meanings of data with the meanings of db that are current at as_of in domain_id.
 
-    A meaning without definition: a meaning with the definition ''. A meaning with a definition: any other meaning.
+    A meaning without definition: a meaning with no item in the column definitions. A meaning with a definition: any
+    other meaning.
     A new meaning without definition of an entity with a current meaning with a definition gets no row: its forms go
     to each current meaning with a definition of the entity. A new meaning with a definition takes the forms of each
     current meaning without definition of its entity, and that meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
     canonical form of one language becomes a synonym."""
     ontology.use_as_of(db, as_of)
     current = defaultdict(list)
-    for mid, entity, definition in db.execute('SELECT meaning_id,entity_id,definition FROM current_meaning '
-                                              'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
-        current[entity].append((mid, definition == ''))
+    for mid, entity, empty in db.execute('SELECT meaning_id,entity_id,json_array_length(definitions)=0 FROM current_meaning '
+                                         'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
+        current[entity].append((mid, bool(empty)))
 
     def attach(mid, labels):
         held = {r[0] for r in db.execute('SELECT form_id FROM kb_meaning_form WHERE meaning_id=?', (mid,))}
@@ -554,7 +573,7 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
     kept, closed = [], []
     for m in data['meanings']:
         stored = current.get(m['entity_id'], [])
-        if m['definition'] == '':
+        if not m['definitions']:
             defined = [mid for mid, empty in stored if not empty]
             if defined:
                 labels = [(f['written_form'], f['language'], f['passage_id']) for f in data['forms']
@@ -575,6 +594,8 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
         cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, "kb_meaning"))} FROM kb_meaning '
                             'WHERE meaning_id=?', (mid,))
         row = dict(zip([c[0] for c in cursor.description], cursor.fetchone()))
+        for key in ('definitions', 'examples'):
+            row[key] = json.loads(row[key])
         kept.append(dict(row, valid_until=as_of))
     data['meanings'] = kept
 

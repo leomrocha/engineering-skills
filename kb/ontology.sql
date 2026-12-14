@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS kb_meaning(
   valid_until TEXT,
   -- Mark of a known unknown of the meaning (kb/marks.py): the term entity of the case. Code sets it.
   definition_mark TEXT REFERENCES kb_entity,
+  -- Every definition of the meaning (skos:definition), one for each language, as JSON-LD language-tagged values:
+  -- [{"@value": "...", "@language": "fr"}]. The column definition holds the value of the first item, or ''.
+  definitions TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(definitions) AND json_type(definitions)='array'),
+  -- Every example of the meaning (skos:example), in the form of the column definitions.
+  examples TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(examples) AND json_type(examples)='array'),
   _created_at TEXT,
   _last_updated_at TEXT,
   CHECK(passage_id IS NOT NULL OR (reference_title IS NOT NULL AND reference_uri IS NOT NULL AND reference_edition IS NOT NULL AND reference_locator IS NOT NULL)));
@@ -106,6 +111,9 @@ CREATE TABLE IF NOT EXISTS kb_fact(
   run_id TEXT REFERENCES kb_reasoning_run,
   valid_from TEXT,
   valid_until TEXT,
+  -- The data of the fact that the triple does not hold, as one JSON object, or null. Example: the SSSOM slots
+  -- mapping_justification, confidence, author_id and mapping_date of a mapping.
+  annotations TEXT CHECK(annotations IS NULL OR (json_valid(annotations) AND json_type(annotations)='object')),
   _created_at TEXT,
   _last_updated_at TEXT,
   UNIQUE(subject,predicate,object,object_kind,datatype,language),
@@ -254,10 +262,15 @@ CREATE VIEW IF NOT EXISTS passage_citation AS
 CREATE VIEW IF NOT EXISTS entity_label AS
   SELECT m.entity_id,m.meaning_id,m.domain_id,f.written_form AS label,f.language,mf.form_type
   FROM current_meaning m JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form f USING(form_id);
+-- definition: the value of the first item of definitions; for a meaning with no item, the column definition (a writer
+-- other than kb/ontology.py load can leave definitions empty until the next upgrade, fill_definitions).
+-- definitions and examples: the JSON columns of kb_meaning.
 CREATE VIEW IF NOT EXISTS entity_definition AS
-  SELECT m.entity_id,e.kind,m.meaning_id,m.domain_id,m.definition,m.definition_kind,m.authority,
+  SELECT m.entity_id,e.kind,m.meaning_id,m.domain_id,COALESCE(json_extract(m.definitions,'$[0]."@value"'),m.definition) AS definition,
+         m.definition_kind,m.authority,
          COALESCE(c.title,m.reference_title) AS source_title,COALESCE(c.url,m.reference_uri) AS source_uri,
-         COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator
+         COALESCE(c.revision,m.reference_edition) AS source_edition,COALESCE(c.passage_locator,m.reference_locator) AS source_locator,
+         m.definitions,m.examples
   FROM current_meaning m JOIN kb_entity e USING(entity_id) LEFT JOIN passage_citation c USING(passage_id);
 CREATE VIEW IF NOT EXISTS relation AS
   SELECT f.* FROM current_fact f JOIN current_entity p ON p.entity_id=f.predicate

@@ -104,7 +104,7 @@ from relational import identity, insert as insert_legacy
 import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
-from row_write import add_time_columns, all_columns, content_columns, write
+from row_write import add_time_columns, all_columns, content_columns, has_times, write
 import marks
 import triage
 
@@ -321,6 +321,161 @@ def upgrade_extractions(db, script):
             db.execute(f'ALTER TABLE src_extraction_record ADD COLUMN {definition}')
 
 
+LANGUAGE_VALUE_COLUMNS = {'kb_meaning': ('definitions', 'examples'), 'kb_fact': ('annotations',)}
+# Predicates of the source triple of a definition (kb/rdfimport.py DEFINITIONS): the language of the triple gives
+# the language of a definition that fill_definitions moves into the column definitions.
+DEFINITION_PREDICATES = ('skos:definition', 'obo:IAO_0000115', 'rdfs:comment')
+UNDETERMINED = 'und'
+
+
+def upgrade_json_columns(db, script):
+    """Add the JSON columns of ontology.sql to a kb_meaning table without definitions and examples, and to a kb_fact
+    table without annotations. The column definitions come from ontology.sql. Each existing meaning gets '[]' in
+    definitions and examples, and each existing fact gets null in annotations. fill_definitions then moves each
+    definition into the column definitions. Return the added columns as TABLE.COLUMN."""
+    added = []
+    for table, names in LANGUAGE_VALUE_COLUMNS.items():
+        present = _columns(db, table)
+        if not present:
+            continue
+        lines = [line.strip().rstrip(',') for line in _table_sql(script, table).splitlines()]
+        for column in names:
+            if column not in present:
+                definition = next(line for line in lines if line.split(' ', 1)[0] == column)
+                db.execute(f'ALTER TABLE {table} ADD COLUMN {definition}')
+                added.append(f'{table}.{column}')
+    return added
+
+
+def fill_definitions(db):
+    """Write the column definitions of each meaning with a definition text and the value '[]' in definitions: one
+    JSON-LD value {"@value": definition, "@language": TAG}. TAG: the language of an asserted literal fact of the
+    entity with a predicate of DEFINITION_PREDICATES and the definition text as object (the first tag in code-point
+    order), else 'und'. The step keeps the row times: it moves a stored value and changes no content. Each run
+    writes only the meanings in this state, so a repeated run writes nothing. A writer other than `load` (a direct
+    insert with a definition text only) leaves such a meaning; the next create writes it. Return the count of
+    written meanings."""
+    columns = _columns(db, 'kb_meaning')
+    if 'definitions' not in columns or 'definition' not in columns:
+        return 0
+    timed = has_times(db, 'kb_meaning')
+    rows = db.execute(
+        "SELECT m.meaning_id,m.definition,(SELECT min(f.language) FROM kb_fact f WHERE f.subject=m.entity_id "
+        f"AND f.predicate IN ({','.join('?' for _ in DEFINITION_PREDICATES)}) AND f.object=m.definition "
+        "AND f.object_kind='literal' AND f.origin='asserted' AND f.language IS NOT NULL),"
+        f"{'m._last_updated_at' if timed else 'NULL'} FROM kb_meaning m "
+        "WHERE m.definitions='[]' AND m.definition<>'' ORDER BY m.meaning_id", DEFINITION_PREDICATES).fetchall()
+    for meaning, text, language, updated in rows:
+        changes = {'definitions': json_values([{'@value': text, '@language': language or UNDETERMINED}])}
+        if timed:
+            changes['_last_updated_at'] = updated
+        write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(meaning,))
+    return len(rows)
+
+
+JSON_COLUMN_VIEWS = ('entity_definition',)
+
+
+def migrate_json_columns(db):
+    """Bring the JSON columns to a database of the ontology layer and change nothing else: upgrade_json_columns,
+    fill_definitions, and the views of JSON_COLUMN_VIEWS again with the text of ontology.sql. create runs the same
+    steps among the other steps of upgrade; this function serves a shipped database whose other differences from
+    ontology.sql stay. One transaction. Return the added columns and the count of filled meanings."""
+    script = (ROOT / 'ontology.sql').read_text()
+    db.commit()
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        added = upgrade_json_columns(db, script)
+        filled = fill_definitions(db)
+        for name in JSON_COLUMN_VIEWS:
+            start = script.index(f'CREATE VIEW IF NOT EXISTS {name} AS')
+            db.execute(f'DROP VIEW IF EXISTS main.{name}')
+            db.execute(script[start:script.index(';', start)])
+    return dict(added=added, filled=filled)
+
+
+def require_json_columns(db):
+    """ValueError when kb_meaning or kb_fact lacks a JSON column of LANGUAGE_VALUE_COLUMNS (a layer before this
+    schema): a write command (load) runs create and adds the columns."""
+    for table, names in LANGUAGE_VALUE_COLUMNS.items():
+        missing = [n for n in names if n not in _columns(db, table)]
+        if missing:
+            raise ValueError(f'{table} has no column {", ".join(missing)}: run a write command (load) to bring the '
+                             'layer to the current schema')
+
+
+def language_values(values, name, one_per_language=False):
+    """Check a list of JSON-LD language-tagged values [{"@value": TEXT, "@language": TAG}] and return it as a list
+    of dictionaries in the given order. name: the record key, for the error text. one_per_language: refuse two
+    values with the same tag (a concept has one definition for each language, SKOS Primer section 2.4).
+    ValueError for another form."""
+    if not isinstance(values, list):
+        raise ValueError(f'{name}: give a list of {{"@value": TEXT, "@language": TAG}}')
+    out, tags = [], set()
+    for value in values:
+        if not (isinstance(value, dict) and set(value) == {'@value', '@language'}
+                and isinstance(value['@value'], str) and value['@value']
+                and isinstance(value['@language'], str) and value['@language']):
+            raise ValueError(f'{name}: each item has the keys @value (a text) and @language (a language tag): {value!r}')
+        if one_per_language and value['@language'] in tags:
+            raise ValueError(f'{name}: two values with the language {value["@language"]!r}')
+        tags.add(value['@language'])
+        out.append({'@value': value['@value'], '@language': value['@language']})
+    return out
+
+
+def json_values(values):
+    """The text of a JSON column of language-tagged values."""
+    return json.dumps(values, ensure_ascii=False, separators=(',', ':'))
+
+
+def meaning_definitions(record, stored=None):
+    """The values of the columns definition, definitions and examples of a meaning record of `load`.
+
+    Key definitions: the definitions (language_values, one for each language). Key definition: the text of the
+    column definition. With both keys, a definition text other than '' is the value of one item, and that item
+    comes first. With only definitions: the column definition takes the value of the first item, or ''. With only
+    definition: one item with the language 'und', or no item for ''. Key examples: the examples (language_values).
+    stored: the stored (definition, definitions, examples) of the meaning, or None. A record without the key
+    definitions keeps the stored definitions when its definition equals the stored definition; a record without
+    the key examples keeps the stored examples."""
+    if 'definitions' in record:
+        values = language_values(record['definitions'], 'definitions', one_per_language=True)
+        text = record.get('definition')
+        if text:
+            first = [v for v in values if v['@value'] == text]
+            if not first:
+                raise ValueError(f"meaning {record.get('meaning_id')}: the definition is no value of definitions")
+            values = first[:1] + [v for v in values if v is not first[0]]
+        else:
+            text = values[0]['@value'] if values else ''
+        definitions = json_values(values)
+    else:
+        if 'definition' not in record:
+            raise ValueError(f"meaning {record.get('meaning_id')}: give definition or definitions")
+        text = record['definition']
+        if stored is not None and stored[0] == text:
+            definitions = stored[1]
+        else:
+            definitions = json_values([{'@value': text, '@language': UNDETERMINED}] if text else [])
+    if 'examples' in record:
+        examples = json_values(language_values(record['examples'], 'examples'))
+    else:
+        examples = stored[2] if stored is not None else '[]'
+    return text, definitions, examples
+
+
+def fact_annotations(record):
+    """The text of the column kb_fact.annotations of a fact record of `load`: the key annotations (a JSON object)
+    with sorted keys, or None."""
+    value = record.get('annotations')
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"fact {record.get('triple')}: annotations is a JSON object")
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
 def upgrade_decisions(db, script, today=None):
     """Move each form decision from the key form_id to its own key (DECISION_KEY). Runs once.
 
@@ -432,7 +587,9 @@ def upgrade(db):
     4. src_extraction_record.verified_on and span_count (null on each existing row).
     5. The tables triage_rule, triage_assignment and the digest table and the views triage_rule_unchecked and
        shared_reason leave the layer (drop_removed_tables). hist_record_withdrawal keeps each row of a dropped table.
-    6. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
+    6. kb_meaning gets the JSON columns definitions and examples, and kb_fact gets the JSON column annotations
+       (upgrade_json_columns). fill_definitions moves each definition text into the column definitions.
+    7. tmp_build_form_decision gets its own key (see upgrade_decisions). The result gives the row counts before and after.
     """
     script = (ROOT / 'ontology.sql').read_text()
     if not has_layer(db):
@@ -470,6 +627,8 @@ def upgrade(db):
         finally:
             db.execute('PRAGMA foreign_keys=ON')
     upgrade_extractions(db, script)
+    upgrade_json_columns(db, script)
+    fill_definitions(db)
     from resource_store import merge_receipt_contract
     if not merge_receipt_contract(db):
         drop_removed_tables(db, script)
@@ -636,7 +795,8 @@ def migrate(db):
             entity = 'kb:' + statement_id
             insert(db, 'kb_entity', (entity, None, 'concept', 'active', None, None, None))
             insert(db, 'kb_meaning', ('mng:' + statement_id, entity, subject_id or GENERAL, text, 'textual', 'domain_passage',
-                                   'psg:' + statement_id, None, None, None, None, None, None, None))
+                                   'psg:' + statement_id, None, None, None, None, None, None, None,
+                                   meaning_definitions(dict(definition=text))[1], '[]'))
             canonical_languages = set()
             for label, language in db.execute('SELECT label,language FROM term_alias WHERE statement_id=? ORDER BY language,rowid',
                                               (statement_id,)).fetchall():
@@ -665,7 +825,7 @@ FILLABLE = {'src_source_passage': (('passage_id',), ('summary', 'span_sha256')),
             'src_entity_occurrence': (('occurrence_id',), ('meaning_id',)),
             'kb_meaning': (('meaning_id',), ('valid_until',)),
             'kb_entity': (('entity_id',), ('replaced_by', 'valid_until')),
-            'kb_fact': (('fact_id',), ('valid_until',)),
+            'kb_fact': (('fact_id',), ('valid_until', 'annotations')),
             'kb_inference_rule': (('rule_id', 'version'), ('valid_until',))}
 
 
@@ -673,7 +833,7 @@ def insert_or_fill(db, table, values, defaults=()):
     """Insert a row. For an existing key, set the fillable columns that are null.
 
     Fillable columns: src_source_passage.summary and span_sha256, src_entity_occurrence.meaning_id, meaning.valid_until,
-    entity.replaced_by and valid_until, fact.valid_until and kb_inference_rule.valid_until. An entity status can change
+    entity.replaced_by and valid_until, fact.valid_until and annotations, and kb_inference_rule.valid_until. An entity status can change
     from 'active' to 'deprecated' only.
     Another change of an existing row: a plain connection refuses it (ValueError). A connection of open_db in mode
     load keeps the stored value; it counts the row as skipped (db.skipped) when the call fills no column. Mode
@@ -749,6 +909,11 @@ def load(db, data):
     the definition '' gets the term of the case definition_missing (kb/marks.py) or a kb_vocabulary_gap row. The load
     reads no record key definition_mark; the record key definition_status of a record file of an earlier layer has no
     effect.
+
+    Meaning keys definitions and examples: lists of JSON-LD language-tagged values [{"@value": TEXT, "@language":
+    TAG}], one definition for each language (meaning_definitions). A meaning record gives definition, definitions or
+    both. Fact key annotations: a JSON object with the data of the fact that the triple does not hold
+    (fact_annotations).
     """
     create(db)
     if isinstance(db, OntologyConnection):
@@ -769,10 +934,14 @@ def load(db, data):
             insert_or_fill(db, 'kb_entity', (e['entity_id'], e.get('iri'), e['kind'], e.get('status', 'active'), e.get('replaced_by'),
                                   e.get('valid_from'), e.get('valid_until')), _absent(e, status='status'))
         for m in data.get('meanings', []):
-            insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], m['definition'],
+            stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',
+                                (m['meaning_id'],)).fetchone()
+            text, definitions, examples = meaning_definitions(m, stored)
+            insert_or_fill(db, 'kb_meaning', (m['meaning_id'], m['entity_id'], m['domain_id'], text,
                                    m.get('definition_kind', 'textual'), m['authority'], m.get('passage_id'),
                                    m.get('reference_title'), m.get('reference_uri'), m.get('reference_edition'),
-                                   m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None),
+                                   m.get('reference_locator'), m.get('valid_from'), m.get('valid_until'), None,
+                                   definitions, examples),
                            _absent(m, definition_kind='definition_kind') + ('definition_mark',))
         for f in data.get('forms', []):
             fid = form_id(f['written_form'], f['language'])
@@ -794,7 +963,8 @@ def load(db, data):
             kind = f.get('object_kind', 'entity')
             insert_or_fill(db, 'kb_fact', (reasoning.fact_id(s, p, o, kind, f.get('datatype'), f.get('language')), s, p, o, kind,
                                 f.get('datatype'), f.get('language'),
-                                'asserted', f['passage_id'], None, f.get('valid_from'), f.get('valid_until')))
+                                'asserted', f['passage_id'], None, f.get('valid_from'), f.get('valid_until'),
+                                fact_annotations(f)))
         load_rules(db, data.get('rules', []))
         for x in data.get('extractions', []):
             insert(db, 'src_extraction_record', (x['edition_id'], x['tool'], x['tool_version'], x['arguments'], x.get('heading'),
@@ -1130,6 +1300,18 @@ def _pattern_regex(pattern):
     return re.compile(''.join(wild.get(c, re.escape(c)) for c in pattern), re.I | re.S)
 
 
+def _definition_texts(db, entity_id):
+    """The value of each definition of each current meaning of the entity (view entity_definition). A view of an
+    earlier layer without the column definitions gives its column definition."""
+    try:
+        return [d for d, in db.execute("SELECT json_extract(v.value,'$.\"@value\"') FROM entity_definition d,"
+                                       'json_each(d.definitions) v WHERE d.entity_id=?', (entity_id,))]
+    except sqlite3.OperationalError as error:
+        if 'definitions' not in str(error):
+            raise
+        return [d for d, in db.execute('SELECT definition FROM entity_definition WHERE entity_id=?', (entity_id,))]
+
+
 def named_answers(db, sql, expect, terms=(), question=None):
     """Answer content that the SQL text names. Each item is an expected identifier or value.
 
@@ -1167,7 +1349,7 @@ def named_answers(db, sql, expect, terms=(), question=None):
                 continue
             labels = [n for n in _labels(db, text) if n.casefold() not in allowed]
             names = [text] + labels
-            definitions = [d for d, in db.execute('SELECT definition FROM entity_definition WHERE entity_id=?', (text,))]
+            definitions = _definition_texts(db, text)
             if any(n.casefold() in plain for n in names) \
                     or any(p.fullmatch(n) for p in checked for n in names + definitions) \
                     or any(len(q) >= 4 and re.search('[A-Za-z]', q) and q in n.casefold() and q != n.casefold()
@@ -1773,6 +1955,7 @@ def export_records(db):
     def table(sql, params=(), skip_null=True):
         names, data = rows(sql, params)
         return [_record(names, r, skip_null) for r in data]
+    require_json_columns(db)
     out = dict(namespaces=dict(db.execute(f"SELECT prefix,iri FROM kb_namespace WHERE prefix NOT IN "
                                           f"({','.join(repr(p) for p in NAMESPACES)}) ORDER BY prefix")))
     out['passages'] = table('SELECT passage_id,section_id,statement_id,ordinal,locator,summary,span_sha256 FROM src_source_passage '
@@ -1781,18 +1964,26 @@ def export_records(db):
                            'WHERE subject_id IS NULL OR subject_id<>domain_id ORDER BY domain_id')
     out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM kb_entity "
                             "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
-    out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definition_kind,authority,passage_id,reference_title,"
-                            "reference_uri,reference_edition,reference_locator,valid_from,valid_until "
+    out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definitions,examples,definition_kind,authority,"
+                            "passage_id,reference_title,reference_uri,reference_edition,reference_locator,valid_from,valid_until "
                             "FROM kb_meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
                             "ORDER BY meaning_id")
+    for meaning in out['meanings']:
+        meaning['definitions'] = json.loads(meaning['definitions'])
+        examples = json.loads(meaning.pop('examples'))
+        if examples:
+            meaning['examples'] = examples
     out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
                          "JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
                          "(SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
-    names, data = rows("SELECT subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until "
-                       "FROM kb_fact WHERE origin='asserted' ORDER BY subject,predicate,object,object_kind,datatype,language")
+    names, data = rows("SELECT subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until,"
+                       "annotations FROM kb_fact WHERE origin='asserted' "
+                       "ORDER BY subject,predicate,object,object_kind,datatype,language")
     out['facts'] = []
     for row in data:
         record = _record(names[3:], row[3:])
+        if 'annotations' in record:
+            record['annotations'] = json.loads(record['annotations'])
         out['facts'].append(dict(triple=list(row[:3]), **record))
     out['rules'] = []
     names, data = rows("SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
@@ -1884,11 +2075,14 @@ def export_turtle(db, include_derived=False):
     An entity with an IRI is exported under that IRI in every triple. Labels follow SKOS: per entity and
     language, one skos:prefLabel (the first canonical spelling in code-point order), the other forms as
     skos:altLabel (misspellings as skos:hiddenLabel), and no form in two label properties. An entity with one
-    meaning gets skos:definition. An entity with several meanings gets one kb:hasMeaning node per meaning,
-    with skos:definition and kb:inDomain.
+    meaning gets skos:definition and skos:example. An entity with several meanings gets one kb:hasMeaning node per
+    meaning, with skos:definition, skos:example and kb:inDomain. The definitions and the examples come from the JSON
+    columns of kb_meaning, one literal per value, with its language tag; the tag 'und' gives a literal without a tag.
+    A meaning without definition gets the definition "".
     """
     from fact_attestations import OCCURRENCE_PREFIX, RDF, iris as expand_iris
 
+    require_json_columns(db)
     prefixes = dict(db.execute('SELECT prefix,iri FROM kb_namespace'))
     lines = [f'@prefix {p}: <{i}> .' for p, i in sorted(prefixes.items())]
     iris = dict(db.execute('SELECT entity_id,iri FROM kb_entity WHERE iri IS NOT NULL'))
@@ -1929,16 +2123,23 @@ def export_turtle(db, include_derived=False):
                     used.add(label)
                     triples.append((node(entity), predicate, _lit(label, language=language)))
     meanings = {}
-    for entity, meaning, domain, definition in db.execute(
-            'SELECT entity_id,meaning_id,domain_id,definition FROM kb_meaning ORDER BY meaning_id'):
-        meanings.setdefault(entity, []).append((meaning, domain, definition))
+    for entity, meaning, domain, definitions, examples in db.execute(
+            'SELECT entity_id,meaning_id,domain_id,definitions,examples FROM kb_meaning ORDER BY meaning_id'):
+        meanings.setdefault(entity, []).append((meaning, domain, definitions, examples))
+
+    def values(subject, definitions, examples):
+        for predicate, items in (('skos:definition', json.loads(definitions) or [{'@value': '', '@language': UNDETERMINED}]),
+                                 ('skos:example', json.loads(examples))):
+            for item in items:
+                language = None if item['@language'] == UNDETERMINED else item['@language']
+                triples.append((subject, predicate, _lit(item['@value'], language=language)))
     for entity, items in meanings.items():
         if len(items) == 1:
-            triples.append((node(entity), 'skos:definition', _lit(items[0][2])))
+            values(node(entity), *items[0][2:])
             continue
-        for meaning, domain, definition in items:
+        for meaning, domain, definitions, examples in items:
             triples.append((node(entity), _iri('kb:hasMeaning', prefixes), _iri(meaning, prefixes)))
-            triples.append((_iri(meaning, prefixes), 'skos:definition', _lit(definition)))
+            values(_iri(meaning, prefixes), definitions, examples)
             triples.append((_iri(meaning, prefixes), _iri('kb:inDomain', prefixes), _iri('kb:domain-' + domain, prefixes)))
     origins = "('asserted','derived')" if include_derived else "('asserted')"
     for s, p, o, kind, datatype, language in db.execute(
