@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering Skills · Explore</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div class="brand"><b>E</b> Engineering Skills</div>
+<nav aria-label="Workspace">
+<button aria-current="page">Explore</button><button>Live activity</button><button>History</button>
+</nav><span id="connection" role="status">Connecting…</span></header>
+<main>
+<section id="explore">
+<form id="search">
+<div class="line"><input id="term" aria-label="Search records" placeholder="Search knowledge bases by phrase or record ID" required>
+<select id="source" aria-label="Knowledge base"><option value="">All local sources</option></select>
+<button class="primary">Search</button></div>
+<details><summary>Request options</summary>
+<p>Choose multiple sources or send a separate public phrase to an external provider. Provider requests send the public phrase and any explicit DBpedia resource name.</p>
+<div class="line">
+<label>Sources, comma separated <input id="sources" placeholder="Use selection above"></label>
+<label>Access <select id="access"><option value="local">Local</option><option value="external">External</option><option value="live">Live provider</option></select></label>
+<label>Public phrase <input id="phrase" placeholder="Required for provider access"></label>
+<label>Live DBpedia resource <input id="resource" placeholder="Optional public name"></label></div>
+</details>
+</form>
+<div id="notice" role="status"></div>
+<div id="home">
+<div class="intro"><span class="eyebrow">Knowledge bases</span>
+<h1>Explore the evidence</h1><p>Search the catalog or open an example to follow its sources and relationships.</p></div>
+<div id="examples"></div>
+<div id="catalog"></div>
+</div>
+<div id="workspace" hidden>
+<div id="context"></div>
+<div class="panels">
+<aside id="results"></aside>
+<section id="relationships"></section>
+<article id="reader"></article>
+</div>
+</div>
+</section>
+<section id="monitor" hidden>
+<div class="line"><h1 id="heading"></h1><input id="find" type="search" aria-label="Find a request" placeholder="Find a request or source"></div>
+<p>Tool calls on this server only. History keeps the last 50 completions in memory. Replies share a 32 MiB budget. Restarting clears the log.</p>
+<div class="monitor-grid"><aside id="requests"></aside><section id="inspector"></section></div>
+</section>
+</main>
+</body>
+</html>
