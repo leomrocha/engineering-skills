@@ -114,14 +114,53 @@ class ExtractDatabaseTest(unittest.TestCase):
         self.assertEqual(summary[0], "tables: 5")
         self.assertIn("not read: view zarvo_vu (the rows repeat rows of tables)", summary)
 
-    def test_row_limit_truncates_a_table_and_records_the_gap(self):
-        with mock.patch.object(extract, "DATABASE_MAX_ROWS", 3):
-            manifest, out = self.run_one(FIXTURE_A)
-        _, spans = passages.spans(out / "docling" / "dbx.json", "docling")
-        rows = [s["locator"] for s in spans if s["locator"].startswith("fennor {")]
-        self.assertEqual(rows, ['fennor {"fennor_n":1}', 'fennor {"fennor_n":2}', 'fennor {"fennor_n":3}'])
-        gaps = manifest["files"][0]["database_gaps"]
-        self.assertEqual(gaps["truncated_tables"], [{"table": "fennor", "rows": 5, "read": 3}])
+    def test_all_rows_across_batch_boundaries(self):
+        for size in (0, 9999, 10000, 10001, 20000, 25001):
+            with self.subTest(size=size):
+                name = f"rows-{size}.db"
+                db = sqlite3.connect(self.src / name)
+                try:
+                    db.execute("CREATE TABLE sample (id INTEGER PRIMARY KEY)")
+                    db.executemany("INSERT INTO sample VALUES (?)", ((i,) for i in range(size, 0, -1)))
+                    db.commit()
+                finally:
+                    db.close()
+                manifest, out = self.run_one(FIXTURE_A, name)
+                entry = manifest["files"][0]
+                self.assertEqual(entry["database"]["tables"], [
+                    {"table": "sample", "rows": size, "read": size, "key": ["id"]}])
+                self.assertEqual(entry["database_gaps"]["truncated_tables"], [])
+                document = json.loads((out / entry["docling"]).read_text())
+                self.assertEqual(document["body"]["children"],
+                                 [{"$ref": f"#/texts/{i}"} for i in range(len(document["texts"]))])
+                self.assertEqual([item["meta"]["source__locator"] for item in document["texts"]
+                                  if item.get("level") == 2],
+                                 ['sample {"id":%d}' % i for i in range(1, size + 1)])
+                del document
+
+    def test_database_failure_preserves_previous_file_continues_and_retries(self):
+        make_database(FIXTURE_A, self.src / "a.db")
+        make_database(FIXTURE_B, self.src / "b.db")
+        listing = write_list(self.tmp, [dict(id="a", path="src/a.db"), dict(id="b", path="src/b.db")])
+        out = self.tmp / "out"
+        target = out / "docling" / "a.json"
+        target.parent.mkdir(parents=True)
+        target.write_text('{"previous":true}')
+        original = extract._row_locator
+
+        def fail(table, key, values):
+            if table == "fennor" and values[0] == 4:
+                raise sqlite3.OperationalError("interrupted")
+            return original(table, key, values)
+
+        with mock.patch.object(extract, "DATABASE_BATCH_ROWS", 3), mock.patch.object(extract, "_row_locator", fail):
+            result = extract.main(listing, out)
+        self.assertEqual(result["extracted"], ["b"])
+        self.assertEqual(json.loads(target.read_text()), {"previous": True})
+        self.assertIn("table fennor, 3 of 5 rows: interrupted", (out / extract.EXTRACT_LOG).read_text())
+        result = extract.main(listing, out)
+        self.assertEqual((result["extracted"], result["kept"]), (["a"], ["b"]))
+        self.assertEqual(json.loads(target.read_text())["name"], "a")
 
     def test_read_changes_no_source_byte_and_no_file_of_the_source_folder_also_in_journal_mode_wal(self):
         for name, wal in (("a.sqlite3", False), ("w.db", True)):

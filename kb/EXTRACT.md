@@ -105,9 +105,11 @@ The step extracts no text.
    An integer and a real number give their Python text (`str`). A text value gives its text. A binary value gives `<binary value: N bytes, SHA-256 HEX>`. A NULL value gives no line. A binary key value takes its value text in the row locator.
 
 
-6. **Row limit**
+6. **Reading all rows**
 
-   The reader reads at most `DATABASE_MAX_ROWS` (10000) rows per table: the first rows in key order. Reason: each read of the DoclingDocument file validates the whole file. A measured database of 47 MB with 282883 rows gave, with the limit, 57639 rows, 115378 document items and 77.3 MB of JSON, with 3.7 s for the validation and 5.5 s for the cut into spans. Without the limit, the file would hold about 566000 items and about 380 MB, and each command of `kb/passages.py` would take about 5 times as long. The table above the limit in the measured file held mass data (identifier pairs). No option changes the limit. A truncated table blocks nothing: it is open work in the manifest.
+   The reader fetches up to `DATABASE_BATCH_ROWS` (10000) rows at a time from one ordered cursor per table until the cursor returns no rows. The batch size sets no total row limit. The reader writes document items to a temporary file, compares each keyed table's processed count with SQLite `COUNT(*)`, then writes the body references and replaces the destination file. A failure leaves the previous document intact. The extraction log identifies the source and, for row processing failures, the table and row count. The reader continues with the next source. The passage reader still loads the whole document.
+
+   The next extraction run regenerates a database document when the earlier manifest reports an incomplete keyed table, even when both hashes match. A table without a usable row key keeps its gap and does not by itself trigger another extraction. For a build that already finished extraction, use `--rerun extract`.
 
 
 7. **Manifest keys `database` and `database_gaps`**
