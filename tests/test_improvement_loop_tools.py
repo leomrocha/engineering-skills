@@ -160,5 +160,53 @@ run(agent, async (fs) => Promise.all(fs.map(f => f())), () => {}, () => {}, JSON
         self.assertIsNone(models['runner'])
 
 
+class MapsStepTest(unittest.TestCase):
+    """Step maps of kb/build.py in the drivers of the improvement loop: one agent run, no empty output, an end at
+    the second wait."""
+
+    class Context:
+        def __init__(self, states):
+            self.states, self.fixed_calls, self.calls = iter(states), [], []
+
+        def fixed(self, name, argv):
+            self.fixed_calls.append((name, argv))
+            helper = Path(argv[4]).stem
+            if helper == 'iteration_file':
+                return {'ok': True}
+            if helper == 'loop_call':
+                return next(self.states)
+            raise AssertionError(argv)
+
+        def call(self, name, role, brief, schema):
+            self.calls.append((name, brief))
+            return {key: 1 if key == 'done' else kind() for key, kind in schema.items()}
+
+    @staticmethod
+    def state(**changes):
+        return dict({'exit_code': 3, 'complete': False, 'wait': 'build', 'step': 'maps', 'windows': 0,
+                     'recoveries': 0, 'builder_open': 1}, **changes)
+
+    def test_python_driver_runs_the_maps_agent_once_and_ends_at_the_second_wait(self):
+        import launcher_iteration
+        ctx = self.Context([self.state(), self.state(), self.state(exit_code=0, complete=True)])
+        report = launcher_iteration.iteration(ctx, 0, 1, add_sources=False)
+        self.assertEqual([name for name, _ in ctx.calls], ['round-1-L1-target-0-step-maps'])
+        self.assertIn('skills/knowledge-curation/agents/maps.md', ctx.calls[0][1])
+        self.assertEqual(report['end'], 'complete after the end of the wait (waits at maps a second time)')
+        self.assertFalse(any('empty_outputs' in ' '.join(argv) for _, argv in ctx.fixed_calls))
+        self.assertNotIn('unexpected build step: maps', report['failures'])
+
+    def test_empty_outputs_writes_nothing_for_step_maps(self):
+        import empty_outputs
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(empty_outputs.empty_outputs(folder, {'step': 'maps', 'inputs': {'maps': []}}), 0)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_workflow_script_has_a_branch_for_step_maps(self):
+        text = (TOOLS / 'workflow.js').read_text(encoding='utf-8')
+        self.assertIn("if (step === 'maps') {", text)
+        self.assertIn('const mapsAgent = ', text)
+
+
 if __name__ == '__main__':
     unittest.main()

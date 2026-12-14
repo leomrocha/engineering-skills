@@ -39,7 +39,10 @@ Commands (the first argument; the default is extract):
         {table, rows, read, key, columns, sql} per table and database.not_read each object that the reader does not
         read, with its reason. A binary value becomes <binary value: N bytes, SHA-256 HEX>; a NULL value gives no
         column. A sqlite3 error of the read gives the invalid source mark with the reason "read failed: ...".
-      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml, .json: table sources (table_rows). The reader writes one row
+        A database file with each table of KB_TABLES is a knowledge base of engineering-skills
+        (is_knowledge_base): the manifest entry gets class `structured`, the key "knowledge_base": true and no row
+        file. kb/build.py step import reads such a source as it is: no import and no merge.
+      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml: table sources (table_rows). The reader writes one row
         file OUT/rows/<id>.jsonl (write_row_file), in the format of a database source. The manifest entry gets class
         `structured` and the keys rows, rows_sha256, tools (library and version), table (the list {table, rows,
         read, header}; header: the lines of the table, for example the column names or the schema text) and notes
@@ -158,6 +161,8 @@ DATABASE_BATCH_ROWS = 10000  # rows per fetch, with no limit on the number of fe
 # Suffixes of a table source (table_rows): CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML.
 TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".tabs", ".xml")
 ROW_SUFFIXES = DATABASE_SUFFIXES + TABLE_SUFFIXES  # suffixes of a source of class structured with a row file
+# Tables of an engineering-skills knowledge base: a database source with these tables is a knowledge base.
+KB_TABLES = ("kb_entity", "kb_meaning", "kb_fact", "src_source_passage")
 CSV_SNIFF_BYTES = 65536  # bytes of a .csv file that csv.Sniffer reads to find the separator
 CSV_SEPARATORS = ",;\t|"  # separators of a .csv file that csv.Sniffer accepts
 TABS_TABLE_NAMES = ("file", "codes")  # table names of the first two blocks of a .tabs file
@@ -454,6 +459,23 @@ def has_database_header(src):
     """True when the first 16 bytes of the file src equal DATABASE_HEADER."""
     with open(src, "rb") as stream:
         return stream.read(len(DATABASE_HEADER)) == DATABASE_HEADER
+
+
+def is_knowledge_base(src):
+    """True when the file src is a SQLite database with each table of KB_TABLES (a knowledge base of
+    engineering-skills)."""
+    src = Path(src)
+    if src.suffix.lower() not in DATABASE_SUFFIXES or not src.is_file() or not has_database_header(src):
+        return False
+    try:
+        connection = sqlite3.connect(src.absolute().as_uri() + "?mode=ro&immutable=1", uri=True)
+        try:
+            names = {name for name, in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return False
+    return set(KB_TABLES) <= names
 
 
 def _quote(name):
@@ -1196,21 +1218,22 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     and the same class kind. A kept entry gets each non-empty value of METADATA_FIELDS of item in its metadata. An
     entry of an HTML or Markdown file needs its DoclingDocument file with the recorded SHA-256, and an entry of a
     database or table file needs its row file with the recorded SHA-256 (rows_file_holds); else the function returns
-    None. A database entry also needs full counts for each keyed table, and a table entry needs the value of read
-    equal to rows for each table of its key table. A kept PDF entry gets the path of src in
-    the key pdf; without its DoclingDocument file it gets docling null and loses the keys docling_sha256 and
-    pdf_gaps. The function reads no metadata of the
-    file and converts nothing."""
+    None. An entry with the key knowledge_base (is_knowledge_base) has no row file and needs none. A database entry
+    also needs full counts for each keyed table, and a table entry needs the value of read equal to rows for each
+    table of its key table. A kept PDF entry gets the path of src in the key pdf; without its DoclingDocument file
+    it gets docling null and loses the keys docling_sha256 and pdf_gaps. The function reads no metadata of the file
+    and converts nothing."""
     if not earlier or earlier.get("source_sha256") != digest or earlier.get("file") != src.name \
             or earlier.get("class") != kind:
         return None
     pdf = src.suffix.lower() == ".pdf"
     if pdf and not earlier.get("pdf"):
         return None
-    rows = kind == "structured" and src.suffix.lower() in ROW_SUFFIXES
+    base = kind == "structured" and earlier.get("knowledge_base") is True
+    rows = kind == "structured" and src.suffix.lower() in ROW_SUFFIXES and not base
     if rows and not rows_file_holds(out_dir, earlier):
         return None
-    if kind == "structured" and src.suffix.lower() in DATABASE_SUFFIXES:
+    if kind == "structured" and src.suffix.lower() in DATABASE_SUFFIXES and not base:
         tables = (earlier.get("database") or {}).get("tables")
         if tables is None or any(t["key"] and t["read"] != t["rows"] for t in tables):
             return None
@@ -1320,7 +1343,8 @@ def main(source_list, out_dir, extractions=None):
                 documents[item["id"]] = out_dir / entry["docling"]
             continue
         database_record = None
-        if database and kind == "structured":
+        knowledge_base = database and kind == "structured" and is_knowledge_base(src)
+        if database and kind == "structured" and not knowledge_base:
             target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
                 database_record = database_rows(src, target)
@@ -1348,7 +1372,10 @@ def main(source_list, out_dir, extractions=None):
         if class_reason is not None:
             entry["class_reason"] = class_reason
         entry["docling"] = None
-        if database_record is not None:
+        if knowledge_base:
+            entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
+            entry["knowledge_base"] = True
+        elif database_record is not None:
             record, gaps = database_record
             entry["tools"] = {"sqlite3": sqlite3.sqlite_version}
             entry["rows"] = str(target.relative_to(out_dir))

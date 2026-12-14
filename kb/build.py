@@ -2,11 +2,11 @@
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
-         [--cq-expect FILE]
+         [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--rerun STEP]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
---domain is the kb_domain row of the knowledge base and --domain-label its label; steps seed and rdfimport use them.
+--domain is the kb_domain row of the knowledge base and --domain-label its label; steps seed and import use them.
 The file kb.json in the folder of --db (the KB folder) holds the keys domain and domain_label. Without --domain, the
 command takes the key domain. Without --domain-label, the command takes the key domain_label when the domain equals
 the key domain, else the domain (kb/load_sources.py kb_domain). An explicit option wins over the key. The command
@@ -22,6 +22,11 @@ OUT/build-state.json with extractions null takes the folder of the key: the comm
 state and gives no exit code 2. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
 kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR. The command writes both files into
 OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file or --cq-expect takes the stored value.
+--wait-for-reviewed-maps makes step maps wait until the user sets kb:status reviewed in each map file (section Map
+review); --no-wait-for-reviewed-maps sets the automated default again. The command writes the value into
+OUT/build-state.json (key wait_for_reviewed_maps); a later run without either option takes the stored value. The
+default is automated: the import runs on a map with kb:status proposed. A new value has an effect on a finished step
+maps only with --rerun maps.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -66,17 +71,37 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 (RDF/XML text file, rdf_text): the extraction record of the edition (tool kb/passages.py, arguments
                 `cut --format docling` or `cut --format rdf`, text_sha256 of the text file), then kb/ontology.py verify_extraction, which sets
                 span_count and verified_on (verify_extractions).
-  rdfimport     Code. kb/rdfimport.py write --domain DOMAIN, once for each RDF source (class structured, a suffix
-                of kb/extract.py STRUCTURED) in manifest.json that the step imports (import_structured). The key
-                imported of the build state holds {source id: source_sha256 of the manifest entry}, outside the key
-                records, so that rerun_from keeps it. The step imports a source when imported holds no equal digest
-                for its id, or when the named step of the newest rerun is rdfimport. After each import the step sets
-                the digest. The record of the step is {"files": [imported ids], "kept": [ids without a new import]}.
-                A build state of an earlier version has no key imported: the step imports each source one time and
-                writes the key.
+  maps          Agent. The column map of each table source and database source with publisher columns (CSV, TSV,
+                XLSX, XLS, Parquet, generic JSON, SQLite; kb/table_import.py source_schema map). The map file is
+                KB/maps/ID.csvw.json in the folder of --db, in the CSVW format of kb/table_import.py. The command
+                stops while a source needs a map (maps_stop): a map that is missing, invalid, stale (another
+                kb:source_sha256) or rejected, a map of a generic JSON source without kb:status reviewed, or, with
+                --wait-for-reviewed-maps, a map with kb:status proposed.
+                next.inputs holds maps (kb/table_import.py map_input: id, file, source_sha256, map, status and each
+                table with its columns, row count and sample rows), wait_for_reviewed_maps and the prompt file
+                skills/knowledge-curation/agents/maps.md. The map agent writes each missing map from the header and
+                the sample rows with kb:status proposed. The record of the step holds the status of each map.
+  import        Code. The code import of each structured source (import_structured), before each agent step that
+                reads records. An RDF source (a suffix of kb/extract.py STRUCTURED): kb/rdfimport.py write --domain
+                DOMAIN. A table source or a database source: kb/table_import.py import_source on its row file, with
+                the fixed schema of ClaML, .tabs and SSSOM, or with the map file of step maps. A SQLite file of
+                an engineering-skills knowledge base (schema knowledge_base) gets no import and no merge. The key
+                imported of the build state holds {source id: digest}, outside the key records, so that rerun_from
+                keeps it. The digest is the source_sha256 of the manifest entry, and for a source with a map
+                "SOURCE_SHA256 map MAP_SHA256". The step imports a source when imported holds no equal digest for its
+                id, or when the named step of the newest rerun is import. After each import the step sets the
+                digest. A map with a status that stops the import (kb/table_import.py map_blocks) gives no import and
+                one line in the error document OUT/errors.jsonl (kb/table_import.py append_errors); each row that
+                fails gives one line too. A new import of a source replaces the lines of its earlier import
+                (kb/table_import.py clear_errors) and closes the records that the new import gives no more
+                (kb/table_import.py, section New import).
+                The record of the step is {"files": [imported ids], "kept": [ids without a new import]}, with the
+                keys rows ({id: {rows, failed}} of each imported row source), knowledge_bases (ids) and not_imported
+                ({id: reason}) when they hold a value. A build state of an earlier version has no key imported: the
+                step imports each source one time and writes the key.
   clear-derived Code. kb/reasoning.py clear_derived: deletes the derived facts, the traces and the reasoning runs of an
                 earlier step reason (section Reasoning steps below).
-  terms, decision-review, meanings, facts, checks
+  terms, decision-review, meanings, facts, link, checks
                 Agent. The steps of skills/knowledge-curation/SKILL.md. The command stops at the first of them
                 that has no marker file OUT/agent-done/STEP.json or whose check (below) finds remaining items.
                 next.inputs holds the skill file, the database,
@@ -84,7 +109,9 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 (prompt: skills/knowledge-curation/agents/STEP.md, AGENT_PROMPTS). The agent of the step writes
                 the marker file when the step ends. Step decision-review has no marker file (section below).
                 Step terms also gets next.inputs.documents: one entry for each file of manifest.json
-                (term_documents, section below).
+                (term_documents, section below). The steps terms, decision-review, meanings and facts skip the
+                structured sources (section Structured sources). Step link checks the records of the code import
+                and links them to existing records (section Step link).
   load-owl2rl   Code. The OWL 2 RL rules of kb/owl2rl.py (section Reasoning steps below).
   reason        Code. kb/reasoning.py reason: the derived facts at the as-of date (section Reasoning steps below).
   gate          Code. The last step. kb/ontology.py gate on --db (section Step gate below).
@@ -106,6 +133,24 @@ derived facts of the earlier round until this step deletes them. Then the checks
 the agents read asserted facts only (skills/knowledge-curation/SKILL.md, section "Step order"). The record of the step
 holds the count of deleted rows of each table.
 
+Structured sources. The code imports the whole structured source in step import; then one agentic loop (step link)
+checks the records and links them to existing records. The steps terms, decision-review, meanings and facts skip the
+structured sources: term_documents gives a structured source no text (reason IMPORT_REASON), review_texts gives no
+text file of a structured source, and the check of these steps (check_lists with out) drops each row whose first
+cell is a record of a structured source only (structured_items: the document, the passages of section sec:ID, the
+meanings and the facts that cite them, and each entity whose meanings and subject facts all cite them).
+
+Step link. A build without a structured source other than a knowledge base of engineering-skills finishes step
+link with the record {"imported": 0} and no stop. Else the command stops at step link with next.inputs.imported (id, section and schema of each structured
+source of manifest.json) and next.inputs.candidates: the file OUT/work/link/candidates.json with the link candidates
+of kb/table_import.py link_candidates, and their count. The check of the step is the list shared_canonical_label of
+structure (STEP_CHECKS). The prompt file is skills/knowledge-curation/agents/link.md.
+
+Map review. The default is automated: step import runs on a map with kb:status proposed. With
+--wait-for-reviewed-maps, step maps waits until each map file holds kb:status reviewed. A map with kb:status rejected
+goes back to the maps agent. The map of a generic JSON source always waits for kb:status reviewed, for each value of
+the option (kb/table_import.py map_blocks).
+
 Step verify-extraction. The text file of an edition is the DoclingDocument file, or for an RDF source the RDF/XML
 text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_graph (RDF/XML or Turtle).
 For an RDF/XML source file, the text file is the source file. For a Turtle source file, rdf_text writes the RDF/XML
@@ -125,20 +170,12 @@ editions stay.
 
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
-and find read, or null), format (docling, rdf or null), map (the map file from span key to passage ID, or null) and
+and find read, or null), format (docling or null), map (the map file from span key to passage ID, or null) and
 reason (null, or the cause of a null text), term_run (false when view document_without_term_run holds the
 document, else true) and recognition (false when view document_without_recognition holds the document, else true). A
 document without a passage has term_run true and recognition true, and its reason as before. A file of class docling has text OUT/docling/ID.json, format docling and
-map OUT/spans/maps/ID.json. A database source and a table source are files of class structured with a row file and
-no DoclingDocument file: they have text null and the reason of a row file. An RDF source has the text file of rdf_text
-(the RDF/XML source file, or the copy OUT/terms-input/ID.rdf that step verify-extraction writes) and format rdf. The map
-OUT/terms-input/ID.map.json maps the IRI of each span of the text file (the span locator) to a passage of section
-sec:ID. The passage of a span is the passage of the line of its IRI in the source file (locator FILE:LINE, as step
-rdfimport writes it), or the passage with the IRI as locator when the source file gives no line for the IRI. In an RDF/XML source file, the line of an IRI is the line of the
-top-level element with that rdf:about value. Two spans with the same IRI map to one passage. Step rdfimport writes a passage only for a line that a fact or a
-meaning cites. term_documents writes each passage of a span that the database does not hold, so the map holds each
-span. The entry holds spans (the span count of the text file), mapped (the count of spans with a map entry) and added (the count of
-passages that term_documents wrote). A file of another class, or an RDF file that read_graph cannot read, has text
+map OUT/spans/maps/ID.json. A file of class structured (an RDF source, a database source or a table source) has text
+null and the reason IMPORT_REASON: step import reads it, and step terms skips it. A file of another class has text
 null and a reason.
 
 Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
@@ -150,9 +187,9 @@ and stops: next.inputs.batches holds, for each batch, the batch file (input), th
 OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
 each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null), the
 DoclingDocument file of the document (or null) and sources (function form_locations): the text files that hold the
-written form, each with document_id, file, format (docling or rdf) and the keys of at most SPAN_KEY_LIMIT spans that
-hold it. The text file of a document is its DoclingDocument file, or for an RDF source its RDF/XML text file
-(review_texts, rdf_text). A decision of a document searches the text file of its document. A decision without
+written form, each with document_id, file, format (docling) and the keys of at most SPAN_KEY_LIMIT spans that
+hold it. The text file of a document is its DoclingDocument file (review_texts); a structured source has no text
+file. A decision of a document searches the text file of its document. A decision without
 document (document_id '', a decision of the merged list of all sources) searches the text files of all documents
 and gets at most LOCATION_LIMIT of them. sources is null when the document has no text file, and an empty list when
 no text file holds the written form. The command writes the output file of each batch whose decisions all have
@@ -219,6 +256,7 @@ new line of the source into the same --source-list file. Second, the person runs
      value.
   4. Each record of the database.
   5. The import of each structured source with an unchanged digest (key imported).
+  6. Each map file of the KB folder.
 The steps plan, seed, spans, load and verify-extraction run again on each source. They are code steps that keep each
 existing row and each existing file content. Step seed accepts a kb_domain row of a sub-domain of --domain
 (kb/load_sources.py sub_domains). rerun_from moves the marker file and the check results of each agent step aside, and
@@ -232,7 +270,7 @@ instructions). A move of OUT/docling/ID.json aside gives a new conversion or ass
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
-imported (step rdfimport) and the options of the run
+imported (step import), wait_for_reviewed_maps (section Map review) and the options of the run
 (db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
 Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
@@ -270,6 +308,7 @@ import reasoning  # noqa: E402
 from relational import identity  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
+import table_import  # noqa: E402
 import triage  # noqa: E402
 
 STATE_FILE = 'build-state.json'
@@ -281,10 +320,10 @@ GATE_OPTIONS = ('cq_file', 'cq_expect')
 AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
-              'rdfimport', 'clear-derived', 'load-owl2rl', 'reason', 'gate']
-# Steps before the agent steps, in this order. pdf and pdf-recovery are agent steps; the others are code steps.
+              'import', 'clear-derived', 'load-owl2rl', 'reason', 'gate']
+# Steps before the agent steps, in this order. pdf, pdf-recovery and maps are agent steps; the others are code steps.
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
-               'verify-extraction', 'rdfimport', 'clear-derived']
+               'verify-extraction', 'maps', 'import', 'clear-derived']
 # Code steps after the agent steps, in this order (module text, Reasoning steps).
 REASONING_STEPS = ['load-owl2rl', 'reason']
 # The last step: kb/ontology.py gate (module text, Step gate).
@@ -296,14 +335,25 @@ DOCLING_CUT = 'cut --format docling'
 ROW_FILE_REASON = ('class structured, row file: Docling reads no structured source; kb/passages.py has no cut of a '
                    'row file')
 RDF_CUT = 'cut --format rdf'
+# Reason of a structured source in the documents of step terms: the code import reads it (module text, Structured
+# sources).
+IMPORT_REASON = 'class structured: step import reads the source; the agent steps before step link skip it'
 REVIEW_STEP = 'decision-review'
+LINK_STEP = 'link'
 AGENT_STEPS = {
     'terms': 'Find the terms of the passages and triage the candidates (named entity recognition).',
     REVIEW_STEP: 'Read the source text of each form decision that no triage rule gives and test its reason.',
     'meanings': 'Give each entity one record and each domain one meaning with a definition.',
     'facts': 'Record taxonomy, relations and rules as facts that cite a passage.',
+    LINK_STEP: 'Check the records of the code import and link them to existing records.',
     'checks': 'Run the closure, coverage and structure checks and the gate, then correct the defects.',
 }
+# Agent steps that skip the structured sources (module text, Structured sources).
+SKIPS_STRUCTURED = ('terms', REVIEW_STEP, 'meanings', 'facts')
+MAPS_STEP = 'maps'
+MAPS_PROMPT = settings.value('MAPS_PROMPT', 'skills/knowledge-curation/agents/maps.md')
+LINK_DIR = 'work/link'
+
 # Prompt file of the agent of each agent step, relative to the repository root. The key of .env is the name of the
 # constant (kb/settings.py).
 TERMS_PROMPT = settings.value('TERMS_PROMPT', 'skills/knowledge-curation/agents/terms.md')
@@ -311,8 +361,9 @@ MEANINGS_PROMPT = settings.value('MEANINGS_PROMPT', 'skills/knowledge-curation/a
 FACTS_PROMPT = settings.value('FACTS_PROMPT', 'skills/knowledge-curation/agents/facts.md')
 CHECKS_PROMPT = settings.value('CHECKS_PROMPT', 'skills/knowledge-curation/agents/checks.md')
 DECISION_REVIEW_PROMPT = settings.value('DECISION_REVIEW_PROMPT', 'skills/knowledge-curation/agents/decision-review.md')
+LINK_PROMPT = settings.value('LINK_PROMPT', 'skills/knowledge-curation/agents/link.md')
 AGENT_PROMPTS = {'terms': TERMS_PROMPT, REVIEW_STEP: DECISION_REVIEW_PROMPT, 'meanings': MEANINGS_PROMPT,
-                 'facts': FACTS_PROMPT, 'checks': CHECKS_PROMPT}
+                 'facts': FACTS_PROMPT, LINK_STEP: LINK_PROMPT, 'checks': CHECKS_PROMPT}
 # Count of form decisions in one batch of step decision-review, and the work folder of the batches (in OUT).
 REVIEW_BATCH_SIZE = 100
 REVIEW_DIR = 'work/decision-review'
@@ -341,6 +392,7 @@ STEP_CHECKS = {
               'structure': ('class_without_superclass', 'entity_without_relation', 'property_without_domain',
                             'property_without_range', 'declaration_property_with_domain',
                             'property_axiom_on_non_property')},
+    LINK_STEP: {'structure': ('shared_canonical_label',)},
     'checks': {'closure': None, 'coverage': None, 'structure': None},
 }
 # The structure lists of a structure item (skills/knowledge-curation/agents/checks.md, section Terms). An open_work
@@ -379,14 +431,6 @@ def run_program(script, *arguments):
     return result.stdout
 
 
-def structured_sources(out, entries):
-    """Entries of the source list that manifest.json lists as RDF sources (kb/extract.py rdf_entry). A database
-    source and a table source of class structured hold a row file and no RDF text."""
-    manifest = json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))
-    ids = {item['id'] for item in manifest['files'] if extract.rdf_entry(item)}
-    return [entry for entry in entries if entry['id'] in ids]
-
-
 def rerun_step(state):
     """The named step of the newest rerun: the key step of the newest entry of the key reruns of the build state, or
     None without an entry (module text, Addition of a source)."""
@@ -409,38 +453,110 @@ def pdf_work(out, state):
     return [source_id for source_id, entry in entries.items() if not (keep and entry.get('docling'))], entries
 
 
+def structured_entries(out):
+    """The entries of class structured of OUT/manifest.json, or [] when the file does not exist (a build state
+    without step extract)."""
+    if not (Path(out) / 'manifest.json').is_file():
+        return []
+    return [item for item in extract.read_manifest(out)['files'] if item.get('class') == 'structured']
+
+
+def import_entries(out, source_list):
+    """The structured sources of manifest.json that step import reads: a list of (manifest entry, source list entry,
+    source path, schema). schema: rdf, or the schema of kb/table_import.py source_schema."""
+    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    chosen = []
+    for item in structured_entries(out):
+        if item['id'] not in entries:
+            continue
+        source = acquire.entry_path(source_list, entries[item['id']])
+        schema = 'rdf' if extract.rdf_entry(item) else table_import.source_schema(out, item, source)
+        if schema is not None:
+            chosen.append((item, entries[item['id']], source, schema))
+    return chosen
+
+
+def import_digest(item, schema, kb_folder):
+    """The digest of the key imported of a structured source (module text, step import): the source_sha256 of the
+    manifest entry, and for a source with a map file "SOURCE_SHA256 map MAP_SHA256"."""
+    digest = item.get('source_sha256')
+    if schema == 'map' and table_import.map_path(kb_folder, item['id']).is_file():
+        return f"{digest} map {table_import.map_digest(kb_folder, item['id'])}"
+    return digest
+
+
 def import_structured(db, source_list, out, domain, state=None):
-    """Step rdfimport (module text). Add the section row of each RDF source to import, then run
-    kb/rdfimport.py write. state: the build state, or None for a state without imports. The key imported of state
-    ({source id: source_sha256 of the manifest entry}) names the imported files. The step imports an RDF source
-    when imported holds no equal digest for its id, or when the named step of the newest rerun is rdfimport
+    """Step import (module text). Add the section row of each structured source to import, then import it: an RDF
+    source with kb/rdfimport.py write, a table source or a database source with kb/table_import.py import_source. A
+    knowledge base of engineering-skills gets no import. state: the build state, or None for a state without
+    imports. The key imported of state ({source id: import_digest}) names the imported files. The step imports a
+    source when imported holds no equal digest for its id, or when the named step of the newest rerun is import
     (rerun_step). After each import the step sets the digest and writes the build state (with out). Result:
-    {"files": [imported ids], "kept": [ids without a new import]}."""
-    manifest = {item['id']: item for item in extract.read_manifest(out)['files'] if extract.rdf_entry(item)}
-    entries = structured_sources(out, acquire.read_source_list(source_list))
+    {"files": [imported ids], "kept": [ids without a new import]}, with the keys rows, knowledge_bases and
+    not_imported when they hold a value."""
+    kb_folder = Path(db).parent
     write = state is not None
     state = state if state is not None else {}
     imported = state.setdefault('imported', {})
-    again = rerun_step(state) == 'rdfimport'
-    todo = [entry for entry in entries
-            if again or imported.get(entry['id']) != manifest[entry['id']].get('source_sha256')]
+    again = rerun_step(state) == 'import'
+    chosen = [(item, entry, source, schema, import_digest(item, schema, kb_folder))
+              for item, entry, source, schema in import_entries(out, source_list)]
+    bases = [item['id'] for item, _, _, schema, _ in chosen if schema == 'knowledge_base']
+    todo = [work for work in chosen if work[3] != 'knowledge_base' and (again or imported.get(work[0]['id']) != work[4])]
     connection = ontology.open_db(db, 'load')
     try:
         with connection:
-            for entry in todo:
-                row_write.write(connection, 'document_section', ('sec:' + entry['id'], 'ed:' + entry['id'], 'whole document'),
-                                conflict='IGNORE')
+            for item, *_ in todo:
+                row_write.write(connection, 'document_section', ('sec:' + item['id'], 'ed:' + item['id'],
+                                                                 table_import.SECTION_LOCATOR), conflict='IGNORE')
     finally:
         connection.close()
-    for entry in todo:
-        run_program('rdfimport.py', 'write', '--db', db, '--domain', domain,
-                    acquire.entry_path(source_list, entry), 'sec:' + entry['id'])
-        imported[entry['id']] = manifest[entry['id']].get('source_sha256')
+    files, rows, not_imported = [], {}, {}
+    for item, entry, source, schema, digest in todo:
+        if schema == 'rdf':
+            run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'])
+        else:
+            try:
+                result = table_import.import_source(db, out, item, entry, kb_folder, domain, schema)
+            except ValueError as error:
+                not_imported[item['id']] = str(error)
+                table_import.append_errors(out, 'import', item['id'], [(None, str(error))])
+                continue
+            rows[item['id']] = dict(rows=result['rows'], failed=result['failed'])
+        files.append(item['id'])
+        imported[item['id']] = digest
         if write:
             write_state(out, state)
-    names = {entry['id'] for entry in todo}
-    return {'files': [entry['id'] for entry in todo], 'kept': [entry['id'] for entry in entries
-                                                              if entry['id'] not in names]}
+    names = {item['id'] for item, *_ in todo}
+    record = {'files': files, 'kept': [item['id'] for item, _, _, schema, _ in chosen
+                                       if item['id'] not in names and schema != 'knowledge_base']}
+    for key, value in (('rows', rows), ('knowledge_bases', bases), ('not_imported', not_imported)):
+        if value:
+            record[key] = value
+    return record
+
+
+def map_sources(out, db, source_list):
+    """The structured sources of manifest.json with the schema map (kb/table_import.py source_schema): a list of
+    (manifest entry, map status)."""
+    kb_folder = Path(db).parent
+    return [(item, table_import.map_status(kb_folder, item)[0])
+            for item, _, _, schema in import_entries(out, source_list) if schema == 'map']
+
+
+def maps_stop(out, db, source_list, wait):
+    """Step maps (module text). None when no source needs a map: no map status stops the import
+    (kb/table_import.py map_blocks: a status other than proposed or reviewed; reviewed for a JSON source; reviewed
+    when wait is true). Else the stop with the map input of each such source (kb/table_import.py map_input)."""
+    kb_folder = Path(db).parent
+    waiting = [table_import.map_input(out, item, kb_folder, status) for item, status in map_sources(out, db, source_list)
+               if table_import.map_blocks(item, status, wait)]
+    if not waiting:
+        return None
+    return {'step': MAPS_STEP, 'description': 'Write the column map of each table source and database source with '
+                                              'publisher columns (kb/table_import.py, map file).',
+            'inputs': {'maps': waiting, 'wait_for_reviewed_maps': wait, 'db': str(db), 'out': str(out),
+                       'prompt': MAPS_PROMPT}}
 
 
 def database_gaps(out):
@@ -455,7 +571,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
              extractions=None, state=None):
     """Run one code step. Returns a small record of what it did. extractions: the folder of the Docling
     extractions (--extractions), or None. state: the build state, or None. Steps pdf-stitch, pdf-assemble and
-    rdfimport read it (pdf_work, import_structured); step rdfimport writes the key imported into it."""
+    import read it (pdf_work, import_structured); step import writes the key imported into it."""
     if step == 'init':
         if not Path(db).exists():
             ontology.open_db(db, 'init').close()
@@ -485,7 +601,7 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, step)
     elif step == 'verify-extraction':
         return verify_extractions(db, out, source_list)
-    elif step == 'rdfimport':
+    elif step == 'import':
         return import_structured(db, source_list, out, domain, state)
     elif step == 'clear-derived':
         return clear_derived_facts(db)
@@ -621,7 +737,8 @@ def verify_extractions(db, out, source_list, on=None):
 
 def term_documents(out, source_list, db):
     """The documents of step terms: one entry for each file of manifest.json (module text, Term documents), with the
-    keys term_run and recognition from the views document_without_term_run and document_without_recognition."""
+    keys term_run and recognition from the views document_without_term_run and document_without_recognition. A
+    structured source has no text: step terms skips it."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
     documents = []
@@ -638,55 +755,12 @@ def term_documents(out, source_list, db):
             if item.get('docling'):
                 document.update(text=str(out / item['docling']), format='docling',
                                 map=str(out / 'spans' / 'maps' / f"{item['id']}.json"))
-            elif extract.rdf_entry(item) and source is not None:
-                try:
-                    copy = rdf_text(out, item['id'], source)
-                except (OSError, ValueError) as error:
-                    document['reason'] = f'kb/rdfimport.py read_graph cannot read the source file: {error}'
-                else:
-                    document.update(structured_input(connection, out, item['id'], source, *copy))
-            elif extract.row_entry(item):
-                document['reason'] = ROW_FILE_REASON
+            elif item['class'] == 'structured':
+                document['reason'] = IMPORT_REASON
             else:
                 document['reason'] = f"class {item['class']}: kb/passages.py has no cut of this file"
             documents.append(document)
     return documents
-
-
-def structured_input(connection, out, source_id, source, graph, fmt, text):
-    """The passages and the map of one structured source (module text, Term documents). connection: the database in
-    mode load. graph, fmt, text: the result of rdf_text. Result: dict(text, format, map, spans, mapped, added)."""
-    if fmt == 'xml':
-        # kb/passages.py gives the rdf:about value of a top-level element as the locator, without the base IRI.
-        # The first element with a value gives the line, as in kb/rdfimport.py xml_lines.
-        lines = {}
-        for depth, _, about, _, line in rdfimport._xml_elements(source):
-            if depth == 1 and about is not None:
-                lines.setdefault(about, line)
-    else:
-        lines = rdfimport.turtle_lines(source, graph)
-    section = 'sec:' + source_id
-    stored = {pid for pid, in connection.execute('SELECT passage_id FROM src_source_passage WHERE section_id=?',
-                                                 (section,))}
-    spans = passages.spans(text, 'rdf')[1]
-    mapping, added = {}, {}
-    for span in spans:
-        line = lines.get(span['locator'])
-        locator = rdfimport.locator(Path(source).name, line) if line is not None else span['locator']
-        passage = identity('psg', section, locator)
-        if passage not in stored and passage not in added:
-            added[passage] = dict(passage_id=passage, section_id=section, ordinal=0, locator=locator)
-        mapping[span['locator']] = passage
-    if added:
-        if not connection.execute('SELECT 1 FROM document_section WHERE section_id=?', (section,)).fetchone():
-            raise ValueError(f'no document_section {section}: run step rdfimport first')
-        with connection:
-            ontology.load(connection, {'passages': list(added.values())})
-    map_file = Path(out) / TERMS_INPUT_DIR / f'{source_id}.map.json'
-    map_file.parent.mkdir(parents=True, exist_ok=True)
-    map_file.write_text(paths.dumps(mapping, indent=1, sort_keys=True, ensure_ascii=False) + '\n', encoding='utf-8')
-    return dict(text=str(text), format='rdf', map=str(map_file), spans=len(spans),
-                mapped=sum(span['locator'] in mapping for span in spans), added=len(added))
 
 
 def pdf_stop(out, short_pdf_pages, max_agents):
@@ -734,6 +808,48 @@ def agent_stop(out, step, db, source_list, max_agents, domain):
                        'max_ocr_agents': max_agents, 'domain': domain, 'prompt': AGENT_PROMPTS[step]}}
 
 
+def link_inputs(out, db, source_list):
+    """The inputs of step link (module text, Step link): imported (id, section and schema of each structured source
+    of manifest.json) and candidates (the file OUT/work/link/candidates.json of kb/table_import.py link_candidates,
+    and the count)."""
+    imported = [dict(id=item['id'], section='sec:' + item['id'], schema=schema)
+                for item, _, _, schema in import_entries(out, source_list)]
+    candidates = table_import.link_candidates(db, [entry['section'] for entry in imported
+                                                   if entry['schema'] != 'knowledge_base'])
+    path = Path(out) / LINK_DIR / 'candidates.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(paths.dumps(dict(candidates=candidates), indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    return dict(imported=imported, candidates=dict(file=str(path), count=len(candidates)))
+
+
+def structured_items(connection, out):
+    """The records of the structured sources of OUT/manifest.json only (module text, Structured sources): the
+    document IDs, the passages of the sections sec:ID, the meanings and the facts that cite these passages, and each
+    entity whose meanings and subject facts all cite these passages. Result: a set of IDs."""
+    ids = [item['id'] for item in structured_entries(out)]
+    if not ids:
+        return set()
+    connection.execute('CREATE TEMP TABLE IF NOT EXISTS build_structured_passage(passage_id TEXT PRIMARY KEY)')
+    connection.execute('DELETE FROM build_structured_passage')
+    marks = ','.join('?' * len(ids))
+    connection.execute(f'INSERT INTO build_structured_passage SELECT passage_id FROM src_source_passage '
+                       f'WHERE section_id IN ({marks})', ['sec:' + i for i in ids])
+    items = {'doc:' + i for i in ids}
+    items |= {p for p, in connection.execute('SELECT passage_id FROM build_structured_passage')}
+    items |= {m for m, in connection.execute('SELECT meaning_id FROM kb_meaning WHERE passage_id IN '
+                                             '(SELECT passage_id FROM build_structured_passage)')}
+    items |= {f for f, in connection.execute('SELECT fact_id FROM kb_fact WHERE passage_id IN '
+                                             '(SELECT passage_id FROM build_structured_passage)')}
+    items |= {e for e, in connection.execute(
+        'SELECT entity_id FROM kb_entity e WHERE (EXISTS(SELECT 1 FROM kb_meaning m WHERE m.entity_id=e.entity_id) '
+        'OR EXISTS(SELECT 1 FROM kb_fact f WHERE f.subject=e.entity_id AND f.origin=\'asserted\')) '
+        'AND NOT EXISTS(SELECT 1 FROM kb_meaning m WHERE m.entity_id=e.entity_id AND (m.passage_id IS NULL OR '
+        'm.passage_id NOT IN (SELECT passage_id FROM build_structured_passage))) '
+        'AND NOT EXISTS(SELECT 1 FROM kb_fact f WHERE f.subject=e.entity_id AND f.origin=\'asserted\' AND '
+        'f.passage_id NOT IN (SELECT passage_id FROM build_structured_passage))')}
+    return items
+
+
 def check_rules(db):
     """The triage rules of the checks on the database file db (triage.read_rule_set): the rules of the file
     triage_rules.json in the folder of db, when this file exists, then the rules of kb/triage_rules.json
@@ -743,8 +859,11 @@ def check_rules(db):
     return triage.read_rule_set(db)['rules']
 
 
-def check_lists(db, step):
+def check_lists(db, step, out=None):
     """Run the check lists of the agent step step (STEP_CHECKS) on the database file db, read-only.
+
+    out: the output folder of the build, or None. With out, the lists of a step of SKIPS_STRUCTURED leave out each
+    row whose first cell is an ID of structured_items (module text, Structured sources).
 
     Result: dict(as_of, lists): lists maps 'COMMAND.LIST' to the rows of the list. The as-of date: the key as_of of
     the checks.json of the KB folder (passages.checks_as_of). ValueError (ontology.NO_AS_OF) without this key, as
@@ -765,13 +884,15 @@ def check_lists(db, step):
     lists = {}
     with closing(ontology.open_db(db, 'read')) as connection:
         ontology.use_as_of(connection, as_of)
+        skip = structured_items(connection, out) if out is not None and step in SKIPS_STRUCTURED else set()
         for command, names in STEP_CHECKS[step].items():
             result = commands[command](connection)
             for name, value in result.items():
                 if name == 'review' or not (isinstance(value, dict) and 'items' in value):
                     continue
                 if names is None or name in names:
-                    lists[f'{command}.{name}'] = value['items']
+                    lists[f'{command}.{name}'] = [row for row in value['items'] if not (
+                        skip and isinstance(row, (list, tuple)) and row and str(row[0]) in skip)]
     return dict(as_of=as_of, lists=lists)
 
 
@@ -830,7 +951,7 @@ def check_agent_step(out, step, db, attempt):
         marker = json.loads(marker_file.read_text(encoding='utf-8'))
     except ValueError:
         marker = None
-    checked = check_lists(db, step)
+    checked = check_lists(db, step, out)
     remaining = remaining_items(checked, marker)
     return write_check_result(out, step, attempt, checked, remaining, str(marker_file))
 
@@ -856,21 +977,15 @@ def write_check_result(out, step, attempt, checked, remaining, marker):
                 remaining_counts={name: len(rows) for name, rows in remaining.items()})
 
 
-def review_texts(out, source_list):
-    """The text file of each document of OUT/manifest.json that has one: the DoclingDocument file, or for an RDF
-    source the RDF/XML text file (rdf_text). Result: document ID to (path, format)."""
+def review_texts(out, source_list=None):
+    """The text file of each document of OUT/manifest.json that has one: the DoclingDocument file. Step
+    decision-review skips the structured sources (module text, Structured sources). source_list: unused; the
+    parameter stays for the callers. Result: document ID to (path, format)."""
     out = Path(out)
-    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)} if source_list else {}
     texts = {}
     for item in json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files']:
         if item.get('docling') and (out / item['docling']).is_file():
             texts['doc:' + item['id']] = (out / item['docling'], 'docling')
-        elif extract.rdf_entry(item) and item['id'] in entries:
-            try:
-                texts['doc:' + item['id']] = (rdf_text(out, item['id'],
-                                                       acquire.entry_path(source_list, entries[item['id']]))[2], 'rdf')
-            except (OSError, ValueError):
-                continue
     return texts
 
 
@@ -921,8 +1036,8 @@ def form_locations(texts, wanted):
 def review_batches(out, db, attempt, rows, source_list=None):
     """Write the batch files of the attempt attempt of step decision-review for rows, the rows of the list
     closure.decision_without_review (key columns, decision, reason). Result: for each batch dict(input, output, count).
-    source_list: the source list of the build, for the text files of the structured sources (review_texts); the key
-    sources of each decision comes from form_locations.
+    source_list: the source list of the build (review_texts); the key sources of each decision comes from
+    form_locations.
 
     Each decision of a batch file holds candidate (method, occurrences, passage_id and noise of the
     tmp_build_term_candidate row with the same document_id, normalized and language, or null) and docling (the path of
@@ -1007,7 +1122,7 @@ def review_step(out, db, attempts, source_list=None):
     entries = [entry for earlier in attempts for batch in earlier.get('batches', [])
                for entry in output_open_work(batch['output'])]
     attempt = len(attempts) + 1
-    checked = check_lists(db, REVIEW_STEP)
+    checked = check_lists(db, REVIEW_STEP, out)
     remaining = remaining_items(checked, {'open_work': entries})
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
     if remaining and not attempts:
@@ -1111,9 +1226,12 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
 
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
-          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None):
+          short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None,
+          wait_for_reviewed_maps=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
-    rerun: a step that runs again with each later step (rerun_from), or None.
+    rerun: a step that runs again with each later step (rerun_from), or None. wait_for_reviewed_maps: true to make
+    step maps wait for the status reviewed of each map, false for the default, None for the value of the state
+    (module text, Map review).
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
@@ -1156,6 +1274,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             state['finished'].remove(GATE_STEP)
         state[key] = paths.stored(value)
     cq_file, cq_expect = (str(paths.local(state[key])) if state.get(key) else None for key in GATE_OPTIONS)
+    if wait_for_reviewed_maps is not None:
+        state['wait_for_reviewed_maps'] = bool(wait_for_reviewed_maps)
+    wait_for_reviewed_maps = bool(state.get('wait_for_reviewed_maps', False))
     if 'spans' in state['finished'] and not (out / load_sources.MAP_INDEX).is_file():
         # Span files of an earlier format: step spans runs again and writes the map index of the gate.
         state['finished'].remove('spans')
@@ -1177,6 +1298,11 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             waiting = pdf_stop(out, short_pdf_pages, max_ocr_agents)
         elif step == 'pdf-recovery':
             waiting = recovery_stop(out)
+        elif step == MAPS_STEP:
+            waiting = maps_stop(out, db, source_list, wait_for_reviewed_maps)
+            if not waiting:
+                finish(step, {item['id']: status for item, status in map_sources(out, db, source_list)})
+                continue
         else:
             finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions,
                                   state))
@@ -1200,6 +1326,10 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             waiting['inputs']['batches'] = batches
             waiting['inputs']['remaining'] = dict(file=attempts[-1]['file'], counts=attempts[-1]['remaining_counts'])
             return stop(waiting)
+        if step == LINK_STEP and not attempts and not any(
+                schema != 'knowledge_base' for *_, schema in import_entries(out, source_list)):
+            finish(step, {'imported': 0})
+            continue
         if (out / AGENT_DONE_DIR / f'{step}.json').is_file():
             attempts.append(check_agent_step(out, step, db, len(attempts) + 1))
             write_state(out, state)
@@ -1211,6 +1341,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         waiting = agent_stop(out, step, db, source_list, max_ocr_agents, domain)
         if step == 'terms':
             waiting['inputs']['documents'] = term_documents(out, source_list, db)
+        elif step == LINK_STEP:
+            waiting['inputs'].update(link_inputs(out, db, source_list))
         return stop(waiting)
     for step in REASONING_STEPS:
         if step not in state['finished']:
@@ -1232,7 +1364,7 @@ def main(argv=None):
     parser.add_argument('--short-pdf-pages', type=int, default=extract.SHORT_PDF_PAGES, metavar='N',
                         help='page count of a short PDF and maximum page count of a window')
     parser.add_argument('--domain', metavar='ID',
-                        help='kb_domain row of the knowledge base, for steps seed and rdfimport; default: the key '
+                        help='kb_domain row of the knowledge base, for steps seed and import; default: the key '
                              'domain of kb.json in the folder of --db')
     parser.add_argument('--domain-label', metavar='TEXT',
                         help='label of the row of --domain; default: the key domain_label of kb.json in the folder '
@@ -1250,10 +1382,16 @@ def main(argv=None):
     parser.add_argument('--rerun', metavar='STEP',
                         help='run STEP and each later step again; moves their earlier records aside (module text, '
                              'option --rerun)')
+    parser.add_argument('--wait-for-reviewed-maps', action=argparse.BooleanOptionalAction, default=None,
+                        help='step maps waits until the user sets kb:status reviewed in each map file; '
+                             '--no-wait-for-reviewed-maps: the import runs on a map with kb:status proposed (the '
+                             'default); a finished step maps takes a new value with --rerun maps (module text, Map '
+                             'review)')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
-                      args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun)
+                      args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
+                      args.wait_for_reviewed_maps)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

@@ -914,7 +914,7 @@ class ContentChangeTest(MeasureRepoTestCase):
                               waiting=[str(build_out / 'agent-done' / 'facts.json')]))
         folder = self.repo.root / 'tmp/loop/iteration-1/content-change'
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
-                         ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json'])
+                         ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json', 'link.json'])
         self.assertEqual(self.items('facts'), [
             ('open_work.structure.class_without_superclass', 'ex:Alpha', True),
             ('open_work.structure.class_without_superclass', 'ex:Gamma', True),
@@ -933,7 +933,7 @@ class ContentChangeTest(MeasureRepoTestCase):
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
         self.assertEqual((summary['build_step'], summary['agent_steps'], summary['returncode'],
                           summary['build_status'], summary['next_step'], summary['build_runs']),
-                         ('facts', ['facts', 'checks'], 0, 'waiting', 'facts', 1))
+                         ('facts', ['facts', 'link', 'checks'], 0, 'waiting', 'facts', 1))
         self.assertEqual(summary['command'][-4:], ['--out', str(build_out), '--rerun', 'facts'])
         state = json.loads((build_out / 'build-state.json').read_text(encoding='utf-8'))
         self.assertEqual(state['reruns'][-1]['step'], 'facts')
@@ -2251,6 +2251,8 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
                           for task in lines if task['kind'] == 'content-change'],
                          [('content-change.facts', 'content-change', 3, 1, {'rows': 4}, {'agent': 'level-3'},
                            str(folder / 'facts.json'), str(build_out / 'agent-done' / 'facts.json'), None),
+                          ('content-change.link', 'content-change', 3, 2, None, {'agent': 'level-3'},
+                           str(folder / 'link.json'), str(build_out / 'agent-done' / 'link.json'), None),
                           ('content-change.checks', 'content-change', 3, 1, {'rows': 3}, {'agent': 'level-3'},
                            str(folder / 'checks.json'), str(build_out / 'agent-done' / 'checks.json'), None)])
 
@@ -2317,7 +2319,8 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         lines = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
         self.assertEqual([(line['task_id'], line['difficulty_level'], line['task_size'], line['actual_size'])
                           for line in lines],
-                         [('content-change.facts', 3, 1, {'rows': 4}), ('content-change.checks', 3, 1, {'rows': 3}),
+                         [('content-change.facts', 3, 1, {'rows': 4}), ('content-change.link', 3, 2, None),
+                          ('content-change.checks', 3, 1, {'rows': 3}),
                           ('content-change.decision-review.batch-1', 3, 1, {'decisions': 2}),
                           ('content-change.decision-review.batch-2', 3, 2, {'decisions': 150})])
         fixed = '2026-01-01T00:00:00Z'

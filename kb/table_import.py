@@ -1,0 +1,878 @@
+"""Code import of a table source and of a database source into an ontology knowledge base.
+
+Docling reads no structured source. kb/extract.py writes the row file OUT/rows/ID.jsonl of each table source and of
+each database source (write_row_file): one JSON line per row with the table name, the row locator and the columns
+with a value. This module reads the row file and writes entities, meanings, lexical forms and facts with
+kb/ontology.py load. Each row becomes one passage of the section sec:ID (locator: the row locator), and each record of
+the row cites that passage. kb/build.py step import calls import_source after the code import of the RDF sources.
+
+Memory. import_source streams the row file (kb/extract.py read_row_file). The records of the rows go into temporary
+tables of the database connection (Staging): passages, entities, facts and the words (label, definition, example) of
+each entity. Then the pages of BATCH_ROWS records go to kb/ontology.py load. The meanings come from the words of each
+entity, BATCH_ROWS entities per page.
+
+New import. A changed source edition, a changed map or --rerun import gives a new import of the source. The import
+applies the rules of kb/rdfimport.py write: a fact that the knowledge base holds keeps its stored passage; a meaning
+that the knowledge base holds takes the new definitions and examples (ontology.merge_meaning_values) and the new forms;
+a meaning without definition of an entity with a current meaning with a definition gives its forms to that meaning
+(kb/rdfimport.py _merge_empty_definitions). Before the load, close_stale sets valid_until (the as-of date of the KB
+folder, else today) on each current asserted fact and each current meaning that cites a passage of sec:ID and that
+the new import gives no more. After the load, withdraw_stale_forms withdraws each form of a current meaning that cites
+a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays.
+
+Schema of a source (source_schema):
+  claml    a ClaML file (.xml). Tables Class, Modifier and ModifierClass of kb/extract.py.
+  tabs     a .tabs file. A block with the column Code gives one entity per row.
+  sssom    a .csv or .tsv table with the columns subject_id, predicate_id and object_id (SSSOM mapping rows).
+  map      a CSV, TSV, XLSX, XLS, Parquet, generic JSON or SQLite source: the publisher names the columns. The map
+           file KB/maps/ID.csvw.json gives the field of each column (KB: the folder of the database file).
+  knowledge_base
+           a SQLite file of an engineering-skills knowledge base (kb/extract.py KB_TABLES and is_knowledge_base; the
+           manifest key knowledge_base). The import reads it as it is: no import and no merge.
+The code gives the fields of the formats with a fixed schema (claml, tabs, sssom); these formats need no map.
+
+Map file. One JSON file per source, tracked in git. The file follows the metadata format of CSV on the Web (CSVW,
+W3C Recommendation 2015-12-17, https://www.w3.org/TR/tabular-metadata/) and adds the keys of the prefixes dc and kb:
+  @context          ["http://www.w3.org/ns/csvw", {"dc": "http://purl.org/dc/terms/", "kb": KB_IRI}]
+  url               the file name of the source
+  dc:created        the date YYYY-MM-DD of the first version of the map
+  dc:modified       the date YYYY-MM-DD of the last change of the map
+  dc:creator        agent or user
+  kb:status         proposed, reviewed or rejected
+  kb:source_sha256  the SHA-256 of the source edition (the key source_sha256 of manifest.json)
+  tables            one entry per table of the row file: url (the table name of the row file) and tableSchema.
+  tableSchema       columns (a list), aboutUrl (optional URI template of the entity of a row, for example
+                    "icd:{code}") and kb:kind (optional kind of the kb_entity row, default class).
+  column            titles (the column name of the row file, a text or a list of texts), name (optional name of the
+                    column in a URI template; default: the first title), kb:field, and the CSVW keys propertyUrl,
+                    valueUrl, lang and datatype where the field uses them.
+Field (kb:field) of a column:
+  code        the code of the row. A table with a field other than ignore has one code column. The entity of the
+              row: aboutUrl with the values of the row, else ID:CODE.
+  label       a lexical form of the meaning of the entity. The first label of a language is canonical.
+  definition  a definition of the meaning. A meaning has one definition for each language; the first one wins.
+  example     an example of the meaning (skos:example).
+  parent      the code of a parent entity: the fact [ENTITY, propertyUrl or rdfs:subClassOf, PARENT]. PARENT:
+              valueUrl with the values of the row, else the entity rule of the code with the parent code.
+  fact        the fact [ENTITY, propertyUrl, VALUE]. With valueUrl the object is an entity: valueUrl with the values
+              of the row. Else the object is a literal with the datatype of the column and the tag of lang.
+  annotation  one key of the JSON column kb_fact.annotations of each fact of the row: propertyUrl, else the title.
+  ignore      no record.
+An IRI of aboutUrl, propertyUrl or valueUrl becomes a prefixed name for a namespace of kb_namespace or of
+kb/ontology.py NAMESPACES (kb/rdfimport.py compact). A column of a row without a column of the map gives no record.
+
+Language of a label, a definition and an example: the lang of the map column (or the tag of the column name of a
+fixed schema), else the key language of the entry of the source list, else und. The code never sets en as a
+default.
+
+Map status (map_status): missing (no map file), invalid: REASON (the file breaks a rule of read_map), stale (the key
+kb:source_sha256 differs from the SHA-256 of the source edition), or the value of kb:status. The import runs on a map
+with the status proposed or reviewed. A map with another status gives no import: one line in the error document. The
+map of a generic JSON source is case by case: the import of a JSON source (JSON_SUFFIXES) runs only on a map with the
+status reviewed, for each value of the option --wait-for-reviewed-maps of kb/build.py (import_statuses, map_blocks).
+
+Error document: OUT/errors.jsonl, one JSON object per line with the keys step, source, record, reason and time
+(append_errors). A new import of a source first removes the lines of step import of that source (clear_errors), so
+the file holds the lines of the newest import of each source. The import writes one line per row that fails: a table of the row file without a table of the map,
+a column of the map that the table does not hold, a row without a value of the code column, a URI template without a
+value. The other rows of the source go into the knowledge base.
+"""
+from collections import OrderedDict
+from contextlib import closing
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import extract  # noqa: E402
+import ontology  # noqa: E402
+from rdfimport import compact  # noqa: E402
+from rdfimport import _as_of, _merge_empty_definitions  # noqa: E402
+from reasoning import fact_id  # noqa: E402
+from relational import identity  # noqa: E402
+
+KB_IRI = ontology.NAMESPACES['kb']
+CONTEXT = ['http://www.w3.org/ns/csvw', {'dc': 'http://purl.org/dc/terms/', 'kb': KB_IRI}]
+MAPS_DIR = 'maps'
+MAP_SUFFIX = '.csvw.json'
+STATUSES = ('proposed', 'reviewed', 'rejected')
+IMPORT_STATUSES = ('proposed', 'reviewed')
+CREATORS = ('agent', 'user')
+FIELDS = ('code', 'label', 'definition', 'example', 'parent', 'fact', 'annotation', 'ignore')
+# Suffixes of a table source or a database source with publisher columns: the import needs a map file.
+MAP_SUFFIXES = ('.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.json') + extract.DATABASE_SUFFIXES
+# Suffixes of a generic JSON source: the import needs a map with the status reviewed.
+JSON_SUFFIXES = ('.json',)
+SSSOM_COLUMNS = ('subject_id', 'predicate_id', 'object_id')
+ERRORS_FILE = 'errors.jsonl'
+SAMPLE_ROWS = 5  # rows of each table in the input of the map agent (map_input)
+BATCH_ROWS = 10000  # records of one kb/ontology.py load call of import_source (module text, Memory)
+SECTION_LOCATOR = 'whole document'
+TEMPLATE = re.compile(r'\{([^{}]+)\}')
+
+
+class RowError(ValueError):
+    """A row that the import cannot read: the text is the reason of the line of the error document."""
+
+
+def slug(text):
+    """The text in lower case with each run of other characters than letters and digits as one underscore."""
+    return re.sub(r'[^A-Za-z0-9]+', '_', str(text)).strip('_').lower() or 'value'
+
+
+def append_errors(out, step, source, failures):
+    """Append one line per failure (record, reason) to OUT/ERRORS_FILE. Result: the count of lines."""
+    failures = list(failures)
+    if not failures:
+        return 0
+    time = datetime.now(timezone.utc).isoformat()
+    with (Path(out) / ERRORS_FILE).open('a', encoding='utf-8') as stream:
+        for record, reason in failures:
+            stream.write(json.dumps(dict(step=step, source=source, record=record, reason=reason, time=time),
+                                    ensure_ascii=False) + '\n')
+    return len(failures)
+
+
+def clear_errors(out, step, source):
+    """Remove the lines of step and source from OUT/ERRORS_FILE. Result: the count of removed lines."""
+    path = Path(out) / ERRORS_FILE
+    if not path.is_file():
+        return 0
+    removed = 0
+    temp = path.with_name(path.name + '.part')
+    with path.open(encoding='utf-8') as lines, temp.open('w', encoding='utf-8') as kept:
+        for line in lines:
+            try:
+                data = json.loads(line) if line.strip() else None
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and data.get('step') == step and data.get('source') == source:
+                removed += 1
+                continue
+            kept.write(line)
+    temp.replace(path)
+    return removed
+
+
+def read_errors(out):
+    """The lines of OUT/ERRORS_FILE as dicts, or [] when the file does not exist."""
+    path = Path(out) / ERRORS_FILE
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+
+def declared_columns(entry):
+    """{table: [column]} of the manifest entry entry: the columns of the key database, or the header line
+    "columns: ..." of the key table."""
+    columns = {}
+    for table in (entry.get('database') or {}).get('tables') or []:
+        columns[table['table']] = list(table.get('columns') or [])
+    for table in entry.get('table') or []:
+        for line in table.get('header') or []:
+            if line.startswith('columns: '):
+                columns[table['table']] = line[len('columns: '):].split(', ')
+    return columns
+
+
+def row_tables(out, entry, samples=0):
+    """{table: dict(columns, rows, sample)} of the row file of the manifest entry entry: the columns of
+    declared_columns, then each other column of a row in the order of the file; the row count; the first samples
+    rows (locator and columns)."""
+    tables = OrderedDict()
+    for table, columns in declared_columns(entry).items():
+        tables[table] = dict(columns=list(columns), rows=0, sample=[])
+    for row in extract.read_row_file(Path(out) / entry['rows']):
+        table = tables.setdefault(row['table'], dict(columns=[], rows=0, sample=[]))
+        table['rows'] += 1
+        for column, _ in row['columns']:
+            if column not in table['columns']:
+                table['columns'].append(column)
+        if len(table['sample']) < samples:
+            table['sample'].append(dict(locator=row['locator'], columns=row['columns']))
+    return tables
+
+
+def source_schema(out, entry, source):
+    """The schema of the structured source of the manifest entry entry (module text): claml, tabs, sssom, map
+    or knowledge_base. None for an RDF source or a source of another class. source: the path of the source file."""
+    if not extract.row_entry(entry):
+        return None
+    suffix = Path(entry['file']).suffix.lower()
+    if suffix == '.xml':
+        return 'claml'
+    if entry.get('knowledge_base') is True:
+        return 'knowledge_base'
+    if suffix == '.tabs':
+        return 'tabs'
+    if suffix in extract.DATABASE_SUFFIXES and source is not None and extract.is_knowledge_base(source):
+        return 'knowledge_base'
+    if suffix in ('.csv', '.tsv'):
+        columns = [column for table in declared_columns(entry).values() for column in table]
+        if all(name in columns for name in SSSOM_COLUMNS):
+            return 'sssom'
+    return 'map'
+
+
+def map_path(kb_folder, source_id):
+    """The map file KB/maps/ID.csvw.json."""
+    return Path(kb_folder) / MAPS_DIR / f'{source_id}{MAP_SUFFIX}'
+
+
+def _titles(column):
+    titles = column.get('titles')
+    return [titles] if isinstance(titles, str) else list(titles) if isinstance(titles, list) else []
+
+
+def read_map(path):
+    """The JSON object of the map file path after the checks of the module text. ValueError with the reason for a
+    file that breaks a rule."""
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except ValueError as error:
+        raise ValueError(f'no JSON: {error}') from None
+    if not isinstance(data, dict):
+        raise ValueError('no JSON object')
+    if data.get('kb:status') not in STATUSES:
+        raise ValueError(f"kb:status {data.get('kb:status')!r}: give one of {', '.join(STATUSES)}")
+    if data.get('dc:creator') not in CREATORS:
+        raise ValueError(f"dc:creator {data.get('dc:creator')!r}: give one of {', '.join(CREATORS)}")
+    for key in ('dc:created', 'dc:modified', 'kb:source_sha256'):
+        if not isinstance(data.get(key), str) or not data[key]:
+            raise ValueError(f'no {key}')
+    tables = data.get('tables')
+    if not isinstance(tables, list):
+        raise ValueError('no list tables')
+    for table in tables:
+        if not isinstance(table, dict) or not isinstance(table.get('url'), str):
+            raise ValueError('a table without url')
+        schema = table.get('tableSchema')
+        if not isinstance(schema, dict) or not isinstance(schema.get('columns'), list):
+            raise ValueError(f"table {table['url']}: no tableSchema with a list columns")
+        kind = schema.get('kb:kind', 'class')
+        if kind not in ontology.KIND_CLASS:
+            raise ValueError(f"table {table['url']}: kb:kind {kind!r}: give one of {', '.join(ontology.KIND_CLASS)}")
+        codes = 0
+        for column in schema['columns']:
+            if not isinstance(column, dict) or not _titles(column) \
+                    or not all(isinstance(title, str) and title for title in _titles(column)):
+                raise ValueError(f"table {table['url']}: a column without titles")
+            field = column.get('kb:field')
+            if field not in FIELDS:
+                raise ValueError(f"table {table['url']}, column {_titles(column)[0]}: kb:field {field!r}: give one "
+                                 f"of {', '.join(FIELDS)}")
+            codes += field == 'code'
+            if field == 'fact' and not column.get('propertyUrl'):
+                raise ValueError(f"table {table['url']}, column {_titles(column)[0]}: a fact column without "
+                                 'propertyUrl')
+        used = any(column['kb:field'] != 'ignore' for column in schema['columns'])
+        if used and codes != 1:
+            raise ValueError(f"table {table['url']}: {codes} code columns; a table with a field other than ignore "
+                             'has one code column')
+    return data
+
+
+def map_status(kb_folder, entry):
+    """(status, map) of the manifest entry entry (module text, Map status). map: the JSON object, or None."""
+    path = map_path(kb_folder, entry['id'])
+    if not path.is_file():
+        return 'missing', None
+    try:
+        data = read_map(path)
+    except (OSError, ValueError) as error:
+        return f'invalid: {error}', None
+    if data['kb:source_sha256'] != entry.get('source_sha256'):
+        return 'stale', data
+    return data['kb:status'], data
+
+
+def import_statuses(entry):
+    """The map statuses of an import of the manifest entry entry: reviewed for a JSON source (JSON_SUFFIXES), else
+    IMPORT_STATUSES."""
+    return ('reviewed',) if Path(entry['file']).suffix.lower() in JSON_SUFFIXES else IMPORT_STATUSES
+
+
+def map_blocks(entry, status, wait):
+    """True when the map status status (map_status) of the manifest entry entry stops the import: a status outside
+    import_statuses, or with wait true a status other than reviewed."""
+    return status not in import_statuses(entry) or (wait and status != 'reviewed')
+
+
+def map_input(out, entry, kb_folder, status):
+    """The input of the map agent for the manifest entry entry: id, file, source_sha256, map (the path of the map
+    file), status (map_status) and tables (row_tables with SAMPLE_ROWS rows per table)."""
+    tables = row_tables(out, entry, SAMPLE_ROWS)
+    return dict(id=entry['id'], file=entry['file'], source_sha256=entry.get('source_sha256'),
+                map=str(map_path(kb_folder, entry['id'])), status=status,
+                tables=[dict(table=name, **value) for name, value in tables.items()])
+
+
+def map_digest(kb_folder, source_id):
+    """The SHA-256 of the map file of source_id."""
+    return extract.sha256_file(map_path(kb_folder, source_id))
+
+
+# ---------------------------------------------------------------- rows
+
+def _locator_keys(row):
+    """The JSON object of the row locator TABLE {JSON}."""
+    text = row['locator'][len(row['table']) + 1:]
+    try:
+        keys = json.loads(text)
+    except ValueError:
+        return {}
+    return keys if isinstance(keys, dict) else {}
+
+
+def _record(entity, kind='class', iri=None):
+    return dict(entity=entity, iri=iri, kind=kind, labels=[], definitions=[], examples=[], facts=[],
+                annotations={}, extra=[])
+
+
+def _literal(record, predicate, value, language=None, datatype=None):
+    record['facts'].append(dict(triple=[record['entity'], predicate, value], object_kind='literal',
+                                datatype=datatype, language=language))
+
+
+def _link(record, predicate, entity):
+    record['facts'].append(dict(triple=[record['entity'], predicate, entity], object_kind='entity',
+                                datatype=None, language=None))
+
+
+class Rules:
+    """The prefixes of the names of a source: kb_namespace and kb/ontology.py NAMESPACES."""
+
+    def __init__(self, source_id, language, prefixes):
+        self.source_id = source_id
+        self.language = language or ontology.UNDETERMINED
+        self.literal_language = language
+        self.prefixes = dict(ontology.NAMESPACES, **prefixes)
+
+    def name(self, value):
+        """(entity_id, iri) of a name: an IRI gets its prefixed name and keeps the IRI; another text is the
+        name."""
+        if re.match(r'[A-Za-z][A-Za-z0-9+.-]*://', value):
+            return compact(value, self.prefixes), value
+        return value, None
+
+    def code_entity(self, code):
+        return f'{self.source_id}:{code}'
+
+
+def claml_record(rules, row, columns):
+    """The record of one row of a ClaML table (module text, schema claml)."""
+    table, keys = row['table'], _locator_keys(row)
+    sid = rules.source_id
+    if table == 'Class':
+        entity = rules.code_entity(keys.get('code'))
+    elif table == 'Modifier':
+        entity = f'{sid}:modifier:{keys.get("code")}'
+    elif table == 'ModifierClass':
+        entity = f'{sid}:modifier:{keys.get("modifier")}:{keys.get("code")}'
+    else:
+        return None
+    if keys.get('code') is None:
+        raise RowError('no code in the row locator')
+    record = _record(entity)
+    preferred = []
+    for column, value in row['columns']:
+        if column == 'SuperClass':
+            _link(record, 'rdfs:subClassOf', rules.code_entity(value) if table == 'Class' else
+                  f'{sid}:modifier:{value}')
+        elif column == 'SubClass':
+            continue
+        elif column in ('ModifiedBy', 'ExcludeModifier'):
+            _link(record, 'kb:claml_' + slug(column), f'{sid}:modifier:{value}')
+        elif column in ('kind', 'usage'):
+            _literal(record, 'kb:claml_' + column, value)
+        elif column.startswith('Meta '):
+            _literal(record, 'kb:claml_meta_' + slug(column[5:]), value)
+        elif column.startswith('Rubric '):
+            match = re.fullmatch(r'Rubric (\S+)(?: \((.+)\))?', column)
+            kind, tag = (match.group(1), match.group(2)) if match else (column[7:], None)
+            language = tag or rules.language
+            if kind == 'preferred':
+                preferred.append((value, language))
+            elif kind == 'preferredLong':
+                record['labels'].append((value, language))
+            elif kind == 'definition':
+                record['definitions'].append((value, language))
+            else:
+                _literal(record, 'kb:claml_rubric_' + slug(kind), value, tag or rules.literal_language)
+    record['labels'] = preferred + record['labels']
+    return record
+
+
+def tabs_record(rules, row, columns):
+    """The record of one row of a .tabs block (module text, schema tabs). A block without the column Code gives no
+    record."""
+    if extract.TABS_CODE_COLUMN not in columns:
+        return None
+    values = dict(row['columns'])
+    code = values.get(extract.TABS_CODE_COLUMN)
+    if not code:
+        raise RowError(f'no value of the column {extract.TABS_CODE_COLUMN}')
+    record = _record(rules.code_entity(code))
+    for column, value in row['columns']:
+        if column == extract.TABS_CODE_COLUMN:
+            continue
+        if column.casefold().startswith('libell'):
+            record['labels'].append((value.strip(), rules.language))
+        else:
+            _literal(record, 'kb:tabs_' + slug(column), value)
+    return record
+
+
+def sssom_record(rules, row, columns):
+    """The record of one SSSOM mapping row: the fact [subject_id, predicate_id, object_id], the labels of both
+    entities and each other slot in the annotations of the fact."""
+    values = dict(row['columns'])
+    missing = [name for name in SSSOM_COLUMNS if not values.get(name)]
+    if missing:
+        raise RowError('no value of the column ' + ', '.join(missing))
+    subject_id, subject_iri = rules.name(values['subject_id'])
+    record = _record(subject_id, iri=subject_iri)
+    other_id, other_iri = rules.name(values['object_id'])
+    other = _record(other_id, iri=other_iri)
+    if values.get('subject_label'):
+        record['labels'].append((values['subject_label'], rules.language))
+    if values.get('object_label'):
+        other['labels'].append((values['object_label'], rules.language))
+    record['extra'].append(other)
+    _link(record, rules.name(values['predicate_id'])[0], other_id)
+    record['annotations'] = {key: value for key, value in values.items()
+                             if key not in SSSOM_COLUMNS + ('subject_label', 'object_label')}
+    return record
+
+
+FIXED = {'claml': claml_record, 'tabs': tabs_record, 'sssom': sssom_record}
+
+
+def expand(template, values):
+    """The URI template template with the value of each column name of values. RowError for a name without a
+    value."""
+    def value(match):
+        name = match.group(1)
+        if not values.get(name):
+            raise RowError(f'template {template}: no value of the column {name}')
+        return quote(values[name], safe="-._~:/#@!$&'()*+,;=")
+    return TEMPLATE.sub(value, template)
+
+
+def _datatype(column):
+    datatype = column.get('datatype')
+    if isinstance(datatype, dict):
+        datatype = datatype.get('base')
+    if not datatype or datatype == 'string':
+        return None
+    return datatype if ':' in datatype else f'xsd:{datatype}'
+
+
+class MapRules:
+    """The rules of the map file of one source for one table (module text, Map file)."""
+
+    def __init__(self, table):
+        schema = table['tableSchema']
+        self.about = schema.get('aboutUrl')
+        self.kind = schema.get('kb:kind', 'class')
+        self.columns = {}
+        self.names = {}
+        self.code = None
+        for column in schema['columns']:
+            titles = _titles(column)
+            for title in titles:
+                self.columns.setdefault(title, column)
+            self.names[column.get('name') or titles[0]] = titles
+            if column['kb:field'] == 'code':
+                self.code = column
+        self.used = any(column['kb:field'] != 'ignore' for column in schema['columns'])
+
+    def wrong_columns(self, known):
+        """The titles of the columns of the map of each column that is not in known (a list of names)."""
+        return [_titles(column)[0] for column in {id(c): c for c in self.columns.values()}.values()
+                if not any(title in known for title in _titles(column))]
+
+    def record(self, rules, row):
+        if not self.used:
+            return None
+        by_title = OrderedDict()
+        for column, value in row['columns']:
+            by_title.setdefault(column, value)
+        values = {name: next((by_title[t] for t in titles if by_title.get(t)), None)
+                  for name, titles in self.names.items()}
+        code = next((by_title[t] for t in _titles(self.code) if by_title.get(t)), None)
+        if not code:
+            raise RowError(f'no value of the code column {_titles(self.code)[0]}')
+        entity, iri = rules.name(expand(self.about, values)) if self.about else (rules.code_entity(code), None)
+        record = _record(entity, self.kind, iri)
+        for title, value in by_title.items():
+            column = self.columns.get(title)
+            if column is None:
+                continue
+            field = column['kb:field']
+            language = column.get('lang') or rules.language
+            if field == 'label':
+                record['labels'].append((value, language))
+            elif field == 'definition':
+                record['definitions'].append((value, language))
+            elif field == 'example':
+                record['examples'].append((value, language))
+            elif field == 'parent':
+                if column.get('valueUrl'):
+                    parent = rules.name(expand(column['valueUrl'], values))[0]
+                elif self.about:
+                    name = column.get('name') or _titles(column)[0]
+                    code_name = self.code.get('name') or _titles(self.code)[0]
+                    parent = rules.name(expand(self.about, dict(values, **{code_name: value, name: value})))[0]
+                else:
+                    parent = rules.code_entity(value)
+                _link(record, rules.name(column.get('propertyUrl') or 'rdfs:subClassOf')[0], parent)
+            elif field == 'fact':
+                predicate = rules.name(column['propertyUrl'])[0]
+                if column.get('valueUrl'):
+                    _link(record, predicate, rules.name(expand(column['valueUrl'], values))[0])
+                else:
+                    datatype = _datatype(column)
+                    _literal(record, predicate, value, None if datatype else
+                             column.get('lang') or rules.literal_language, datatype)
+            elif field == 'annotation':
+                record['annotations'][rules.name(column['propertyUrl'])[0] if column.get('propertyUrl')
+                                      else title] = value
+        return record
+
+
+STAGING = (
+    'CREATE TEMP TABLE import_passage(ord INTEGER PRIMARY KEY, passage_id TEXT UNIQUE, locator TEXT)',
+    'CREATE TEMP TABLE import_entity(ord INTEGER PRIMARY KEY, entity_id TEXT UNIQUE, iri TEXT, kind TEXT)',
+    'CREATE TEMP TABLE import_fact(ord INTEGER PRIMARY KEY, fact_id TEXT UNIQUE, record TEXT)',
+    'CREATE TEMP TABLE import_word(ord INTEGER PRIMARY KEY, entity_id TEXT, field TEXT, text TEXT, language TEXT, '
+    'passage_id TEXT)',
+    'CREATE INDEX temp.import_word_entity ON import_word(entity_id, ord)',
+    'CREATE TEMP TABLE import_meaning(meaning_id TEXT PRIMARY KEY)',
+    'CREATE TEMP TABLE import_form(meaning_id TEXT, form_id TEXT, PRIMARY KEY(meaning_id, form_id))')
+
+
+class Staging:
+    """The records of the rows of one source in temporary tables of the connection (module text, Memory): one
+    passage per row, one entity per entity name, the words (label, definition, example) of each entity and the facts.
+    The pages of BATCH_ROWS records go to kb/ontology.py load."""
+
+    def __init__(self, connection, section_id, domain_id):
+        self.db, self.section_id, self.domain_id = connection, section_id, domain_id
+        for sql in STAGING:
+            connection.execute(sql)
+
+    def passage(self, locator):
+        pid = identity('psg', self.section_id, locator)
+        self.db.execute('INSERT OR IGNORE INTO import_passage(passage_id,locator) VALUES (?,?)', (pid, locator))
+        return pid
+
+    def add(self, record, passage_id):
+        entity = record['entity']
+        self.db.execute('INSERT OR IGNORE INTO import_entity(entity_id,iri,kind) VALUES (?,?,?)',
+                        (entity, record['iri'], record['kind']))
+        if record['iri']:
+            self.db.execute('UPDATE import_entity SET iri=? WHERE entity_id=? AND iri IS NULL', (record['iri'], entity))
+        words = [('label', text, language) for text, language in record['labels']]
+        words += [('definition', text, language) for text, language in record['definitions']]
+        words += [('example', text, language) for text, language in record['examples']]
+        self.db.executemany('INSERT INTO import_word(entity_id,field,text,language,passage_id) VALUES (?,?,?,?,?)',
+                            [(entity, field, text, language, passage_id) for field, text, language in words])
+        for fact in record['facts']:
+            row = dict(triple=fact['triple'], passage_id=passage_id, object_kind=fact['object_kind'])
+            for name in ('datatype', 'language'):
+                if fact[name]:
+                    row[name] = fact[name]
+            if record['annotations']:
+                row['annotations'] = dict(record['annotations'])
+            self.db.execute('INSERT OR IGNORE INTO import_fact(fact_id,record) VALUES (?,?)',
+                            (fact_id(*fact['triple'], fact['object_kind'], fact['datatype'], fact['language']),
+                             json.dumps(row, ensure_ascii=False)))
+        for other in record['extra']:
+            self.add(other, passage_id)
+
+    def pages(self, table, columns):
+        """The rows of the temporary table table, BATCH_ROWS rows per page, in the order of the import."""
+        last = 0
+        while True:
+            rows = self.db.execute(f'SELECT ord,{columns} FROM {table} WHERE ord>? ORDER BY ord LIMIT ?',
+                                   (last, BATCH_ROWS)).fetchall()
+            if not rows:
+                return
+            last = rows[-1][0]
+            yield [row[1:] for row in rows]
+
+    def meaning(self, entity):
+        """(meaning, forms) of the words of entity: one meaning per entity with a label, a definition or an example.
+        A meaning has one definition for each language; the first one wins."""
+        definitions, labels, examples, first = OrderedDict(), [], [], None
+        for field, text, language, passage_id in self.db.execute(
+                'SELECT field,text,language,passage_id FROM import_word WHERE entity_id=? ORDER BY ord', (entity,)):
+            first = first or passage_id
+            if field == 'definition':
+                definitions.setdefault(language, (text, passage_id))
+            elif field == 'label':
+                labels.append((text, language, passage_id))
+            elif (text, language) not in examples:
+                examples.append((text, language))
+        values = [{'@value': text, '@language': language} for language, (text, _) in definitions.items()]
+        text = values[0]['@value'] if values else ''
+        passage = next(iter(definitions.values()))[1] if values else first
+        mid = identity('mean', entity, self.domain_id, text)
+        meaning = dict(meaning_id=mid, entity_id=entity, domain_id=self.domain_id, definition=text,
+                       definitions=values, authority='domain_passage', passage_id=passage)
+        if examples:
+            meaning['examples'] = [{'@value': value, '@language': language} for value, language in examples]
+        forms, canonical, seen = [], set(), set()
+        for written, language, passage_id in labels:
+            if (written, language) in seen:
+                continue
+            seen.add((written, language))
+            form_type = ontology._form_type(written, language in canonical)
+            if form_type == 'canonical':
+                canonical.add(language)
+            forms.append(dict(meaning_id=mid, written_form=written, language=language, passage_id=passage_id,
+                              form_type=form_type))
+        return meaning, forms
+
+    def meaning_pages(self):
+        """Pages of (meanings, forms) of the entities with words, BATCH_ROWS entities per page."""
+        for page in self.pages('import_entity', 'entity_id'):
+            entities = [entity for entity, in page if self.db.execute(
+                'SELECT 1 FROM import_word WHERE entity_id=? LIMIT 1', (entity,)).fetchone()]
+            meanings, forms = [], []
+            for entity in entities:
+                meaning, entity_forms = self.meaning(entity)
+                meanings.append(meaning)
+                forms += entity_forms
+            yield meanings, forms
+
+
+def _content(db, table, where, params):
+    """The first BATCH_ROWS rows of table that match where, as dicts of the content columns."""
+    cursor = db.execute(f'SELECT {",".join(ontology.content_columns(db, table))} FROM {table} WHERE {where} '
+                        f'LIMIT {BATCH_ROWS}', params)
+    names = [column[0] for column in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def _load(db, data, totals):
+    """kb/ontology.py load of data after the commit of the temporary tables; adds the inserted counts to totals."""
+    db.commit()
+    for table, count in ontology.load(db, data).get('inserted', {}).items():
+        totals[table] = totals.get(table, 0) + count
+
+
+SECTION_PASSAGES = 'SELECT passage_id FROM src_source_passage WHERE section_id=?'
+STALE_FACTS = (f"valid_until IS NULL AND origin='asserted' AND passage_id IN ({SECTION_PASSAGES}) "
+               'AND fact_id NOT IN (SELECT fact_id FROM temp.import_fact)')
+STALE_MEANINGS = (f'valid_until IS NULL AND passage_id IN ({SECTION_PASSAGES}) '
+                  'AND meaning_id NOT IN (SELECT meaning_id FROM temp.import_meaning)')
+
+
+def _closed_fact(row, as_of):
+    record = dict(triple=[row['subject'], row['predicate'], row['object']], object_kind=row['object_kind'],
+                  passage_id=row['passage_id'], valid_from=row['valid_from'], valid_until=as_of)
+    for name in ('datatype', 'language'):
+        if row[name]:
+            record[name] = row[name]
+    if row.get('annotations'):
+        record['annotations'] = json.loads(row['annotations'])
+    return record
+
+
+def _closed_meaning(row, as_of):
+    for key in ('definitions', 'examples'):
+        row[key] = json.loads(row[key])
+    return dict(row, valid_until=as_of)
+
+
+def close_stale(db, section_id, as_of, totals):
+    """Set valid_until = as_of on each current asserted fact and each current meaning that cites a passage of
+    section_id and that the new import gives no more (module text, New import), BATCH_ROWS rows per load. Result:
+    (facts, meanings), the counts of closed rows."""
+    counts = []
+    for table, where, closed in (('kb_fact', STALE_FACTS, _closed_fact), ('kb_meaning', STALE_MEANINGS,
+                                                                          _closed_meaning)):
+        count = 0
+        while True:
+            rows = _content(db, table, where, (section_id,))
+            if not rows:
+                break
+            key = 'fact_id' if table == 'kb_fact' else 'meaning_id'
+            _load(db, {'facts' if table == 'kb_fact' else 'meanings': [closed(row, as_of) for row in rows]}, totals)
+            if db.execute(f'SELECT valid_until FROM {table} WHERE {key}=?', (rows[0][key],)).fetchone()[0] is None:
+                raise ValueError(f'{table} {rows[0][key]}: the load set no valid_until')
+            count += len(rows)
+        counts.append(count)
+    return tuple(counts)
+
+
+def _held_forms(db, forms, held):
+    """The forms of data for the held meanings held without the forms that a meaning holds already; a second
+    canonical form of one language becomes a synonym."""
+    kept, canonical = [], {}
+    for form in forms:
+        mid = form['meaning_id']
+        if mid not in held:
+            kept.append(form)
+            continue
+        if mid not in canonical:
+            canonical[mid] = {language for language, in db.execute(
+                "SELECT f.language FROM kb_meaning_form mf JOIN kb_lexical_form f USING(form_id) "
+                "WHERE mf.meaning_id=? AND mf.form_type='canonical'", (mid,))}
+        if db.execute('SELECT 1 FROM kb_meaning_form WHERE meaning_id=? AND form_id=?',
+                      (mid, ontology.form_id(form['written_form'], form['language']))).fetchone():
+            continue
+        form_type = ontology._form_type(form['written_form'], form['language'] in canonical[mid])
+        if form_type == 'canonical':
+            canonical[mid].add(form['language'])
+        kept.append(dict(form, form_type=form_type))
+    return kept
+
+
+def withdraw_stale_forms(db, section_id):
+    """Withdraw each form of a current meaning that cites a passage of section_id and that the new import gives no
+    more (module text, New import), BATCH_ROWS forms per call of kb/ontology.py withdraw. Result: the count of
+    withdrawn forms."""
+    count = 0
+    while True:
+        rows = db.execute(
+            'SELECT mf.meaning_id,f.written_form,f.language FROM kb_meaning_form mf JOIN kb_lexical_form f '
+            f'USING(form_id) JOIN current_meaning m USING(meaning_id) WHERE mf.passage_id IN ({SECTION_PASSAGES}) '
+            'AND NOT EXISTS(SELECT 1 FROM temp.import_form i WHERE i.meaning_id=mf.meaning_id AND '
+            f'i.form_id=mf.form_id) ORDER BY 1,2,3 LIMIT {BATCH_ROWS}', (section_id,)).fetchall()
+        if not rows:
+            return count
+        db.commit()
+        ontology.withdraw(db, dict(reason=f'code import of {section_id}: the new import gives no such form',
+                                   forms=[dict(meaning_id=m, written_form=w, language=lang) for m, w, lang in rows]))
+        count += len(rows)
+
+
+def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schema):
+    """Import the row file of the manifest entry entry into the database db_path (module text). source_entry: the
+    entry of the source list (key language). schema: the result of source_schema (a fixed schema or map). The
+    caller writes the section row sec:ID. Result: dict(rows, failed, entities, meanings, forms, facts, inserted,
+    closed). ValueError for a map with a status that blocks the import (map_blocks) or another source_sha256: no row
+    goes into the database. The lines of the error document of an earlier import of the source go away first."""
+    source_id = entry['id']
+    section_id = 'sec:' + source_id
+    clear_errors(out, 'import', source_id)
+    language = source_entry.get('language') if isinstance(source_entry.get('language'), str) else None
+    tables = row_tables(out, entry)
+    table_rules, failed_tables = {}, {}
+    if schema == 'map':
+        status, data = map_status(kb_folder, entry)
+        if map_blocks(entry, status, False):
+            raise ValueError(f'map {map_path(kb_folder, source_id)}: status {status}; the import needs the status '
+                             + ' or '.join(import_statuses(entry)))
+        for table in data['tables']:
+            table_rules[table['url']] = MapRules(table)
+        for name, table in tables.items():
+            rule = table_rules.get(name)
+            if rule is None:
+                failed_tables[name] = f'table {name}: the map holds no table {name}'
+                continue
+            wrong = rule.wrong_columns(table['columns'])
+            if wrong:
+                failed_tables[name] = f"table {name}: the table holds no column {', '.join(wrong)} of the map"
+    as_of = _as_of(db_path)
+    totals, failed = {}, 0
+    with closing(ontology.open_db(db_path, 'load')) as connection:
+        prefixes = dict(connection.execute('SELECT prefix,iri FROM kb_namespace'))
+        if not connection.execute('SELECT 1 FROM document_section WHERE section_id=?', (section_id,)).fetchone():
+            raise ValueError(f'no document_section {section_id}: write the section row before the import')
+        rules = Rules(source_id, language, prefixes)
+        staging = Staging(connection, section_id, domain_id)
+        failures, count = [], 0
+        for row in extract.read_row_file(Path(out) / entry['rows']):
+            count += 1
+            if row['table'] in failed_tables:
+                failures.append((row['locator'], failed_tables[row['table']]))
+            else:
+                try:
+                    if schema == 'map':
+                        record = table_rules[row['table']].record(rules, row)
+                    else:
+                        record = FIXED[schema](rules, row, tables[row['table']]['columns'])
+                except RowError as error:
+                    failures.append((row['locator'], str(error)))
+                    record = None
+                if record is not None:
+                    staging.add(record, staging.passage(row['locator']))
+            if len(failures) >= BATCH_ROWS:
+                failed += append_errors(out, 'import', source_id, failures)
+                failures = []
+        failed += append_errors(out, 'import', source_id, failures)
+        # The meaning IDs of the new import, then the records of an earlier import that the new import gives no more.
+        ontology.use_as_of(connection, as_of)
+        meanings_given = forms_given = 0
+        for meanings, _ in staging.meaning_pages():
+            connection.executemany('INSERT OR IGNORE INTO import_meaning VALUES (?)', [(m['meaning_id'],)
+                                                                                       for m in meanings])
+        closed = close_stale(connection, section_id, as_of, totals)
+        for page in staging.pages('import_passage', 'passage_id,locator'):
+            _load(connection, dict(passages=[dict(passage_id=pid, section_id=section_id, ordinal=0, locator=locator)
+                                             for pid, locator in page]), totals)
+        for page in staging.pages('import_entity', 'entity_id,iri,kind'):
+            _load(connection, dict(entities=[dict(entity_id=e, iri=iri, kind=kind) for e, iri, kind in page]), totals)
+        for page in staging.pages('import_fact', 'fact_id,record'):
+            stored = {f for f, in connection.execute(
+                f"SELECT fact_id FROM kb_fact WHERE fact_id IN ({','.join('?' * len(page))})", [f for f, _ in page])}
+            _load(connection, dict(facts=[json.loads(record) for f, record in page if f not in stored]), totals)
+        for meanings, forms in staging.meaning_pages():
+            meanings_given += len(meanings)
+            forms_given += len(forms)
+            ids = [m['meaning_id'] for m in meanings]
+            stored = {m for m, in connection.execute(
+                f"SELECT meaning_id FROM kb_meaning WHERE meaning_id IN ({','.join('?' * len(ids))})", ids)}
+            held = [m for m in meanings if m['meaning_id'] in stored]
+            data = dict(meanings=[m for m in meanings if m['meaning_id'] not in stored],
+                        forms=_held_forms(connection, forms, stored))
+            _merge_empty_definitions(connection, data, domain_id, as_of)
+            connection.executemany('INSERT OR IGNORE INTO import_form VALUES (?,?)',
+                                   [(f['meaning_id'], ontology.form_id(f['written_form'], f['language']))
+                                    for f in forms + data['forms']])
+            _load(connection, data, totals)
+            with connection:
+                connection.execute('BEGIN IMMEDIATE')
+                for meaning in held:
+                    ontology.merge_meaning_values(connection, meaning)
+        withdrawn = withdraw_stale_forms(connection, section_id)
+        entities = connection.execute('SELECT count(*) FROM import_entity').fetchone()[0]
+        facts = connection.execute('SELECT count(*) FROM import_fact').fetchone()[0]
+    return dict(rows=count, failed=failed, entities=entities, meanings=meanings_given, forms=forms_given, facts=facts,
+                inserted=totals, closed=dict(facts=closed[0], meanings=closed[1], forms=withdrawn))
+
+
+def link_candidates(db_path, sections):
+    """The link candidates of step link of kb/build.py: each pair of an entity of a meaning that cites a passage of
+    one of the sections sections and another entity whose current meaning holds a lexical form with the same
+    normalized text, without a current fact between the two entities. Result: a list of dict(entity_id, section_id,
+    written_form, language, normalized, other_entity_id, other_written_form, other_language), sorted."""
+    sections = sorted(set(sections))
+    if not sections:
+        return []
+    with closing(ontology.open_db(db_path, 'read')) as connection:
+        connection.execute('CREATE TEMP TABLE link_section(section_id TEXT PRIMARY KEY)')
+        connection.executemany('INSERT INTO link_section VALUES (?)', [(s,) for s in sections])
+        connection.execute(
+            'CREATE TEMP TABLE link_form AS SELECT m.entity_id,p.section_id,f.written_form,f.language,f.normalized '
+            'FROM kb_meaning m JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id '
+            'JOIN kb_lexical_form f ON f.form_id=mf.form_id '
+            'LEFT JOIN src_source_passage p ON p.passage_id=m.passage_id WHERE m.valid_until IS NULL')
+        connection.execute('CREATE INDEX temp.link_form_normalized ON link_form(normalized)')
+        rows = connection.execute(
+            'SELECT DISTINCT a.entity_id,a.section_id,a.written_form,a.language,a.normalized,b.entity_id,'
+            'b.written_form,b.language FROM link_form a JOIN link_section s ON s.section_id=a.section_id '
+            'JOIN link_form b ON b.normalized=a.normalized AND b.entity_id<>a.entity_id '
+            "WHERE a.normalized<>'' AND NOT EXISTS(SELECT 1 FROM kb_fact f WHERE f.valid_until IS NULL AND "
+            "f.object_kind='entity' AND ((f.subject=a.entity_id AND f.object=b.entity_id) OR "
+            '(f.subject=b.entity_id AND f.object=a.entity_id))) ORDER BY 1,6,3,4,7,8').fetchall()
+    names = ('entity_id', 'section_id', 'written_form', 'language', 'normalized', 'other_entity_id',
+             'other_written_form', 'other_language')
+    return [dict(zip(names, row)) for row in rows]

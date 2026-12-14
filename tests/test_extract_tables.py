@@ -332,7 +332,7 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual((entry["class"], entry["docling"], entry["rows"]), ("structured", None, "rows/t0.jsonl"))
         self.assertEqual([line["columns"] for line in self.rows()], [[["code", "A"]]])
 
-    def test_build_step_rdfimport_takes_the_rdf_sources_only(self):
+    def test_rdf_entry_and_row_entry_split_the_structured_sources(self):
         import build
         (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
         (self.src / "quarx.ttl").write_text("<http://example.org/a> <http://example.org/b> \"c\" .\n",
@@ -344,13 +344,12 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual((extract.rdf_entry(entries["t0"]), extract.row_entry(entries["t0"])), (False, True))
         self.assertEqual((extract.rdf_entry(entries["t1"]), extract.row_entry(entries["t1"])), (True, False))
         self.assertNotIn("rows", entries["t1"])
-        chosen = build.structured_sources(self.out, acquire.read_source_list(listing))
-        self.assertEqual([entry["id"] for entry in chosen], ["t1"])
-        self.assertEqual(build.review_texts(self.out, listing).keys(), {"doc:t1"})
+        # Step decision-review skips the structured sources: no text file of t0 and t1.
+        self.assertEqual(build.review_texts(self.out, listing), {})
 
-    def test_build_gives_the_row_file_reason_to_a_table_source_in_verify_extraction_and_terms(self):
-        # A .ttl entry needs the steps load and rdfimport before verify_extractions; the test of
-        # build.structured_sources covers the RDF side of the class structured.
+    def test_build_gives_the_row_file_reason_in_verify_extraction_and_the_import_reason_in_terms(self):
+        # A .ttl entry needs the steps load and import before verify_extractions; the test of
+        # extract.rdf_entry covers the RDF side of the class structured.
         import build
         import ontology
         (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
@@ -364,7 +363,7 @@ class ExtractTablesTest(unittest.TestCase):
                          [("ed:t0", "structured", build.ROW_FILE_REASON)])
         documents = build.term_documents(self.out, listing, db)
         self.assertEqual([(d["id"], d["text"], d["format"], d["map"], d["reason"]) for d in documents],
-                         [("t0", None, None, None, build.ROW_FILE_REASON)])
+                         [("t0", None, None, None, build.IMPORT_REASON)])
 
     def test_moved_row_file_gives_a_new_read(self):
         (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")

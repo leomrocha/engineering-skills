@@ -229,7 +229,7 @@ Return changed, not_done and error.`, { label: `test-fixer-${name}`, phase: phas
 // Driver of one build (kb/build.py) or one iteration (kb/improve.py). One runner call runs the command one time and
 // returns the state. The script starts the agents of the step where the command waits, then calls the runner again.
 // =================================================================================================================
-const WAIT_STEPS = ['terms', 'decision-review', 'meanings', 'facts', 'checks']
+const WAIT_STEPS = ['terms', 'decision-review', 'meanings', 'facts', 'link', 'checks']
 const STATE_SCHEMA = { type: 'object', properties: {
   denied: { type: 'boolean', description: 'true when the harness or its permission classifier denied the command; then exit_code is -1' },
   exit_code: { type: 'number' }, complete: { type: 'boolean' }, wait: { type: 'string' }, loop_step: { type: 'string', description: 'key loop_step; "" when the line holds none' },
@@ -262,6 +262,15 @@ You are the agent of the build step ${step} of one knowledge base (${R}/${SKILL}
 3. When content_items is not empty: these files hold the items of the input of the iteration inside its target. Work on these items first. Then record what the prompt file asks for the rest, as far as one run allows, and write each remaining item into the key open_work of the marker file.
 ${step === 'meanings' || step === 'facts' ? '4. The owner\'s authorization of this run covers web research for definitions and sources. Each source found goes through kb/acquire.py into the source list (' + SPEC + ', section "Web research").\n' : ''}${AGENT_END}
 Return done (1 when the file of next.marker exists after your work, else 0), open_work (the count of entries of the key open_work of the marker file), error.`, { label: `step-${step}-${d.name}`, phase: d.phase, model: STANDARD, schema: UNIT_SCHEMA })
+// Step maps of kb/build.py: the agent writes the map files of next.inputs.maps. The step has no marker file and no
+// empty output: only a map file with kb:status proposed or reviewed ends it (kb/table_import.py map_blocks).
+const mapsAgent = (d) => run(`${AUTH}
+You are the agent of the build step maps of one knowledge base (${R}/${SKILL}, section of the coordinator). Repository ${R}.
+1. Run one time, from ${R}: ${info(d, '--next')}
+   The output holds next.step and next.inputs of the build state. When next.step differs from maps, do no other work: return done 0, open_work 0 and error "build state waits at another step".
+2. Read the prompt file next.inputs.prompt (relative to ${R}) completely and follow it for each entry of next.inputs.maps. Write each map file at the path of its entry only.
+${AGENT_END}
+Return done (the count of entries of next.inputs.maps whose map file exists after your work with kb:status proposed or reviewed), open_work (the count of the other entries), error.`, { label: `step-maps-${d.name}`, phase: d.phase, model: STANDARD, schema: UNIT_SCHEMA })
 const reader = (d, attempt, n) => () => run(`${AUTH}
 You are a reader agent of the build step decision-review of one knowledge base (${R}/${SKILL}, section of the coordinator). Repository ${R}.
 1. Run one time, from ${R}: ${info(d, `--batch ${attempt} ${n} --next`)}
@@ -342,7 +351,16 @@ const drive = async (d) => {
       if (results.filter(Boolean).length < k) await fail(d.name, `${k - results.filter(Boolean).length} agents of step ${step} returned no result`, 'Their units stay open for the next pass.')
       continue
     }
-    if (!WAIT_STEPS.includes(step)) { await fail(d.name, `Build waits at step ${step}, and the step list of this workflow does not hold it`, `Step list: pdf, pdf-recovery, ${WAIT_STEPS.join(', ')}.`); end = `waits at ${step}`; break }
+    if (step === 'maps') {
+      stepRuns[step] = (stepRuns[step] || 0) + 1
+      if (stepRuns[step] > 1) { await fail(d.name, 'Build waits at step maps a second time', 'A map waits for the user (kb:status reviewed) or breaks a rule of the map file (next.inputs.maps lists the status of each map). This unit ends here; the steps after it did not run.'); end = 'waits at maps a second time'; break }
+      agentsStarted += 1
+      const r = await mapsAgent(d)
+      if (!r) await fail(d.name, 'Agent of step maps returned no result', 'No second agent runs for this step.')
+      else if (r.open_work || r.error) await fail(d.name, 'Agent of step maps left maps open', `Maps written: ${r.done}. open_work: ${r.open_work}. Error: ${String(r.error || '(none)').slice(0, 1000)}`)
+      continue
+    }
+    if (!WAIT_STEPS.includes(step)) { await fail(d.name, `Build waits at step ${step}, and the step list of this workflow does not hold it`, `Step list: pdf, pdf-recovery, maps, ${WAIT_STEPS.join(', ')}.`); end = `waits at ${step}`; break }
     stepRuns[step] = (stepRuns[step] || 0) + 1
     if (stepRuns[step] === 1) {
       if (step === 'decision-review') {

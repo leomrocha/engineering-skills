@@ -82,7 +82,7 @@ The step extracts no text.
 
 ## Database sources
 
-`kb/extract.py extract` reads a source with the suffix `.sqlite3`, `.sqlite` or `.db` and the SQLite header with the function `database_rows`. The function writes one row file `OUT/rows/<id>.jsonl` and no DoclingDocument file. The steps after the extraction never open the source database: the code import of the build reads the row file.
+`kb/extract.py extract` reads a source with the suffix `.sqlite3`, `.sqlite` or `.db` and the SQLite header with the function `database_rows`. The function writes one row file `OUT/rows/<id>.jsonl` and no DoclingDocument file. The steps after the extraction never open the source database: the code import of the build reads the row file. A database file with the tables `kb_entity`, `kb_meaning`, `kb_fact` and `src_source_passage` (`KB_TABLES`, function `is_knowledge_base`) is a knowledge base of engineering-skills: its manifest entry gets the key `knowledge_base` true and no row file, and the build reads it as it is, with no import and no merge.
 
 
 1. **Read-only open**
@@ -214,7 +214,8 @@ A person adds a source to a built knowledge base with the command option `--reru
    - The PDF windows and the agent outputs of each PDF. The step `pdf` opens no window of a finished PDF.
    - The assembly of each assembled PDF. When the named step of the newest rerun lies before the step `pdf` (`init`, `extract`, `plan` or `seed`), the steps `pdf-stitch` and `pdf-assemble` work only on each PDF whose manifest entry holds no `docling` value. The record of `pdf-assemble` holds the `pdf_gaps` of each PDF: the result of `assemble` for an assembled PDF, and the manifest key `pdf_gaps` for a kept PDF.
    - Each record of the database.
-   - The import of each structured source with an unchanged digest. The key `imported` of `OUT/build-state.json` holds `{source id: source_sha256}`. The record of the step `rdfimport` is `{"files": [imported ids], "kept": [ids without a new import]}`.
+   - The import of each structured source with an unchanged digest. The key `imported` of `OUT/build-state.json` holds `{source id: digest}`: the `source_sha256`, and for a source with a map file `SOURCE_SHA256 map MAP_SHA256`. The record of the step `import` is `{"files": [imported ids], "kept": [ids without a new import]}`.
+   - Each map file `kb/NAME/maps/ID.csvw.json` of the KB folder.
 
 
 3. **Steps that run again on each source**
