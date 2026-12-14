@@ -18,12 +18,24 @@ Version 0.4 imports 0.3 records read-only with migrate-03 into a new SQLite path
 
 ## Select the knowledge base of a question
 
-Each knowledge base (KB) uses a folder `kb/NAME/` under the designated data checkout. The folder’s `kb.json` names the domain. Select the KB from the subject of the question before opening its official file. Use `kb/ontology.py` for ontology queries and `kb/resources.py` for procedures and checklists.
+Each knowledge base (KB) uses a folder `kb/NAME/` under the designated data checkout. The folder’s `kb.json` names the domain. Select the KB from the subject of the question before opening its official file. For a read that answers a question, use the MCP server (section "Read a knowledge base through the MCP server"). In a build step or a check step, use `kb/ontology.py` for ontology queries and `kb/resources.py` for procedures and checklists.
 
 1. **Engineering question.** Send a question about engineering resources, procedures, source statements and rules to the engineering KB in `kb/engineering/`. Its tracked database file is `kb/engineering/engineering.sqlite3`. Use the existing file in place. When the file does not exist, report the engineering KB as unavailable.
 2. **Ontology question.** Send a question about ontology engineering to the ontology KB in `kb/ontology-engineering/`. Its database file is `kb/ontology-engineering/ontology.sqlite3`. `kb/build.py` creates this file. When the file does not exist, report the ontology KB as unavailable.
 3. **Question of another subject.** Read the key `domain_label` of each file `kb/NAME/kb.json`. Send the question to the KB folder whose label names the subject of the question. When no label names the subject, report that no KB covers the subject.
 4. **Database of the resource schema.** `kb/resources.py` reads the tables of `kb/resources.sql`. The consolidated Engineering file contains these tables and the ontology tables. Pass the same official file through `--db` to either query command.
+
+## Read a knowledge base through the MCP server
+
+MCP (Model Context Protocol) is the protocol between the agent and a tool server. The `engineering-knowledge` MCP server reads each knowledge base of the catalog. The agent uses this server to read a built knowledge base and to answer a question on an ontology method.
+
+1. **Knowledge base list.** Call `list_kbs` first. Use the alias and the tools that it returns for each knowledge base. In the package catalog, the alias `ontology-engineering` contains the ontology methods and standards, and the alias `engineering` contains the procedures and checklists. A project catalog can give other aliases: take them from `list_kbs`.
+2. **Method question.** For a question on a method, a standard or a vocabulary, for example SKOS (Simple Knowledge Organization System) or OntoLex-Lemon (Lexicon Model for Ontologies), call `search_kbs` with the term, then `passages` on the alias of the ontology methods. A passage result has the passage ID (identifier), the locator, the `summary` and the `statement_id`. Call `statement_source` with the `statement_id` to read `statement_text`. State the answer from `statement_text` or `summary`, with the passage ID, the source title and the locator. When both fields are empty, report the passage ID and the locator, and mark the content claim "not verified".
+3. **Ontology facts.** Call `facts` for the facts of an entity, and `statements` and `statement_source` for source statements.
+4. **Resources.** Call `discover`, `get`, `select`, `evaluate` and `source` on the alias of the procedures and checklists.
+5. **Direct database access.** In a build step or a check step of this skill, run `sqlite3`, `kb/ontology.py`, `kb/knowledge.py` or `kb/resources.py` on a database file. For a read that answers a question, call the MCP server.
+6. **Install without the MCP server.** When the client has no `engineering-knowledge` server, for example after a Skills CLI install, run the read-only commands `kb/ontology.py --db FILE query`, `kb/knowledge.py --db FILE search` and `kb/resources.py --db FILE get` through the project helper. Report that the MCP server is missing.
+7. **Missing passage.** When no passage answers the question, report the search term and the alias, and mark the claim as an assumption.
 
 ## Python environment
 
