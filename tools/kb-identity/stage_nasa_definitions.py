@@ -140,7 +140,8 @@ def stage(db, plan):
         existing = db.execute(f'SELECT * FROM {table} WHERE ' +
                               ' AND '.join(c + '=?' for c in primary), key).fetchone()
         if existing is not None:
-            if content(existing) != row:
+            # Compare the columns of row only: a row of an earlier layer holds no key for a later column.
+            if {k: v for k, v in content(existing).items() if k in row} != row:
                 raise ValueError(f'conflicting {table} key {key}')
             return
         write(db, table, tuple(row.values()), columns=list(row))

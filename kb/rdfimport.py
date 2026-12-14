@@ -539,15 +539,15 @@ def _as_of(db_path):
 def _merge_empty_definitions(db, data, domain_id, as_of):
     """Compare the new meanings of data with the meanings of db that are current at as_of in domain_id.
 
-    A meaning without definition: a meaning with no item in the column definitions. A meaning with a definition: any
-    other meaning.
+    A meaning without definition: a meaning with no item in the column definitions and the definition '' (the rule
+    of the view entity_definition). A meaning with a definition: any other meaning.
     A new meaning without definition of an entity with a current meaning with a definition gets no row: its forms go
     to each current meaning with a definition of the entity. A new meaning with a definition takes the forms of each
     current meaning without definition of its entity, and that meaning gets valid_until = as_of. A form that a meaning holds already stays as it is; a second
     canonical form of one language becomes a synonym."""
     ontology.use_as_of(db, as_of)
     current = defaultdict(list)
-    for mid, entity, empty in db.execute('SELECT meaning_id,entity_id,json_array_length(definitions)=0 FROM current_meaning '
+    for mid, entity, empty in db.execute('SELECT meaning_id,entity_id,json_array_length(definitions)=0 AND definition=\'\' FROM current_meaning '
                                          'WHERE domain_id=? ORDER BY meaning_id', (domain_id,)):
         current[entity].append((mid, bool(empty)))
 
@@ -604,7 +604,9 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
 
     A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
-    a skipped meaning. _merge_empty_definitions compares the meanings without definition and the meanings with a
+    a skipped meaning. A meaning that the knowledge base holds takes the definitions and examples of the file in the
+    languages and values that it does not hold (ontology.merge_meaning_values); the result counts these meanings under
+    meanings_with_new_values. _merge_empty_definitions compares the meanings without definition and the meanings with a
     definition with the current meanings of the knowledge base. update=True lets the load change existing rows. The prefixes of kb_namespace name the IRIs
     (see compact)."""
     db = ontology.open_db(db_path, 'update' if update else 'load')
@@ -622,15 +624,19 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
         data['facts'] = [f for f in data['facts'] if fact_id(
             *f['triple'], f.get('object_kind', 'entity'), f.get('datatype'), f.get('language')) not in stored]
         meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
+        held = [m for m in data['meanings'] if m['meaning_id'] in meanings]
         data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
         data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
         _merge_empty_definitions(db, data, domain_id, _as_of(db_path))
         cited ={r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
         data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
         result = ontology.load(db, data)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            languages = sum(ontology.merge_meaning_values(db, m) for m in held)
     finally:
         db.close()
-    return dict(result, counts=parsed.counts())
+    return dict(result, counts=parsed.counts(), meanings_with_new_values=languages)
 
 
 def main(argv=None):
