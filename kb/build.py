@@ -1109,6 +1109,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
+    settings.require_engineering_path(db, allow_unified=False)
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
     # Without --extractions, the key extractions of kb.json in the KB folder (extract.kb_extractions).
     extractions_from_kb = extractions is None

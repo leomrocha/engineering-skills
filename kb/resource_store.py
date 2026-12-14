@@ -64,13 +64,25 @@ REMOVED_ONTOLOGY_TABLES=('triage_rule','triage_assignment','kb_ontology_release'
                          'record_withdrawal','extraction_record')
 
 
+MERGE_RECEIPT = """CREATE TABLE kb_merge_receipt(
+    version TEXT PRIMARY KEY,source_sha256 TEXT NOT NULL,base_sha256 TEXT NOT NULL,plan_sha256 TEXT NOT NULL,checks_sha256 TEXT,
+    original_distribution_sha256 TEXT NOT NULL,current_distribution_sha256 TEXT NOT NULL,
+    content_sha256 TEXT)"""
+
+
+def merge_receipt_contract(db):
+    row = db.execute("SELECT sql FROM sqlite_schema WHERE name='kb_merge_receipt' AND type='table'").fetchone()
+    return row is not None and row[0] == MERGE_RECEIPT
+
+
 def public_only(db):
     from ingestion import EXTRACTION_TABLES, RESOURCE_TABLES, validate_layout
 
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES)-derived,
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES)-derived
+            -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
     validate_layout(db, names)
 
@@ -96,9 +108,14 @@ def distribution_digest(db):
 def verify_common(db):
     public_only(db)
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='resource_revision'").fetchone():
-        require(db.execute('SELECT 1 FROM snapshot_export_seal JOIN resource_snapshot USING(snapshot_id) '
-                           'WHERE canonical_rows_sha256=?',(distribution_digest(db),)).fetchone(),
-                'content or dependencies differ from reviewed common snapshot')
+        current = distribution_digest(db)
+        old = db.execute('SELECT 1 FROM snapshot_export_seal JOIN resource_snapshot USING(snapshot_id) '
+                         'WHERE canonical_rows_sha256=?',(current,)).fetchone()
+        merged = (merge_receipt_contract(db) and db.execute(
+            'SELECT 1 FROM kb_merge_receipt r JOIN snapshot_export_seal s '
+            'ON s.canonical_rows_sha256=r.original_distribution_sha256 JOIN resource_snapshot USING(snapshot_id) '
+            "WHERE version='engineering-consolidation-1' AND current_distribution_sha256=?", (current,)).fetchone())
+        require(old or merged, 'content or dependencies differ from reviewed common snapshot or verified merge')
         require(not db.execute('PRAGMA foreign_key_check').fetchone(),'broken common dependency')
 
 
@@ -425,7 +442,7 @@ def discover(db,args):
         sql+=' JOIN snapshot_member m ON m.resource_id=r.resource_id AND m.revision=r.revision'
         filters.append('m.snapshot_id=?')
         values.append(args['snapshot'])
-    elif not args.get('history'):
+    elif args.get('history') is False:
         filters.append('r.revision=(SELECT MAX(p.revision) FROM resource_revision p WHERE p.resource_id=r.resource_id)')
     for k,col in [('kind','r.kind'),('scope','r.scope'),('goal','r.goal'),('publisher','c.issuer'),('edition','c.edition_id'),('source','c.document_id')]:
         if k=='kind' and args.get(k)=='checklist':
