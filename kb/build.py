@@ -26,7 +26,9 @@ OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
   extract       Code. kb/extract.py extract: DoclingDocument files of HTML, Markdown and database sources (SQLite
-                files, kb/EXTRACT.md section "Database sources"), manifest.json with the PDF metadata (key pdf). The
+                files, kb/EXTRACT.md section "Database sources") and of table sources (CSV, TSV, XLSX, XLS, Parquet,
+                .tabs and ClaML XML files, kb/extract.py table_document, manifest key table),
+                manifest.json with the PDF metadata (key pdf). The
                 record of the step holds database_gaps: the key database_gaps of manifest.json for each database
                 source with a truncated table or a table without a row key (database_gaps), and the keys extracted
                 and kept of manifest.json (the ids that the run extracted anew and the ids of the kept entries).

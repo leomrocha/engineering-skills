@@ -168,7 +168,8 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
     def test_suffix_classes_of_the_source_item_equal_the_classes_of_the_code(self):
         pairs = ([(suffix, 'docling') for suffix in extract.DOCLING_SUFFIXES]
                  + [(suffix, 'structured') for suffix in extract.STRUCTURED]
-                 + [(suffix, 'docling') for suffix in extract.DATABASE_SUFFIXES])
+                 + [(suffix, 'docling') for suffix in extract.DATABASE_SUFFIXES]
+                 + [(suffix, 'docling') for suffix in extract.TABLE_SUFFIXES])
         for suffix, kind in pairs:
             self.assertEqual(extract.entry_class(Path('x' + suffix)), kind, suffix)
             self.assertIn(f'`{suffix}`', self.source_item)

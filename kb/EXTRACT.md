@@ -20,6 +20,7 @@ The command reads each file at the `path` of each entry. It never downloads. Wit
 - `.pdf`: no conversion. The metadata step writes the metadata of the PDF into the manifest entry (key `pdf`). Agents read window files with the pages of the PDF, never the PDF file (section "Plan and windows"). The assembly writes `OUT/docling/<id>.json`.
 - `.ttl`, `.owl`, `.rdf`: the manifest lists the file with class `structured` for `kb/rdfimport.py`. No conversion happens.
 - `.sqlite3`, `.sqlite`, `.db`: database sources. A file whose first 16 bytes hold the SQLite header gets class `docling`. The reader (function `database_document`) writes `OUT/docling/<id>.json` and the manifest keys `database` and `database_gaps` (section "Database sources"). A file without the header gets class `unsupported` and the key `class_reason` with the text `no SQLite header`.
+- `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.tabs`, `.xml`: table sources. The reader (function `table_document`) writes `OUT/docling/<id>.json` and the manifest keys `tools` and `table`. An `.xml` file without the root element `ClaML` gets class `unsupported` and the key `class_reason` with the text `no ClaML root element`.
 - Other suffixes (for example `.java`, `.jsp`): the manifest lists the file with class `unsupported`. No conversion happens.
 
 The command writes `OUT/manifest.json`.
