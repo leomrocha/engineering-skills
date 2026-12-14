@@ -11,9 +11,32 @@ from mcp_catalog import catalog_dispatch, records
 from resources import query
 from resource_private import SCHEMA
 from test_engineering_consolidation import fixture
+from test_mcp_catalog import client
 
 
 class MultiSourceTests(unittest.TestCase):
+    def test_nasa_link_expansion_follows_both_pinned_revisions(self):
+        with client('mcp') as send:
+            response = send('tools/call', {
+                'name': 'search_kbs',
+                'arguments': {'sources': ['engineering'], 'term': 'R-SEH-VERIFY-READY', 'access': 'local'},
+            })
+        self.assertFalse(response['isError'])
+        result = response['structuredContent']['result']
+        self.assertEqual(result['outcome'], 'complete', result['links'])
+        self.assertEqual(
+            [(edge['source'][2:], edge['relation'], edge['target'][2:], edge['outcome'])
+             for edge in result['links'] if edge['relation'] in ('depends_on', 'uses')],
+            [(['R-SEH-VERIFY-READY', 1], 'depends_on', ['R-SEH-VERIFY-MATRIX', 1], 'resolved'),
+             (['R-SEH-VERIFY-MATRIX', 1], 'uses', ['R-SEH-REQ-TRACE', 1], 'resolved')],
+        )
+        self.assertEqual(
+            [(row['id'], row['revision'], row['record']['title'])
+             for row in result['linked'] if row['kind'] == 'resource'],
+            [('R-SEH-VERIFY-MATRIX', 1, 'Plan verification for a shall requirement'),
+             ('R-SEH-REQ-TRACE', 1, 'Trace an allocated requirement to its source')],
+        )
+
     def test_more_than_100_matches_link_cycles_and_unavailable_sources(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.executescript((ROOT/'kb/schema.sql').read_text())
