@@ -25,7 +25,7 @@ The views give the records that are current at the as-of date of the knowledge b
 - `kb_entity(entity_id, iri, kind, ...)`: all entities, with the full IRI.
 - `current_fact(fact_id, subject, predicate, object, object_kind, datatype, language, origin, passage_id, ...)`: `subject` and `predicate` are entity IDs. `object` is an entity ID when `object_kind` is `entity`, else a literal value.
 - `entity_label(entity_id, meaning_id, domain_id, label, language, form_type)`: the labels of each entity. `form_type` `canonical` marks the main label.
-- `entity_definition(entity_id, kind, meaning_id, domain_id, definition, ...)`: the definition text of each meaning.
+- `entity_definition(entity_id, kind, meaning_id, domain_id, definition, ..., definitions, examples)`: the definition text of each meaning. `definitions` and `examples` hold JSON lists of `{"@value": TEXT, "@language": TAG}`, one definition for each language; `json_each(definitions)` reads each value.
 - `passage_citation(passage_id, passage_locator, summary, section_locator, document_id, title, ...)`: the source passages.
 - `kb_namespace(prefix, iri)`: the prefixes.
 
