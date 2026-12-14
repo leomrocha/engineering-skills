@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import acquire  # noqa: E402
 import extract  # noqa: E402
 from test_extract import make_sources  # noqa: E402
-from test_extract_database import FIXTURE_A, make_database  # noqa: E402
+from test_extract_database import FIXTURE_A, FIXTURE_C, make_database  # noqa: E402
 
 NEW_MARKDOWN = "# New head\n\nNew body text.\n"
 
@@ -149,6 +149,22 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual(manifest["extracted"], ["b"])
         entry = next(e for e in manifest["files"] if e["id"] == "b")
         self.assertEqual(entry["docling_sha256"], next(e for e in first["files"] if e["id"] == "b")["docling_sha256"])
+
+    def test_repair_truncated_database_once_and_keep_keyless_gap(self):
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        make_database(FIXTURE_C, self.tmp / "a.db")
+        acquire.write_source_list(listing, [dict(id="a", path="a.db")])
+        manifest = extract.main(listing, out)
+        entry = manifest["files"][0]
+        table = next(t for t in entry["database"]["tables"] if t["table"] == "plimber")
+        table["read"] = 2
+        entry["database_gaps"]["truncated_tables"].append({"table": "plimber", "rows": 3, "read": 2})
+        extract.write_json(out / "manifest.json", manifest)
+        repaired = extract.main(listing, out)
+        self.assertEqual(repaired["extracted"], ["a"])
+        self.assertEqual(repaired["files"][0]["database_gaps"]["truncated_tables"],
+                         [{"table": "wubbet", "rows": 1, "read": 0}])
+        self.assertEqual(extract.main(listing, out)["kept"], ["a"])
 
     def test_kept_database_source_runs_no_second_read(self):
         (self.tmp / "src").mkdir()

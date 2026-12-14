@@ -1081,17 +1081,19 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
                                                        'kept': []})
 
-    def test_extract_record_holds_the_database_gaps(self):
-        rows = extract.DATABASE_MAX_ROWS + 1
+    def test_build_stores_every_row_across_the_former_limit(self):
+        rows = 10001
         self.add_database_source(
             'CREATE TABLE plindor (plindor_n INTEGER PRIMARY KEY, vesk TEXT);\n'
             'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < %d)\n'
             "INSERT INTO plindor SELECT i, 'vesk ' || i FROM n;\n" % rows)
         state = self.build()
         gaps = state['records']['extract']['database_gaps']
-        self.assertEqual(sorted(gaps), ['s'])
-        self.assertEqual(gaps['s']['truncated_tables'],
-                         [{'table': 'plindor', 'rows': rows, 'read': extract.DATABASE_MAX_ROWS}])
+        self.assertEqual(gaps, {})
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            locators = [row[0] for row in db.execute(
+                "SELECT locator FROM src_source_passage WHERE section_id='sec:s' AND locator LIKE 'plindor {%'")]
+        self.assertCountEqual(locators, ['plindor {"plindor_n":%d}' % i for i in range(1, rows + 1)])
         stored = json.loads((self.out / 'build-state.json').read_text())
         self.assertEqual(stored['records']['extract'], state['records']['extract'])
 
