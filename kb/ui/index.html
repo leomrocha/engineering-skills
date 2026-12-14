@@ -8,12 +8,18 @@
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<header><div class="brand"><b>E</b> Engineering Skills</div>
+<header>
+<div class="brand"><b>E</b> Engineering Skills</div>
 <nav aria-label="Workspace">
-<button aria-current="page">Explore</button><button>Live activity</button><button>History</button>
-</nav><span id="connection" role="status">Connecting…</span></header>
+<button id="green">Knowledge base</button><button id="purple">MCP activity</button>
+</nav><span id="connection" role="status">Connecting…</span>
+</header>
+<div class="shell">
+<aside class="rail"><span id="identity" class="eyebrow"></span><div id="routes"></div>
+<small>Local server · Read only</small></aside>
 <main>
 <section id="explore">
+<div id="route-title"></div>
 <form id="search">
 <div class="line"><input id="term" aria-label="Search records" placeholder="Search knowledge bases by phrase or record ID" required>
 <select id="source" aria-label="Knowledge base"><option value="">All local sources</option></select>
@@ -29,11 +35,11 @@
 </form>
 <div id="notice" role="status"></div>
 <div id="home">
-<div class="intro"><span class="eyebrow">Knowledge bases</span>
-<h1>Explore the evidence</h1><p>Search the catalog or open an example to follow its sources and relationships.</p></div>
-<div id="examples"></div>
 <div id="catalog"></div>
+<h2>Open a worked example</h2>
+<div id="examples"></div>
 </div>
+<section id="browse" hidden></section>
 <div id="workspace" hidden>
 <div id="context"></div>
 <div class="panels">
@@ -45,9 +51,13 @@
 </section>
 <section id="monitor" hidden>
 <div class="line"><h1 id="heading"></h1><input id="find" type="search" aria-label="Find a request" placeholder="Find a request or source"></div>
+<div class="bar"><div id="observer"></div><button id="pause">Pause display</button></div>
+<div class="line" id="range"><label>From UTC <input id="start" type="datetime-local" step="1"></label>
+<label>Until UTC <input id="end" type="datetime-local" step="1"></label><button id="clear">Clear range</button>
+<small id="coverage"></small></div>
 <p>Tool calls on this server only. History keeps the last 50 completions in memory. Replies share a 32 MiB budget. Restarting clears the log.</p>
 <div class="monitor-grid"><aside id="requests"></aside><section id="inspector"></section></div>
 </section>
-</main>
+</main></div>
 </body>
 </html>
