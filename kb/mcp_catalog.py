@@ -1,6 +1,6 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 import os
 from pathlib import Path
 import re
@@ -306,7 +306,7 @@ def private_records(db, term):
     return results
 
 
-def catalog_dispatch(catalog, resource_query, access=None, providers=None):
+def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
     def dispatch(databases, name, args):
         if name == 'list_kbs':
             return list(catalog.values()) + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
@@ -314,7 +314,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None):
         if name == 'search_kbs':
             from catalog_search import search_kbs
             authorize(args)
-            return search_kbs(databases, catalog, args, dispatch, records, providers)
+            return search_kbs(databases, catalog, args, dispatch, records, providers, observe)
         alias = args['kb']
         if alias not in catalog:
             raise ValueError('unknown KB alias')
@@ -341,7 +341,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None):
     return dispatch
 
 
-def serve_catalog(config, resource_query, data_root=None):
+@contextmanager
+def coordinator(config, resource_query, data_root=None):
+    """Keep the catalog and its SQLite readers on one owning thread."""
     binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
     initial_config, initial_root = launch_paths(config, data_root)
     project = (Path(binding).resolve().parent.parent if binding else initial_root.resolve())
@@ -355,13 +357,13 @@ def serve_catalog(config, resource_query, data_root=None):
             return entries, readers, active_access
         catalog, connections, access = refresh(initial_config, initial_root)
 
-        def dispatch(_, name, args):
+        def dispatch(_, name, args, observe=None):
             nonlocal catalog, connections, access
             if name == 'list_kbs':
                 configured, official = launch_paths(config, data_root)
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
-            operation = catalog_dispatch(catalog, resource_query, access, providers)
+            operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
             if name == 'search_kbs':
                 mode, phrase = authorize(args)
                 if mode != 'local':
@@ -369,13 +371,33 @@ def serve_catalog(config, resource_query, data_root=None):
                                               and (mode == 'live' or name not in providers)))
                     if live:
                         result = operation(connections, name, args)
-                        return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args))
+                        return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args), observe)
             return operation(connections, name, args)
 
+        def proof(alias, identifier):
+            from reasoning import explain
+
+            if 'facts' not in catalog.get(alias, {}).get('tools', ()):
+                raise ValueError('No fact reader for this catalog')
+            trace = explain(connections[alias], identifier)
+            trace['citations'] = []
+            for passage in trace['source_passages']:
+                try:
+                    row = records(connections[alias], 'passage_source', {'id': passage})
+                except (ValueError, sqlite3.Error) as exc:
+                    row = dict(passage_id=passage, error=str(exc))
+                trace['citations'].append(row)
+            return trace
+
+        yield dispatch, proof
+
+
+def serve_catalog(config, resource_query, data_root=None):
+    with coordinator(config, resource_query, data_root) as (dispatch, _):
         serve(None, dispatch, schemas=CATALOG_TOOLS)
 
 
-def complete_external(result, live, phrase, resource):
+def complete_external(result, live, phrase, resource, observe=None):
     try:
         policy, directory = read_policy()
     except (OSError, ValueError, OverflowError) as exc:
@@ -384,12 +406,16 @@ def complete_external(result, live, phrase, resource):
                   else 'shared outbound call policy is unavailable or invalid')
     quota = SharedQuota(policy, directory) if policy is not None else None
     for alias in live:
+        if observe:
+            observe('Provider lookup', kb=alias)
         if quota is None:
             state, rows = dict(kb=alias, access='live', queried=False, attempted=False, match_count=0,
                                outbound_attempts=0, outcome='unavailable',
                                reason=reason), []
         else:
             state, rows = query_live(alias, phrase, quota, resource=resource if alias == 'dbpedia' else None)
+        if observe:
+            observe('Provider outcome', **state)
         result['sources'] = [state if item['kb'] == alias else item for item in result['sources']]
         result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,

@@ -4,8 +4,6 @@ import gzip
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from rdflib.exceptions import ParserError
-from rdflib.plugins.parsers.ntriples import W3CNTriplesParser
 
 PROVIDERS = {
     'dbpedia': ('https://www.dbpedia.org/resources/sparql/', 'ntriples'),
@@ -29,7 +27,15 @@ def dbpedia_records(stream, term):
                 self.rows.append(row)
 
     sink = Sink()
-    W3CNTriplesParser(sink).parse(stream)
+    try:
+        from rdflib.exceptions import ParserError
+        from rdflib.plugins.parsers.ntriples import W3CNTriplesParser
+    except ImportError as exc:
+        raise ValueError("local N-Triples reader needs RDFLib") from exc
+    try:
+        W3CNTriplesParser(sink).parse(stream)
+    except ParserError as exc:
+        raise ValueError(str(exc)) from exc
     return sink.rows
 
 
@@ -92,7 +98,7 @@ def query_edition(provider, item, term):
         with open_dataset(path) as stream:
             source['queried'] = True
             rows = READERS[provider](stream, term.casefold())
-    except (OSError, ValueError, ET.ParseError, ParserError, EOFError, StopIteration) as exc:
+    except (OSError, ValueError, ET.ParseError, EOFError, StopIteration) as exc:
         source.update(outcome='unavailable', reason=type(exc).__name__)
         return source, []
     source.update(outcome='complete_with_results' if rows else 'complete_no_match', match_count=len(rows))

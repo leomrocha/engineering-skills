@@ -70,7 +70,7 @@ def resolve(key, databases, dispatch, records):
     return dispatch(databases,tool,args)['result']
 
 
-def search_kbs(databases, catalog, args, dispatch, records, providers=None):
+def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     requested = list(args.get('sources', []))
     providers = providers or {}
     selected = requested or [*catalog, *providers]
@@ -82,8 +82,12 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None):
             if args.get('access') == 'live':
                 states.append(dict(kb=alias, outcome='unavailable', match_count=0))
                 continue
+            if observe:
+                observe('Local edition lookup', kb=alias)
             state, rows = query_edition(alias, providers.get(alias), term)
             states.append(state)
+            if observe:
+                observe('Local edition outcome', **state)
             for row in rows:
                 matches.append(dict(kb=alias, kind='provider_record', record=row, edition=state['edition']))
             continue
@@ -92,7 +96,11 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None):
         info = catalog.get(alias, {})
         if alias not in databases:
             state.update(outcome='unavailable',reason=info.get('error','unknown KB alias'))
+            if observe:
+                observe('Catalog unavailable', **state)
             continue
+        if observe:
+            observe('Catalog search', kb=alias)
         gaps = []
         for op, kind in TOOLS.items():
             if op not in info['tools']:
@@ -120,6 +128,10 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None):
         state['outcome'] = 'incomplete' if gaps else 'complete_with_results' if state['match_count'] else 'complete_no_match'
         if gaps:
             state['gaps'] = gaps
+        if observe:
+            observe('Catalog outcome', **state)
+    if observe and queue:
+        observe('Follow stored links', origins=len(queue))
     expanded = []
     while queue:
         key = queue.popleft()
