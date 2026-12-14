@@ -83,15 +83,16 @@ class BuildTest(unittest.TestCase):
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
-                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'rdfimport',
-                                             'clear-derived'])
+                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'maps',
+                                             'import', 'clear-derived'])
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'terms')
         self.assertEqual(state['next']['inputs']['max_ocr_agents'], 3)
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['next']['step'], 'terms')
         self.assertEqual(state['records']['plan'], {'sequences': {}})
         self.assertEqual(state['short_pdf_pages'], 4)
-        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        self.assertEqual(state['records']['maps'], {})
+        self.assertEqual(state['records']['import'], {'files': ['c'], 'kept': []})
         self.assertEqual(state['imported'], {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
         import sqlite3
         with sqlite3.connect(self.db) as db:
@@ -156,25 +157,12 @@ class BuildTest(unittest.TestCase):
                              ('docling', str(self.out / 'docling' / f'{source}.json'),
                               str(self.out / 'spans' / 'maps' / f'{source}.json')))
             self.assertTrue(Path(documents[source]['map']).is_file())
+        # Step terms skips a structured source: step import reads it.
         turtle = documents['c']
-        self.assertEqual((turtle['class'], turtle['format'], turtle['document_id'], turtle['reason']),
-                         ('structured', 'rdf', 'doc:c', None))
+        self.assertEqual((turtle['class'], turtle['format'], turtle['text'], turtle['map'], turtle['document_id'],
+                          turtle['reason']), ('structured', None, None, None, 'doc:c', build.IMPORT_REASON))
         for source in ('a', 'b', 'c'):
             self.assertEqual((documents[source]['term_run'], documents[source]['recognition']), (False, False))
-        self.assertEqual(turtle['text'], str(self.out / 'terms-input' / 'c.rdf'))
-        mapping = json.loads(Path(turtle['map']).read_text())
-        self.assertEqual(turtle['mapped'], len(mapping))
-        self.assertEqual(turtle['mapped'], turtle['spans'])
-        self.assertIn('http://c.example/Pump', mapping)
-        with closing(ontology.open_db(self.db, 'read')) as db:
-            stored = {p for p, in db.execute("SELECT passage_id FROM src_source_passage WHERE section_id='sec:c'")}
-        self.assertTrue(set(mapping.values()) <= stored)
-        result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), 'terms', turtle['text'],
-                                 '--format', 'rdf', '--min-count', '1', '--document', 'doc:c', '--map',
-                                 turtle['map']], capture_output=True, text=True, cwd=ROOT)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        candidates = {c['term']: c for c in json.loads(result.stdout)['candidates']}
-        self.assertEqual(candidates['pump']['passage_id'], mapping['http://c.example/Pump'])
 
     def test_terms_documents_give_a_reason_for_a_file_without_text(self):
         self.build()
@@ -209,31 +197,15 @@ class BuildTest(unittest.TestCase):
                                                              acquire.sha256_file(source), 2, date.today().isoformat()))
         self.assertIn('ed:e', state['records']['verify-extraction']['editions'])
         document = {d['id']: d for d in state['next']['inputs']['documents']}['e']
-        self.assertEqual((document['class'], Path(document['text']).resolve(), document['mapped']),
-                         ('structured', source.resolve(), 2))
-
-    def test_structured_input_of_an_rdf_xml_source_creates_the_folder_of_its_map(self):
-        # A build whose structured sources are all RDF/XML writes no copy, so the folder terms-input is absent.
-        (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
-        entries = acquire.read_source_list(self.listing) + [dict(id='e', path='src/e.rdf')]
-        acquire.write_source_list(self.listing, entries)
-        self.build()
-        source = self.tmp / 'src' / 'e.rdf'
-        other = self.tmp / 'other-out'
-        graph, fmt, text = build.rdf_text(other, 'e', source)
-        self.assertFalse((other / 'terms-input').exists())
-        with closing(ontology.open_db(self.db, 'load')) as db:
-            result = build.structured_input(db, other, 'e', source, graph, fmt, text)
-        self.assertTrue(Path(result['map']).is_file())
-        self.assertEqual(result['mapped'], 2)
+        self.assertEqual((document['class'], document['text'], document['reason']),
+                         ('structured', None, build.IMPORT_REASON))
 
     def test_verify_extraction_keeps_the_rdf_xml_copy_of_a_turtle_edition(self):
         self.build()
         copy = self.out / 'terms-input' / 'c.rdf'
         digest = acquire.sha256_file(copy)
         build.verify_extractions(self.db, self.out, self.listing, '2026-01-04')
-        documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
-        self.assertEqual((documents['c']['text'], acquire.sha256_file(copy)), (str(copy), digest))
+        self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
 
     def test_verify_extraction_fails_on_an_unreadable_structured_file(self):
@@ -242,28 +214,24 @@ class BuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'ed:f: kb/rdfimport.py read_graph cannot read the source file'):
             build.verify_extractions(self.db, self.out, self.listing)
 
-    def test_terms_documents_give_a_reason_for_an_unreadable_structured_file(self):
+    def test_terms_documents_give_the_import_reason_to_an_unreadable_structured_file(self):
         self.build()
         self.add_source('f.ttl', 'this is not RDF <<<')
         documents = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}
-        self.assertEqual((documents['f']['text'], documents['f']['format'], documents['f']['map']), (None, None, None))
-        self.assertTrue(documents['f']['reason'].startswith('kb/rdfimport.py read_graph cannot read'),
-                        documents['f']['reason'])
+        self.assertEqual((documents['f']['text'], documents['f']['format'], documents['f']['map'],
+                          documents['f']['reason']), (None, None, None, build.IMPORT_REASON))
 
-    def test_terms_documents_write_a_passage_for_a_span_that_no_fact_cites(self):
+    def test_terms_documents_write_no_passage_of_a_structured_source(self):
         (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + 'ex:Note <http://c.example/note> "A note text." .\n',
                                                 encoding='utf-8')
-        state = self.build()
-        turtle = {d['id']: d for d in state['next']['inputs']['documents']}['c']
-        mapping = json.loads(Path(turtle['map']).read_text())
-        self.assertEqual((turtle['mapped'], len(mapping)), (turtle['spans'], turtle['spans']))
-        self.assertGreater(turtle['added'], 0)
-        self.assertIn('http://c.example/Note', mapping)
+        self.build()
         with closing(ontology.open_db(self.db, 'read')) as db:
-            stored = {p for p, in db.execute("SELECT passage_id FROM src_source_passage WHERE section_id='sec:c'")}
-        self.assertTrue(set(mapping.values()) <= stored)
-        again = {d['id']: d for d in build.term_documents(self.out, self.listing, self.db)}['c']
-        self.assertEqual((again['added'], json.loads(Path(again['map']).read_text())), (0, mapping))
+            before = db.execute("SELECT count(*) FROM src_source_passage WHERE section_id='sec:c'").fetchone()[0]
+        build.term_documents(self.out, self.listing, self.db)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            after = db.execute("SELECT count(*) FROM src_source_passage WHERE section_id='sec:c'").fetchone()[0]
+        self.assertEqual(after, before)
+        self.assertFalse((self.out / 'terms-input' / 'c.map.json').exists())
 
     def test_main_stops_with_exit_code_2_when_verify_extraction_fails(self):
         run_step = build.run_step
@@ -293,7 +261,7 @@ class BuildTest(unittest.TestCase):
             state = self.build()
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(state['finished'][-2:], ['terms', 'decision-review'])
-        for step in ('meanings', 'facts', 'checks'):
+        for step in ('meanings', 'facts', 'link', 'checks'):
             self.write_marker(step)
             state = self.build()
         self.assertEqual(state['status'], 'complete')
@@ -301,7 +269,7 @@ class BuildTest(unittest.TestCase):
 
     def test_each_agent_stop_holds_the_prompt_file_of_its_step(self):
         self.build()
-        for step in ('terms', 'meanings', 'facts', 'checks'):
+        for step in ('terms', 'meanings', 'facts', 'link', 'checks'):
             state = self.build()
             self.assertEqual(state['next']['step'], step)
             self.assertEqual(state['next']['inputs']['prompt'], f'skills/knowledge-curation/agents/{step}.md')
@@ -334,18 +302,18 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(list((self.out / 'agent-done').glob('*rejected*')), [])
         [check] = state['step_checks']['terms']
         self.assertFalse(check['accepted'])
-        self.assertEqual(check['remaining_counts'], {'coverage.document_without_recognition': 3,
-                                                     'coverage.document_without_term_run': 3})
+        self.assertEqual(check['remaining_counts'], {'coverage.document_without_recognition': 2,
+                                                     'coverage.document_without_term_run': 2})
         result = json.loads(Path(check['file']).read_text())
         self.assertFalse(result['accepted'])
         self.assertEqual(sorted(result['remaining_items']['coverage.document_without_term_run']),
-                         [['doc:a'], ['doc:b'], ['doc:c']])
-        self.assertEqual(self.open_work(state, 'terms'), {'coverage.document_without_recognition': 3,
-                                                          'coverage.document_without_term_run': 3})
+                         [['doc:a'], ['doc:b']])
+        self.assertEqual(self.open_work(state, 'terms'), {'coverage.document_without_recognition': 2,
+                                                          'coverage.document_without_term_run': 2})
         entries = [e for e in state['open_work'] if e['check'] == 'coverage.document_without_term_run']
-        self.assertEqual(sorted(e['item'] for e in entries), [['doc:a'], ['doc:b'], ['doc:c']])
+        self.assertEqual(sorted(e['item'] for e in entries), [['doc:a'], ['doc:b']])
         self.assertEqual({e['file'] for e in entries}, {check['file']})
-        self.assertEqual(state['records']['terms']['open_work'], 6)
+        self.assertEqual(state['records']['terms']['open_work'], 4)
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['open_work'], state['open_work'])
         self.assertEqual(self.counts(), before)
         # A second run starts no step again: the agent of terms ran once.
@@ -358,7 +326,7 @@ class BuildTest(unittest.TestCase):
         self.write_marker('terms', [])
         state = self.build()
         entries = [e for e in state['open_work'] if e['step'] == 'terms']
-        self.assertEqual(len(entries), 6)
+        self.assertEqual(len(entries), 4)
         for entry in entries:
             self.assertEqual((entry['reason'], entry['passages']), (build.OPEN_WORK_REASON, []))
             self.assertTrue(build.entry_complete(entry))
@@ -373,14 +341,14 @@ class BuildTest(unittest.TestCase):
         state = self.build()
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(self.open_work(state, 'terms'),
-                         {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
+                         {'coverage.document_without_recognition': 2, 'coverage.document_without_term_run': 2})
 
     def test_entry_for_one_document_leaves_the_other_documents(self):
         self.build()
         self.write_marker('terms', [{'check': 'coverage', 'item': 'doc:a', 'reason': 'no text'}])
         state = self.build()
         self.assertEqual(self.open_work(state, 'terms'),
-                         {'coverage.document_without_recognition': 2, 'coverage.document_without_term_run': 2})
+                         {'coverage.document_without_recognition': 1, 'coverage.document_without_term_run': 1})
 
     def test_entries_with_passages_read_accept_the_step(self):
         self.build()
@@ -394,7 +362,7 @@ class BuildTest(unittest.TestCase):
         [check] = state['step_checks']['terms']
         self.assertEqual((check['accepted'], check['attempt']), (True, 1))
         self.assertEqual(state['records']['terms']['checks'], check['file'])
-        self.assertEqual(state['records']['terms']['counts']['coverage.document_without_term_run'], 3)
+        self.assertEqual(state['records']['terms']['counts']['coverage.document_without_term_run'], 2)
         self.assertEqual(self.open_work(state, 'terms'), {})
 
     def test_marker_that_is_no_json_gives_open_work_for_each_item(self):
@@ -405,7 +373,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual((self.out / 'agent-done' / 'terms.json').read_text(), 'not json')
         self.assertEqual(self.open_work(state, 'terms'),
-                         {'coverage.document_without_recognition': 3, 'coverage.document_without_term_run': 3})
+                         {'coverage.document_without_recognition': 2, 'coverage.document_without_term_run': 2})
 
     def test_rerun_moves_the_records_of_the_step_aside_and_waits_at_the_step(self):
         self.build()
@@ -447,7 +415,7 @@ class BuildTest(unittest.TestCase):
         state = self.build()
         self.assertEqual(state['next']['step'], 'meanings')
         self.assertEqual(len(state['step_checks']['terms']), 1)
-        self.assertEqual(sum(self.open_work(state, 'terms').values()), 6)
+        self.assertEqual(sum(self.open_work(state, 'terms').values()), 4)
 
     def test_item_of_a_list_with_a_key_of_two_cells(self):
         checked = {'lists': {'closure.untriaged_candidate': [['doc:a', 'pump', 'pattern', 4, None],
@@ -515,7 +483,7 @@ class BuildTest(unittest.TestCase):
     def complete_build(self):
         """Run the build and write a marker that covers each check row for each agent step with a marker file."""
         self.build()
-        for step in ('terms', 'meanings', 'facts', 'checks'):
+        for step in ('terms', 'meanings', 'facts', 'link', 'checks'):
             self.write_marker(step)
             state = self.build()
         return state
@@ -733,14 +701,15 @@ class BuildTest(unittest.TestCase):
     def test_form_locations_search_the_document_or_every_text_file(self):
         self.build()
         texts = build.review_texts(self.out, self.listing)
-        self.assertEqual(texts['doc:c'][1], 'rdf')
+        # Step decision-review skips the structured source c: it has no text file.
+        self.assertEqual(sorted(texts), ['doc:a', 'doc:b'])
         self.assertEqual(texts['doc:a'], (self.out / 'docling' / 'a.json', 'docling'))
-        head, pump, absent, missing = build.form_locations(
-            texts, [('doc:b', 'head'), ('', 'pump'), ('doc:a', 'pump'), ('doc:x', 'pump')])
+        head, body, absent, missing = build.form_locations(
+            texts, [('doc:b', 'head'), ('', 'more text'), ('doc:a', 'pump'), ('doc:x', 'pump')])
         # The text file of doc:b holds the word head. The source of doc:a holds head only as an HTML tag.
         self.assertEqual([entry['document_id'] for entry in head], ['doc:b'])
-        self.assertEqual([(entry['document_id'], entry['format']) for entry in pump], [('doc:c', 'rdf')])
-        self.assertTrue(pump[0]['span_keys'])
+        self.assertEqual([(entry['document_id'], entry['format']) for entry in body], [('doc:b', 'docling')])
+        self.assertTrue(body[0]['span_keys'])
         self.assertEqual(absent, [])
         self.assertIsNone(missing)
 
@@ -841,7 +810,7 @@ class BuildTest(unittest.TestCase):
 
     def finish_agent_steps(self, listing):
         """Write the marker of each agent step with a marker file and build listing to the status complete."""
-        for step in ('terms', 'meanings', 'facts', 'checks'):
+        for step in ('terms', 'meanings', 'facts', 'link', 'checks'):
             self.write_marker(step)
             state = build.build(self.db, listing, self.out, 3)
         self.assertEqual(state['status'], 'complete')
@@ -885,7 +854,7 @@ class BuildTest(unittest.TestCase):
             self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), (data, written), name)
         self.assertEqual(records['pdf-stitch'], {})
         self.assertEqual(records['pdf-assemble'], {'p': gaps})
-        self.assertEqual(records['rdfimport'], {'files': [], 'kept': ['c']})
+        self.assertEqual(records['import'], {'files': [], 'kept': ['c']})
         after = self.section_passages()
         self.assertEqual({section: after[section] for section in before}, before)
         self.assertGreater(after.get('sec:d', 0), 0)
@@ -907,12 +876,12 @@ class BuildTest(unittest.TestCase):
         self.assertNotEqual(path.stat().st_mtime_ns, 10 ** 9)
         self.assertEqual(acquire.sha256_file(path), digest)
 
-    def test_rerun_of_rdfimport_imports_each_structured_source_again(self):
+    def test_rerun_of_import_imports_each_structured_source_again(self):
         self.build()
-        state = build.build(self.db, self.listing, self.out, 3, rerun='rdfimport')
-        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        state = build.build(self.db, self.listing, self.out, 3, rerun='import')
+        self.assertEqual(state['records']['import'], {'files': ['c'], 'kept': []})
         state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
-        self.assertEqual(state['records']['rdfimport'], {'files': [], 'kept': ['c']})
+        self.assertEqual(state['records']['import'], {'files': [], 'kept': ['c']})
 
     def test_state_without_the_key_imported_imports_each_structured_source_one_time(self):
         self.build()
@@ -920,11 +889,11 @@ class BuildTest(unittest.TestCase):
         saved.pop('imported')
         (self.out / 'build-state.json').write_text(json.dumps(saved))
         state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
-        self.assertEqual(state['records']['rdfimport'], {'files': ['c'], 'kept': []})
+        self.assertEqual(state['records']['import'], {'files': ['c'], 'kept': []})
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['imported'],
                          {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
         state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
-        self.assertEqual(state['records']['rdfimport'], {'files': [], 'kept': ['c']})
+        self.assertEqual(state['records']['import'], {'files': [], 'kept': ['c']})
 
     def test_second_run_with_another_db_stops(self):
         self.build()
@@ -986,7 +955,7 @@ class BuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'extractions'):
             build.build(self.db, self.listing, self.out, 3, extractions=self.tmp / 'other')
 
-    def test_domain_option_reaches_seed_and_rdfimport(self):
+    def test_domain_option_reaches_seed_and_import(self):
         build.build(self.db, self.listing, self.out, 3, 'process-engineering', 'Process engineering')
         import sqlite3
         with sqlite3.connect(self.db) as db:
@@ -1031,14 +1000,15 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'decision-review')
         self.assertEqual(state['finished'], [step for step in earlier if step != 'spans']
-                         + ['spans', 'verify-extraction', 'clear-derived'])
+                         + ['spans', 'verify-extraction', 'maps', 'import', 'clear-derived'])
         self.assertTrue((self.out / 'spans' / 'maps' / '_index.json').is_file())
         [batch] = state['next']['inputs']['batches']
         self.review_output(batch, reviewed=('head', 'pump'))
         state = self.build()
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
-        self.assertEqual(state['finished'][len(earlier) + 2:], ['decision-review', 'load-owl2rl', 'reason', 'gate'])
+        self.assertEqual(state['finished'][len(earlier) + 4:], ['decision-review', 'link', 'load-owl2rl', 'reason',
+                                                                'gate'])
         self.assertEqual({step: len(state['step_checks'][step]) for step in checks}, checks)
         self.assertEqual(self.open_work(state, 'decision-review'), {'closure.decision_without_review': 1})
         self.assertGreater(state['records']['reason']['derived'], 0)
@@ -1057,12 +1027,28 @@ class BuildTest(unittest.TestCase):
         acquire.write_source_list(self.listing, entries)
         return path
 
+    def write_ignore_map(self, state):
+        """Write the map file of each source of the stop at step maps with the field ignore for each column, as the
+        map agent writes it for tables without terms. Return the next state."""
+        self.assertEqual(state['next']['step'], 'maps')
+        for source in state['next']['inputs']['maps']:
+            path = Path(source['map'])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({
+                'url': source['file'], 'dc:created': '2026-12-14', 'dc:modified': '2026-12-14', 'dc:creator': 'agent',
+                'kb:status': 'proposed', 'kb:source_sha256': source['source_sha256'],
+                'tables': [{'url': table['table'], 'tableSchema': {'columns': [
+                    {'titles': column, 'kb:field': 'ignore'} for column in table['columns']]}}
+                    for table in source['tables']]}))
+        return self.build()
+
     def test_database_source_gives_a_row_file_and_no_passage(self):
         # Docling reads no structured source: kb/extract.py writes the row file OUT/rows/s.jsonl and the step spans
         # cuts no passage of the database source.
         self.add_database_source()
-        state = self.build()
+        state = self.write_ignore_map(self.build())
         self.assertEqual((state['status'], state['next']['step']), ('waiting', 'terms'))
+        self.assertEqual(state['records']['import']['rows']['s']['failed'], 0)
         self.assertFalse((self.out / 'docling' / 's.json').exists())
         locators = [line['locator'] for line in extract.read_row_file(self.out / 'rows' / 's.jsonl')]
         row = 'zarvo {"zarvo_nim":1}'
@@ -1074,7 +1060,9 @@ class BuildTest(unittest.TestCase):
         documents = {d['id']: d for d in state['next']['inputs']['documents']}
         entry = documents['s']
         self.assertEqual((entry['class'], entry['format'], entry['text'], entry['map'], entry['reason']),
-                         ('structured', None, None, None, build.ROW_FILE_REASON))
+                         ('structured', None, None, None, build.IMPORT_REASON))
+        self.assertIn(dict(edition_id='ed:s', file='s.sqlite3', reason=build.ROW_FILE_REASON, **{'class': 'structured'}),
+                      state['records']['verify-extraction']['without_text'])
         self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
                                                        'kept': []})
 
@@ -1095,6 +1083,7 @@ class BuildTest(unittest.TestCase):
 
     def test_build_with_a_database_source_reaches_the_status_complete(self):
         self.add_database_source()
+        self.write_ignore_map(self.build())
         state = self.complete_build()
         self.assertEqual(state['status'], 'complete')
         gate = json.loads((self.out / 'gate.json').read_text())
@@ -1165,7 +1154,7 @@ class GateStepTest(unittest.TestCase):
         """Write the marker file of each agent step and run the build after each marker. Only the first run after
         the step spans gets gate_options. Returns the last state."""
         build.build(self.db, self.listing, self.out, 1)
-        for number, step in enumerate(('terms', 'meanings', 'facts', 'checks')):
+        for number, step in enumerate(('terms', 'meanings', 'facts', 'link', 'checks')):
             (self.out / 'agent-done').mkdir(exist_ok=True)
             (self.out / 'agent-done' / f'{step}.json').write_text(json.dumps({'step': step, 'open_work': []}))
             state = build.build(self.db, self.listing, self.out, 1, **(gate_options if number == 0 else {}))

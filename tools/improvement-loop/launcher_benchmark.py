@@ -283,7 +283,7 @@ def prepare_pair(ctx, folder, check, probes):
         loop_sandbox.available()
     except loop_sandbox.SandboxUnavailable as error:
         raise ValueError(str(error)) from error
-    steps = {'terms', 'decision-review', 'meanings', 'facts', 'checks'}
+    steps = {'terms', 'decision-review', 'meanings', 'facts', 'link', 'checks'}
     plans = probe_plans(ctx.root, omit_missing=True)
     revisions, builds, suites, errors = {}, {}, {}, []
     for side in ('before', 'after'):

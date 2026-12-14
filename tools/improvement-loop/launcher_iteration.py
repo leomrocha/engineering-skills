@@ -12,7 +12,9 @@ LIMITS = {
     "builderRounds": 3, "pdfAgents": 8, "pdfPassesIteration": 3,
     "addSources": 3, "addPages": 60,
 }
-WAIT_STEPS = {"terms", "decision-review", "meanings", "facts", "checks"}
+WAIT_STEPS = {"terms", "decision-review", "meanings", "facts", "link", "checks"}
+# Step maps of kb/build.py: the agent writes the map files; the step has no marker file and no empty output.
+MAPS_STEP = "maps"
 UNIT = {"done": int, "open_work": int, "note": str, "error": str}
 CHANGE = {"changed": bool, "not_done": str, "note": str, "error": str}
 RULES = (
@@ -179,6 +181,22 @@ def iteration(ctx, index, round_number, launch=1, *, limits=None, add_sources=Tr
                     "Count outputs as done and remaining units as open_work."
                 )
                 agent(f"{step}-pass-{pdf_pass}-{item+1}", task)
+            continue
+        if step == MAPS_STEP:
+            visits[step] += 1
+            if visits[step] > 1:
+                end = "waits at maps a second time"
+                failures.append(f"{end}: a map waits for the user (kb:status reviewed) or breaks a rule of the map file")
+                break
+            task = (
+                f"Read {info('--next')}. Verify next.step is maps. "
+                "Follow skills/knowledge-curation/agents/maps.md for each entry of next.inputs.maps. "
+                "Write each map file at the path of its entry only. "
+                "Return done=1 when each map file of next.inputs.maps exists and holds kb:status proposed or reviewed; "
+                "count the other entries as open_work."
+            )
+            if not agent("step-maps", task)["done"]:
+                failures.append("maps: agent wrote no map")
             continue
         if step not in WAIT_STEPS:
             end = f"waits at {step}"

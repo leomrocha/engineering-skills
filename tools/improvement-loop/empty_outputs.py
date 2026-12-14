@@ -5,7 +5,9 @@ SELECTOR is kb:NAME or index:I (the index of a target).
 The agents of the step ran one time. The command writes an output file without records for each decision-review batch
 without output file, and the marker file of the step when it does not exist. The build then records each remaining
 item as open work of build-state.json and continues. The command replaces no file and deletes none. It writes nothing
-for the steps pdf and pdf-recovery: a window without output stays open."""
+for the steps pdf and pdf-recovery: a window without output stays open. It writes nothing for step maps: the step has
+no marker file, and only a map file with kb:status proposed or reviewed ends the step (kb/table_import.py
+map_blocks)."""
 import json
 from pathlib import Path
 import re
@@ -14,7 +16,7 @@ import sys
 from common import ROOT, emit, read_json, select
 
 
-AGENT_STEPS = {'terms', 'decision-review', 'meanings', 'facts', 'checks'}
+AGENT_STEPS = {'terms', 'decision-review', 'meanings', 'facts', 'link', 'checks'}
 
 
 def empty_outputs(out, nxt):

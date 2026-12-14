@@ -31,8 +31,8 @@ WORK = settings.path('IMPROVEMENT_LOOP_WORK', 'tmp/improvement-loop')
 RUN_CONFIG = settings.path('IMPROVEMENT_LOOP_RUN_CONFIG', 'tools/improvement-loop/run-config.json')
 HELD_OUT = settings.path('IMPROVEMENT_LOOP_HELD_OUT', '_local/held-out')
 BUILD_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans',
-               'load', 'verify-extraction', 'rdfimport', 'clear-derived', 'terms', 'decision-review', 'meanings',
-               'facts', 'checks', 'load-owl2rl', 'reason', 'gate']
+               'load', 'verify-extraction', 'maps', 'import', 'clear-derived', 'terms', 'decision-review',
+               'meanings', 'facts', 'link', 'checks', 'load-owl2rl', 'reason', 'gate']
 
 
 def read_json(path, default=None):
