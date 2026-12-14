@@ -1057,31 +1057,28 @@ class BuildTest(unittest.TestCase):
         acquire.write_source_list(self.listing, entries)
         return path
 
-    def test_database_source_gives_one_passage_per_row_with_the_row_locator(self):
+    def test_database_source_gives_a_row_file_and_no_passage(self):
+        # Docling reads no structured source: kb/extract.py writes the row file OUT/rows/s.jsonl and the step spans
+        # cuts no passage of the database source.
         self.add_database_source()
         state = self.build()
         self.assertEqual((state['status'], state['next']['step']), ('waiting', 'terms'))
-        text = self.out / 'docling' / 's.json'
-        spans = passages.spans(text, 'docling')[1]
+        self.assertFalse((self.out / 'docling' / 's.json').exists())
+        locators = [line['locator'] for line in extract.read_row_file(self.out / 'rows' / 's.jsonl')]
         row = 'zarvo {"zarvo_nim":1}'
-        self.assertIn(row, [span['locator'] for span in spans])
+        self.assertEqual(locators.count(row), 1)
         with closing(ontology.open_db(self.db, 'read')) as db:
-            stored = [locator for locator, in db.execute(
-                "SELECT locator FROM src_source_passage WHERE section_id='sec:s' ORDER BY passage_id")]
-        self.assertEqual(stored, [span['locator'] for span in spans])
-        self.assertEqual(stored.count(row), 1)
-        today = date.today().isoformat()
-        self.assertEqual(self.extraction_records()['ed:s'], ('kb/passages.py', 'cut --format docling',
-                                                            acquire.sha256_file(text), len(spans), today))
+            stored = db.execute("SELECT count(*) FROM src_source_passage WHERE section_id='sec:s'").fetchone()[0]
+        self.assertEqual(stored, 0)
+        self.assertNotIn('ed:s', self.extraction_records())
         documents = {d['id']: d for d in state['next']['inputs']['documents']}
         entry = documents['s']
-        self.assertEqual((entry['class'], entry['format'], entry['text']), ('docling', 'docling', str(text)))
-        mapping = json.loads(Path(entry['map']).read_text())
-        self.assertEqual(sorted(mapping), sorted(span['key'] for span in spans))
+        self.assertEqual((entry['class'], entry['format'], entry['text'], entry['map'], entry['reason']),
+                         ('structured', None, None, None, build.ROW_FILE_REASON))
         self.assertEqual(state['records']['extract'], {'database_gaps': {}, 'extracted': ['a', 'b', 'c', 's'],
                                                        'kept': []})
 
-    def test_build_stores_every_row_across_the_former_limit(self):
+    def test_build_stores_every_row_across_the_former_limit_in_the_row_file(self):
         rows = 10001
         self.add_database_source(
             'CREATE TABLE plindor (plindor_n INTEGER PRIMARY KEY, vesk TEXT);\n'
@@ -1090,9 +1087,8 @@ class BuildTest(unittest.TestCase):
         state = self.build()
         gaps = state['records']['extract']['database_gaps']
         self.assertEqual(gaps, {})
-        with closing(ontology.open_db(self.db, 'read')) as db:
-            locators = [row[0] for row in db.execute(
-                "SELECT locator FROM src_source_passage WHERE section_id='sec:s' AND locator LIKE 'plindor {%'")]
+        locators = [line['locator'] for line in extract.read_row_file(self.out / 'rows' / 's.jsonl')
+                    if line['table'] == 'plindor']
         self.assertCountEqual(locators, ['plindor {"plindor_n":%d}' % i for i in range(1, rows + 1)])
         stored = json.loads((self.out / 'build-state.json').read_text())
         self.assertEqual(stored['records']['extract'], state['records']['extract'])
@@ -1102,7 +1098,7 @@ class BuildTest(unittest.TestCase):
         state = self.complete_build()
         self.assertEqual(state['status'], 'complete')
         gate = json.loads((self.out / 'gate.json').read_text())
-        self.assertIn('s', gate['source']['quote_check']['documents'])
+        self.assertNotIn('s', gate['source']['quote_check']['documents'])
 
     def test_command_without_db_fails(self):
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), '--source-list',

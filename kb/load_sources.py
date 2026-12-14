@@ -12,9 +12,10 @@ Steps (all run by default, in this order):
               Write, for each file, a span map (OUT/spans/NAME.spans.json: locator, anchor, key, offsets, normalized
               line range, page, SHA-256 per span) and a passage map (OUT/spans/maps/ID.json: span key -> passage ID;
               ID: the id of the entry of the source list). The locator of a span is the value of the meta key
-              `source__locator` of its section header when the header holds it (for example a database row
-              `part {"part_id":7}`), else the document item reference of the header plus the page (for example
-              `#/texts/12 p.3`); the anchor is the reference. Write the map index OUT/spans/maps/_index.json: ID -> root, file, format, heading, text, text_sha256 and
+              `source__locator` of its section header when the header holds it (a DoclingDocument file of a
+              database source of an earlier version of kb/extract.py holds the key, for example
+              `part {"part_id":7}`; kb/extract.py now writes a row file for a database source), else the
+              document item reference of the header plus the page (for example `#/texts/12 p.3`); the anchor is the reference. Write the map index OUT/spans/maps/_index.json: ID -> root, file, format, heading, text, text_sha256 and
               span_count. root is MAP_ROOT (`out`), the name of the --out folder; file is the DoclingDocument file
               relative to that folder (docling/NAME). kb/ontology.py gate reads this index with the parameters
               --maps-index OUT/spans/maps/_index.json and --map-root out=OUT. The files hold offsets and digests, no

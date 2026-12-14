@@ -80,7 +80,8 @@ Formats:
             anchor is the document item reference of the header (for example '#/texts/12'); locator is that
             reference plus ' p.N' with the page N. Each span of the output also holds `page`. When the header
             item holds the meta key source__locator (LOCATOR_META) with a non-empty string, that string is the
-            locator; anchor, page and key stay the document item reference (kb/extract.py writes the key for a
+            locator; anchor, page and key stay the document item reference (a DoclingDocument file of a database
+            source of an earlier version of kb/extract.py holds the key; kb/extract.py now writes a row file for a
             database source).
 PDF and scanned sources: kb/extract.py converts them to DoclingDocument JSON; use the docling format.
 

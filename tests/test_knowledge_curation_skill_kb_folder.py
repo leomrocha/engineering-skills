@@ -1,7 +1,8 @@
 """Section "Creating a knowledge base" of skills/knowledge-curation/SKILL.md: the 10 items, the 3 JSON examples with
 the readers of the code, a local file as a source, the licence sentence, the licence condition of the section
 "Observe an existing source in place", and the file list of kb/ONTOLOGY.md. Section "Build inputs", item 1: the
-suffixes and classes of kb/extract.py and the row locator of a database source. Section "Building an ontology",
+suffixes and classes of kb/extract.py, the rule that Docling reads no structured source and the row locator of a
+database source. Section "Building an ontology",
 item 1: the options --extractions and --rerun. Fixtures lie in a tempfile folder."""
 import json
 from pathlib import Path
@@ -26,6 +27,12 @@ import load_sources  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import skillcheck  # noqa: E402
+
+# Rule of the scope of Docling: the skill, kb/EXTRACT.md, kb/ONTOLOGY.md and the module text of kb/extract.py and
+# kb/build.py state it.
+DOCLING_RULE = 'Docling reads text documents, image documents and PDF files only.'
+STRUCTURED_RULE = ('A structured source gets no Docling representation: RDF, CSV, TSV, XML, XLS, XLSX, other '
+                   'spreadsheets, Parquet and SQLite files.')
 
 
 def section(text, heading):
@@ -168,8 +175,8 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
     def test_suffix_classes_of_the_source_item_equal_the_classes_of_the_code(self):
         pairs = ([(suffix, 'docling') for suffix in extract.DOCLING_SUFFIXES]
                  + [(suffix, 'structured') for suffix in extract.STRUCTURED]
-                 + [(suffix, 'docling') for suffix in extract.DATABASE_SUFFIXES]
-                 + [(suffix, 'docling') for suffix in extract.TABLE_SUFFIXES])
+                 + [(suffix, 'structured') for suffix in extract.DATABASE_SUFFIXES]
+                 + [(suffix, 'structured') for suffix in extract.TABLE_SUFFIXES])
         for suffix, kind in pairs:
             self.assertEqual(extract.entry_class(Path('x' + suffix)), kind, suffix)
             self.assertIn(f'`{suffix}`', self.source_item)
@@ -204,9 +211,9 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
             self.assertFalse(result['downloaded'])
             manifest = extract.main(source_list, folder / 'out')
             entry = manifest['files'][0]
-            self.assertEqual(entry['class'], 'docling')
-            _, spans = passages.spans(folder / 'out' / entry['docling'], 'docling')
-        locators = [span['locator'] for span in spans]
+            self.assertEqual((entry['class'], entry['docling']), ('structured', None))
+            locators = [line['locator'] for line in extract.read_row_file(folder / 'out' / entry['rows'])]
+            self.assertFalse(any((folder / 'out' / 'docling').iterdir()))
         row = 'zorbel ' + json.dumps({'zorbel_nr': 7}, separators=(',', ':'))
         self.assertIn(row, locators)
         self.assertIn('flonk ' + json.dumps({'rowid': 1}, separators=(',', ':')), locators)
@@ -215,8 +222,22 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
         self.assertIn('plimb', entry['database_gaps']['tables_with_null_key'])
         for key in entry['database_gaps']:
             self.assertIn(f'`{key}`', self.source_item)
-        self.assertEqual(locators[0], extract.DATABASE_LOCATOR)
-        self.assertIn(f'`{extract.DATABASE_LOCATOR}`', self.source_item)
+        self.assertIn('`rows/ID.jsonl`', self.source_item)
+        self.assertNotIn('`(database)`', self.source_item)
+
+    def test_rule_of_the_docling_scope_stands_in_the_skill_the_texts_and_the_code(self):
+        self.assertIn(DOCLING_RULE, self.source_item)
+        self.assertIn(STRUCTURED_RULE, self.source_item)
+        for path in (ROOT / 'kb' / 'EXTRACT.md', ONTOLOGY_TEXT, ROOT / 'kb' / 'CODE-RECORD.md'):
+            self.assertIn(DOCLING_RULE, path.read_text(encoding='utf-8'), path.name)
+        for module in (extract, build):
+            self.assertIn('Docling reads text documents, image documents and PDF files only',
+                          ' '.join(module.__doc__.split()), module.__name__)
+        self.assertIn(DOCLING_RULE, ' '.join(extract.entry_class.__doc__.split()) + ' ' +
+                      ' '.join((ROOT / 'kb' / 'extract.py').read_text(encoding='utf-8').split()))
+        for suffix in extract.DATABASE_SUFFIXES + extract.TABLE_SUFFIXES:
+            self.assertEqual(extract.entry_class(Path('x' + suffix)), 'structured', suffix)
+            self.assertNotIn(suffix, extract.DOCLING_SUFFIXES)
 
     def test_build_command_names_the_options_extractions_and_rerun(self):
         command = build_item(self.text, 1)
@@ -243,8 +264,9 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
         build_text = '\n'.join(section(ONTOLOGY_TEXT.read_text(encoding='utf-8'), '## Build from a source list'))
         for suffix in extract.DATABASE_SUFFIXES:
             self.assertIn(f'`{suffix}`', build_text)
-        self.assertIn('database source of the class `docling`', build_text)
-        self.assertIn('`docling/<id>.json`', build_text)
+        self.assertIn('database source of the class `structured`', build_text)
+        self.assertIn('`rows/<id>.jsonl`', build_text)
+        self.assertIn(DOCLING_RULE, build_text)
 
 
 if __name__ == '__main__':

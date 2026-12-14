@@ -173,15 +173,50 @@ class ExtractKeepTest(unittest.TestCase):
         acquire.write_source_list(listing, [dict(id="dbx", path="src/a.sqlite3")])
         out = self.tmp / "out"
         first = extract.main(listing, out)
-        before = file_state(out / "docling" / "dbx.json")
-        with mock.patch.object(extract, "database_document", wraps=extract.database_document) as reader:
+        before = file_state(out / "rows" / "dbx.jsonl")
+        with mock.patch.object(extract, "database_rows", wraps=extract.database_rows) as reader:
             second = extract.main(listing, out)
         self.assertEqual(reader.call_count, 0)
         self.assertEqual((second["extracted"], second["kept"]), ([], ["dbx"]))
         earlier, kept = first["files"][0], second["files"][0]
         self.assertEqual((kept["database"], kept["database_gaps"]), (earlier["database"], earlier["database_gaps"]))
-        self.assertEqual((kept["docling"], kept["docling_sha256"]), (earlier["docling"], earlier["docling_sha256"]))
-        self.assertEqual(file_state(out / "docling" / "dbx.json"), before)
+        self.assertEqual((kept["rows"], kept["rows_sha256"]), (earlier["rows"], earlier["rows_sha256"]))
+        self.assertIsNone(kept["docling"])
+        self.assertEqual(file_state(out / "rows" / "dbx.jsonl"), before)
+
+    def database_source(self):
+        """Write the database of FIXTURE_A as src/a.sqlite3 and a source list with the id dbx. Returns (listing, out,
+        manifest of a first run)."""
+        (self.tmp / "src").mkdir()
+        make_database(FIXTURE_A, self.tmp / "src" / "a.sqlite3")
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="dbx", path="src/a.sqlite3")])
+        out = self.tmp / "out"
+        return listing, out, extract.main(listing, out)
+
+    def test_earlier_docling_entry_of_a_database_source_gets_a_new_read_into_a_row_file(self):
+        listing, out, manifest = self.database_source()
+        entry = manifest["files"][0]
+        document = out / "docling" / "dbx.json"
+        document.write_text('{"texts":[]}', encoding="utf-8")
+        for key in ("rows", "rows_sha256"):
+            entry.pop(key)
+        entry.update({"class": "docling", "docling": "docling/dbx.json",
+                      "docling_sha256": extract.sha256_file(document)})
+        extract.write_json(out / "manifest.json", manifest)
+        again = extract.main(listing, out)
+        self.assertEqual((again["extracted"], again["kept"]), (["dbx"], []))
+        entry = again["files"][0]
+        self.assertEqual((entry["class"], entry["docling"], entry["rows"]), ("structured", None, "rows/dbx.jsonl"))
+        self.assertEqual(entry["rows_sha256"], extract.sha256_file(out / "rows" / "dbx.jsonl"))
+
+    def test_database_row_file_moved_aside_gives_a_new_read(self):
+        listing, out, first = self.database_source()
+        shutil.move(out / "rows" / "dbx.jsonl", self.aside / "dbx.jsonl")
+        again = extract.main(listing, out)
+        self.assertEqual((again["extracted"], again["kept"]), (["dbx"], []))
+        self.assertEqual((out / "rows" / "dbx.jsonl").read_bytes(), (self.aside / "dbx.jsonl").read_bytes())
+        self.assertEqual(again["files"][0]["rows_sha256"], first["files"][0]["rows_sha256"])
 
     def test_extractions_folder_gets_the_new_file_only_and_a_missing_location_again(self):
         listing, out = make_sources(self.tmp, with_pdf=False)

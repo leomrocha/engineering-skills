@@ -1,5 +1,6 @@
-"""Tests of the readers of table sources in kb/extract.py (table_document): CSV, TSV, XLSX, XLS, Parquet, ClaML XML and
-.tabs files. Each test writes its synthetic file at test time in a temporary folder."""
+"""Tests of the readers of table sources in kb/extract.py (table_rows): CSV, TSV, XLSX, XLS, Parquet, ClaML XML and
+.tabs files. Each reader writes a row file OUT/rows/ID.jsonl and no DoclingDocument file. Each test
+writes its synthetic file at test time in a temporary folder."""
 import json
 import struct
 import sys
@@ -14,7 +15,6 @@ sys.path.insert(0, str(ROOT / "kb"))
 
 import acquire  # noqa: E402
 import extract  # noqa: E402
-import passages  # noqa: E402
 
 CLAML = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE ClaML SYSTEM "ClaML.dtd">
@@ -113,31 +113,40 @@ class ExtractTablesTest(unittest.TestCase):
         path = self.out / extract.EXTRACT_LOG
         return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
 
+    def rows(self):
+        """The lines of the row file OUT/rows/t0.jsonl as dicts."""
+        return list(extract.read_row_file(self.out / "rows" / "t0.jsonl"))
+
     def check(self, name, tables, locators, row_locator, row_lines):
-        """Run main on the file src/NAME, then check the class, the table list, the locators (in document order), the
-        text of one row and the keep rule of a second run. Returns the manifest entry."""
+        """Run main on the file src/NAME, then check the class, the row file, the absence of a DoclingDocument file,
+        the table list, the locators (in file order), the columns of one row and the keep rule of a second run.
+        row_lines: the lines COLUMN: VALUE of the row. Returns the manifest entry."""
         manifest = self.run_main([name])
         self.assertEqual(self.log_lines(), [])
         entry = manifest["files"][0]
-        self.assertEqual(entry["class"], "docling")
-        self.assertEqual(entry["docling"], "docling/t0.json")
-        document = self.out / entry["docling"]
-        self.assertEqual(entry["docling_sha256"], extract.sha256_file(document))
-        self.assertIn("docling-core", entry["tools"])
-        self.assertEqual(entry["table"], [{"table": table, "rows": rows, "read": rows} for table, rows in tables])
-        text, spans = passages.spans(document, "docling")
-        found = [span["locator"] for span in spans]
-        self.assertEqual(found[0], extract.TABLE_LOCATOR)
+        self.assertEqual(entry["class"], "structured")
+        self.assertIsNone(entry["docling"])
+        self.assertNotIn("docling_sha256", entry)
+        self.assertFalse((self.out / "docling" / "t0.json").exists())
+        self.assertEqual(entry["rows"], "rows/t0.jsonl")
+        row_file = self.out / entry["rows"]
+        self.assertEqual(entry["rows_sha256"], extract.sha256_file(row_file))
+        self.assertNotIn("docling-core", entry["tools"])
+        self.assertEqual([{key: table[key] for key in ("table", "rows", "read")} for table in entry["table"]],
+                         [{"table": table, "rows": rows, "read": rows} for table, rows in tables])
+        lines = self.rows()
+        self.assertTrue(all(sorted(line) == ["columns", "locator", "table"] for line in lines))
+        found = [line["locator"] for line in lines]
         self.assertEqual([locator for locator in found if locator in locators], locators)
-        self.assertEqual(len(spans), 1 + len(tables) + sum(rows for _, rows in tables))
-        row = next(span for span in spans if span["locator"] == row_locator)
-        self.assertEqual(text[row["start"]:row["end"]].split("\n"), [row_locator] + row_lines + [""])
-        data = json.loads(document.read_text())
-        self.assertEqual(data["body"]["children"], [{"$ref": f"#/texts/{i}"} for i in range(len(data["texts"]))])
-        before = (document.read_bytes(), document.stat().st_mtime_ns)
+        self.assertEqual(len(lines), sum(rows for _, rows in tables))
+        self.assertEqual([line["table"] for line in lines],
+                         [table for table, rows in tables for _ in range(rows)])
+        row = next(line for line in lines if line["locator"] == row_locator)
+        self.assertEqual(row["columns"], [line.split(": ", 1) for line in row_lines])
+        before = (row_file.read_bytes(), row_file.stat().st_mtime_ns)
         second = self.run_main([name])
         self.assertEqual((second["extracted"], second["kept"]), ([], ["t0"]))
-        self.assertEqual((document.read_bytes(), document.stat().st_mtime_ns), before)
+        self.assertEqual((row_file.read_bytes(), row_file.stat().st_mtime_ns), before)
         return entry
 
     def check_broken(self, name, data):
@@ -149,6 +158,7 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertEqual([(line["id"], line["status"]) for line in lines], [("t0", "invalid-source")])
         self.assertTrue(lines[0]["reason"].startswith("read failed: "), lines[0]["reason"])
         self.assertFalse((self.out / "docling" / "t0.json").exists())
+        self.assertFalse((self.out / "rows" / "t0.jsonl").exists())
         return lines[0]["reason"]
 
     def test_csv_reader_finds_the_separator_and_numbers_the_data_rows(self):
@@ -158,8 +168,7 @@ class ExtractTablesTest(unittest.TestCase):
                            ['quarx.csv {"row":1}', 'quarx.csv {"row":3}', 'quarx.csv {"row":4}'],
                            'quarx.csv {"row":3}', ["code: B", "label: Beta; two", "note: n"])
         self.assertEqual(entry["tools"]["csv"], extract.platform.python_version())
-        text = (self.out / "docling" / "t0.json").read_text()
-        self.assertIn("column 3: x", text)
+        self.assertIn(["column 3", "x"], self.rows()[0]["columns"])
 
     def test_tsv_reader_uses_the_tab_separator(self):
         (self.src / "quarx.tsv").write_text("code\tlabel\nA\tAlpha, first\nB\tBeta\n", encoding="utf-8")
@@ -185,7 +194,7 @@ class ExtractTablesTest(unittest.TestCase):
         other.append(["only"])
         book.save(self.src / "quarx.xlsx")
         entry = self.check("quarx.xlsx", [("Feuil A", 2), ("Feuil B", 0)],
-                           ['Feuil A {"row":3}', 'Feuil A {"row":5}', "Feuil B"],
+                           ['Feuil A {"row":3}', 'Feuil A {"row":5}'],
                            'Feuil A {"row":3}', ["code: A", "date: 2030-01-02T00:00:00", "column 3: 5"])
         self.assertEqual(entry["tools"]["openpyxl"], openpyxl.__version__)
 
@@ -206,15 +215,14 @@ class ExtractTablesTest(unittest.TestCase):
         book.save(self.src / "quarx.xlsx")
         self.check("quarx.xlsx", [("Data", 2)], ['Data {"row":2}', 'Data {"row":3}'], 'Data {"row":2}',
                    ["code: A", "value: 1"])
-        document = json.loads((self.out / "docling" / "t0.json").read_text())
-        self.assertIn("not read: chartsheet Chart", document["texts"][1]["text"].split("\n"))
+        self.assertIn("not read: chartsheet Chart", extract.read_manifest(self.out)["files"][0]["notes"])
 
     def test_xls_reader_reads_a_biff8_workbook_with_the_sheet_row_numbers(self):
         (self.src / "quarx.xls").write_bytes(biff_workbook([
             ("Feuil A", [(0, 0, "code"), (0, 1, "value"), (1, 0, "A"), (1, 1, 5.0), (3, 0, "B"), (3, 1, 2.5)]),
             ("Feuil B", [(0, 0, "only")])]))
         entry = self.check("quarx.xls", [("Feuil A", 2), ("Feuil B", 0)],
-                           ['Feuil A {"row":2}', 'Feuil A {"row":4}', "Feuil B"],
+                           ['Feuil A {"row":2}', 'Feuil A {"row":4}'],
                            'Feuil A {"row":4}', ["code: B", "value: 2.5"])
         self.assertIn("xlrd", entry["tools"])
 
@@ -244,11 +252,9 @@ class ExtractTablesTest(unittest.TestCase):
                                ['quarx.parquet {"row":1}', 'quarx.parquet {"row":3}', 'quarx.parquet {"row":5}'],
                                'quarx.parquet {"row":1}', ["code: A", "depth: 1", 'names: ["a1", "a2"]'])
         self.assertEqual(entry["tools"]["pyarrow"], pyarrow.__version__)
-        text, spans = passages.spans(self.out / "docling" / "t0.json", "docling")
-        header = next(span for span in spans if span["locator"] == "quarx.parquet")
-        self.assertIn("depth: int64", text[header["start"]:header["end"]])
-        empty = next(span for span in spans if span["locator"] == 'quarx.parquet {"row":3}')
-        self.assertEqual(text[empty["start"]:empty["end"]], 'quarx.parquet {"row":3}\n')
+        self.assertIn("depth: int64", entry["table"][0]["header"])
+        empty = next(line for line in self.rows() if line["locator"] == 'quarx.parquet {"row":3}')
+        self.assertEqual(empty["columns"], [])
 
     def test_broken_parquet_file_gets_the_invalid_source_mark(self):
         self.check_broken("broken.parquet", b"PAR1 no row group PAR1")
@@ -263,10 +269,8 @@ class ExtractTablesTest(unittest.TestCase):
                             "Rubric preferred (xx): Blent2 fever", "Rubric exclusion (xx): grue fever (Q11+)",
                             "Rubric note (xx): First part. Second part."])
         self.assertIn("xml.etree.ElementTree", entry["tools"])
-        document = json.loads((self.out / "docling" / "t0.json").read_text())
-        summary = document["texts"][1]["text"].split("\n")
-        self.assertIn("Title: Quarx classification 7 (date 2030-01-01, name QRX, version 7)", summary)
-        self.assertIn("Meta lang: xx", summary)
+        self.assertIn("Title: Quarx classification 7 (date 2030-01-01, name QRX, version 7)", entry["notes"])
+        self.assertIn("Meta lang: xx", entry["notes"])
 
     def test_xml_file_without_the_claml_root_is_unsupported(self):
         (self.src / "other.xml").write_text("<root><Class code='A'/></root>", encoding="utf-8")
@@ -302,13 +306,92 @@ class ExtractTablesTest(unittest.TestCase):
         self.run_main(["quarx.csv"])
         manifest = extract.read_manifest(self.out)
         entry = manifest["files"][0]
-        for key in ("docling", "docling_sha256", "table", "tools"):
+        for key in ("rows", "rows_sha256", "table", "tools", "notes"):
             entry.pop(key)
         entry["class"] = "unsupported"
         extract.write_json(self.out / "manifest.json", manifest, 2)
         again = self.run_main(["quarx.csv"])
         self.assertEqual((again["extracted"], again["kept"]), (["t0"], []))
-        self.assertEqual(again["files"][0]["class"], "docling")
+        self.assertEqual(again["files"][0]["class"], "structured")
+
+    def test_earlier_docling_entry_of_a_table_source_gets_a_new_read_into_a_row_file(self):
+        (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
+        self.run_main(["quarx.csv"])
+        manifest = extract.read_manifest(self.out)
+        entry = manifest["files"][0]
+        document = self.out / "docling" / "t0.json"
+        document.write_text('{"texts":[]}', encoding="utf-8")
+        for key in ("rows", "rows_sha256", "notes"):
+            entry.pop(key)
+        entry.update({"class": "docling", "docling": "docling/t0.json",
+                      "docling_sha256": extract.sha256_file(document)})
+        extract.write_json(self.out / "manifest.json", manifest, 2)
+        again = self.run_main(["quarx.csv"])
+        self.assertEqual((again["extracted"], again["kept"]), (["t0"], []))
+        entry = again["files"][0]
+        self.assertEqual((entry["class"], entry["docling"], entry["rows"]), ("structured", None, "rows/t0.jsonl"))
+        self.assertEqual([line["columns"] for line in self.rows()], [[["code", "A"]]])
+
+    def test_build_step_rdfimport_takes_the_rdf_sources_only(self):
+        import build
+        (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
+        (self.src / "quarx.ttl").write_text("<http://example.org/a> <http://example.org/b> \"c\" .\n",
+                                            encoding="utf-8")
+        listing = write_list(self.tmp, [dict(id="t0", path="src/quarx.csv"), dict(id="t1", path="src/quarx.ttl")])
+        manifest = extract.main(listing, self.out)
+        entries = {entry["id"]: entry for entry in manifest["files"]}
+        self.assertEqual([entries[key]["class"] for key in ("t0", "t1")], ["structured", "structured"])
+        self.assertEqual((extract.rdf_entry(entries["t0"]), extract.row_entry(entries["t0"])), (False, True))
+        self.assertEqual((extract.rdf_entry(entries["t1"]), extract.row_entry(entries["t1"])), (True, False))
+        self.assertNotIn("rows", entries["t1"])
+        chosen = build.structured_sources(self.out, acquire.read_source_list(listing))
+        self.assertEqual([entry["id"] for entry in chosen], ["t1"])
+        self.assertEqual(build.review_texts(self.out, listing).keys(), {"doc:t1"})
+
+    def test_build_gives_the_row_file_reason_to_a_table_source_in_verify_extraction_and_terms(self):
+        # A .ttl entry needs the steps load and rdfimport before verify_extractions; the test of
+        # build.structured_sources covers the RDF side of the class structured.
+        import build
+        import ontology
+        (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
+        listing = write_list(self.tmp, [dict(id="t0", path="src/quarx.csv")])
+        extract.main(listing, self.out)
+        db = self.tmp / "kb.sqlite3"
+        ontology.open_db(db, "init").close()
+        result = build.verify_extractions(db, self.out, listing, on="2030-01-01")
+        self.assertEqual(result["editions"], {})
+        self.assertEqual([(line["edition_id"], line["class"], line["reason"]) for line in result["without_text"]],
+                         [("ed:t0", "structured", build.ROW_FILE_REASON)])
+        documents = build.term_documents(self.out, listing, db)
+        self.assertEqual([(d["id"], d["text"], d["format"], d["map"], d["reason"]) for d in documents],
+                         [("t0", None, None, None, build.ROW_FILE_REASON)])
+
+    def test_moved_row_file_gives_a_new_read(self):
+        (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
+        self.run_main(["quarx.csv"])
+        (self.out / "rows" / "t0.jsonl").unlink()
+        again = self.run_main(["quarx.csv"])
+        self.assertEqual((again["extracted"], again["kept"]), (["t0"], []))
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_row_file_holds_a_repeated_column_name(self):
+        (self.src / "quarx.csv").write_text("code,code\nA,B\n", encoding="utf-8")
+        self.run_main(["quarx.csv"])
+        self.assertEqual(self.rows()[0]["columns"], [["code", "A"], ["code", "B"]])
+
+    def test_table_reader_imports_no_docling_module(self):
+        import ast
+        tree = ast.parse((ROOT / "kb" / "extract.py").read_text(encoding="utf-8"))
+        names = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+        readers = ["table_rows", "database_rows", "write_row_file"] + [function.__name__ for function
+                                                                       in extract.TABLE_READERS.values()]
+        for name in readers:
+            for node in ast.walk(names[name]):
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    modules = [alias.name for alias in node.names] + [getattr(node, "module", None) or ""]
+                    self.assertFalse(any("docling" in module for module in modules), name)
+                elif isinstance(node, ast.Name):
+                    self.assertNotIn("docling", node.id.lower(), name)
 
     def test_output_write_error_gets_the_reason_table_output_failed(self):
         (self.src / "quarx.csv").write_text("code\nA\n", encoding="utf-8")
@@ -357,7 +440,7 @@ class ExtractTablesTest(unittest.TestCase):
 
     def test_row_failure_keeps_the_previous_file_and_a_second_run_reads_the_source_again(self):
         (self.src / "quarx.csv").write_text("code\nA\nB\nC\n", encoding="utf-8")
-        target = self.out / "docling" / "t0.json"
+        target = self.out / "rows" / "t0.jsonl"
         target.parent.mkdir(parents=True)
         target.write_text('{"previous":true}')
         original = extract._row_locator
@@ -374,7 +457,8 @@ class ExtractTablesTest(unittest.TestCase):
         self.assertIn("read failed: table quarx.csv, 1 of 3 rows: interrupted", self.log_lines()[0]["reason"])
         manifest = self.run_main(["quarx.csv"])
         self.assertEqual(manifest["extracted"], ["t0"])
-        self.assertEqual(manifest["files"][0]["table"], [{"table": "quarx.csv", "rows": 3, "read": 3}])
+        self.assertEqual(manifest["files"][0]["table"], [{"table": "quarx.csv", "rows": 3, "read": 3,
+                                                          "header": ["columns: code", 'separator: ","']}])
 
     def test_keep_rule_reads_again_a_table_entry_with_fewer_rows_read_than_rows(self):
         (self.src / "quarx.tsv").write_text("code\nA\nB\n", encoding="utf-8")
@@ -384,11 +468,12 @@ class ExtractTablesTest(unittest.TestCase):
         extract.write_json(self.out / "manifest.json", manifest, 2)
         again = self.run_main(["quarx.tsv"])
         self.assertEqual((again["extracted"], again["kept"]), (["t0"], []))
-        self.assertEqual(again["files"][0]["table"], [{"table": "quarx.tsv", "rows": 2, "read": 2}])
+        self.assertEqual(again["files"][0]["table"], [{"table": "quarx.tsv", "rows": 2, "read": 2,
+                                                       "header": ["columns: code", 'separator: "\\t"']}])
 
     def test_entry_class_of_a_table_suffix_reads_no_file(self):
         for name in ("a.csv", "b.TSV", "c.xlsx", "d.xls", "e.parquet", "f.tabs", "g.xml"):
-            self.assertEqual(extract.entry_class(self.tmp / "missing" / name), "docling")
+            self.assertEqual(extract.entry_class(self.tmp / "missing" / name), "structured")
 
 
 if __name__ == "__main__":
