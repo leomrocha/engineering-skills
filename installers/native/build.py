@@ -2,13 +2,21 @@
 import argparse
 import json
 from pathlib import Path
+import shlex
 import shutil
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'engineering-skills'
 LAUNCH = ROOT / 'installers/native/launch.py'
-ROUTER = Path(__file__).with_name('router.md')
+ROUTER = 'skills/engineering-router/SKILL.md'
+# Claude Code runs this script at session start and adds its output to the context: the router loads before any other
+# skill of the package. Format: hooks/hooks.json and hookSpecificOutput.additionalContext of a SessionStart hook.
+SESSION_START = '''import json, os, pathlib
+router = pathlib.Path(os.environ['CLAUDE_PLUGIN_ROOT'], %r)
+print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart',
+                                         'additionalContext': router.read_text(encoding='utf-8')}}))
+''' % ROUTER
 
 
 def json_file(path, value):
@@ -54,9 +62,15 @@ def build(destination, host):
             target = plugin / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT/path, target)
-        router = plugin / 'skills/engineering-router/SKILL.md'
-        router.parent.mkdir(parents=True)
-        shutil.copyfile(ROUTER, router)
+        if not (plugin / ROUTER).is_file():
+            raise ValueError(f'router skill missing from the package files: {ROUTER}')
+        if host == 'claude':
+            (plugin / 'hooks').mkdir()
+            (plugin / 'hooks/session_start.py').write_text(SESSION_START, encoding='utf-8')
+            json_file(plugin / 'hooks/hooks.json', dict(hooks=dict(SessionStart=[dict(hooks=[dict(
+                type='command', command=' '.join(
+                    ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', shlex.quote(str(ROOT)),
+                     'python', '-B', '"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"']))])])))
         stage.rename(destination)
     return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'])
 

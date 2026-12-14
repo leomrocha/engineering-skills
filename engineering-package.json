@@ -43,7 +43,7 @@
     "installers/native/README.md",
     "installers/native/build.py",
     "installers/native/launch.py",
-    "installers/native/router.md",
+    "skills/engineering-router/SKILL.md",
     "installers/multiclient/CANDIDATE.json",
     "installers/multiclient/DESIGN-CONTRACT.md",
     "installers/multiclient/README.md",
@@ -2626,6 +2626,13 @@
       "on_request": [
         "engineering-controlled-language"
       ]
+    },
+    {
+      "id": "engineering-router",
+      "name": "Engineering router",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/engineering-router/SKILL.md"
     }
   ],
   "profile_procedure": "skills/engineering-discussion/SKILL.md"

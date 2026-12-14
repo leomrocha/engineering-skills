@@ -29,6 +29,18 @@ class NativeMarketplace(unittest.TestCase):
                 for name in ('engineering-router', 'engineering-writing', 'knowledge-curation', 'knowledge-search'):
                     self.assertTrue((plugin/'skills'/name/'SKILL.md').is_file())
                 self.assertTrue((plugin/'profiles/README.md').is_file())
+                hook = plugin/'hooks/hooks.json'
+                self.assertEqual(hook.is_file(), host == 'claude')
+                if host == 'claude':
+                    command = json.loads(hook.read_text())['hooks']['SessionStart'][0]['hooks'][0]['command']
+                    self.assertIn('session_start.py', command)
+                    # The shell runs the command string of hooks.json, as Claude Code does.
+                    output = subprocess.run(['/bin/sh', '-c', command], check=True, capture_output=True, text=True,
+                                            env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin))).stdout
+                    context = json.loads(output)['hookSpecificOutput']
+                    self.assertEqual(context['hookEventName'], 'SessionStart')
+                    self.assertEqual(context['additionalContext'],
+                                     (ROOT/'skills/engineering-router/SKILL.md').read_text(encoding='utf-8'))
                 self.assertFalse(list(dest.rglob('*.sqlite*')))
                 registrations.append(json.loads((plugin/'.mcp.json').read_text())['mcpServers']['engineering-knowledge'])
             self.assertEqual(*registrations)

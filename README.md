@@ -56,6 +56,7 @@ For direct profile routing from the repository root, use `uv run python -B scrip
 7. [Verified improvement](skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
 
 8. [Engineering controlled language](skills/engineering-controlled-language/SKILL.md) reviews authored English, runs located checks and inventories release review. See the [controlled-language operator guide](docs/controlled-language.md).
+9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other skills of the package and selects them for the request.
 
 The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 
