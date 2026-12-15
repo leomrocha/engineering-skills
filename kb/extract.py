@@ -48,7 +48,7 @@ Commands (the first argument; the default is extract):
         A database file with each table of KB_TABLES is a knowledge base of engineering-skills
         (is_knowledge_base): the manifest entry gets class `structured`, the key "knowledge_base": true and no row
         file. kb/build.py step import reads such a source as it is: no import and no merge.
-      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml: table sources (table_rows). The reader writes one row
+      .csv, .tsv, .xlsx, .xls, .parquet, .tabs, .xml, .json: table sources (table_rows). The reader writes one row
         file OUT/rows/<id>.jsonl (write_row_file), in the format of a database source. The manifest entry gets class
         `structured` and the keys rows, rows_sha256, tools (library and version), table (the list {table, rows,
         read, header}; header: the lines of the table, for example the column names or the schema text) and notes
@@ -78,6 +78,15 @@ Commands (the first argument; the default is extract):
           text of the child elements joined, Reference text kept). Another .xml file gets class `unsupported` and
           the key class_reason "no ClaML root element". The root check of a .xml file stops at the root element and
           accepts an entity declaration before it.
+        .json (generic reader, _json_tables, no fixed schema): a top-level list of objects gives one table named
+          after the file; a top-level object gives one table per list of objects that it holds (also in a nested
+          object), named after the dotted key path of the list. Each object of a list is one row, row locator
+          TABLE {"row":N}, N from 1. Columns: the dotted key path of each scalar value; a nested list gives one
+          column with its JSON text. Each other value of a top-level object gives one note line "PATH: TEXT". A
+          file without a list of objects gives no table and the note line "not read: no list of objects". A .json
+          file that does not parse gives the invalid source mark with the reason "read failed: ...". The code
+          import of the build reads a JSON source only through a map with kb:status reviewed
+          (kb/table_import.py JSON_SUFFIXES).
         An error of a reader gives the invalid source mark with the reason "read failed: ...". A write error of the
         row file gives the invalid source mark with the reason "table output failed: ...".
       Row file: JSON Lines, one line per row in table order and row order, with the keys table (the table name),
@@ -182,8 +191,8 @@ STRUCTURED = (".ttl", ".nt", ".owl", ".rdf")  # suffixes of an RDF source: kb/rd
 DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_rows)
 DATABASE_HEADER = b"SQLite format 3\x00"  # first 16 bytes of a SQLite database file
 DATABASE_BATCH_ROWS = 10000  # rows per fetch, with no limit on the number of fetches
-# Suffixes of a table source (table_rows): CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML.
-TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".tabs", ".xml")
+# Suffixes of a table source (table_rows): CSV, TSV, XLSX, XLS, Parquet, .tabs, ClaML XML and JSON.
+TABLE_SUFFIXES = (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".tabs", ".xml", ".json")
 ROW_SUFFIXES = DATABASE_SUFFIXES + TABLE_SUFFIXES  # suffixes of a source of class structured with a row file
 # Tables of an engineering-skills knowledge base: a database source with these tables is a knowledge base.
 KB_TABLES = ("kb_entity", "kb_meaning", "kb_fact", "src_source_passage")
@@ -710,7 +719,7 @@ def _database_rows(connection, table):
 
 
 class TableReadError(ValueError):
-    """A read failure of a table source (CSV, TSV, XLSX, XLS, Parquet, ClaML or .tabs file)."""
+    """A read failure of a table source (CSV, TSV, XLSX, XLS, Parquet, ClaML, JSON or .tabs file)."""
 
 
 class TableOutputError(Exception):
@@ -865,7 +874,7 @@ def csv_separator(src, skip=0):
         return ","
 
 
-def _delimited_tables(src):
+def _delimited_tables(src, parsed=None):
     """One table named after the file: the first CSV record after the metadata block (metadata_block) gives the
     column names, each later record with a value is one row. Row locator FILE {"row":N}, N from 1 for the first CSV
     record after the column names; a quoted field with a line break gives one record. A metadata block gives the
@@ -919,7 +928,7 @@ def _sheet_tables(names, sheet_rows):
     return tables
 
 
-def _xlsx_tables(src):
+def _xlsx_tables(src, parsed=None):
     """XLSX reader: openpyxl.load_workbook with read_only and data_only (the cached value of a formula). The reader
     reads each worksheet. Each chartsheet adds the note line "not read: chartsheet NAME"."""
     import openpyxl
@@ -945,7 +954,7 @@ def _xlsx_tables(src):
             "tables": _sheet_tables(names, sheet_rows)}
 
 
-def _xls_tables(src):
+def _xls_tables(src, parsed=None):
     """XLS reader: xlrd.open_workbook with on_demand; the reader loads one sheet at a time."""
     import xlrd
 
@@ -967,7 +976,7 @@ def _xls_tables(src):
             "tables": _sheet_tables(names, sheet_rows)}
 
 
-def _parquet_tables(src):
+def _parquet_tables(src, parsed=None):
     """Parquet reader: one table named after the file, the columns of the schema, the schema text in the table
     header, batches of DATABASE_BATCH_ROWS rows (ParquetFile.iter_batches of pyarrow). Row locator FILE {"row":N},
     N from 1. A null value gives no pair."""
@@ -1021,7 +1030,7 @@ def tabs_table_name(index):
     return TABS_TABLE_NAMES[index] if index < len(TABS_TABLE_NAMES) else f"block {index + 1}"
 
 
-def _tabs_tables(src):
+def _tabs_tables(src, parsed=None):
     """.tabs reader. The fields of a header line without <, > and spaces at the ends give the column names. Each
     later line until the next header line is one row. Row locator BLOCK {"row":N}, N from 1 in the block. A block
     with a column TABS_CODE_COLUMN gets the row locator BLOCK {"code":CODE} when each code of the block is unique,
@@ -1188,7 +1197,7 @@ def _claml_pairs(element, marks):
     return [(column, text) for column, text in pairs if text]
 
 
-def _claml_tables(src):
+def _claml_tables(src, parsed=None):
     """ClaML reader. A pyexpat pass checks the file (no entity declaration), counts the rows and reads Meta,
     Identifier and Title into the notes. Then xml.etree.ElementTree.iterparse reads each table in one more pass.
     Tables: Modifier (row locator Modifier {"code":CODE}), ModifierClass (row locator ModifierClass
@@ -1224,24 +1233,106 @@ def _claml_tables(src):
             "notes": notes, "tables": tables}
 
 
+def read_json_source(src):
+    """The JSON value of the file src (UTF-8; the reader removes a byte order mark). A parse error raises."""
+    with open(src, encoding="utf-8-sig") as stream:
+        return json.load(stream)
+
+
+def _json_text(value):
+    """Text of a JSON scalar value, or None for null and an empty string: true and false in lower case, a number
+    as its JSON text, a string as it is."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        return value
+    return json.dumps(value)
+
+
+def _object_list(value):
+    """True when value is a non-empty list whose items are all JSON objects."""
+    return isinstance(value, list) and bool(value) and all(isinstance(item, dict) for item in value)
+
+
+def _json_pairs(record, prefix=""):
+    """[(column, text)] of a JSON object record: the dotted key path of each scalar value; a nested object adds its
+    keys to the path; a nested list gives one column with its JSON text. A null value and an empty string give no
+    pair."""
+    pairs = []
+    for key, value in record.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict):
+            pairs.extend(_json_pairs(value, path + "."))
+            continue
+        text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) and value else (
+            None if isinstance(value, list) else _json_text(value))
+        if text is not None:
+            pairs.append((path, text))
+    return pairs
+
+
+def _json_lists(data, prefix, lists, notes):
+    """Walk the JSON object data: each list of objects goes to lists as (key path, list); each other value outside
+    such a list gives one note line "PATH: TEXT" (a list as its JSON text)."""
+    for key, value in data.items():
+        path = f"{prefix}{key}"
+        if _object_list(value):
+            lists.append((path, value))
+        elif isinstance(value, dict):
+            _json_lists(value, path + ".", lists, notes)
+        else:
+            text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) else _json_text(value)
+            if text is not None:
+                notes.append(f"{path}: {text}")
+
+
+def _json_tables(src, parsed=None):
+    """Generic JSON reader (no fixed schema). A top-level list of objects gives one table named after the file. A
+    top-level object gives one table per list of objects that it holds, also in a nested object; the table name is
+    the dotted key path of the list. Each object of a list is one row with the row locator TABLE {"row":N}, N from
+    1. Columns: _json_pairs. The header of a table holds the line "columns: ..." with the column names in the order
+    of their first row. Each value of a top-level object outside a list of objects gives one note line. Another
+    top-level value gives no table and the note line "not read: no list of objects"."""
+    data = parsed if parsed is not None else read_json_source(src)
+    notes, lists = [], []
+    if _object_list(data):
+        lists.append((src.name, data))
+    elif isinstance(data, dict):
+        _json_lists(data, "", lists, notes)
+    if not lists:
+        notes.append("not read: no list of objects")
+    tables = []
+    for name, items in lists:
+        rows = [(_row_locator(name, ["row"], [number]), _json_pairs(item)) for number, item in enumerate(items, 1)]
+        columns = list(dict.fromkeys(column for _, pairs in rows for column, _ in pairs))
+        tables.append(_table(name, len(rows), ["columns: " + ", ".join(columns)], lambda rows=rows: iter(rows)))
+    return {"tools": {"json": platform.python_version()}, "notes": notes, "tables": tables}
+
+
 TABLE_READERS = {".csv": _delimited_tables, ".tsv": _delimited_tables, ".xlsx": _xlsx_tables, ".xls": _xls_tables,
-                 ".parquet": _parquet_tables, ".tabs": _tabs_tables, ".xml": _claml_tables}
+                 ".parquet": _parquet_tables, ".tabs": _tabs_tables, ".xml": _claml_tables,
+                 ".json": _json_tables}
 
 
 def table_class(src):
-    """Return the class reason for an XML source whose root element is not ClaML."""
-    if Path(src).suffix.lower() == ".xml" and not claml_root(src):
-        return "no ClaML root element"
-    return None
+    """(parsed, class_reason) of a table source src. An .xml file without the ClaML root element gets the reason
+    "no ClaML root element". parsed holds the JSON value of a .json file (read_json_source), else None. A read
+    error of the file raises: a .json file that does not parse gives the invalid source mark "read failed: ..."."""
+    suffix = Path(src).suffix.lower()
+    if suffix == ".xml":
+        return None, None if claml_root(src) else "no ClaML root element"
+    if suffix == ".json":
+        return read_json_source(src), None
+    return None, None
 
 
-def table_rows(src, target):
+def table_rows(src, target, parsed=None):
     """Write the row file target (write_row_file) of the table source src (TABLE_READERS by suffix). Returns (tables,
     tools, notes): tables is the list {table, rows, read, header}, tools the library and its version, notes the
     lines of the file that no table holds. Publish the file only after each table matches its row count; else raise
     TableReadError and keep target as it was. An OSError of the output file raises TableOutputError."""
     src = Path(src)
-    spec = TABLE_READERS[src.suffix.lower()](src)
+    spec = TABLE_READERS[src.suffix.lower()](src, parsed)
     try:
         _publish(target, lambda output: write_row_file(_TableOutput(output), spec["tables"], (Exception,),
                                                        _table_failure))
@@ -1464,9 +1555,9 @@ def main(source_list, out_dir, extractions=None):
     text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
-    (TABLE_SUFFIXES) goes through table_class and table_rows. An .xml file without the ClaML root element gets class
-    unsupported and the key class_reason. A reader error gives the reason "read failed: ...". A row file
-    write error gives the reason
+    (TABLE_SUFFIXES) goes through table_class and table_rows: an .xml file without the ClaML root element gets class
+    unsupported and the key class_reason; an error of a reader
+    gives the invalid source mark with the reason "read failed: ...", a write error of the row file the reason
     "table output failed: ...". A table entry holds the keys rows, rows_sha256, tools, table and notes.
     Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
     the same id, the same source_sha256, the same file and the same class keeps its earlier manifest entry with no
@@ -1505,7 +1596,7 @@ def main(source_list, out_dir, extractions=None):
         kind = entry_class(src)
         database = src.suffix.lower() in DATABASE_SUFFIXES
         table = src.suffix.lower() in TABLE_SUFFIXES
-        class_reason = None
+        class_reason, parsed = None, None
         if database and not has_database_header(src):
             kind, class_reason = "unsupported", "no SQLite header"
         entry = None
@@ -1517,7 +1608,7 @@ def main(source_list, out_dir, extractions=None):
                 entry = kept_entry(previous, item, src, digest, previous.get("class"), out_dir)
             if entry is None:
                 try:
-                    class_reason = table_class(src)
+                    parsed, class_reason = table_class(src)
                 except Exception as error:  # the readers raise errors of several unrelated classes
                     log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
                     continue
@@ -1547,13 +1638,14 @@ def main(source_list, out_dir, extractions=None):
         if table and kind == "structured":
             target = out_dir / ROWS_DIR / f"{item['id']}.jsonl"
             try:
-                table_record = table_rows(src, target)
+                table_record = table_rows(src, target, parsed)
             except TableOutputError as error:
                 log_invalid_source(out_dir, item["id"], src, f"table output failed: {error_text(error)}")
                 continue
             except Exception as error:  # the readers raise errors of several unrelated classes
                 log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
                 continue
+            parsed = None
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
                  "metadata": source_metadata(src, item, errors, digest)}
         if errors:
