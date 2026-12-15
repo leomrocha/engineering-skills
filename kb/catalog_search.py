@@ -1,6 +1,7 @@
 """Search selected local catalogs and follow exact stored links in one request."""
 from collections import deque
 import sqlite3
+import time
 
 from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
@@ -8,6 +9,10 @@ from external_sources import PROVIDERS, query_edition
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
 ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id'}
+# A search_kbs call with no source list gives the source search SEARCH_SECONDS in total. Each local source gets an
+# equal part of the time that remains. The link search then gets LINK_SECONDS. A call with a source list has no limit.
+SEARCH_SECONDS = 30
+LINK_SECONDS = 10
 
 
 def node(alias, kind, record):
@@ -72,10 +77,42 @@ def resolve(key, databases, dispatch, records):
 
 
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
+    """Search the selected sources, or every catalog source and provider when the request names no source.
+
+    With no source list, a SQLite progress handler stops a query after the time limit. The source state then holds
+    a gap with the reason of the time limit, and search_kbs returns the reply with the outcome incomplete.
+    A call with a source list runs every query to the end.
+    """
+    deadline = [None]
+
+    def expired():
+        return deadline[0] is not None and time.monotonic() > deadline[0]
+
+    if args.get('sources'):
+        return search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
+    connections = list({id(db): db for db in databases.values()}.values())
+    for db in connections:
+        db.set_progress_handler(expired, 1000)
+    try:
+        return search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
+    finally:
+        for db in connections:
+            db.set_progress_handler(None, 0)
+
+
+def interrupted(error):
+    return isinstance(error, sqlite3.OperationalError) and str(error) == 'interrupted'
+
+
+def search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired):
     requested = list(args.get('sources', []))
+    limited = not requested
     providers = providers or {}
     selected = requested or [*catalog, *providers]
     term = args.get('term','')
+    limit_reason = f'time limit of {SEARCH_SECONDS} s reached'
+    search_end = time.monotonic() + SEARCH_SECONDS
+    remaining = [alias for alias in selected if alias not in PROVIDERS and alias in databases]
     known, matches, states = {}, [], []
     resource_sources = [alias for alias, info in catalog.items() if alias in databases and 'get' in info['tools']]
     for alias in selected:
@@ -102,6 +139,10 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
             continue
         if observe:
             observe('Catalog search', kb=alias)
+        if limited:
+            now = time.monotonic()
+            deadline[0] = now + max(0, search_end - now) / max(1, len(remaining))
+            remaining.remove(alias)
         gaps = []
         for op, kind in TOOLS.items():
             if op not in info['tools']:
@@ -133,21 +174,27 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                         try:
                             candidate = resolve(key,databases,dispatch,records)
                         except ERRORS as problem:
-                            gaps.append(dict(record_type=kind,reason=str(problem)))
+                            gaps.append(dict(record_type=kind,reason=limit_reason if interrupted(problem) else str(problem)))
                             continue
                         matches.append(shaped(key,candidate))
                         state['match_count'] += 1
                         if key not in known:
                             known[key] = candidate
             except ERRORS as error:
-                gaps.append(dict(record_type=kind,reason=str(error)))
+                gaps.append(dict(record_type=kind,reason=limit_reason if interrupted(error) else str(error)))
         state['outcome'] = 'incomplete' if gaps else 'complete_with_results' if state['match_count'] else 'complete_no_match'
         if gaps:
             state['gaps'] = gaps
         if observe:
             observe('Catalog outcome', **state)
     rank(matches, term)
+    if limited:
+        deadline[0] = time.monotonic() + LINK_SECONDS
     expanded, links = expand(databases,dispatch,records,resource_sources,known,observe)
+    if limited:
+        for link in links:
+            if link.get('reason') == 'interrupted':
+                link['reason'] = f'time limit of {LINK_SECONDS} s reached'
     complete = (all(s['outcome'].startswith('complete') for s in states)
                 and all(link['outcome']=='resolved' for link in links))
     return dict(requested=requested, selected=selected, sources=states, matches=matches, linked=expanded, links=links,

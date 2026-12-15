@@ -27,7 +27,7 @@ Owner-only private files inside an authorized project directory can offer `priva
 
 ## Search more than one knowledge base
 
-Call `search_kbs` with a search term and optional array of source names. Give every source name the user selected. With an empty array or no array, the catalog searches each available local source and reports any unavailable source. It returns all matching records, including historical resource revisions, and follows their stored links. It reports matches, linked records, link outcomes and per-source outcomes separately.
+Call `search_kbs` with a search term and optional array of source names. Give every source name the user selected. With an empty array or no array, the catalog searches each available local source and reports any unavailable source. With a source list, it returns all matching records, including historical resource revisions, and follows their stored links. With no source list, the catalog stops the search of the sources after 30 s in total and the link search after 10 s more. A source that reaches the limit has the outcome `incomplete` and a gap with the reason `time limit of 30 s reached`. For the full records of that source, call `search_kbs` again with that source name in the array. It reports matches, linked records, link outcomes and per-source outcomes separately.
 
 The tool retains result identities and citations in both its MCP text and structured response. A failed source or unresolved link leaves the combined result incomplete. Request current records explicitly when that scope is needed. Review host delivery separately from the catalog’s result.
 
