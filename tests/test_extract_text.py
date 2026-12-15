@@ -1,0 +1,158 @@
+"""Tests of the .txt reader of kb/extract.py (text_document) and of the default folder of the Docling extractions
+(kb_extractions): $PWD/_local/sources/NAME without the key extractions of kb.json and without --extractions."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "kb"))
+
+import acquire  # noqa: E402
+import extract  # noqa: E402
+
+# 3 paragraphs: a paragraph of 2 lines, a line with only white space between paragraphs, and 2 empty lines at the end.
+TEXT = "First paragraph, line one.\nFirst paragraph, line two.  \n\nSecond paragraph.\n   \n\nThird paragraph.\n\n\n"
+
+
+def items(document):
+    """(text, locator) of each text item of the DoclingDocument document, in document order."""
+    return [(item.text, getattr(item.meta, extract.LOCATOR_META, None)) for item, _ in document.iterate_items()]
+
+
+class TextDocumentTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def test_three_paragraphs_give_three_items_with_their_line_locators(self):
+        src = self.tmp / "notes.txt"
+        src.write_text(TEXT, encoding="utf-8")
+        document = extract.text_document(src, "T1", extract.sha256_file(src))
+        self.assertEqual(items(document), [
+            ("First paragraph, line one.\nFirst paragraph, line two.", "line 1"),
+            ("Second paragraph.", "line 4"),
+            ("Third paragraph.", "line 7")])
+        self.assertEqual((document.name, document.origin.filename, document.origin.mimetype),
+                         ("T1", "notes.txt", extract.TEXT_MIMETYPE))
+
+    def test_crlf_line_ends_and_a_byte_order_mark_keep_the_line_numbers(self):
+        src = self.tmp / "crlf.txt"
+        src.write_bytes(b"\xef\xbb\xbfAlpha\r\n\r\nBeta\r\nGamma\r\n")
+        document = extract.text_document(src, "T2", extract.sha256_file(src))
+        self.assertEqual(items(document), [("Alpha", "line 1"), ("Beta\nGamma", "line 3")])
+
+    def test_a_form_feed_and_u2028_end_no_line(self):
+        # Only LF, CR and CR LF end a line, as in the line count of grep -n: a page end of a text file (form feed)
+        # moves no locator.
+        src = self.tmp / "pages.txt"
+        src.write_bytes("Page one.\n\x0c\nPage two.\n\nAlpha\u2028beta\x0bgamma\n\nLast.\n".encode("utf-8"))
+        document = extract.text_document(src, "T3", extract.sha256_file(src))
+        self.assertEqual(items(document), [("Page one.", "line 1"), ("Page two.", "line 3"),
+                                           ("Alpha\u2028beta\x0bgamma", "line 5"), ("Last.", "line 7")])
+
+    def test_a_utf16_or_utf32_file_with_a_byte_order_mark_decodes_with_that_encoding(self):
+        for encoding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            src = self.tmp / f"{encoding}.txt"
+            src.write_bytes(("\ufeffÉté\n\nZweite Zeile\n").encode(encoding))
+            document = extract.text_document(src, "T4", extract.sha256_file(src))
+            self.assertEqual(items(document), [("Été", "line 1"), ("Zweite Zeile", "line 3")], encoding)
+
+    def test_each_paragraph_gives_one_span_with_its_line_locator(self):
+        import passages
+        src = self.tmp / "notes.txt"
+        src.write_text(TEXT, encoding="utf-8")
+        target = self.tmp / "T1.json"
+        extract.text_document(src, "T1", extract.sha256_file(src)).save_as_json(target)
+        text, spans = passages.spans(target)
+        self.assertEqual([span["locator"] for span in spans], ["line 1", "line 4", "line 7"])
+        self.assertEqual([text[span["start"]:span["end"]] for span in spans],
+                         ["First paragraph, line one.\nFirst paragraph, line two.\n", "Second paragraph.\n",
+                          "Third paragraph.\n"])
+
+    def test_txt_suffix_is_class_docling(self):
+        self.assertEqual(extract.entry_class(Path("a.txt")), "docling")
+        self.assertEqual(extract.entry_class(Path("a.TXT")), "docling")
+        self.assertIn(".txt", extract.DOCLING_SUFFIXES)
+
+    def test_extraction_writes_one_docling_file_and_a_second_run_keeps_it(self):
+        (self.tmp / "notes.txt").write_text(TEXT, encoding="utf-8")
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="T1", path="notes.txt", title="Notes")])
+        out = self.tmp / "out"
+        manifest = extract.main(listing, out)
+        entry, = manifest["files"]
+        self.assertEqual((entry["class"], entry["docling"]), ("docling", "docling/T1.json"))
+        self.assertEqual(entry["docling_sha256"], extract.sha256_file(out / "docling" / "T1.json"))
+        self.assertIn("docling-core", entry["tools"])
+        self.assertEqual(entry["metadata"]["title"], "Notes")
+        from docling_core.types.doc import DoclingDocument
+        document = DoclingDocument.load_from_json(out / "docling" / "T1.json")
+        self.assertEqual([locator for _, locator in items(document)], ["line 1", "line 4", "line 7"])
+        manifest = extract.main(listing, out)
+        self.assertEqual((manifest["extracted"], manifest["kept"]), ([], ["T1"]))
+
+    def test_a_missing_or_changed_docling_file_gives_a_new_extraction(self):
+        (self.tmp / "notes.txt").write_text(TEXT, encoding="utf-8")
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="T1", path="notes.txt")])
+        out = self.tmp / "out"
+        extract.main(listing, out)
+        docling = out / "docling" / "T1.json"
+        original = docling.read_bytes()
+        docling.write_bytes(original + b" ")
+        manifest = extract.main(listing, out)
+        self.assertEqual((manifest["extracted"], manifest["kept"]), (["T1"], []))
+        self.assertEqual(docling.read_bytes(), original)
+        docling.unlink()
+        manifest = extract.main(listing, out)
+        self.assertEqual((manifest["extracted"], manifest["kept"]), (["T1"], []))
+        self.assertEqual(docling.read_bytes(), original)
+
+
+class DefaultExtractionsFolderTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.kb = self.tmp / "kb" / "kb-a"
+        self.kb.mkdir(parents=True)
+        (self.kb / "notes.txt").write_text(TEXT, encoding="utf-8")
+        self.listing = self.kb / "sources.jsonl"
+        acquire.write_source_list(self.listing, [dict(id="T1", path="notes.txt")])
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+
+    def extract(self, out, *options):
+        """Run the extract command with the current working directory self.work. Returns the location of the copy in
+        the source list entry."""
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "kb" / "extract.py"), "--source-list",
+                               str(self.listing), "--out", str(self.tmp / out), *options],
+                              cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return acquire.read_source_list(self.listing)[0]["extraction"]
+
+    def test_no_key_gives_the_default_folder_under_the_working_directory(self):
+        default = self.work / "_local" / "sources" / "kb-a"
+        location = self.extract("out1")
+        self.assertTrue((default / "T1.json").is_file())
+        self.assertEqual((self.kb / location).resolve(), default / "T1.json")
+
+    def test_the_key_and_the_option_each_change_the_folder(self):
+        (self.kb / extract.KB_FILE).write_text(json.dumps({"domain": "kb-a", "extractions": "../../sources/kb-a"}))
+        location = self.extract("out1")
+        self.assertEqual(location, "../../sources/kb-a/T1.json")
+        self.assertTrue((self.tmp / "sources" / "kb-a" / "T1.json").is_file())
+        location = self.extract("out2", "--extractions", str(self.tmp / "chosen"))
+        self.assertEqual((self.kb / location).resolve(), self.tmp / "chosen" / "T1.json")
+        self.assertFalse((self.work / "_local").exists())
+
+    def test_kb_extractions_gives_the_default_without_the_key(self):
+        self.assertEqual(extract.kb_extractions(self.kb), Path.cwd() / "_local" / "sources" / "kb-a")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -469,7 +469,12 @@ def probe_operation(args):
     source_list = confined(root,base/side/name/'kb/sources.jsonl')
     build = confined(root,base/side/name/'build')
     command = [tree/'kb/build.py','--db',db,'--source-list',source_list,'--out',build,'--max-ocr-agents','1']
-    if (tree/'kb/build.py').is_file() and '--language-check' in (tree/'kb/build.py').read_text(encoding='utf-8'):
+    script = (tree/'kb/build.py').read_text(encoding='utf-8') if (tree/'kb/build.py').is_file() else ''
+    if '--extractions' in script:
+        # The copies of the Docling extractions stay in the writable probe folder: the default folder
+        # $PWD/_local/sources/NAME lies below the read-only tree. The kb/build.py of an earlier revision has no option.
+        command += ['--extractions',confined(root,base/side/name/'extractions')]
+    if '--language-check' in script:
         # A probe build has no user: mode log with a result that is not sure for each source without a language.
         # The kb/build.py of an earlier revision has no step language-check.
         import build as kb_build

@@ -1,5 +1,6 @@
 """Tests of kb/build.py on a temporary folder with one HTML, one Markdown and one Turtle file, with one PDF, and with
 one SQLite database file."""
+import contextlib
 from contextlib import closing
 from datetime import date
 import json
@@ -62,6 +63,9 @@ class BuildTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         self.listing = make_sources(self.tmp)
         self.db = self.tmp / 'kb.sqlite3'
         (self.tmp / 'kb.json').write_text(kb_keys())
@@ -940,6 +944,21 @@ class BuildTest(unittest.TestCase):
             build.build(self.db, self.listing, self.out, 3, extractions=self.tmp / 'other')
         self.assertFalse((self.tmp / 'other').exists())
 
+    def test_a_resume_from_another_working_directory_keeps_the_default_folder_of_the_state(self):
+        # Without --extractions and without the key extractions, the first run stores $PWD/_local/sources/NAME. A
+        # resume of the same --out from another working directory takes the stored folder and gives no error.
+        first, second = self.tmp / 'cwd-a', self.tmp / 'cwd-b'
+        first.mkdir()
+        second.mkdir()
+        with contextlib.chdir(first):
+            stored = self.build()['extractions']
+        folder = first / '_local' / 'sources' / self.tmp.name
+        self.assertEqual(Path(stored).resolve(), folder.resolve())
+        with contextlib.chdir(second):
+            self.assertEqual(self.build()['extractions'], stored)
+        self.assertFalse((second / '_local').exists())
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ['a.json', 'b.json'])
+
     def test_extractions_come_from_the_key_of_kb_json_of_the_db_folder_and_an_explicit_option_wins(self):
         (self.tmp / 'kb.json').write_text(json.dumps(dict(json.loads(kb_keys()), extractions='sources/kb-a')))
         folder = self.tmp / 'sources' / 'kb-a'
@@ -959,7 +978,11 @@ class BuildTest(unittest.TestCase):
     def test_state_with_extractions_null_takes_the_folder_of_kb_json_and_the_command_gives_no_exit_code_2(self):
         from contextlib import redirect_stdout
         import io
-        self.assertIsNone(self.build()['extractions'])
+        # Without the key extractions, the build takes the default folder $PWD/_local/sources/NAME.
+        self.assertEqual(self.build()['extractions'], str(Path.cwd() / '_local' / 'sources' / self.tmp.name))
+        # A state of an earlier version holds extractions null.
+        stored = json.loads((self.out / 'build-state.json').read_text())
+        (self.out / 'build-state.json').write_text(json.dumps(dict(stored, extractions=None)))
         (self.tmp / 'kb.json').write_text(json.dumps(dict(json.loads(kb_keys()), extractions='sources/kb-a')))
         folder = self.tmp / 'sources' / 'kb-a'
         printed = io.StringIO()
@@ -1124,6 +1147,9 @@ class GateStepTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         (self.tmp / 'src').mkdir()
         (self.tmp / 'src' / 'b.md').write_text('# Pump\n\nA pump is a machine that moves a fluid through a pipe.\n',
                                                encoding='utf-8')

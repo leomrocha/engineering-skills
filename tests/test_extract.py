@@ -275,9 +275,10 @@ class ExtractTest(unittest.TestCase):
     def test_kb_extractions_reads_the_key_of_kb_json_relative_to_the_kb_folder(self):
         folder = self.tmp / "kb" / "kb-a"
         folder.mkdir(parents=True)
-        self.assertIsNone(extract.kb_extractions(folder))
+        default = Path.cwd() / "_local" / "sources" / "kb-a"
+        self.assertEqual(extract.kb_extractions(folder), default)
         (folder / extract.KB_FILE).write_text(json.dumps({"domain": "kb-a"}))
-        self.assertIsNone(extract.kb_extractions(folder))
+        self.assertEqual(extract.kb_extractions(folder), default)
         (folder / extract.KB_FILE).write_text(json.dumps({"domain": "kb-a", "extractions": "../../sources/kb-a"}))
         self.assertEqual(extract.kb_extractions(folder), (self.tmp / "sources" / "kb-a").absolute())
         for value in ("", " ", 5):
@@ -919,7 +920,9 @@ class ExtractTest(unittest.TestCase):
     def test_cli_extract_and_plan(self):
         listing, out = make_sources(self.tmp)
         base = [sys.executable, "-B", str(ROOT / "kb" / "extract.py")]
-        done = subprocess.run(base + ["--source-list", str(listing), "--out", str(out)], capture_output=True, text=True)
+        # The working directory self.tmp holds the default folder of the Docling extractions $PWD/_local/sources/NAME.
+        done = subprocess.run(base + ["--source-list", str(listing), "--out", str(out)], capture_output=True, text=True,
+                              cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         done = subprocess.run(base + ["plan", "--out", str(out), "--short-pdf-pages", "2"], capture_output=True,
                               text=True)
@@ -973,8 +976,11 @@ class ExtractTest(unittest.TestCase):
     def test_source_holds_no_ocr_program_download_or_acquisition_record(self):
         source = (ROOT / "kb" / "extract.py").read_text()
         for text in ("tesseract", "pdftoppm", "acquisition_record", "use_bin", "--bin", ".acquisition.json", "urllib",
-                     "max-ocr-agents", "_local", "tmp/", "pdfinfo", "pdftotext", "shutil.which"):
+                     "max-ocr-agents", "tmp/", "pdfinfo", "pdftotext", "shutil.which"):
             self.assertNotIn(text, source, f"extract.py holds {text}")
+        # The folder _local of the code is only the default folder of the Docling extractions (kb_extractions).
+        self.assertEqual(source.count('"_local"'), 1)
+        self.assertEqual(extract.DEFAULT_EXTRACTIONS, ("_local", "sources"))
         self.assertNotIn("write_source_list", source.replace("acquire.write_source_list", ""))
         acquire_source = (ROOT / "kb" / "acquire.py").read_text()
         for text in ("write_record", ".acquisition.json"):

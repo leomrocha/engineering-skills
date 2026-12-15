@@ -2,6 +2,7 @@
 the lines of a JSON file that does not parse, of a table source without a map and of an RDF parse error, the build
 that reaches step gate, the report OUT/errors.md and the agent step recovery. Each test writes its synthetic files at
 test time in a temporary folder."""
+import contextlib
 from datetime import date
 import json
 import sqlite3
@@ -83,6 +84,9 @@ class ExtractErrorTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         (self.tmp / 'src').mkdir()
         self.out = self.tmp / 'out'
 
@@ -161,6 +165,9 @@ class BuildErrorTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         src = self.tmp / 'src'
         src.mkdir()
         (src / 'j.json').write_text('{"concept": [', encoding='utf-8')

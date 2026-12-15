@@ -1,10 +1,16 @@
-"""Default paths of the repository: the file .env at the repository root and a default value in the code.
+"""Default paths of the repository: the files .env and .env.local at the repository root and a default value in the
+code.
 
 The repository root is the folder above kb/. In an installed runtime, the root is the runtime folder.
 The file .env holds one pair KEY=VALUE on each line. An empty line and a line that starts with # hold no pair.
 A value is a path relative to the root. The name of a key is the name of the constant that holds the path.
-The order of the sources of a path: the command option (the caller gives it), then the value of .env, then the
-default value in the code. When .env is absent or holds no value for the key, the code uses the default value.
+Git tracks .env, and .env holds the generic values. Git ignores .env.local: it holds the values of one computer, in
+the format of .env. The code reads .env.local after .env, and a value of .env.local wins over the value of .env
+(read_env). Example: the line MCP_CATALOG=_local/mcp-catalog.json of .env.local names the catalog of the knowledge
+bases outside the repository (kb/mcp_catalog.py launch_paths).
+The order of the sources of a path: the command option (the caller gives it), then the value of .env.local, then
+the value of .env, then the default value in the code. When both files are absent or hold no value for the key, the
+code uses the default value.
 
 The key APPLY_CHANGES holds the value true or false (function flag): the setting apply_changes of the improvement loop
 (kb/IMPROVEMENT-LOOP.md, section "Changes to code, skills, scripts, instructions and commands"). The order of the
@@ -12,18 +18,21 @@ sources of the value: the option --apply-changes of kb/improve.py, then the key 
 value false.
 
 The key AGENT_COMMAND holds the agent command of kb/benchmark.py (function agent_command). The environment variable
-AGENT_COMMAND comes before the key of .env. The code holds no default value for this key.
+AGENT_COMMAND comes before the key of .env.local and .env. The code holds no default value for this key.
 """
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = ROOT / '.env'
+ENV_LOCAL_FILE = ROOT / '.env.local'  # git-ignored values of one computer; a value of this file wins over .env
 APPLY_CHANGES = 'APPLY_CHANGES'
 
 
-def read_env(path=ENV_FILE):
+def read_env(path=None):
     """The pairs of the file path as a dict. An empty dict when the file is absent. ValueError for a line with no
-    pair."""
+    pair. With path None: the pairs of ENV_FILE, then the pairs of ENV_LOCAL_FILE; a value of ENV_LOCAL_FILE wins."""
+    if path is None:
+        return {**read_env(ENV_FILE), **read_env(ENV_LOCAL_FILE)}
     path = Path(path)
     pairs = {}
     if not path.is_file():
@@ -40,18 +49,20 @@ def read_env(path=ENV_FILE):
 
 
 def value(key, default):
-    """The text of key: the value of .env, else default."""
+    """The text of key: the value of .env.local, else the value of .env, else default."""
     return read_env().get(key) or default
 
 
 def path(key, default):
-    """The path of key: the value of .env, else default, as an absolute path. A relative value starts at ROOT."""
+    """The path of key: the value of .env.local, else the value of .env, else default, as an absolute path. A relative
+    value starts at ROOT."""
     return (ROOT / value(key, default)).resolve()
 
 
 def flag(key, option=False, pairs=None, default=False):
     """The value true or false of key: true with option, else the value true or false of key in pairs (default: the
-    pairs of .env), else default. An empty value takes default. ValueError for another value of the key."""
+    pairs of .env and .env.local, read_env), else default. An empty value takes default. ValueError for another value
+    of the key."""
     if option:
         return True
     pairs = read_env() if pairs is None else pairs

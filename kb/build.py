@@ -12,15 +12,17 @@ The file kb.json in the folder of --db (the KB folder) holds the keys domain and
 command takes the key domain. Without --domain-label, the command takes the key domain_label when the domain equals
 the key domain, else the domain (kb/load_sources.py kb_domain). An explicit option wins over the key. The command
 writes the resulting domain and label into OUT/build-state.json, and step seed writes them into the kb_domain row.
---extractions is the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of the
-repository. With --extractions, steps extract and pdf-assemble copy each DoclingDocument file that they write to
-DIR/<id>.json and write the location of the copy into the key extraction of the entry of the source list
-(kb/extract.py record_extractions). Without --extractions, the command takes the key extractions of kb.json in the
-KB folder (kb/extract.py kb_extractions): a path relative to the KB folder, for example
-"../../sources/ontology-engineering" in kb/ontology-engineering/kb.json. An explicit option wins over the key. Without
-the option and without the key, the steps write no copy and leave the source list unchanged. A state of
-OUT/build-state.json with extractions null takes the folder of the key: the command writes the new value into the
-state and gives no exit code 2. --cq-file is the competency query SQL file and --cq-expect its expectation file; step gate gives them to
+--extractions is the folder of the Docling extractions of the knowledge base. Steps extract and pdf-assemble copy each
+DoclingDocument file that they write to DIR/<id>.json and write the location of the copy into the key extraction of
+the entry of the source list (kb/extract.py record_extractions). Without --extractions, the command takes the key
+extractions of kb.json in the KB folder (kb/extract.py kb_extractions): a path relative to the KB folder, for example
+"../../sources/ontology-engineering" in kb/ontology-engineering/kb.json. Without the option and without the key, the
+folder is $PWD/_local/sources/NAME: $PWD is the current working directory and NAME is the name of the KB folder. An
+explicit option wins over the key. A state of OUT/build-state.json with extractions null takes the folder of the key
+or the default folder: the command writes the new value into the state and gives no exit code 2. Without the option
+and without the key, a state with a folder keeps that folder: a resume from another working directory uses the
+folder of the first run. --cq-file is the
+competency query SQL file and --cq-expect its expectation file; step gate gives them to
 kb/ontology.py gate. Without --cq-file, the gate checks cq get the status ERROR. The command writes both files into
 OUT/build-state.json (keys cq_file and cq_expect). A later run without --cq-file or --cq-expect takes the stored value.
 --wait-for-reviewed-maps makes step maps wait until the user sets kb:status reviewed in each map file (section Map
@@ -1641,18 +1643,25 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     settings.require_engineering_path(db, allow_unified=False)
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
-    # Without --extractions, the key extractions of kb.json in the KB folder (extract.kb_extractions).
-    extractions_from_kb = extractions is None
-    extractions = Path(extractions).absolute() if extractions is not None else extract.kb_extractions(db.parent)
     cq_file = Path(cq_file).absolute() if cq_file is not None else None
     cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None
     out.mkdir(parents=True, exist_ok=True)
     state = read_state(out)
+    # Without --extractions, the key extractions of kb.json in the KB folder, else $PWD/_local/sources/NAME
+    # (extract.kb_extractions). Without the option and without the key, a state with a folder keeps that folder:
+    # a resume from another working directory then computes no other default folder.
+    extractions_from_kb = extractions is None
+    if extractions is not None:
+        extractions = Path(extractions).absolute()
+    elif not extract.has_extractions_key(db.parent) and state.get('extractions') is not None:
+        extractions = paths.local(str(Path(state['extractions']).expanduser()))
+    else:
+        extractions = extract.kb_extractions(db.parent)
     options = dict(db=paths.stored(db), source_list=paths.stored(source_list), max_ocr_agents=max_ocr_agents,
                    short_pdf_pages=short_pdf_pages, domain=domain, domain_label=domain_label,
                    extractions=paths.stored(extractions) if extractions is not None else None)
     # A state without a folder of the Docling extractions (extractions None) takes the folder of the key extractions
-    # of kb.json: the command writes the new value into the state and gives no error.
+    # of kb.json or the default folder: the command writes the new value into the state and gives no error.
     # A state of an earlier version holds absolute paths: paths.portable makes them comparable.
     differ = [key for key in RUN_OPTIONS if key in state and paths.portable(state[key]) != options[key]
               and not (key == 'extractions' and extractions_from_kb and state[key] is None)]
@@ -1802,7 +1811,8 @@ def main(argv=None):
     parser.add_argument('--extractions', type=Path, metavar='DIR',
                         help='folder of the Docling extractions of the knowledge base; steps extract and '
                              'pdf-assemble copy each DoclingDocument file there and write its location into the '
-                             'source list; default: the key extractions of kb.json in the folder of --db')
+                             'source list; default: the key extractions of kb.json in the folder of --db, else '
+                             '$PWD/_local/sources/NAME with NAME the name of that folder')
     parser.add_argument('--cq-file', type=Path, metavar='FILE',
                         help='competency query SQL file of step gate (kb/ontology.py gate --cq-file); without it, '
                              'the gate checks cq get the status ERROR')

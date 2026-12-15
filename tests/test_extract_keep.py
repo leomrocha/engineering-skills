@@ -313,11 +313,12 @@ class ExtractKeepTest(unittest.TestCase):
         listing, out = make_sources(self.tmp, with_pdf=False)
         command = [sys.executable, "-B", str(ROOT / "kb" / "extract.py"), "extract", "--source-list", str(listing),
                    "--out", str(out)]
-        done = subprocess.run(command, capture_output=True, text=True)
+        # The working directory self.tmp holds the default folder of the Docling extractions $PWD/_local/sources/NAME.
+        done = subprocess.run(command, capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip().splitlines()[-1], "4 entries listed, 0 kept")
         self.add_markdown(listing)
-        done = subprocess.run(command, capture_output=True, text=True)
+        done = subprocess.run(command, capture_output=True, text=True, cwd=self.tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.strip().splitlines()[-1], "5 entries listed, 4 kept")
 

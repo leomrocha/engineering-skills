@@ -1,6 +1,7 @@
 """Language tags: kb/acquire.py --language, the order of the tag of a text (the tag of the literal, the language of the
 source, the sure result of build step language-check, und), build step language-check with its modes wait and log,
 and no code path that gives a text the tag en by default."""
+import contextlib
 from contextlib import closing
 from datetime import date
 import json
@@ -181,6 +182,9 @@ class LanguageCheckStep(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         (self.tmp / 'src').mkdir()
         (self.tmp / 'src' / 'p.ttl').write_text(TURTLE, encoding='utf-8')
         self.listing = self.tmp / 'sources.jsonl'
@@ -384,6 +388,9 @@ class TableSourceLanguage(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         (self.tmp / 'src').mkdir()
         make_database(self.tmp / 'src' / 's.sqlite3')
         self.listing = self.tmp / 'sources.jsonl'

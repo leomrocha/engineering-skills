@@ -339,8 +339,9 @@ class Unpack(unittest.TestCase):
         make_archive(archive, [('docs/a.md', b'# Alpha\n\nText one.\n'), ('other/a.md', b'# Beta\n\nText two.\n')])
         self.fetch(archive)
         out = self.work / 'out'
+        # The working directory self.work holds the default folder of the Docling extractions $PWD/_local/sources/NAME.
         run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'extract.py', '--source-list', self.listing,
-                              '--out', out], capture_output=True, text=True)
+                              '--out', out], capture_output=True, text=True, cwd=self.work)
         self.assertEqual(run.returncode, 0, run.stderr)
         manifest = json.loads((out / 'manifest.json').read_text())
         items = manifest['files']

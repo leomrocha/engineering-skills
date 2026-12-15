@@ -1,6 +1,7 @@
 """Tests of the SSSOM import: the SSSOM/TSV reader (metadata block and rows) and the SSSOM/RDF reader of kb/sssom.py,
 the facts and annotations of kb/table_import.py mapping_record and the schema sssom of kb/build.py step import.
 The fixture files of tests/fixtures/sssom are example files of the SSSOM project (tests/fixtures/sssom/README.md)."""
+import contextlib
 from contextlib import closing
 from datetime import date
 import json
@@ -302,6 +303,9 @@ class SssomBuildTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         (self.tmp / 'src').mkdir()
         shutil.copy(FIXTURES / NO_TERM, self.tmp / 'src' / 'm.tsv')
         shutil.copy(FIXTURES / STANDARD, self.tmp / 'src' / 'r.ttl')
