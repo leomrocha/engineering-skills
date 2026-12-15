@@ -80,14 +80,15 @@ def _key_columns(db, table):
     return [r[1] for r in info] or content_columns(db, f'{PACKAGE}.{table}')
 
 
-def _sync_schema(db):
-    """Create each table, view and index of the package database that the user database does not hold, and add each
-    package column that a user table does not hold. Return the created objects and the added columns."""
+def _sync_schema(db, schema=PACKAGE):
+    """Create each table, view and index of the attached database schema (default: the package database) that the
+    user database does not hold, and add each column of that schema that a user table does not hold. Return the
+    created objects and the added columns. kb/merge_kbs.py uses this function for the from database."""
     created, columns = [], []
     present = {r[0] for r in db.execute('SELECT name FROM main.sqlite_schema')}
-    shadow = {r[1] for r in db.execute(f'PRAGMA {PACKAGE}.table_list') if r[2] == 'shadow'}
+    shadow = {r[1] for r in db.execute(f'PRAGMA {schema}.table_list') if r[2] == 'shadow'}
     order = {'table': 0, 'index': 1, 'view': 2}
-    objects = db.execute(f"SELECT type,name,sql FROM {PACKAGE}.sqlite_schema WHERE type IN ('table','index','view') "
+    objects = db.execute(f"SELECT type,name,sql FROM {schema}.sqlite_schema WHERE type IN ('table','index','view') "
                          "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
     objects = [r for r in sorted(objects, key=lambda r: (order[r[0]], r[1])) if r[1] not in present | shadow]
     # An index or a view can name a package column of a user table. update-kbs creates the tables, then adds the
@@ -96,9 +97,9 @@ def _sync_schema(db):
         if kind == 'table':
             db.execute(sql)
             created.append(name)
-    for table in time_tables(db, PACKAGE):
+    for table in time_tables(db, schema):
         mine = set(all_columns(db, table))
-        for cid, name, kind, notnull, default, pk in db.execute(f'PRAGMA {PACKAGE}.table_info({table})').fetchall():
+        for cid, name, kind, notnull, default, pk in db.execute(f'PRAGMA {schema}.table_info({table})').fetchall():
             if name in mine:
                 continue
             definition = f'{name} {kind}'.strip()

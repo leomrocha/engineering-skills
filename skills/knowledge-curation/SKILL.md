@@ -70,6 +70,13 @@ A Skills CLI install (`npx skills add`) copies only the skill directory. The bou
 
 The [merge checks](../../tools/kb-identity/merge-learning-checks.md) define comparison inputs and receipts. The [transaction runner](../../tools/kb-identity/IN-PLACE.md) defines the identity-only plan and existing replay behavior.
 
+## Merge two engineering-skills knowledge bases
+
+1. Run a merge only on a user request. No build step merges a knowledge base. The build imports and merges no engineering-skills knowledge base of the source list (`sources.jsonl`). `kb/update_kbs.py` adds the new package rows to the user copy of the same knowledge base only.
+2. Run `uv run --no-sync python -B kb/merge_kbs.py --into DB --from DB --output DB`. The command writes a new database file at `--output` and keeps both input files unchanged. The module text of `kb/merge_kbs.py` gives the rules for each row.
+3. Read the result. `conflicts` lists each record whose two values differ: the output keeps the value of `--into`. `links` lists each record that needs a link: an entity with the IRI of another entity (`same_iri`; the rows of `--from` that reference this entity through a foreign key take the entity of `--into`, and `facts` counts the `kb_fact` rows that still name the entity of `--from`), an added entity with the canonical form of an entity of `--into` (`same_canonical_form`), and an added meaning of an entity with a meaning of `--into` in the same domain (`entity_has_meaning_in_domain`). `remapped` lists each key that the command mapped to the key of the same record. `foreign_key_problems` lists each row with a broken reference. `marks_upgrade` is true when an input held an ontology layer of an earlier package and the output got the current layer.
+4. Give the user the conflicts and the records that need a link. Write a link or a change only on a user decision, with `kb/ontology.py --db OUTPUT load RECORDS.json` on the output database.
+
 ## Observe an existing source in place
 
 1. When inspection of a supplied representation is authorized, read it at its existing location. Preserve its bytes. Record edition, representation ID, observation date, content type, byte count and SHA-256 separately for each file.
