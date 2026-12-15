@@ -18,12 +18,16 @@ a meaning without definition of an entity with a current meaning with a definiti
 (kb/rdfimport.py _merge_empty_definitions). Before the load, close_stale sets valid_until (the as-of date of the KB
 folder, else today) on each current asserted fact and each current meaning that cites a passage of sec:ID and that
 the new import gives no more. After the load, withdraw_stale_forms withdraws each form of a current meaning that cites
-a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays.
+a passage of sec:ID and that the new import gives no more (kb/ontology.py withdraw). An entity stays. A current
+asserted fact of a passage of sec:ID with other annotations than the new import takes the annotations of the new
+import (update_annotations), and the error document gets one line with the earlier annotations of the fact.
 
 Schema of a source (source_schema):
   claml    a ClaML file (.xml). Tables Class, Modifier and ModifierClass of kb/extract.py.
   tabs     a .tabs file. A block with the column Code gives one entity per row.
-  sssom    a .csv or .tsv table with the columns subject_id, predicate_id and object_id (SSSOM mapping rows).
+  sssom    a .csv or .tsv table of SSSOM mapping rows (kb/sssom.py is_mapping_table: the column predicate_id and a
+           column of each side, or a metadata block of a mapping set), or an RDF file with a node of the type
+           sssom:MappingSet (kb/sssom.py is_mapping_set_file; kb/build.py import_entries, import_sssom_rdf).
   map      a CSV, TSV, XLSX, XLS, Parquet, generic JSON or SQLite source: the publisher names the columns. The map
            file KB/maps/ID.csvw.json gives the field of each column (KB: the folder of the database file).
   knowledge_base
@@ -61,6 +65,30 @@ Field (kb:field) of a column:
 An IRI of aboutUrl, propertyUrl or valueUrl becomes a prefixed name for a namespace of kb_namespace or of
 kb/ontology.py NAMESPACES (kb/rdfimport.py compact). A column of a row without a column of the map gives no record.
 
+SSSOM mapping record (mapping_record). Each mapping record of an SSSOM/TSV row or of an SSSOM/RDF mapping node gives
+one fact. The slots of the record follow kb/sssom.py MappingSet.slots (multi-valued slots, numbers, propagation of
+the slots of the mapping set, mapping_set_id).
+  direct mapping  the fact [subject_id, predicate_id, object_id]. The JSON column kb_fact.annotations holds each
+                  other slot of the record, without subject_label and object_label.
+  other record    a negated mapping (predicate_modifier Not): the fact [subject_id, kb:sssom_mapping, object_id].
+                  A literal mapping (subject_type or object_type rdfs literal) and a mapping with sssom:NoTermFound
+                  on one side: the fact [ENTITY, kb:sssom_mapping, TEXT] with the entity of the other side as the
+                  subject and a literal object: the label of the literal side (else its ID), or the text
+                  sssom:NoTermFound with no language. The annotations also hold predicate_id and the ID and the label
+                  of the literal side. The SSSOM/RDF specification gives no direct triple [subject_id, predicate_id,
+                  object_id] for these records: a direct triple of a negated mapping states the opposite of the
+                  record, and the reasoning steps would use it.
+  entities        the entity of each side with an ID other than sssom:NoTermFound: its prefixed name; kb_entity.iri
+                  gets the IRI of the prefix map of the set (curie_map, the built-in prefixes of SSSOM). Kind:
+                  subject_type or object_type (ENTITY_KINDS), else class. subject_label and object_label become
+                  lexical forms of the meaning of the entity, with the language rule below.
+  repeated triple two records of the import that give one fact (for example two records of one pair with two
+                  record_id values, or two negated mappings of one pair): kb_fact holds one fact per triple, and its
+                  annotations hold the JSON object {"records": [ANNOTATIONS, ...]} with the annotations of each record,
+                  in the order of their JSON text (merge_annotations).
+  errors          a record without predicate_id, without the ID of an entity side or without a text of a literal side,
+                  and a record with no entity on either side, fails (one line of the error document).
+
 Language of a label, a definition and an example: the lang of the map column (or the tag of the column name of a
 fixed schema), else the key language of the entry of the source list, else und. The code never sets en as a
 default.
@@ -76,7 +104,9 @@ record, reason and time (append_errors). A new import of a source first removes 
 source (clear_errors), so the file holds the lines of the newest import of each source. The import writes one line
 per row that fails: a table of the row file without a table of the map, a column of the map that the table does not
 hold, a row without a value of the code column, a URI template without a
-value. The other rows of the source go into the knowledge base.
+value, an SSSOM record that fails (SSSOM mapping record, errors). The import also writes one line per fact that takes
+other annotations (New import) and one line for the triples of an SSSOM/RDF file outside its mapping sets
+(import_sssom_rdf). The other rows of the source go into the knowledge base.
 """
 from collections import OrderedDict
 from contextlib import closing
@@ -91,6 +121,7 @@ import error_document  # noqa: E402
 import extract  # noqa: E402
 import ontology  # noqa: E402
 from rdfimport import compact  # noqa: E402
+import sssom  # noqa: E402
 from rdfimport import _as_of, _merge_empty_definitions  # noqa: E402
 from reasoning import fact_id  # noqa: E402
 from relational import identity  # noqa: E402
@@ -108,6 +139,14 @@ MAP_SUFFIXES = ('.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.json') + extract.
 # Suffixes of a generic JSON source: the import needs a map with the status reviewed.
 JSON_SUFFIXES = ('.json',)
 SSSOM_COLUMNS = ('subject_id', 'predicate_id', 'object_id')
+SSSOM_RECORD = 'kb:sssom_mapping'  # predicate of a mapping record without a direct triple (module text, SSSOM)
+SSSOM_LABELS = ('subject_label', 'object_label')
+RECORDS = 'records'  # key of the annotations of a fact of two or more records (merge_annotations)
+# Kind of the kb_entity row of an SSSOM side by its subject_type or object_type; another type gives class.
+ENTITY_KINDS = {'owl class': 'class', 'rdfs class': 'class', 'owl object property': 'object_property',
+                'owl data property': 'datatype_property', 'owl annotation property': 'annotation_property',
+                'owl named individual': 'individual', 'skos concept': 'concept', 'rdfs datatype': 'datatype',
+                'rdf property': 'rdf_property'}
 ERRORS_FILE = error_document.ERRORS_FILE
 # The functions of the error document (kb/error_document.py) under the names of this module.
 append_errors = error_document.append
@@ -174,8 +213,9 @@ def source_schema(out, entry, source):
     if suffix in extract.DATABASE_SUFFIXES and source is not None and extract.is_knowledge_base(source):
         return 'knowledge_base'
     if suffix in ('.csv', '.tsv'):
-        columns = [column for table in declared_columns(entry).values() for column in table]
-        if all(name in columns for name in SSSOM_COLUMNS):
+        metadata = sssom.table_metadata(entry)
+        tables = declared_columns(entry)
+        if tables and all(sssom.is_mapping_table(columns, metadata.get(table)) for table, columns in tables.items()):
             return 'sssom'
     return 'map'
 
@@ -313,6 +353,7 @@ class Rules:
         self.language = language or ontology.UNDETERMINED
         self.literal_language = language
         self.prefixes = dict(ontology.NAMESPACES, **prefixes)
+        self.mapping_sets = {}  # {table: kb/sssom.py MappingSet} of an SSSOM/TSV source
 
     def name(self, value):
         """(entity_id, iri) of a name: an IRI gets its prefixed name and keeps the IRI; another text is the
@@ -389,26 +430,72 @@ def tabs_record(rules, row, columns):
     return record
 
 
-def sssom_record(rules, row, columns):
-    """The record of one SSSOM mapping row: the fact [subject_id, predicate_id, object_id], the labels of both
-    entities and each other slot in the annotations of the fact."""
-    values = dict(row['columns'])
-    missing = [name for name in SSSOM_COLUMNS if not values.get(name)]
-    if missing:
-        raise RowError('no value of the column ' + ', '.join(missing))
-    subject_id, subject_iri = rules.name(values['subject_id'])
-    record = _record(subject_id, iri=subject_iri)
-    other_id, other_iri = rules.name(values['object_id'])
-    other = _record(other_id, iri=other_iri)
-    if values.get('subject_label'):
-        record['labels'].append((values['subject_label'], rules.language))
-    if values.get('object_label'):
-        other['labels'].append((values['object_label'], rules.language))
-    record['extra'].append(other)
-    _link(record, rules.name(values['predicate_id'])[0], other_id)
-    record['annotations'] = {key: value for key, value in values.items()
-                             if key not in SSSOM_COLUMNS + ('subject_label', 'object_label')}
+def _side(rules, mapping_set, slots, side):
+    """(entity, iri, text) of the side side (subject or object) of an SSSOM mapping record: entity and iri for a side
+    with an ID, text for a literal side (its label, else its ID) and for the side sssom:NoTermFound (the text
+    sssom:NoTermFound). RowError for a side without a value."""
+    if slots.get(f'{side}_type') == sssom.LITERAL_TYPE:
+        text = slots.get(f'{side}_label') or slots.get(f'{side}_id')
+        if not text:
+            raise RowError(f'no value of the column {side}_label')
+        return None, None, str(text)
+    value = slots.get(f'{side}_id')
+    if not value:
+        raise RowError(f'no value of the column {side}_id')
+    if str(value) == sssom.NO_TERM_FOUND:
+        return None, None, sssom.NO_TERM_FOUND
+    entity, iri = rules.name(str(value))
+    return entity, iri or sssom.expand(entity, mapping_set.prefixes), None
+
+
+def mapping_record(rules, mapping_set, values):
+    """The record of one SSSOM mapping record (module text, SSSOM mapping record). values: the slots of the TSV row
+    or of the RDF mapping node before kb/sssom.py MappingSet.slots."""
+    slots = mapping_set.slots(values)
+    if not slots.get('predicate_id'):
+        raise RowError('no value of the column predicate_id')
+    subject, subject_iri, subject_text = _side(rules, mapping_set, slots, 'subject')
+    other, other_iri, other_text = _side(rules, mapping_set, slots, 'object')
+    if subject is None and other is None:
+        raise RowError('a mapping with a literal or sssom:NoTermFound on each side: no entity for the fact')
+    predicate = rules.name(str(slots['predicate_id']))[0]
+    annotations = {key: value for key, value in slots.items() if key not in SSSOM_COLUMNS + SSSOM_LABELS}
+    records = []
+    for entity, iri, side in ((subject, subject_iri, 'subject'), (other, other_iri, 'object')):
+        if entity is None:
+            continue
+        record = _record(entity, ENTITY_KINDS.get(slots.get(f'{side}_type'), 'class'), iri)
+        if slots.get(f'{side}_label'):
+            record['labels'].append((str(slots[f'{side}_label']), rules.language))
+        records.append(record)
+    record = records[0]
+    record['extra'] = records[1:]
+    direct = subject_text is None and other_text is None and slots.get('predicate_modifier') != sssom.NEGATED
+    if direct:
+        _link(record, predicate, other)
+    else:
+        annotations['predicate_id'] = predicate
+        literal = subject_text if subject_text is not None else other_text
+        if literal is None:
+            _link(record, SSSOM_RECORD, other)
+        else:
+            side = 'subject' if subject_text is not None else 'object'
+            for key in (f'{side}_id', f'{side}_label'):
+                if slots.get(key):
+                    annotations[key] = slots[key]
+            no_term = slots.get(f'{side}_type') != sssom.LITERAL_TYPE
+            _literal(record, SSSOM_RECORD, literal, None if no_term else rules.literal_language)
+    record['annotations'] = annotations
     return record
+
+
+def sssom_record(rules, row, columns):
+    """The record of one SSSOM/TSV mapping row (mapping_record) with the mapping set of the table of the row."""
+    values = OrderedDict()
+    for column, value in row['columns']:
+        values.setdefault(column, value)
+    mapping_set = rules.mapping_sets.get(row['table']) or sssom.MappingSet({})
+    return mapping_record(rules, mapping_set, values)
 
 
 FIXED = {'claml': claml_record, 'tabs': tabs_record, 'sssom': sssom_record}
@@ -518,6 +605,22 @@ STAGING = (
     'CREATE TEMP TABLE import_form(meaning_id TEXT, form_id TEXT, PRIMARY KEY(meaning_id, form_id))')
 
 
+def merge_annotations(stored, given):
+    """The annotations of one fact of two records of one import (module text, SSSOM mapping record, repeated triple):
+    the annotations of one record when both records give equal annotations, else {"records": [ANNOTATIONS, ...]} with
+    each distinct annotations object of stored and given in the order of its JSON text."""
+    items = []
+    for value in (stored, given):
+        if isinstance(value, dict) and list(value) == [RECORDS] and isinstance(value[RECORDS], list):
+            items += value[RECORDS]
+        elif value:
+            items.append(value)
+    unique = {json.dumps(item, ensure_ascii=False, sort_keys=True): item for item in items}
+    if len(unique) == 1:
+        return next(iter(unique.values()))
+    return {RECORDS: [unique[key] for key in sorted(unique)]} if unique else None
+
+
 class Staging:
     """The records of the rows of one source in temporary tables of the connection (module text, Memory): one
     passage per row, one entity per entity name, the words (label, definition, example) of each entity and the facts.
@@ -534,6 +637,8 @@ class Staging:
         return pid
 
     def add(self, record, passage_id):
+        """Stage record and its extra records. A fact of an earlier record of the import takes the annotations of
+        both records (merge_annotations)."""
         entity = record['entity']
         self.db.execute('INSERT OR IGNORE INTO import_entity(entity_id,iri,kind) VALUES (?,?,?)',
                         (entity, record['iri'], record['kind']))
@@ -551,9 +656,17 @@ class Staging:
                     row[name] = fact[name]
             if record['annotations']:
                 row['annotations'] = dict(record['annotations'])
-            self.db.execute('INSERT OR IGNORE INTO import_fact(fact_id,record) VALUES (?,?)',
-                            (fact_id(*fact['triple'], fact['object_kind'], fact['datatype'], fact['language']),
-                             json.dumps(row, ensure_ascii=False)))
+            fid = fact_id(*fact['triple'], fact['object_kind'], fact['datatype'], fact['language'])
+            cursor = self.db.execute('INSERT OR IGNORE INTO import_fact(fact_id,record) VALUES (?,?)',
+                                     (fid, json.dumps(row, ensure_ascii=False)))
+            if cursor.rowcount == 0 and row.get('annotations'):
+                stored = json.loads(self.db.execute('SELECT record FROM import_fact WHERE fact_id=?',
+                                                    (fid,)).fetchone()[0])
+                merged = merge_annotations(stored.get('annotations'), row['annotations'])
+                if merged != stored.get('annotations'):
+                    stored['annotations'] = merged
+                    self.db.execute('UPDATE import_fact SET record=? WHERE fact_id=?',
+                                    (json.dumps(stored, ensure_ascii=False), fid))
         for other in record['extra']:
             self.add(other, passage_id)
 
@@ -723,7 +836,6 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
     closed). ValueError for a map with a status that blocks the import (map_blocks) or another source_sha256: no row
     goes into the database. The lines of the error document of an earlier import of the source go away first."""
     source_id = entry['id']
-    section_id = 'sec:' + source_id
     clear_errors(out, 'import', source_id)
     language = source_entry.get('language') if isinstance(source_entry.get('language'), str) else None
     tables = row_tables(out, entry)
@@ -743,6 +855,80 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
             wrong = rule.wrong_columns(table['columns'])
             if wrong:
                 failed_tables[name] = f"table {name}: the table holds no column {', '.join(wrong)} of the map"
+
+    def records(rules):
+        if schema == 'sssom':
+            metadata, filled = sssom.table_metadata(entry), filled_columns(out, entry)
+            rules.mapping_sets = {name: sssom.MappingSet(metadata.get(name), filled.get(name, ()))
+                                  for name in tables}
+        for row in extract.read_row_file(Path(out) / entry['rows']):
+            if row['table'] in failed_tables:
+                yield row['locator'], RowError(failed_tables[row['table']])
+                continue
+            try:
+                if schema == 'map':
+                    record = table_rules[row['table']].record(rules, row)
+                else:
+                    record = FIXED[schema](rules, row, tables[row['table']]['columns'])
+            except RowError as error:
+                record = error
+            yield row['locator'], record
+
+    return _import(db_path, out, entry, language, domain_id, records)
+
+
+def filled_columns(out, entry):
+    """{table: set of the columns with a value in a row} of the row file of the manifest entry entry."""
+    filled = {}
+    for row in extract.read_row_file(Path(out) / entry['rows']):
+        filled.setdefault(row['table'], set()).update(column for column, _ in row['columns'])
+    return filled
+
+
+def rdf_locator(path, number):
+    """The passage locator FILE {"mapping":N} of the mapping record number N (from 1) of an SSSOM/RDF file."""
+    return f'{Path(path).name} {json.dumps(dict(mapping=number), separators=(",", ":"))}'
+
+
+def import_sssom_rdf(db_path, out, entry, source_entry, source_path, domain_id):
+    """Import the SSSOM/RDF file source_path of the manifest entry entry into the database db_path: one fact per
+    mapping record (mapping_record, kb/sssom.py rdf_mappings). Passage locator: rdf_locator, in the order of
+    rdf_mappings. The other arguments and the result: as import_source, with the key skipped_triples (kb/sssom.py
+    Mappings.other_triples). A file with skipped triples gives one line of the error document. ValueError when no
+    format reads the file or when the file holds no mapping set: no row goes into the database."""
+    clear_errors(out, 'import', entry['id'])
+    language = source_entry.get('language') if isinstance(source_entry.get('language'), str) else None
+    with closing(ontology.open_db(db_path, 'read')) as connection:
+        prefixes = dict(connection.execute('SELECT prefix,iri FROM kb_namespace'))
+    mappings = sssom.rdf_mappings(source_path, dict(ontology.NAMESPACES, **prefixes))
+
+    def records(rules):
+        for number, (mapping_set, values) in enumerate(mappings, 1):
+            try:
+                record = mapping_record(rules, mapping_set, values)
+            except RowError as error:
+                record = error
+            yield rdf_locator(source_path, number), record
+
+    try:
+        result = _import(db_path, out, entry, language, domain_id, records)
+    finally:
+        mappings.close()
+    result['skipped_triples'] = mappings.other_triples
+    if mappings.other_triples:
+        append_errors(out, 'import', entry['id'], [(
+            Path(source_path).name, f'{mappings.other_triples} triples outside the SSSOM mapping set nodes, the '
+            'mapping nodes and the extension definition nodes: step import reads only the mapping records of an '
+            'SSSOM/RDF file, and kb/rdfimport.py write reads no such file')])
+    return result
+
+
+def _import(db_path, out, entry, language, domain_id, records):
+    """The load of the records of one source (module text, Memory and New import). records(rules): an iterator of
+    (locator, record), with record a record dict, None (no record) or a RowError (one line of the error document).
+    Result: as import_source."""
+    source_id = entry['id']
+    section_id = 'sec:' + source_id
     as_of = _as_of(db_path)
     totals, failed = {}, 0
     with closing(ontology.open_db(db_path, 'load')) as connection:
@@ -752,21 +938,12 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
         rules = Rules(source_id, language, prefixes)
         staging = Staging(connection, section_id, domain_id)
         failures, count = [], 0
-        for row in extract.read_row_file(Path(out) / entry['rows']):
+        for locator, record in records(rules):
             count += 1
-            if row['table'] in failed_tables:
-                failures.append((row['locator'], failed_tables[row['table']]))
-            else:
-                try:
-                    if schema == 'map':
-                        record = table_rules[row['table']].record(rules, row)
-                    else:
-                        record = FIXED[schema](rules, row, tables[row['table']]['columns'])
-                except RowError as error:
-                    failures.append((row['locator'], str(error)))
-                    record = None
-                if record is not None:
-                    staging.add(record, staging.passage(row['locator']))
+            if isinstance(record, RowError):
+                failures.append((locator, str(record)))
+            elif record is not None:
+                staging.add(record, staging.passage(locator))
             if len(failures) >= BATCH_ROWS:
                 failed += append_errors(out, 'import', source_id, failures)
                 failures = []
@@ -783,10 +960,14 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
                                              for pid, locator in page]), totals)
         for page in staging.pages('import_entity', 'entity_id,iri,kind'):
             _load(connection, dict(entities=[dict(entity_id=e, iri=iri, kind=kind) for e, iri, kind in page]), totals)
+        changed = []
         for page in staging.pages('import_fact', 'fact_id,record'):
             stored = {f for f, in connection.execute(
                 f"SELECT fact_id FROM kb_fact WHERE fact_id IN ({','.join('?' * len(page))})", [f for f, _ in page])}
             _load(connection, dict(facts=[json.loads(record) for f, record in page if f not in stored]), totals)
+            changed += update_annotations(connection, section_id, [(f, json.loads(record)) for f, record in page
+                                                                   if f in stored])
+        failed_changes = append_errors(out, 'import', source_id, changed)
         for meanings, forms in staging.meaning_pages():
             meanings_given += len(meanings)
             forms_given += len(forms)
@@ -809,7 +990,37 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
         entities = connection.execute('SELECT count(*) FROM import_entity').fetchone()[0]
         facts = connection.execute('SELECT count(*) FROM import_fact').fetchone()[0]
     return dict(rows=count, failed=failed, entities=entities, meanings=meanings_given, forms=forms_given, facts=facts,
-                inserted=totals, closed=dict(facts=closed[0], meanings=closed[1], forms=withdrawn))
+                inserted=totals, closed=dict(facts=closed[0], meanings=closed[1], forms=withdrawn),
+                changed_annotations=failed_changes)
+
+
+def update_annotations(db, section_id, facts):
+    """Give the annotations of the new import to each current asserted fact of facts ((fact_id, fact record)) that
+    cites a passage of section_id and that holds other annotations (module text, New import). Result: one
+    (locator, reason) of the error document per changed fact, with the earlier annotations."""
+    if not facts:
+        return []
+    records = dict(facts)
+    rows = db.execute(
+        f"SELECT f.fact_id,f.subject,f.predicate,f.object,f.annotations,p.locator FROM kb_fact f "
+        f"JOIN src_source_passage p USING(passage_id) WHERE f.fact_id IN ({','.join('?' * len(records))}) "
+        f"AND f.valid_until IS NULL AND f.origin='asserted' AND p.section_id=?",
+        list(records) + [section_id]).fetchall()
+    changes = []
+    for fid, subject, predicate, obj, old, locator in rows:
+        new = ontology.fact_annotations(records[fid])
+        if new is None or new == old:
+            continue
+        changes.append((fid, new, locator, f'fact {subject} {predicate} {obj}: the new import gives other '
+                                           f'annotations; the fact takes the new annotations. Earlier annotations: '
+                                           f'{old}'))
+    if changes:
+        db.commit()
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            for fid, new, _, _ in changes:
+                ontology.write(db, 'kb_fact', changes={'annotations': new}, where='fact_id=?', params=(fid,))
+    return [(locator, reason) for _, _, locator, reason in changes]
 
 
 def link_candidates(db_path, sections):

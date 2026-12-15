@@ -102,9 +102,12 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 each map.
   import        Code. The code import of each structured source (import_structured), before each agent step that
                 reads records. An RDF source (a suffix of kb/extract.py STRUCTURED): kb/rdfimport.py write --domain
-                DOMAIN. A table source or a database source: kb/table_import.py import_source on its row file, with
-                the fixed schema of ClaML, .tabs and SSSOM, or with the map file of step maps. A SQLite file of
-                an engineering-skills knowledge base (schema knowledge_base) gets no import and no merge. The key
+                DOMAIN; an RDF source with a node of the type sssom:MappingSet (kb/sssom.py is_mapping_set_file,
+                once per source edition: mapping_set_source): kb/table_import.py import_sssom_rdf, one fact per
+                mapping record; the other triples of that file give one line of the error document. A table
+                source or a database source: kb/table_import.py import_source on its row file, with the fixed
+                schema of ClaML, .tabs and SSSOM, or with the map file of step maps. A SQLite file of an
+                engineering-skills knowledge base (schema knowledge_base) gets no import and no merge. The key
                 imported of the build state holds {source id: digest}, outside the key records, so that rerun_from
                 keeps it. The digest is the source_sha256 of the manifest entry, and for a source with a map
                 "SOURCE_SHA256 map MAP_SHA256". The step imports a source when imported holds no equal digest for its
@@ -392,6 +395,7 @@ import reasoning  # noqa: E402
 from relational import identity  # noqa: E402
 import row_write  # noqa: E402
 import settings  # noqa: E402
+import sssom  # noqa: E402
 import table_import  # noqa: E402
 import triage  # noqa: E402
 
@@ -709,10 +713,28 @@ def structured_entries(out):
     return [item for item in extract.read_manifest(out)['files'] if item.get('class') == 'structured']
 
 
+MAPPING_SET_SOURCES = {}  # {(path, source_sha256): result of kb/sssom.py is_mapping_set_file} (mapping_set_source)
+
+
+def mapping_set_source(source, item):
+    """True when the RDF file source of the manifest entry item holds a mapping set (kb/sssom.py
+    is_mapping_set_file). The process reads each source edition once: the key is the path and the source_sha256 of
+    the entry, else the path, the size and the modification time of the file."""
+    path = Path(source)
+    if not path.is_file():
+        return False
+    stat = path.stat()
+    key = (str(path.resolve()), item.get('source_sha256') or (stat.st_size, stat.st_mtime_ns))
+    if key not in MAPPING_SET_SOURCES:
+        MAPPING_SET_SOURCES[key] = sssom.is_mapping_set_file(path)
+    return MAPPING_SET_SOURCES[key]
+
+
 def import_entries(out, source_list):
     """The structured sources of manifest.json that step import reads: a list of (manifest entry, source list entry,
-    source path, schema). schema: rdf, or the schema of kb/table_import.py source_schema. A source with an error of
-    the whole file of a step of FILE_ERROR_STEPS (kb/error_document.py failed_files) is no entry."""
+    source path, schema). schema: sssom for an RDF source with a mapping set (kb/sssom.py is_mapping_set_file), rdf
+    for another RDF source, else the schema of kb/table_import.py source_schema. A source with an error of the whole
+    file of a step of FILE_ERROR_STEPS (kb/error_document.py failed_files) is no entry."""
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
     failed = error_document.failed_files(out, FILE_ERROR_STEPS)
     chosen = []
@@ -720,7 +742,10 @@ def import_entries(out, source_list):
         if item['id'] not in entries or item['id'] in failed:
             continue
         source = acquire.entry_path(source_list, entries[item['id']])
-        schema = 'rdf' if extract.rdf_entry(item) else table_import.source_schema(out, item, source)
+        if extract.rdf_entry(item):
+            schema = 'sssom' if mapping_set_source(source, item) else 'rdf'
+        else:
+            schema = table_import.source_schema(out, item, source)
         if schema is not None:
             chosen.append((item, entries[item['id']], source, schema))
     return chosen
@@ -780,6 +805,10 @@ def import_structured(db, source_list, out, domain, state=None):
                 error_document.clear(out, 'import', item['id'])
                 run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
                             *(['--language', language] if language else []))
+            elif schema == 'sssom' and extract.rdf_entry(item):
+                result = table_import.import_sssom_rdf(db, out, item, dict(entry, language=language) if language
+                                                       else entry, source, domain)
+                rows[item['id']] = dict(rows=result['rows'], failed=result['failed'])
             else:
                 result = table_import.import_source(db, out, item, dict(entry, language=language) if language
                                                     else entry, kb_folder, domain, schema)

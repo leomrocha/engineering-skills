@@ -52,7 +52,9 @@ Commands (the first argument; the default is extract):
         .csv: separator from csv.Sniffer on the first 64 KiB among , ; tab |, else a comma; .tsv: tab. UTF-8, a
           byte order mark removed. One table named after the file; the first CSV record gives the column names; row
           locator FILE {"row":N}, N from 1 for the first CSV record after the column names (a quoted field with a
-          line break gives one record). A record with no value gives no row.
+          line break gives one record). A record with no value gives no row. Metadata block (metadata_block): the
+          lines at the start of the file that start with # and form one YAML mapping, as in SSSOM/TSV. The reader
+          reads no CSV record from these lines; the header line "metadata: JSON" of the table holds the mapping.
         .xlsx: openpyxl, read_only and data_only, each worksheet (a chartsheet gives the note line "not read:
           chartsheet NAME"). .xls: xlrd, on_demand. One table per sheet; the first row with a value gives the column
           names; row locator SHEET {"row":N} with N the sheet row number. A date becomes ISO 8601 text.
@@ -87,7 +89,8 @@ Commands (the first argument; the default is extract):
       keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that SHA-256. A database or table
       entry keeps its keys rows and rows_sha256 only when OUT/<rows> exists with that SHA-256; a database also needs
       full counts for each keyed table, and a table source needs read equal to rows for each table of its key
-      table. Otherwise the command converts it again. For a table source, the keep rule
+      table. A .csv or .tsv source with a metadata block also needs the header line "metadata: JSON" in a table.
+      Otherwise the command converts it again. For a table source, the keep rule
       runs before the class check: a kept table entry keeps its class and gets no read of the file. A kept PDF
       entry keeps the key pdf with the path of the file now, and keeps docling, docling_sha256 and pdf_gaps only
       when its DoclingDocument file exists with that SHA-256; else docling is null and the assembly of the build
@@ -143,6 +146,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import textwrap
 from datetime import date, datetime, timezone
 from datetime import time as dt_time
 from html.parser import HTMLParser
@@ -734,20 +738,68 @@ def _python_tools():
     return {"python": platform.python_version()}
 
 
-def _csv_records(src, separator):
-    """Iterator of (number, fields) of the CSV records of the file src: number 0 for the first record, then 1 for
-    the next record. A quoted field with a line break gives one record. Encoding UTF-8; the reader removes a byte
-    order mark."""
+METADATA_HEADER = "metadata: "  # header line of a table with the JSON text of the metadata block (metadata_block)
+YAML_MISSING_NOTE = ("not read: metadata block (the lines that start with #): PyYAML is missing; the lines stay CSV "
+                     "records")
+
+
+def _yaml_available():
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _starts_with_hash(src):
     with open(src, encoding="utf-8-sig", newline="") as stream:
+        return stream.read(1) == "#"
+
+
+def metadata_block(src):
+    """(count, metadata) of the metadata block of the delimited file src: the lines at the start of the file that
+    start with # (the metadata block of SSSOM/TSV). metadata: the YAML mapping of these lines without the first # of
+    each line (PyYAML safe_load). (0, None) when the file has no such lines, when the text is no YAML mapping or when
+    PyYAML is missing: the lines then stay CSV records."""
+    lines = []
+    with open(src, encoding="utf-8-sig", newline="") as stream:
+        for line in stream:
+            if not line.startswith("#"):
+                break
+            lines.append(line.rstrip("\r\n"))
+    if not lines:
+        return 0, None
+    try:
+        import yaml
+    except ImportError:
+        return 0, None
+    try:
+        data = yaml.safe_load(textwrap.dedent("\n".join(line[1:] for line in lines)))
+    except yaml.YAMLError:
+        return 0, None
+    if not isinstance(data, dict) or not data:
+        return 0, None
+    return len(lines), data
+
+
+def _csv_records(src, separator, skip=0):
+    """Iterator of (number, fields) of the CSV records of the file src after the first skip lines (the metadata
+    block): number 0 for the first record, then 1 for the next record. A quoted field with a line break gives one
+    record. Encoding UTF-8; the reader removes a byte order mark."""
+    with open(src, encoding="utf-8-sig", newline="") as stream:
+        for _ in range(skip):
+            stream.readline()
         yield from enumerate(csv.reader(stream, delimiter=separator))
 
 
-def csv_separator(src):
+def csv_separator(src, skip=0):
     """The separator of the delimited file src: tab for the suffix .tsv; for .csv, the separator that csv.Sniffer
-    finds in the first CSV_SNIFF_BYTES bytes among CSV_SEPARATORS, else a comma."""
+    finds in the first CSV_SNIFF_BYTES bytes after the first skip lines among CSV_SEPARATORS, else a comma."""
     if Path(src).suffix.lower() == ".tsv":
         return "\t"
     with open(src, "rb") as stream:
+        for _ in range(skip):
+            stream.readline()
         sample = stream.read(CSV_SNIFF_BYTES).decode("utf-8-sig", errors="ignore")
     try:
         return csv.Sniffer().sniff(sample, delimiters=CSV_SEPARATORS).delimiter
@@ -756,25 +808,31 @@ def csv_separator(src):
 
 
 def _delimited_tables(src):
-    """One table named after the file: the first CSV record gives the column names, each later record with a value
-    is one row. Row locator FILE {"row":N}, N from 1 for the first CSV record after the column names; a quoted field
-    with a line break gives one record."""
-    separator = csv_separator(src)
+    """One table named after the file: the first CSV record after the metadata block (metadata_block) gives the
+    column names, each later record with a value is one row. Row locator FILE {"row":N}, N from 1 for the first CSV
+    record after the column names; a quoted field with a line break gives one record. A metadata block gives the
+    header line "metadata: JSON" (kb/sssom.py table_metadata). A file that starts with # gives the note
+    YAML_MISSING_NOTE when PyYAML is missing."""
+    skip, metadata = metadata_block(src)
+    separator = csv_separator(src, skip)
     columns, rows = [], 0
-    for number, fields in _csv_records(src, separator):
+    for number, fields in _csv_records(src, separator, skip):
         if number == 0:
             columns = _column_names(fields)
         elif any(field.strip() for field in fields):
             rows += 1
 
     def rows_of():
-        for number, fields in _csv_records(src, separator):
+        for number, fields in _csv_records(src, separator, skip):
             if number and any(field.strip() for field in fields):
                 yield _row_locator(src.name, ["row"], [number]), _pairs(columns, [_cell_text(f) for f in fields])
 
     header = ["columns: " + ", ".join(columns), "separator: " + json.dumps(separator)]
+    if metadata is not None:
+        header.append(METADATA_HEADER + json.dumps(metadata, ensure_ascii=False, default=str))
+    notes = [YAML_MISSING_NOTE] if skip == 0 and _starts_with_hash(src) and not _yaml_available() else []
     return {"tools": {"csv": platform.python_version()},
-            "notes": [], "tables": [_table(src.name, rows, header, rows_of)]}
+            "notes": notes, "tables": [_table(src.name, rows, header, rows_of)]}
 
 
 def _sheet_tables(names, sheet_rows):
@@ -1276,9 +1334,11 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     database or table file needs its row file with the recorded SHA-256 (rows_file_holds); else the function returns
     None. An entry with the key knowledge_base (is_knowledge_base) has no row file and needs none. A database entry
     also needs full counts for each keyed table, and a table entry needs the value of read equal to rows for each
-    table of its key table. A kept PDF entry gets the path of src in the key pdf; without its DoclingDocument file
-    it gets docling null and loses the keys docling_sha256 and pdf_gaps. The function reads no metadata of the file
-    and converts nothing."""
+    table of its key table. An entry of a .csv or .tsv file with a metadata block (metadata_block) needs the header
+    line "metadata: JSON" in a table: a reader without metadata blocks took the first # line as the column names. A
+    kept PDF entry gets the path of src in the key pdf; without its DoclingDocument file it gets docling null and
+    loses the keys docling_sha256 and pdf_gaps. The function reads no metadata of the file other than the metadata
+    block of a .csv or .tsv file, and converts nothing."""
     if not earlier or earlier.get("source_sha256") != digest or earlier.get("file") != src.name \
             or earlier.get("class") != kind:
         return None
@@ -1300,6 +1360,9 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     if kind == "structured" and src.suffix.lower() in TABLE_SUFFIXES:
         tables = earlier.get("table")
         if tables is None or any(t["read"] != t["rows"] for t in tables):
+            return None
+        if src.suffix.lower() in (".csv", ".tsv") and metadata_block(src)[1] is not None and not any(
+                line.startswith(METADATA_HEADER) for t in tables for line in t.get("header") or []):
             return None
     holds = docling_file_holds(out_dir, earlier)
     if kind == "docling" and not pdf and not holds:

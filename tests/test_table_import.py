@@ -431,7 +431,7 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((schema, result['rows'], result['failed']), ('sssom', 2, 1))
         [(subject, predicate, obj, annotations)] = [f for f in facts if f[1] == 'skos:exactMatch']
         self.assertEqual((subject, obj), ('q:A', 'x:9'))
-        self.assertEqual(json.loads(annotations), {'confidence': '0.9',
+        self.assertEqual(json.loads(annotations), {'confidence': 0.9,
                                                    'mapping_justification': 'semapv:ManualMappingCuration'})
         self.assertIn(('x:9', 'Pumpe', 'und', 'canonical'), forms)
         [error] = table_import.read_errors(self.tmp / 'out')

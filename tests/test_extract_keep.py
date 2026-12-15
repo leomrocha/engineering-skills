@@ -225,6 +225,24 @@ class ExtractKeepTest(unittest.TestCase):
         self.assertEqual(again["files"][0]["class"], "structured")
         self.assertEqual(again["files"][0]["metadata"]["title"], "Stream fixture")
 
+    def test_earlier_table_entry_without_the_metadata_header_of_a_metadata_block_gets_a_new_read(self):
+        source = ROOT / "tests" / "fixtures" / "sssom" / "SSSOM-C031_examples--schema--record-ids.sssom.tsv"
+        (self.tmp / "src").mkdir()
+        shutil.copy(source, self.tmp / "src" / "map.sssom.tsv")
+        listing, out = self.tmp / "sources.jsonl", self.tmp / "out"
+        acquire.write_source_list(listing, [dict(id="t", path="src/map.sssom.tsv")])
+        manifest = extract.main(listing, out)
+        self.assertEqual((manifest["extracted"], manifest["kept"]), (["t"], []))
+        kept = extract.main(listing, out)
+        self.assertEqual((kept["extracted"], kept["kept"]), ([], ["t"]))
+        for table in manifest["files"][0]["table"]:
+            table["header"] = [line for line in table["header"] if not line.startswith(extract.METADATA_HEADER)]
+        extract.write_json(out / "manifest.json", manifest)
+        again = extract.main(listing, out)
+        self.assertEqual((again["extracted"], again["kept"]), (["t"], []))
+        self.assertTrue(any(line.startswith(extract.METADATA_HEADER)
+                            for table in again["files"][0]["table"] for line in table["header"]))
+
     def test_database_row_file_moved_aside_gives_a_new_read(self):
         listing, out, first = self.database_source()
         shutil.move(out / "rows" / "dbx.jsonl", self.aside / "dbx.jsonl")
