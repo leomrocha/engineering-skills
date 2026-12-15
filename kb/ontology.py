@@ -913,10 +913,37 @@ def merge_language_values(old, new, one_per_language):
     return (json_values(stored + added) if added else None), conflict
 
 
+def known_language_values(old, new, one_per_language):
+    """The JSON text old of a column of MERGEABLE, with each item of the tag und replaced by the item of new with the
+    same value and another tag (module text of kb/rdfimport.py, Language: a known tag replaces und). An und item
+    whose new tag old holds already (one_per_language True: the tag; False: the item) leaves old. Return the text,
+    or old when no item changes."""
+    stored, given = json.loads(old), json.loads(new)
+    tags = {}
+    for v in given:
+        if v['@language'] != UNDETERMINED:
+            tags.setdefault(v['@value'], v['@language'])
+    result, changed = [], False
+    for v in stored:
+        tag = tags.get(v['@value']) if v['@language'] == UNDETERMINED else None
+        if tag is None:
+            result.append(v)
+            continue
+        changed = True
+        item = {'@value': v['@value'], '@language': tag}
+        held = (any(w['@language'] == tag for w in stored + result) if one_per_language
+                else item in stored or item in result)
+        if not held:
+            result.append(item)
+    return json_values(result) if changed else old
+
+
 def merge_meaning_values(db, record):
     """Add to the stored meaning of a meaning record of `load` the new language values of the record keys definitions
-    and examples (meaning_definitions, merge_language_values). The stored values stay; a definition of a language with
-    a stored definition has no effect. The caller holds the transaction. Return True when the step writes the row."""
+    and examples (meaning_definitions, merge_language_values). A stored item of the tag und with the value of a new
+    item of another tag takes that tag (known_language_values). The other stored values stay; a definition of a
+    language with a stored definition has no effect. The caller holds the transaction. Return True when the step
+    writes the row."""
     stored = db.execute('SELECT definition,definitions,examples FROM kb_meaning WHERE meaning_id=?',
                         (record['meaning_id'],)).fetchone()
     if stored is None or ('definition' in record and record['definition'] != stored[0]):
@@ -924,9 +951,10 @@ def merge_meaning_values(db, record):
     _, definitions, examples = meaning_definitions(record, stored)
     changes = {}
     for column, old, new in (('definitions', stored[1], definitions), ('examples', stored[2], examples)):
-        merged, _ = merge_language_values(old, new, MERGEABLE['kb_meaning'][column])
-        if merged is not None:
-            changes[column] = merged
+        known = known_language_values(old, new, MERGEABLE['kb_meaning'][column])
+        merged, _ = merge_language_values(known, new, MERGEABLE['kb_meaning'][column])
+        if merged is not None or known != old:
+            changes[column] = merged if merged is not None else known
     if changes:
         write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(record['meaning_id'],))
     return bool(changes)
@@ -1116,7 +1144,7 @@ def load(db, data):
         for c in data.get('candidates', []):
             text = normalize(c.get('term') or c['normalized'])
             write(db, 'tmp_build_term_candidate',
-                  (c['document_id'], text, c.get('language', 'en'), c.get('method', 'statistical'),
+                  (c['document_id'], text, c.get('language', UNDETERMINED), c.get('method', 'statistical'),
                    c.get('count', c.get('occurrences', 1)), c.get('passage_id'), c.get('noise')), conflict='REPLACE')
         marks.apply(db)
     after = counts(db)

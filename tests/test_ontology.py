@@ -844,7 +844,9 @@ class Iteration2Tests(unittest.TestCase):
         self.assertNotIn(self.document, [r[0] for r in ontology.coverage(self.db)['document_without_term_run']['items']])
         report = ontology.closure(self.db)
         self.assertEqual([r[1] for r in report['untriaged_candidate']['items']], ['graph pattern', 'www example'])
-        ontology.load(self.db, dict(decisions=[dict(written_form='www example', language='en', decision='not_a_term',
+        # A candidate without a language gets the tag und, not en.
+        self.assertEqual(ontology.query(self.db, 'SELECT DISTINCT language FROM tmp_build_term_candidate'), [['und']])
+        ontology.load(self.db, dict(decisions=[dict(written_form='www example', language='und', decision='not_a_term',
                                                     reason='A URL fragment.')]))
         self.assertEqual([r[1] for r in ontology.closure(self.db)['untriaged_candidate']['items']], ['graph pattern'])
 

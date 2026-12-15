@@ -1010,6 +1010,10 @@ def snapshot(subject, run_dir):
 BUILD_FOLDER = 'build'  # --out folder of kb/build.py below the --out folder of run (build_targets)
 BUILD_SOURCE_LIST = 'sources.jsonl'  # source list of the targets below the --out folder of run (build_targets)
 BUILD_SCRIPT = ROOT / 'kb' / 'build.py'
+# Result file of build step language-check below the --out folder of kb/build.py (kb/build.py LANGUAGE_RESULT), and
+# the reason of its results: the build of the targets runs no agent step.
+BUILD_LANGUAGE_RESULT = 'language-check.json'
+BUILD_LANGUAGE_REASON = 'build of the benchmark targets without agents: no language check'
 
 
 def target_source_list(targets, path):
@@ -1033,17 +1037,28 @@ def target_source_list(targets, path):
 def build_targets(targets, db, folder, domain):
     """Build the database db from the target files with the code steps of kb/build.py of this repository (ROOT): the
     command writes FOLDER/sources.jsonl (target_source_list) and runs kb/build.py --db db --source-list
-    FOLDER/sources.jsonl --out FOLDER/build --max-ocr-agents 1 --domain domain. kb/build.py stops before the first agent
-    step; the run starts no agent step. ValueError for a target that is no file or for an exit code other than 0.
+    FOLDER/sources.jsonl --out FOLDER/build --max-ocr-agents 1 --domain domain --language-check log. The step
+    language-check of kb/build.py gets the result file FOLDER/build/language-check.json: each target without a result
+    gets a result that is not sure (language null, by code, BUILD_LANGUAGE_REASON), so the texts of the targets
+    without a tag get the tag und and the step runs no agent. kb/build.py stops before the next agent step; the run
+    starts no agent step. ValueError for a target that is no file or for an exit code other than 0.
     Result: db, source_list, out, finished (the finished steps) and next_step (the agent step that waits, or null)."""
     missing = [str(target) for target in targets if not Path(target).is_file()]
     if missing:
         raise ValueError(f'target is no file: {", ".join(missing)}')
     folder = Path(folder)
     source_list = folder / BUILD_SOURCE_LIST
-    target_source_list(targets, source_list)
+    entries = target_source_list(targets, source_list)
+    result_file = folder / BUILD_FOLDER / BUILD_LANGUAGE_RESULT
+    results = json.loads(result_file.read_text(encoding='utf-8')) if result_file.is_file() else {'sources': {}}
+    for entry in entries:
+        results['sources'].setdefault(entry['id'], dict(language=None, sure=False, by='code',
+                                                        reason=BUILD_LANGUAGE_REASON))
+    result_file.parent.mkdir(parents=True, exist_ok=True)
+    result_file.write_text(json.dumps(results, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     command = [sys.executable, '-B', str(BUILD_SCRIPT), '--db', str(db), '--source-list', str(source_list),
-               '--out', str(folder / BUILD_FOLDER), '--max-ocr-agents', '1', '--domain', domain]
+               '--out', str(folder / BUILD_FOLDER), '--max-ocr-agents', '1', '--domain', domain,
+               '--language-check', 'log']
     done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     (folder / 'build.txt').write_text(done.stdout + done.stderr, encoding='utf-8')
     if done.returncode != 0:

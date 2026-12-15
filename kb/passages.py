@@ -68,7 +68,12 @@ Commands (JSON output):
       --first keeps the first occurrence of each form per span. --candidates adds a pattern for candidate terms,
       such as prefixed names; a candidate that is no lexical form of DB becomes an occurrence without meaning
       (language zxx, method pattern). --terms reads the output of `terms`; each term that is no lexical form of DB
-      becomes an occurrence without meaning, with the method and language of the term (default --language en).
+      becomes an occurrence without meaning, with the method and language of the term (a term without a language
+      takes --language; without --language, und).
+
+Language: --language TAG of terms and find gives the language tag of the source text, for example the key language
+of the document entry of kb/build.py step terms. Without --language, a term without a tag of the source markup gets
+the tag und (UNDETERMINED). The code gives no term the tag en by default.
 
 Formats:
   html      headings h1 to h6 start spans; script and style are skipped
@@ -122,6 +127,8 @@ import xml.etree.ElementTree as ET
 
 import settings
 
+# Language tag of a text without a known language (BCP 47 'und', undetermined; kb/ontology.py UNDETERMINED).
+UNDETERMINED = 'und'
 RDF = '{http://www.w3.org/1999/02/22-rdf-syntax-ns#}'
 XML_LANG = '{http://www.w3.org/XML/1998/namespace}lang'
 LABELS = {'{http://www.w3.org/2000/01/rdf-schema#}label', '{http://www.w3.org/2004/02/skos/core#}prefLabel',
@@ -471,7 +478,7 @@ def normalize(text):
     return ' '.join(text.casefold().split())
 
 
-def terms(path, fmt=None, min_count=3, db=None, language='en', heading=None, document=None):
+def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=None, document=None):
     """Candidate terms of a file (see the module documentation).
 
     A form decision of db removes a term with the same normalized string and the same language, when the decision
@@ -1009,7 +1016,7 @@ def resolve(meanings, chain, parents=None):
 
 
 def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, first=False, candidates=None,
-         candidate_terms=(), language='en', stop_forms=(), resolutions=None, as_of=None):
+         candidate_terms=(), language=UNDETERMINED, stop_forms=(), resolutions=None, as_of=None):
     """Occurrences of the lexical forms of db in the mapped spans of path.
 
     domain: domain ID of the passages; it resolves a form with several meanings (see resolve).
@@ -1099,7 +1106,8 @@ def main():
             command.add_argument('--min-count', type=int, help='default: key terms.min_count of kb/checks.json, '
                                                                'else 3')
             command.add_argument('--db', type=Path)
-            command.add_argument('--language', default='en')
+            command.add_argument('--language', default=UNDETERMINED, metavar='TAG',
+                                 help='language tag of the source text; default: und (section Language)')
             command.add_argument('--document', help='document ID: output load records {"candidates": [...]}')
             command.add_argument('--map', type=Path, help='span key to passage ID, for the passage of each candidate')
         if name in ('quote-check', 'support', 'find'):
@@ -1127,7 +1135,8 @@ def main():
             command.add_argument('--first', action='store_true', help='keep the first occurrence of each form per span')
             command.add_argument('--candidates', help='regular expression of candidate terms without a lexical form')
             command.add_argument('--terms', type=Path, help='JSON output of the terms command')
-            command.add_argument('--language', default='en', help='language of a candidate term without language')
+            command.add_argument('--language', default=UNDETERMINED, metavar='TAG',
+                                 help='language of a candidate term without language; default: und')
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
             command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
     a = parser.parse_args()

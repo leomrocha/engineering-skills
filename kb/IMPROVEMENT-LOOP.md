@@ -412,6 +412,7 @@ Values in the prompt files of `skills/knowledge-curation/agents/`:
 - `cq-writer.md`: initial task difficulty level 3, initial task size 1.
 - `decision-review.md`: initial task difficulty level 3, initial task size 1.
 - `facts.md`: initial task difficulty level 3, initial task size 2.
+- `language-check.md`: initial task difficulty level 2, initial task size 1.
 - `link.md`: initial task difficulty level 3, initial task size 2.
 - `maps.md`: initial task difficulty level 3, initial task size 1.
 - `meanings.md`: initial task difficulty level 3, initial task size 2.

@@ -415,6 +415,10 @@ class BuildTargetsTests(unittest.TestCase):
         self.assertEqual((build['db'], build['out'], build['next_step']), (str(out / 'kb.sqlite3'),
                                                                            str(out / 'build'), 'terms'))
         self.assertIn('load', build['finished'])
+        # Step language-check gets a result that is not sure for each target and runs no agent (mode log).
+        self.assertIn('language-check', build['finished'])
+        state = json.loads((out / 'build' / 'build-state.json').read_text(encoding='utf-8'))
+        self.assertEqual(state['records']['language-check']['undetermined'], ['probe'])
         self.assertIn('M1', result['measures'])
         self.assertGreater(result['measures']['M3']['passages']['total'], 0)
         profile = json.loads((out / 'g' / result['run'] / 'profile.json').read_text())

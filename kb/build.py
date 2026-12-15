@@ -2,7 +2,8 @@
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
-         [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--rerun STEP]
+         [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
+         [--rerun STEP]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -27,6 +28,10 @@ review); --no-wait-for-reviewed-maps sets the automated default again. The comma
 OUT/build-state.json (key wait_for_reviewed_maps); a later run without either option takes the stored value. The
 default is automated: the import runs on a map with kb:status proposed. A new value has an effect on a finished step
 maps only with --rerun maps.
+--language-check MODE gives the answer of the user to the language check warning (section Language check): wait (wait
+for the user) or log (log only). The agent asks the user at the start of the build. The command writes the value into
+OUT/build-state.json (key language_check); a later run without the option takes the stored value. A new value has an
+effect on a finished step language-check only with --rerun language-check.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -71,6 +76,12 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 (RDF/XML text file, rdf_text): the extraction record of the edition (tool kb/passages.py, arguments
                 `cut --format docling` or `cut --format rdf`, text_sha256 of the text file), then kb/ontology.py verify_extraction, which sets
                 span_count and verified_on (verify_extractions).
+  language-check
+                Agent. The language of each source without the key language in the source list (section Language
+                check). The command stops while a source waits for the agent check, while the mode of the step is
+                unknown, or, in mode wait, while the check of a source is not sure. next.inputs holds the sources
+                (language_inputs), the mode, the result file OUT/language-check.json and the prompt file
+                skills/knowledge-curation/agents/language-check.md.
   maps          Agent. The column map of each table source and database source with publisher columns (CSV, TSV,
                 XLSX, XLS, Parquet, generic JSON, SQLite; kb/table_import.py source_schema map). The map file is
                 KB/maps/ID.csvw.json in the folder of --db, in the CSVW format of kb/table_import.py. The command
@@ -146,6 +157,33 @@ source of manifest.json) and next.inputs.candidates: the file OUT/work/link/cand
 of kb/table_import.py link_candidates, and their count. The check of the step is the list shared_canonical_label of
 structure (STEP_CHECKS). The prompt file is skills/knowledge-curation/agents/link.md.
 
+Language check. The language of a source is, in this order: the key language of its entry in the source list
+(kb/acquire.py --language); the language of the result of step language-check when the result is sure; else none
+(source_language). The tag of a literal, a cell or a label of the source text comes before the language of the source;
+a text without a tag and without a language of its source gets the tag und (kb/rdfimport.py and kb/table_import.py,
+section Language; kb/passages.py --language). No code gives a text the tag en by default. Step language-check lists
+each source of manifest.json (class docling or structured, except an engineering-skills knowledge base) without the
+key language (language_sources). At the start of the build, the agent asks the user to choose the mode: wait (wait for
+the user) or log (log only), and gives the answer with --language-check; the build state stores it (key
+language_check). A new build (step init not finished) without a mode and with a source list entry without the key
+language stops before step init at step language-check with next.inputs.mode null and the question
+LANGUAGE_QUESTION (language_start_stop). A step with a source without language and without a mode stops in the same
+way. The agent of the step reads a sample of the text of each listed source and writes the
+result file OUT/language-check.json: {"sources": {ID: {"language": TAG or null, "sure": true or false, "by": "agent"
+or "user", "reason": TEXT}}} (read_language_results). The step stops while a listed source has no result. Then, in
+mode wait, the step stops while a result is not sure: next.inputs.unsure names these sources, and the agent asks the
+user for their language and writes the answer with sure true and by "user" (the tag und when the user gives no
+language). In mode log, the step finishes: the record of the step holds the warning LANGUAGE_WARNING and the sources
+in the key undetermined. The record of the step holds mode, languages ({ID: TAG} of each source with a language) and
+undetermined. Step import gives the language of each source to kb/rdfimport.py write --language and to
+kb/table_import.py import_source; the digest of the key imported holds the language (import_digest). Step terms gives
+each document the key language: the language of the source, else und. A key language that is no language tag stops
+the build with a ValueError that names the source (source_language). An automated build without a user (kb/improve.py
+probe builds, tools/improvement-loop) runs with --language-check log after unsure_language_results: each source without
+a language gets a result that is not sure, by code. A build state that finished step import before step
+language-check existed finishes step language-check with no check (reason LANGUAGE_EARLIER_STATE); the finished import
+stays, and a check of the sources needs --rerun language-check.
+
 Map review. The default is automated: step import runs on a map with kb:status proposed. With
 --wait-for-reviewed-maps, step maps waits until each map file holds kb:status reviewed. A map with kb:status rejected
 goes back to the maps agent. The map of a generic JSON source always waits for kb:status reviewed, for each value of
@@ -174,8 +212,8 @@ editions stay.
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
 and find read, or null), format (docling or null), map (the map file from span key to passage ID, or null) and
-reason (null, or the cause of a null text), term_run (false when view document_without_term_run holds the
-document, else true) and recognition (false when view document_without_recognition holds the document, else true). A
+reason (null, or the cause of a null text), language (section Language check), term_run (false when view
+document_without_term_run holds the document, else true) and recognition (false when view document_without_recognition holds the document, else true). A
 document without a passage has term_run true and recognition true, and its reason as before. A file of class docling has text OUT/docling/ID.json, format docling and
 map OUT/spans/maps/ID.json. A file of class structured (an RDF source, a database source or a table source) has text
 null and the reason IMPORT_REASON: step import reads it, and step terms skips it. A file of another class has text
@@ -273,7 +311,8 @@ instructions). A move of OUT/docling/ID.json aside gives a new conversion or ass
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
-imported (step import), wait_for_reviewed_maps (section Map review) and the options of the run
+imported (step import), wait_for_reviewed_maps (section Map review), language_check (section Language check) and
+the options of the run
 (db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
 Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
@@ -324,9 +363,10 @@ AGENT_DONE_DIR = 'agent-done'
 SKILL = settings.value('SKILL', 'skills/knowledge-curation/SKILL.md')
 CODE_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf-stitch', 'pdf-assemble', 'spans', 'load', 'verify-extraction',
               'import', 'clear-derived', 'load-owl2rl', 'reason', 'gate']
-# Steps before the agent steps, in this order. pdf, pdf-recovery and maps are agent steps; the others are code steps.
+# Steps before the agent steps, in this order. pdf, pdf-recovery, language-check and maps are agent steps; the others
+# are code steps.
 FIRST_STEPS = ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery', 'pdf-assemble', 'spans', 'load',
-               'verify-extraction', 'maps', 'import', 'clear-derived']
+               'verify-extraction', 'language-check', 'maps', 'import', 'clear-derived']
 # Code steps after the agent steps, in this order (module text, Reasoning steps).
 REASONING_STEPS = ['load-owl2rl', 'reason']
 # The last step: kb/ontology.py gate (module text, Step gate).
@@ -356,6 +396,20 @@ SKIPS_STRUCTURED = ('terms', REVIEW_STEP, 'meanings', 'facts')
 MAPS_STEP = 'maps'
 MAPS_PROMPT = settings.value('MAPS_PROMPT', 'skills/knowledge-curation/agents/maps.md')
 LINK_DIR = 'work/link'
+# Step language-check (module text, Language check): the step, its prompt file, the result file in OUT, the modes of
+# the option --language-check, the question of the agent to the user and the warning of mode log.
+LANGUAGE_STEP = 'language-check'
+LANGUAGE_PROMPT = settings.value('LANGUAGE_PROMPT', 'skills/knowledge-curation/agents/language-check.md')
+LANGUAGE_RESULT = 'language-check.json'
+LANGUAGE_MODES = ('wait', 'log')
+LANGUAGE_QUESTION = ('A source has no language. Choose the mode of the language check for the whole build: "wait '
+                     'for the user" (--language-check wait) or "log only" (--language-check log).')
+LANGUAGE_WARNING = ('the language of these sources is not known: their texts without a tag get the tag und; give the '
+                    'language with kb/acquire.py --language and run the build again with --rerun language-check')
+# Reason of the record of step language-check in a build state that finished step import before this step existed.
+LANGUAGE_EARLIER_STATE = 'build state before step language-check'
+# Reason of the results of an automated build (unsure_language_results): no user and no agent checks the language.
+AUTOMATED_LANGUAGE_REASON = 'automated build without a user: no language check'
 
 # Prompt file of the agent of each agent step, relative to the repository root. The key of .env is the name of the
 # constant (kb/settings.py).
@@ -456,6 +510,144 @@ def pdf_work(out, state):
     return [source_id for source_id, entry in entries.items() if not (keep and entry.get('docling'))], entries
 
 
+def language_sources(out, source_list):
+    """The sources of step language-check (module text, Language check): a list of (manifest entry, source list entry)
+    for each file of manifest.json of class docling or structured with an entry in the source list, except an
+    engineering-skills knowledge base. [] when manifest.json does not exist."""
+    if not (Path(out) / 'manifest.json').is_file():
+        return []
+    entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    chosen = []
+    for item in extract.read_manifest(out)['files']:
+        if item.get('class') not in ('docling', 'structured') or item['id'] not in entries:
+            continue
+        source = acquire.entry_path(source_list, entries[item['id']])
+        if item['class'] == 'structured' and table_import.source_schema(out, item, source) == 'knowledge_base':
+            continue
+        chosen.append((item, entries[item['id']]))
+    return chosen
+
+
+def read_language_results(out):
+    """The results of step language-check: {ID: {"language": TAG or None, "sure": bool, "by": TEXT, "reason": TEXT}} of
+    the file OUT/language-check.json (module text, Language check), or {} when the file does not exist. The language
+    of a result is in lowercase. ValueError for a result without the shape: a language that is no language tag
+    (kb/acquire.py language_tag), a value sure that is no boolean, or sure true without a language."""
+    path = Path(out) / LANGUAGE_RESULT
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding='utf-8'))
+    sources = data.get('sources') if isinstance(data, dict) else None
+    if not isinstance(sources, dict):
+        raise ValueError(f'{path}: give a JSON object {{"sources": {{ID: RESULT}}}}')
+    results = {}
+    for source_id, result in sources.items():
+        if not isinstance(result, dict) or not isinstance(result.get('sure'), bool):
+            raise ValueError(f'{path}: source {source_id}: give the keys language and sure (true or false)')
+        language = result.get('language')
+        if language is not None:
+            try:
+                language = acquire.language_tag(language)
+            except ValueError as error:
+                raise ValueError(f'{path}: source {source_id}: {error}') from None
+        if result['sure'] and language is None:
+            raise ValueError(f'{path}: source {source_id}: a sure result needs a language')
+        results[source_id] = dict(result, language=language)
+    return results
+
+
+def source_language(entry, results):
+    """The language of a source (module text, Language check): the key language of the source list entry entry; else
+    the language of its result of step language-check (results: read_language_results) when the result is sure; else
+    None. ValueError names the source when the key language is no language tag (kb/acquire.py language_tag)."""
+    if entry.get('language'):
+        try:
+            return acquire.language_tag(entry['language'])
+        except ValueError as error:
+            raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+    result = results.get(entry['id']) or {}
+    return result['language'] if result.get('sure') else None
+
+
+def unsure_language_results(out, source_list, reason=AUTOMATED_LANGUAGE_REASON):
+    """Write into OUT/language-check.json a result that is not sure (language null, sure false, by code, reason) for
+    each entry of the source list without the key language and without a result (module text, Language check). An
+    automated build without a user runs with --language-check log and these results: the texts without a tag of
+    these sources get the tag und, and step language-check starts no agent. Result: the ids of the written
+    results."""
+    path = Path(out) / LANGUAGE_RESULT
+    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'sources': {}}
+    written = []
+    for entry in acquire.read_source_list(source_list):
+        if not entry.get('language') and entry['id'] not in data['sources']:
+            data['sources'][entry['id']] = dict(language=None, sure=False, by='code', reason=reason)
+            written.append(entry['id'])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    return written
+
+
+def language_inputs(out, source_list, item, entry):
+    """The input of one source of step language-check: id, class, title, source (the source file), text (the
+    DoclingDocument file or null) and rows (the row file or null)."""
+    out = Path(out)
+    return dict(id=item['id'], title=entry.get('title'), source=str(acquire.entry_path(source_list, entry)),
+                text=str(out / item['docling']) if item.get('docling') else None,
+                rows=str(out / item['rows']) if item.get('rows') else None, **{'class': item['class']})
+
+
+def language_stop(out, source_list, mode):
+    """Step language-check (module text, Language check). mode: wait, log or None. Result: (stop, record). stop is
+    None when the step finishes, else the stop of the step; record is the record of the finished step."""
+    results = read_language_results(out)
+    sources = language_sources(out, source_list)
+    without = [(item, entry) for item, entry in sources if not entry.get('language')]
+    record = dict(mode=mode, languages={entry['id']: source_language(entry, {}) for _, entry in sources
+                                        if entry.get('language')}, undetermined=[])
+    if not without:
+        return None, record
+
+    def stop(**inputs):
+        return {'step': LANGUAGE_STEP, 'description': 'Check the language of each source without a language in the '
+                                                      'source list.',
+                'inputs': dict(inputs, mode=mode, result=str(Path(out) / LANGUAGE_RESULT), out=str(out),
+                               source_list=str(source_list), prompt=LANGUAGE_PROMPT)}
+
+    if mode is None:
+        return stop(question=LANGUAGE_QUESTION, modes=list(LANGUAGE_MODES),
+                    sources=[item['id'] for item, _ in without]), record
+    waiting = [language_inputs(out, source_list, item, entry) for item, entry in without
+               if item['id'] not in results]
+    if waiting:
+        return stop(sources=waiting), record
+    unsure = [item['id'] for item, entry in without if source_language(entry, results) is None]
+    if unsure and mode == 'wait':
+        return stop(unsure=[dict(language_inputs(out, source_list, item, entry), result=results[item['id']])
+                            for item, entry in without if item['id'] in unsure]), record
+    for _, entry in without:
+        if source_language(entry, results) is not None:
+            record['languages'][entry['id']] = source_language(entry, results)
+    record['undetermined'] = unsure
+    if unsure:
+        record['warning'] = LANGUAGE_WARNING
+    return None, record
+
+
+def language_start_stop(out, source_list, mode, state):
+    """The question of the mode at the start of the build (module text, Language check): the stop of step
+    language-check before step init when the build has no mode, step init is not finished and an entry of the source
+    list has no key language. Else None."""
+    if mode is not None or 'init' in state['finished'] or not Path(source_list).is_file():
+        return None
+    without = [entry['id'] for entry in acquire.read_source_list(source_list) if not entry.get('language')]
+    if not without:
+        return None
+    return {'step': LANGUAGE_STEP, 'description': 'Ask the user for the mode of the language check before the build.',
+            'inputs': dict(question=LANGUAGE_QUESTION, modes=list(LANGUAGE_MODES), sources=without, mode=None,
+                           result=str(Path(out) / LANGUAGE_RESULT), out=str(out), source_list=str(source_list),
+                           prompt=LANGUAGE_PROMPT)}
+
+
 def structured_entries(out):
     """The entries of class structured of OUT/manifest.json, or [] when the file does not exist (a build state
     without step extract)."""
@@ -479,13 +671,14 @@ def import_entries(out, source_list):
     return chosen
 
 
-def import_digest(item, schema, kb_folder):
+def import_digest(item, schema, kb_folder, language=None):
     """The digest of the key imported of a structured source (module text, step import): the source_sha256 of the
-    manifest entry, and for a source with a map file "SOURCE_SHA256 map MAP_SHA256"."""
+    manifest entry, and for a source with a map file "SOURCE_SHA256 map MAP_SHA256". A source with a language
+    (source_language) adds " language TAG": a new language gives a new import."""
     digest = item.get('source_sha256')
     if schema == 'map' and table_import.map_path(kb_folder, item['id']).is_file():
-        return f"{digest} map {table_import.map_digest(kb_folder, item['id'])}"
-    return digest
+        digest = f"{digest} map {table_import.map_digest(kb_folder, item['id'])}"
+    return f'{digest} language {language}' if language else digest
 
 
 def import_structured(db, source_list, out, domain, state=None):
@@ -502,7 +695,8 @@ def import_structured(db, source_list, out, domain, state=None):
     state = state if state is not None else {}
     imported = state.setdefault('imported', {})
     again = rerun_step(state) == 'import'
-    chosen = [(item, entry, source, schema, import_digest(item, schema, kb_folder))
+    results = read_language_results(out)
+    chosen = [(item, entry, source, schema, import_digest(item, schema, kb_folder, source_language(entry, results)))
               for item, entry, source, schema in import_entries(out, source_list)]
     bases = [item['id'] for item, _, _, schema, _ in chosen if schema == 'knowledge_base']
     todo = [work for work in chosen if work[3] != 'knowledge_base' and (again or imported.get(work[0]['id']) != work[4])]
@@ -516,11 +710,14 @@ def import_structured(db, source_list, out, domain, state=None):
         connection.close()
     files, rows, not_imported = [], {}, {}
     for item, entry, source, schema, digest in todo:
+        language = source_language(entry, results)
         if schema == 'rdf':
-            run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'])
+            run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                        *(['--language', language] if language else []))
         else:
             try:
-                result = table_import.import_source(db, out, item, entry, kb_folder, domain, schema)
+                result = table_import.import_source(db, out, item, dict(entry, language=language) if language
+                                                    else entry, kb_folder, domain, schema)
             except ValueError as error:
                 not_imported[item['id']] = str(error)
                 table_import.append_errors(out, 'import', item['id'], [(None, str(error))])
@@ -747,10 +944,11 @@ def verify_extractions(db, out, source_list, on=None):
 
 def term_documents(out, source_list, db):
     """The documents of step terms: one entry for each file of manifest.json (module text, Term documents), with the
-    keys term_run and recognition from the views document_without_term_run and document_without_recognition. A
-    structured source has no text: step terms skips it."""
+    keys term_run and recognition from the views document_without_term_run and document_without_recognition, and the
+    key language (source_language, else und). A structured source has no text: step terms skips it."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    results = read_language_results(out)
     documents = []
     with closing(ontology.open_db(db, 'load')) as connection:
         without_run = {d for d, in connection.execute('SELECT document_id FROM document_without_term_run')}
@@ -760,6 +958,8 @@ def term_documents(out, source_list, db):
             document_id = 'doc:' + item['id']
             document = dict(id=item['id'], document_id=document_id, edition_id='ed:' + item['id'],
                             source=str(source) if source else None, text=None, format=None, map=None, reason=None,
+                            language=(source_language(entries[item['id']], results) if item['id'] in entries
+                                      else None) or ontology.UNDETERMINED,
                             term_run=document_id not in without_run,
                             recognition=document_id not in without_recognition, **{'class': item['class']})
             if item.get('docling'):
@@ -1237,16 +1437,19 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None,
-          wait_for_reviewed_maps=None):
+          wait_for_reviewed_maps=None, language_check=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     rerun: a step that runs again with each later step (rerun_from), or None. wait_for_reviewed_maps: true to make
     step maps wait for the status reviewed of each map, false for the default, None for the value of the state
-    (module text, Map review).
+    (module text, Map review). language_check: the mode of step language-check (wait or log, LANGUAGE_MODES), or None
+    for the value of the state (module text, Language check).
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
     if max_ocr_agents < 1:
         raise ValueError('--max-ocr-agents must be 1 or more')
+    if language_check is not None and language_check not in LANGUAGE_MODES:
+        raise ValueError(f"--language-check must be {' or '.join(LANGUAGE_MODES)}")
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
@@ -1287,6 +1490,15 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if wait_for_reviewed_maps is not None:
         state['wait_for_reviewed_maps'] = bool(wait_for_reviewed_maps)
     wait_for_reviewed_maps = bool(state.get('wait_for_reviewed_maps', False))
+    if language_check is not None:
+        state['language_check'] = language_check
+    language_check = state.get('language_check')
+    if 'import' in state['finished'] and LANGUAGE_STEP not in state['finished']:
+        # A build state before step language-check: the step finishes with no check, and the finished import stays.
+        # A check of the sources needs --rerun language-check.
+        state['finished'].append(LANGUAGE_STEP)
+        state.setdefault('records', {})[LANGUAGE_STEP] = dict(mode=None, languages={}, undetermined=[],
+                                                               reason=LANGUAGE_EARLIER_STATE)
     if 'spans' in state['finished'] and not (out / load_sources.MAP_INDEX).is_file():
         # Span files of an earlier format: step spans runs again and writes the map index of the gate.
         state['finished'].remove('spans')
@@ -1301,6 +1513,9 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         write_state(out, state)
         return state
 
+    waiting = language_start_stop(out, source_list, language_check, state)
+    if waiting:
+        return stop(waiting)
     for step in FIRST_STEPS:
         if step in state['finished']:
             continue
@@ -1308,6 +1523,11 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             waiting = pdf_stop(out, short_pdf_pages, max_ocr_agents)
         elif step == 'pdf-recovery':
             waiting = recovery_stop(out)
+        elif step == LANGUAGE_STEP:
+            waiting, record = language_stop(out, source_list, language_check)
+            if not waiting:
+                finish(step, record)
+                continue
         elif step == MAPS_STEP:
             waiting = maps_stop(out, db, source_list, wait_for_reviewed_maps)
             if not waiting:
@@ -1397,11 +1617,14 @@ def main(argv=None):
                              '--no-wait-for-reviewed-maps: the import runs on a map with kb:status proposed (the '
                              'default); a finished step maps takes a new value with --rerun maps (module text, Map '
                              'review)')
+    parser.add_argument('--language-check', choices=LANGUAGE_MODES, metavar='MODE',
+                        help='answer of the user to the language check warning: wait (wait for the user) or log (log '
+                             'only); the command stores it (module text, Language check)')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
-                      args.wait_for_reviewed_maps)
+                      args.wait_for_reviewed_maps, args.language_check)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

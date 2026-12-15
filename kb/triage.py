@@ -60,7 +60,9 @@ CANDIDATES = ('SELECT c.document_id,c.normalized,c.language,c.method,c.occurrenc
 CANDIDATE_COLUMNS = ('document_id', 'normalized', 'language', 'method', 'occurrences', 'passage_id', 'noise')
 FIXTURE_NAME = 'triage_fixture.json'
 FIXTURE_KEYS = ('triage_rule_id', 'checked_on', 'strings', 'terms')
-FIXTURE_DEFAULTS = dict(document_id='', language='en', method='statistical', occurrences=1, passage_id=None,
+# The language of a fixture candidate without the key language is 'und' (undetermined, BCP 47): the code gives no
+# candidate the tag en by default.
+FIXTURE_DEFAULTS = dict(document_id='', language='und', method='statistical', occurrences=1, passage_id=None,
                         noise=None)
 
 
