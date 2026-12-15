@@ -1,5 +1,5 @@
-"""Tests of the readers of table sources in kb/extract.py (table_rows): CSV, TSV, XLSX, XLS, Parquet, ClaML XML and
-.tabs files. Each reader writes a row file OUT/rows/ID.jsonl and no DoclingDocument file. Each test
+"""Tests of the readers of table sources in kb/extract.py (table_rows): CSV, TSV, XLSX, XLS, Parquet, ClaML XML,
+JSON and .tabs files. Each reader writes a row file OUT/rows/ID.jsonl and no DoclingDocument file. Each test
 writes its synthetic file at test time in a temporary folder."""
 import json
 import struct
@@ -411,15 +411,46 @@ class ExtractTablesTest(unittest.TestCase):
         self.check("m.csv", [("m.csv", 2)], ['m.csv {"row":1}', 'm.csv {"row":2}'], 'm.csv {"row":2}',
                    ["a: 2", "b: z"])
 
-    def test_json_sources_are_unsupported(self):
-        (self.src / "rules.json").write_text('{"name": "example"}', encoding="utf-8")
-        (self.src / "broken.json").write_text('{"name":', encoding="utf-8")
+    def test_json_list_of_objects_gives_one_table_named_after_the_file(self):
+        data = [{"code": "A", "label": "Alpha", "tags": ["x", "y"], "info": {"active": True, "size": 3}},
+                {"code": "B", "label": None, "info": {"note": "n"}}]
+        (self.src / "items.json").write_text(json.dumps(data), encoding="utf-8")
+        entry = self.check("items.json", [("items.json", 2)], ['items.json {"row":1}', 'items.json {"row":2}'],
+                           'items.json {"row":1}',
+                           ["code: A", "label: Alpha", 'tags: ["x", "y"]', "info.active: true", "info.size: 3"])
+        self.assertIn("json", entry["tools"])
+        self.assertEqual(entry["table"][0]["header"], ["columns: code, label, tags, info.active, info.size, info.note"])
+        self.assertEqual(self.rows()[1]["columns"], [["code", "B"], ["info.note", "n"]])
 
-        manifest = self.run_main(["rules.json", "broken.json"])
+    def test_json_object_gives_one_table_per_list_of_objects_named_after_the_key_path(self):
+        data = {"version": 2, "meta": {"name": "quarx", "tags": ["a"]},
+                "items": [{"code": "A"}, {"code": "B", "parts": [{"code": "B1"}]}],
+                "groups": {"members": [{"id": "m1", "codes": [1, 2]}]}}
+        (self.src / "doc.json").write_text(json.dumps(data), encoding="utf-8")
+        entry = self.check("doc.json", [("items", 2), ("groups.members", 1)],
+                           ['items {"row":1}', 'items {"row":2}', 'groups.members {"row":1}'],
+                           'groups.members {"row":1}', ["id: m1", "codes: [1, 2]"])
+        self.assertEqual(entry["notes"], ["version: 2", "meta.name: quarx", 'meta.tags: ["a"]'])
+        self.assertEqual(self.rows()[1]["columns"], [["code", "B"], ["parts", '[{"code": "B1"}]']])
 
-        self.assertEqual([(entry["file"], entry["class"], entry["docling"]) for entry in manifest["files"]],
-                         [("rules.json", "unsupported", None), ("broken.json", "unsupported", None)])
-        self.assertTrue(all("rows" not in entry for entry in manifest["files"]))
+    def test_json_file_without_a_list_of_objects_gives_no_table_and_a_note(self):
+        (self.src / "rules.json").write_text('{"kind": "rule", "values": [1, 2]}', encoding="utf-8")
+        entry = self.run_main(["rules.json"])["files"][0]
+        self.assertEqual((entry["class"], entry["table"]), ("structured", []))
+        self.assertEqual(entry["notes"], ["kind: rule", "values: [1, 2]", "not read: no list of objects"])
+
+    def test_broken_json_goes_to_the_error_document(self):
+        reason = self.check_broken("broken.json", b'{"items": [{"code": ')
+        errors = [json.loads(line) for line in (self.out / "errors.jsonl").read_text().splitlines()]
+        self.assertEqual([(line["step"], line["source"], line["record"], line["reason"]) for line in errors],
+                         [("extract", "t0", None, reason)])
+
+    def test_keep_rule_reads_no_kept_json_file(self):
+        (self.src / "items.json").write_text('[{"code": "A"}]', encoding="utf-8")
+        self.run_main(["items.json"])
+        with mock.patch.object(extract, "read_json_source", wraps=extract.read_json_source) as read:
+            again = self.run_main(["items.json"])
+        self.assertEqual((again["extracted"], again["kept"], read.call_count), ([], ["t0"], 0))
 
     def test_tabs_reader_gives_the_file_and_codes_blocks(self):
         (self.src / "quarx.tabs").write_text(TABS, encoding="utf-8")
@@ -471,7 +502,7 @@ class ExtractTablesTest(unittest.TestCase):
                                                        "header": ["columns: code", 'separator: "\\t"']}])
 
     def test_entry_class_of_a_table_suffix_reads_no_file(self):
-        for name in ("a.csv", "b.TSV", "c.xlsx", "d.xls", "e.parquet", "f.tabs", "g.xml"):
+        for name in ("a.csv", "b.TSV", "c.xlsx", "d.xls", "e.parquet", "f.tabs", "g.xml", "h.json"):
             self.assertEqual(extract.entry_class(self.tmp / "missing" / name), "structured")
 
 

@@ -42,7 +42,7 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
   extract       Code. kb/extract.py extract: DoclingDocument files of HTML and Markdown sources, row files
                 OUT/rows/ID.jsonl of database sources (SQLite files, kb/EXTRACT.md section "Database sources") and of
-                table sources (CSV, TSV, XLSX, XLS, Parquet, .tabs and ClaML XML files, kb/extract.py
+                table sources (CSV, TSV, XLSX, XLS, Parquet, .tabs, ClaML XML and generic JSON files, kb/extract.py
                 table_rows, manifest key table), manifest.json with the PDF metadata (key pdf). Docling reads text
                 documents, image documents and PDF files only: a database source, a table source and an RDF source
                 get class structured and no DoclingDocument file. The record of the step holds database_gaps: the

@@ -512,6 +512,7 @@ class FixedSchemaTest(unittest.TestCase):
                                                           'columns': [['code', 'J1'], ['label', 'bolt']]}) + '\n')
         item = {'id': 'j', 'file': 'j.json', 'class': 'structured', 'rows': 'rows/j.jsonl', 'source_sha256': 'f' * 64,
                 'table': [{'table': 'items', 'rows': 1, 'read': 1, 'header': ['columns: code, label']}]}
+        self.assertEqual(table_import.source_schema(out, item, None), 'map')
         self.assertTrue(table_import.map_blocks(item, 'proposed', False))
         self.assertFalse(table_import.map_blocks(item, 'reviewed', False))
         self.assertFalse(table_import.map_blocks(dict(item, file='j.csv'), 'proposed', False))
@@ -527,6 +528,19 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((result['rows'], result['failed'], result['entities']), (1, 0, 1))
         self.assertIn(('j:J1', 'bolt', 'en', 'canonical'), self.records()[1])
 
+
+    def test_json_file_of_kb_extract_imports_only_through_a_reviewed_map(self):
+        text = json.dumps({'version': 1, 'items': [{'code': 'J1', 'label': 'bolt'}, {'code': 'J2', 'label': 'nut'}]})
+        with self.assertRaisesRegex(ValueError, 'status proposed; the import needs the status reviewed'):
+            self.run_import('j.json', text, map_tables=[code_label_table('items')])
+        self.assertEqual(table_import.source_schema(self.out, self.item, self.tmp / 'j.json'), 'map')
+        self.assertEqual(self.item['table'][0]['header'], ['columns: code, label'])
+        self.assertTrue(table_import.map_blocks(self.item, 'proposed', False))
+        schema, result, _, forms = self.run_import('j.json', text, map_tables=[code_label_table('items')],
+                                                   status='reviewed')
+        self.assertEqual((schema, result['rows'], result['failed']), ('map', 2, 0))
+        self.assertIn(('t:J1', 'bolt', 'en', 'canonical'), forms)
+        self.assertIn(('t:J2', 'nut', 'en', 'canonical'), forms)
 
 if __name__ == '__main__':
     unittest.main()
