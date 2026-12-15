@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 
 import acquire  # noqa: E402
 import build  # noqa: E402
+import error_document  # noqa: E402
 import extract  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
@@ -129,25 +130,34 @@ class BuildTest(unittest.TestCase):
             shares = {s['edition_id']: s for s in ontology.document_shares(db)}
         self.assertEqual((shares['ed:a']['verified_on'], shares['ed:a']['span_share']), (today, 1.0))
 
-    def test_verify_extraction_checks_each_edition_and_then_fails_on_a_changed_file(self):
+    def test_verify_extraction_checks_each_edition_and_logs_a_changed_file(self):
         self.build()
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute('UPDATE src_extraction_record SET verified_on=NULL,span_count=NULL')
         docling = self.out / 'docling' / 'a.json'
         docling.write_bytes(docling.read_bytes() + b' ')
-        with self.assertRaisesRegex(ValueError, 'ed:a: .*differs from manifest.json'):
-            build.verify_extractions(self.db, self.out, self.listing, '2026-01-02')
+        result = build.verify_extractions(self.db, self.out, self.listing, '2026-01-02')
+        self.assertRegex(result['editions']['ed:a']['error'], 'differs from manifest.json')
+        [line] = [line for line in error_document.read(self.out) if line['step'] == 'verify-extraction']
+        self.assertEqual((line['source'], line['record']), ('a', None))
+        self.assertRegex(line['reason'], '^ed:a: .*differs from manifest.json')
         records = self.extraction_records()
         self.assertEqual(records['ed:a'][3:], (None, None))
         self.assertEqual(records['ed:b'][4], '2026-01-02')
+        # A new run of the step removes its earlier line and checks the edition again.
+        docling.write_bytes(docling.read_bytes()[:-1])
+        result = build.verify_extractions(self.db, self.out, self.listing, '2026-01-03')
+        self.assertNotIn('error', result['editions']['ed:a'])
+        self.assertEqual([line for line in error_document.read(self.out) if line['step'] == 'verify-extraction'], [])
 
     def test_verify_extraction_fails_on_a_stored_record_with_another_digest(self):
         state = build.build(self.db, self.listing, self.out, 3)
         self.assertIn('verify-extraction', state['finished'])
         with closing(ontology.open_db(self.db, 'load')) as db, db:
             db.execute("UPDATE src_extraction_record SET text_sha256=? WHERE edition_id='ed:b'", ('0' * 64,))
-        with self.assertRaisesRegex(ValueError, 'ed:b: no extraction record of edition ed:b holds the text_sha256'):
-            build.verify_extractions(self.db, self.out, self.listing)
+        result = build.verify_extractions(self.db, self.out, self.listing)
+        self.assertRegex(result['editions']['ed:b']['error'],
+                         'no extraction record of edition ed:b holds the text_sha256')
         self.assertEqual(self.extraction_records()['ed:a'][4], date.today().isoformat())
 
     def test_terms_stop_lists_each_document_with_its_text_and_map(self):
@@ -210,11 +220,12 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
 
-    def test_verify_extraction_fails_on_an_unreadable_structured_file(self):
+    def test_verify_extraction_logs_an_unreadable_structured_file(self):
         self.build()
         self.add_source('f.ttl', 'this is not RDF <<<')
-        with self.assertRaisesRegex(ValueError, 'ed:f: kb/rdfimport.py read_store cannot read the source file'):
-            build.verify_extractions(self.db, self.out, self.listing)
+        result = build.verify_extractions(self.db, self.out, self.listing)
+        self.assertRegex(result['editions']['ed:f']['error'], 'kb/rdfimport.py read_store cannot read the source file')
+        self.assertIn('f', error_document.failed_files(self.out, build.FILE_ERROR_STEPS))
 
     def test_terms_documents_give_the_import_reason_to_an_unreadable_structured_file(self):
         self.build()
@@ -235,23 +246,27 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertFalse((self.out / 'terms-input' / 'c.map.json').exists())
 
-    def test_main_stops_with_exit_code_2_when_verify_extraction_fails(self):
+    def test_main_continues_when_verify_extraction_finds_an_error(self):
         run_step = build.run_step
 
-        def change_after_load(step, *args):
-            result = run_step(step, *args)
+        def change_after_load(step, *args, **options):
+            result = run_step(step, *args, **options)
             if step == 'load':
                 docling = self.out / 'docling' / 'a.json'
                 docling.write_bytes(docling.read_bytes() + b' ')
             return result
-        with mock.patch.object(build, 'run_step', side_effect=change_after_load), \
-                self.assertRaises(SystemExit) as stop, mock.patch('sys.stderr'):
+        with mock.patch.object(build, 'run_step', side_effect=change_after_load), mock.patch('sys.stdout'):
             build.main(['--db', str(self.db), '--source-list', str(self.listing), '--out', str(self.out),
                         '--max-ocr-agents', '3'])
-        self.assertEqual(stop.exception.code, 2)
         state = json.loads((self.out / 'build-state.json').read_text())
-        self.assertIn('load', state['finished'])
-        self.assertNotIn('verify-extraction', state['finished'])
+        self.assertIn('verify-extraction', state['finished'])
+        self.assertIn('error', state['records']['verify-extraction']['editions']['ed:a'])
+        self.assertEqual(state['next']['step'], 'terms')
+        # Step terms gives the edition no text.
+        documents = {d['id']: d for d in state['next']['inputs']['documents']}
+        self.assertEqual((documents['a']['text'], documents['a']['map']), (None, None))
+        self.assertTrue(documents['a']['reason'].startswith('error document: step verify-extraction: ed:a: '))
+        self.assertEqual(documents['b']['format'], 'docling')
 
     def test_second_run_repeats_no_finished_step(self):
         self.build()

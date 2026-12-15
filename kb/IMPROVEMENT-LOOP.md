@@ -418,6 +418,7 @@ Values in the prompt files of `skills/knowledge-curation/agents/`:
 - `meanings.md`: initial task difficulty level 3, initial task size 2.
 - `pdf-recovery.md`: initial task difficulty level 3, initial task size 1.
 - `pdf.md`: initial task difficulty level 3, initial task size 1.
+- `recovery.md`: initial task difficulty level 3, initial task size 2.
 - `terms.md`: initial task difficulty level 3, initial task size 3.
 - `verified-improvement.md`: initial task difficulty level 3, initial task size 1.
 

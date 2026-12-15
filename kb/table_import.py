@@ -71,15 +71,15 @@ with the status proposed or reviewed. A map with another status gives no import:
 map of a generic JSON source is case by case: the import of a JSON source (JSON_SUFFIXES) runs only on a map with the
 status reviewed, for each value of the option --wait-for-reviewed-maps of kb/build.py (import_statuses, map_blocks).
 
-Error document: OUT/errors.jsonl, one JSON object per line with the keys step, source, record, reason and time
-(append_errors). A new import of a source first removes the lines of step import of that source (clear_errors), so
-the file holds the lines of the newest import of each source. The import writes one line per row that fails: a table of the row file without a table of the map,
-a column of the map that the table does not hold, a row without a value of the code column, a URI template without a
+Error document: OUT/errors.jsonl of kb/error_document.py, one JSON object per line with the keys step, source,
+record, reason and time (append_errors). A new import of a source first removes the lines of step import of that
+source (clear_errors), so the file holds the lines of the newest import of each source. The import writes one line
+per row that fails: a table of the row file without a table of the map, a column of the map that the table does not
+hold, a row without a value of the code column, a URI template without a
 value. The other rows of the source go into the knowledge base.
 """
 from collections import OrderedDict
 from contextlib import closing
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -87,6 +87,7 @@ import sys
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import error_document  # noqa: E402
 import extract  # noqa: E402
 import ontology  # noqa: E402
 from rdfimport import compact  # noqa: E402
@@ -107,7 +108,11 @@ MAP_SUFFIXES = ('.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.json') + extract.
 # Suffixes of a generic JSON source: the import needs a map with the status reviewed.
 JSON_SUFFIXES = ('.json',)
 SSSOM_COLUMNS = ('subject_id', 'predicate_id', 'object_id')
-ERRORS_FILE = 'errors.jsonl'
+ERRORS_FILE = error_document.ERRORS_FILE
+# The functions of the error document (kb/error_document.py) under the names of this module.
+append_errors = error_document.append
+clear_errors = error_document.clear
+read_errors = error_document.read
 SAMPLE_ROWS = 5  # rows of each table in the input of the map agent (map_input)
 BATCH_ROWS = 10000  # records of one kb/ontology.py load call of import_source (module text, Memory)
 SECTION_LOCATOR = 'whole document'
@@ -121,48 +126,6 @@ class RowError(ValueError):
 def slug(text):
     """The text in lower case with each run of other characters than letters and digits as one underscore."""
     return re.sub(r'[^A-Za-z0-9]+', '_', str(text)).strip('_').lower() or 'value'
-
-
-def append_errors(out, step, source, failures):
-    """Append one line per failure (record, reason) to OUT/ERRORS_FILE. Result: the count of lines."""
-    failures = list(failures)
-    if not failures:
-        return 0
-    time = datetime.now(timezone.utc).isoformat()
-    with (Path(out) / ERRORS_FILE).open('a', encoding='utf-8') as stream:
-        for record, reason in failures:
-            stream.write(json.dumps(dict(step=step, source=source, record=record, reason=reason, time=time),
-                                    ensure_ascii=False) + '\n')
-    return len(failures)
-
-
-def clear_errors(out, step, source):
-    """Remove the lines of step and source from OUT/ERRORS_FILE. Result: the count of removed lines."""
-    path = Path(out) / ERRORS_FILE
-    if not path.is_file():
-        return 0
-    removed = 0
-    temp = path.with_name(path.name + '.part')
-    with path.open(encoding='utf-8') as lines, temp.open('w', encoding='utf-8') as kept:
-        for line in lines:
-            try:
-                data = json.loads(line) if line.strip() else None
-            except ValueError:
-                data = None
-            if isinstance(data, dict) and data.get('step') == step and data.get('source') == source:
-                removed += 1
-                continue
-            kept.write(line)
-    temp.replace(path)
-    return removed
-
-
-def read_errors(out):
-    """The lines of OUT/ERRORS_FILE as dicts, or [] when the file does not exist."""
-    path = Path(out) / ERRORS_FILE
-    if not path.is_file():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
 
 
 def declared_columns(entry):

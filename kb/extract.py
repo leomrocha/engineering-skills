@@ -103,7 +103,13 @@ Commands (the first argument; the default is extract):
       "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
       its reason), the local path holds no file (reason "file missing"), the file holds no byte (reason "empty
       file"), or a read of the file fails (reason "read failed: ..."). The command writes the mark into no other
-      file and into no database row. After a mark, the command continues with the next entry.
+      file than the log and the error document, and into no database row. After a mark, the command continues
+      with the next entry.
+      Error document: the command first removes the lines of step extract from OUT/errors.jsonl
+      (kb/error_document.py). Then it appends one line of step extract for each invalid source mark (record null),
+      and after the manifest one line for each error of a manifest entry (entry_errors): a class unsupported, a
+      key metadata_error (an RDF source that no syntax parses gives an error of the whole file) and each truncated
+      table or table without a row key of a database source.
       The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
       metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
   plan  --out DIR [--short-pdf-pages N]
@@ -145,6 +151,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
+import error_document  # noqa: E402
 import paths  # noqa: E402
 import settings  # noqa: E402
 
@@ -1175,12 +1182,50 @@ def record_extractions(source_list, documents, extractions):
 
 
 def log_invalid_source(out_dir, entry_id, path, reason):
-    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG. Returns the line as a dict."""
+    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG, and one line of an error of the whole
+    file to the error document OUT/errors.jsonl (kb/error_document.py, step extract). Returns the line of
+    OUT/EXTRACT_LOG as a dict."""
     record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
               "status": acquire.INVALID_SOURCE, "reason": reason}
     with (Path(out_dir) / EXTRACT_LOG).open("a", encoding="utf-8") as stream:
         stream.write(paths.dumps(record, ensure_ascii=False) + "\n")
+    error_document.append(out_dir, "extract", entry_id, [(None, reason or acquire.INVALID_SOURCE)])
     return record
+
+
+def entry_errors(entry):
+    """The errors of the manifest entry entry for the error document (log_entry_errors): a list of (record, reason).
+    record None is an error of the whole file. A class unsupported gives one error of the whole file with the
+    class_reason, else with the suffix. The key metadata_error of an RDF source gives one error of the whole file: no
+    syntax parses the file, and no later step reads it (kb/error_document.py failed_files). The key metadata_error of
+    another source gives the record "metadata". A truncated table and a table without a row key of a database source
+    (key database_gaps) give the record "table NAME". A table without a row key gives one line only, also when the
+    list truncated_tables holds it."""
+    errors = []
+    if entry.get("class") == "unsupported":
+        suffix = Path(entry["file"]).suffix or "(none)"
+        reason = entry.get("class_reason") or f"no reader of the suffix {suffix}"
+        errors.append((None, "class unsupported: " + reason))
+    if entry.get("metadata_error"):
+        if rdf_entry(entry):
+            errors.append((None, "RDF parse failed: " + entry["metadata_error"]))
+        else:
+            errors.append(("metadata", "metadata read failed: " + entry["metadata_error"]))
+    gaps = entry.get("database_gaps") or {}
+    without_key = set(gaps.get("tables_without_row_key") or [])
+    for table in gaps.get("truncated_tables") or []:
+        if table["table"] in without_key:
+            continue
+        errors.append((f"table {table['table']}", f"table truncated: {table['read']} of {table['rows']} rows read"))
+    for name in gaps.get("tables_without_row_key") or []:
+        errors.append((f"table {name}", "table without a row key: no row read"))
+    return errors
+
+
+def log_entry_errors(out_dir, files):
+    """Append the errors of each manifest entry of files (entry_errors) to the error document. Result: the count of
+    lines."""
+    return sum(error_document.append(out_dir, "extract", entry["id"], entry_errors(entry)) for entry in files)
 
 
 def read_reason(src):
@@ -1304,11 +1349,15 @@ def main(source_list, out_dir, extractions=None):
     extraction. The manifest key extracted lists the ids that the run read and converted or listed anew; the key
     kept lists the ids of the kept entries. With extractions, the function also copies each kept DoclingDocument file
     whose source list entry holds no extraction value or names a copy that does not exist. A changed file under an
-    existing id is another edition: register it with a new id."""
+    existing id is another edition: register it with a new id. Error document: the function first removes the lines
+    of step extract from OUT/errors.jsonl, appends one line for each invalid source mark and, after the manifest, the
+    errors of each manifest entry (log_entry_errors)."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
     entries = acquire.read_source_list(source_list)
     earlier = earlier_entries(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    error_document.clear(out_dir, "extract")
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
     files, documents, extracted, kept = [], {}, [], []
     for item in entries:
@@ -1418,6 +1467,7 @@ def main(source_list, out_dir, extractions=None):
         extracted.append(item["id"])
     manifest = {"run_date": date.today().isoformat(), "extracted": extracted, "kept": kept, "files": files}
     write_json(out_dir / "manifest.json", manifest, 2)
+    log_entry_errors(out_dir, files)
     if extractions is not None and documents:
         record_extractions(source_list, documents, extractions)
     return manifest
