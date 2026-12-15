@@ -528,7 +528,6 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((result['rows'], result['failed'], result['entities']), (1, 0, 1))
         self.assertIn(('j:J1', 'bolt', 'en', 'canonical'), self.records()[1])
 
-
     def test_json_file_of_kb_extract_imports_only_through_a_reviewed_map(self):
         text = json.dumps({'version': 1, 'items': [{'code': 'J1', 'label': 'bolt'}, {'code': 'J2', 'label': 'nut'}]})
         with self.assertRaisesRegex(ValueError, 'status proposed; the import needs the status reviewed'):
@@ -541,6 +540,7 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((schema, result['rows'], result['failed']), ('map', 2, 0))
         self.assertIn(('t:J1', 'bolt', 'en', 'canonical'), forms)
         self.assertIn(('t:J2', 'nut', 'en', 'canonical'), forms)
+
 
 if __name__ == '__main__':
     unittest.main()
