@@ -1,6 +1,6 @@
 # Engineering Skills local browser and MCP monitor
 
-Codex (GPT-6) implemented and tested the local interface on Linux on 14 December 2026. Branch `ui/local-explorer` contains the plan at `0ccfcfa` and the application and tests at `131b837`. The archive lists every commit through the documentation change in `commits.txt`. The tests stopped their server processes. Leo has not recorded acceptance.
+The implementation agent implemented and tested the local interface on Linux on 14 December 2026. Branch `ui/local-explorer` contains the plan at `0ccfcfa` and the application and tests at `131b837`. The archive lists every commit through the documentation change in `commits.txt`. The tests stopped their server processes. The owner has not recorded acceptance.
 
 
 ## 1. **Apply the patches that your files need**
@@ -39,14 +39,14 @@ Each check tests the working files before the corresponding change. If a command
 
 **Verification**
 
-Codex checked the original ZIP contents and the full patch sequence from `4b991b6` with an isolated Git index. Codex also checked the workspace patch alone against the previous UI files. Both paths reproduced the final commit tree. A separate text-only check ran the commands above with an unrelated change present. The three tracked SQLite files kept their original paths and SHA-256 digests. See `patch-checks.txt` in the workspace ZIP for the tree and file comparisons.
+The implementation agent checked the original ZIP contents and the full patch sequence from `4b991b6` with an isolated Git index. The implementation agent also checked the workspace patch alone against the previous UI files. Both paths reproduced the final commit tree. A separate text-only check ran the commands above with an unrelated change present. The three tracked SQLite files kept their original paths and SHA-256 digests. See `patch-checks.txt` in the workspace ZIP for the tree and file comparisons.
 
 
 ## 2. **Prepare the environment and launch the server**
 
-Use a Linux shell, Git, uv and Python 3.12. On Windows use a Linux environment such as WSL and run the commands inside that environment. Codex tested Linux only. Check that the active Python includes the `ui` dependencies in [pyproject.toml](../pyproject.toml). The offline launch requires the packages in advance.
+Use a Linux shell, Git, uv and Python 3.12. On Windows use a Linux environment such as WSL and run the commands inside that environment. The implementation agent tested Linux only. Check that the active Python includes the `ui` dependencies in [pyproject.toml](../pyproject.toml). The offline launch requires the packages in advance.
 
-For a new user-managed installation, the environment owner can use the following commands in the repository root with package access. This step resolves the project dependencies and the `ui` extra. Skip it for an existing prepared environment. Codex installed no packages and did not test a fresh dependency installation.
+For a new user-managed installation, the environment owner can use the following commands in the repository root with package access. This step resolves the project dependencies and the `ui` extra. Skip it for an existing prepared environment. The implementation agent installed no packages and did not test a fresh dependency installation.
 
 ```sh
 uv sync --python 3.12 --extra ui
@@ -57,12 +57,12 @@ Check the active environment and start one loopback server from the repository r
 
 ```sh
 uv run --no-project --offline --no-cache "$(command -v python)" -B -c 'import mcp,starlette,uvicorn; from importlib.metadata import version; print(*(version(p) for p in ("mcp","starlette","uvicorn")))'
-uv run --no-project --offline --no-cache "$(command -v python)" -B kb/local_ui.py
+uv run --extra ui python -B kb/local_ui.py --port 8765
 ```
 
-Codex used Python `3.12.16`, MCP SDK `1.29.0`, Starlette `1.6.0` and Uvicorn `0.52.1`. The UI extra requires `mcp==1.29.0`, `starlette>=0.37` and `uvicorn>=0.30`. The server opens the databases in [the catalog](../kb/mcp-catalog.json) through the existing read-only coordinator. The launch needs no database build.
+The implementation agent used Python `3.12.16`, MCP SDK `1.29.0`, Starlette `1.6.0` and Uvicorn `0.52.1`. The UI extra requires `mcp==1.29.0`, `starlette>=0.37` and `uvicorn>=0.30`. The server opens the databases in [the catalog](../kb/mcp-catalog.json) through the existing read-only coordinator. The launch needs no database build.
 
-Open [Home](http://127.0.0.1:8765/) on the same computer. Leave the terminal open. To change the port append `--port 8766` and update both addresses. Press `Ctrl+C` to stop. If an earlier screen remains, check the server command, branch and port, stop your previous server and reload Home. For a missing catalog, inspect **Refresh catalog** and the three paths in the catalog file.
+Open [Home](http://127.0.0.1:8765/) on the same computer. Leave the terminal open. To change the port, replace `--port 8765` with another port, for example `--port 8766`, and update both addresses. Press `Ctrl+C` to stop. If an earlier screen remains, check the server command, branch and port, stop your previous server and reload Home. For a missing catalog, inspect **Refresh catalog** and the three paths in the catalog file.
 
 
 ## 3. **Connect an MCP client to the local server**
@@ -107,7 +107,7 @@ In **History**, enter the UTC range and a session label or event message. Select
 
 ## 6. **Repeat the technical checks**
 
-Use the prepared runtime plus Playwright and a working Chromium executable. Codex used Playwright `1.62.0` and Chrome for Testing Headless Shell `151.0.7922.34`. Set `CHROMIUM` to your executable. Stop your earlier local server before the default-port check. Omit `UI_DEFAULT_PORT` to use an available port. The optional `UI_EVIDENCE` path collects Chromium screenshots.
+Use the prepared runtime plus Playwright and a working Chromium executable. The implementation agent used Playwright `1.62.0` and Chrome for Testing Headless Shell `151.0.7922.34`. Set `CHROMIUM` to your executable. Stop your earlier local server before the default-port check. Omit `UI_DEFAULT_PORT` to use an available port. The optional `UI_EVIDENCE` path collects Chromium screenshots.
 
 ```sh
 export CHROMIUM=/absolute/path/to/chrome-headless-shell
@@ -116,4 +116,4 @@ mkdir -p "$UI_EVIDENCE"
 uv run --no-project --offline --no-cache "$(command -v python)" -B -m unittest -v test_workspace test_local_ui test_multi_kb_search test_mcp_catalog.Catalog.test_legacy_entry
 ```
 
-Codex ran the 17 distinct checks in three batches. The evidence archive includes all three console logs and 18 screen images. The main log includes an AnyIO memory stream cleanup warning during SDK teardown. All test assertions passed. The checks cover the local checkout. They do not establish the cause of Leo’s earlier failure, a fresh installation, Windows behavior or public endpoint availability. Codex checked the publisher URL and opened the stored passage locally. No external provider call, benchmark, database build, publication or push formed part of these checks.
+The implementation agent ran the 17 distinct checks in three batches. The evidence archive includes all three console logs and 18 screen images. The main log includes an AnyIO memory stream cleanup warning during SDK teardown. All test assertions passed. The checks cover the local checkout. They do not establish the cause of the earlier failure of the owner, a fresh installation, Windows behavior or public endpoint availability. The implementation agent checked the publisher URL and opened the stored passage locally. No external provider call, benchmark, database build, publication or push formed part of these checks.

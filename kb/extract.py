@@ -5,15 +5,20 @@ file or goes to kb/rdfimport.py.
 Commands (the first argument; the default is extract):
   extract  --source-list FILE --out DIR [--extractions DIR]
       Reads each file at the local path of each entry of the JSON Lines source list (written by kb/acquire.py).
-      It never downloads a file. Without --extractions and without the key extractions of kb.json in the folder of
-      the source list, it never writes the source list.
-      --extractions DIR: the folder of the Docling extractions of the knowledge base, for example sources/<kb>/ of
-        the repository. The command copies each DoclingDocument file that it writes to DIR/<id>.json and writes the
-        location of the copy into the key extraction of the entry (record_extractions). Without --extractions, the
-        command takes the key extractions of the file kb.json in the folder of the source list (kb_extractions): a
-        path relative to that folder, for example "../../sources/ontology-engineering" in
-        kb/ontology-engineering/kb.json. An explicit option wins over the key.
+      It never downloads a file.
+      --extractions DIR: the folder of the Docling extractions of the knowledge base. The command copies each
+        DoclingDocument file that it writes to DIR/<id>.json and writes the location of the copy into the key
+        extraction of the entry (record_extractions). Without --extractions, the command takes the key extractions
+        of the file kb.json in the folder of the source list (kb_extractions): a path relative to that folder, for
+        example "../../sources/ontology-engineering" in kb/ontology-engineering/kb.json. Without the option and
+        without the key, the folder is $PWD/_local/sources/NAME: $PWD is the current working directory and NAME is
+        the name of the folder of the source list. An explicit option wins over the key.
       .html, .htm, .md: Docling converts the file to one DoclingDocument JSON file OUT/docling/<id>.json.
+      .txt: a text document. The code writes one DoclingDocument JSON file OUT/docling/<id>.json (text_document):
+        one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with only white
+        space ends it. The item meta key source__locator holds the locator "line N": N is the line number of the
+        first line of the paragraph, from 1. Only LF, CR and CR LF end a line (text_lines). The code reads UTF-8, or
+        UTF-16 or UTF-32 after the byte order mark of that encoding.
       .pdf: no conversion. The metadata step writes the PDF metadata into the manifest entry, key "pdf": path (the
         absolute path of the PDF file), bytes, pages, page_sizes ([width, height] in points per page, page 1
         first, from PdfDocument.get_page_size() of pypdfium2), outline ([{title, level, page}] from
@@ -85,7 +90,7 @@ Commands (the first argument; the default is extract):
       Keep rule (kept_entry): the command reads OUT/manifest.json of the earlier run when it exists. An entry with
       the same id, the same source_sha256 as the file now, the same file and the same class keeps its earlier
       manifest entry: no metadata read and no conversion. Each non-empty value of title, publisher, edition, url,
-      licence and download_url of the source list entry replaces the value of metadata. An HTML or Markdown entry
+      licence and download_url of the source list entry replaces the value of metadata. An HTML, Markdown or text entry
       keeps its keys docling and docling_sha256 only when OUT/<docling> exists with that SHA-256. A database or table
       entry keeps its keys rows and rows_sha256 only when OUT/<rows> exists with that SHA-256; a database also needs
       full counts for each keyed table, and a table source needs read equal to rows for each table of its key
@@ -135,6 +140,7 @@ Usage: uv run python -B kb/extract.py [extract] --source-list FILE --out DIR [--
        uv run python -B kb/extract.py plan --out DIR [--short-pdf-pages N]
 """
 import argparse
+import codecs
 import copy
 import csv
 import hashlib
@@ -165,7 +171,13 @@ PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
-DOCLING_SUFFIXES = (".html", ".htm", ".md", ".pdf")
+DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf")
+TEXT_SUFFIX = ".txt"  # suffix of a text document: text_document writes its DoclingDocument file
+TEXT_MIMETYPE = "text/plain"  # mimetype of the origin of the DoclingDocument of a text document
+LOCATOR_META = "source__locator"  # item meta key of the locator of an item (kb/passages.py LOCATOR_META)
+# Folder of the Docling extractions without --extractions and without the key extractions of kb.json:
+# $PWD/_local/sources/NAME (kb_extractions).
+DEFAULT_EXTRACTIONS = ("_local", "sources")
 STRUCTURED = (".ttl", ".nt", ".owl", ".rdf")  # suffixes of an RDF source: kb/rdfimport.py reads the file
 DATABASE_SUFFIXES = (".sqlite3", ".sqlite", ".db")  # suffixes of a database source (database_rows)
 DATABASE_HEADER = b"SQLite format 3\x00"  # first 16 bytes of a SQLite database file
@@ -269,6 +281,52 @@ def converter():
 def convert_other(path):
     """DoclingDocument of an HTML or Markdown file."""
     return converter().convert(str(path)).document
+
+
+def text_document(src, source_id, digest):
+    """DoclingDocument of the text document src (suffix TEXT_SUFFIX), with the name source_id and the SHA-256 digest
+    of src in its origin. The function reads src line by line (text_lines): UTF-8, or UTF-16 or UTF-32 after the
+    byte order mark of that encoding. The function replaces each byte that the encoding does not decode. The
+    document holds one text item per paragraph, in file order. A paragraph is a run of lines with text; a line with
+    only white space ends it. The text of an item holds the lines of the paragraph without the white space at their
+    end. The item meta key LOCATOR_META holds the locator "line N": N is the line number of the first line of the
+    paragraph, from 1. A file with no line of text gives a document with no item."""
+    from docling_core.types.doc import DocItemLabel, DoclingDocument
+    from docling_core.types.doc.document import BaseMeta, DocumentOrigin
+    document = DoclingDocument(name=source_id, origin=DocumentOrigin(
+        mimetype=TEXT_MIMETYPE, binary_hash=int(digest[:16], 16), filename=Path(src).name))
+    paragraph, start = [], None
+    for number, line in text_lines(src):
+        if line.strip():
+            if not paragraph:
+                start = number
+            paragraph.append(line.rstrip())
+            continue
+        if paragraph:
+            item = document.add_text(label=DocItemLabel.TEXT, text="\n".join(paragraph))
+            item.meta = BaseMeta.model_validate({LOCATOR_META: f"line {start}"})
+            paragraph = []
+    return document
+
+
+TEXT_BYTE_ORDER_MARKS = ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
+                         (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16"))
+
+
+def text_lines(src):
+    """The lines of the text file src as (N, line): N is the line number from 1, and the line has no line end. Only
+    the line ends LF, CR and CR LF end a line: a form feed, a vertical tab or U+2028 stays in its line, as in the
+    line count of grep -n. The function reads the file line by line. The encoding is UTF-32 or UTF-16 after the
+    byte order mark of that encoding (TEXT_BYTE_ORDER_MARKS), else UTF-8 with an optional byte order mark. After the
+    last line, the function gives one empty line, so that the last paragraph ends."""
+    with open(src, "rb") as handle:
+        head = handle.read(4)
+    encoding = next((name for mark, name in TEXT_BYTE_ORDER_MARKS if head.startswith(mark)), "utf-8-sig")
+    number = 0
+    with open(src, encoding=encoding, errors="replace", newline=None) as handle:
+        for number, line in enumerate(handle, 1):
+            yield number, line.rstrip("\n")
+    yield number + 1, ""
 
 
 def blank_metadata():
@@ -1202,17 +1260,24 @@ def error_text(error):
 def kb_extractions(folder):
     """The folder of the Docling extractions of the knowledge base of the KB folder folder: the key extractions of
     the file KB_FILE in folder. The key holds a path relative to folder, for example ../../sources/<kb> for
-    kb/<kb>/kb.json. Returns the absolute path without the parts "..", or None when the file or the key does not
-    exist. The path keeps each symbolic link, so that record_extractions writes a location relative to the folder of
-    the source list. ValueError when the key holds no non-empty string."""
+    kb/<kb>/kb.json. Returns the absolute path without the parts "..". The path keeps each symbolic link, so that
+    record_extractions writes a location relative to the folder of the source list. When the file or the key does
+    not exist, the function returns the default folder $PWD/_local/sources/NAME (DEFAULT_EXTRACTIONS): $PWD is the
+    current working directory and NAME is the name of folder. ValueError when the key holds no non-empty string."""
     path = Path(folder) / KB_FILE
     values = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     value = values.get("extractions")
     if value is None:
-        return None
+        return Path.cwd().joinpath(*DEFAULT_EXTRACTIONS, Path(folder).absolute().name)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{path}: the key extractions holds no folder path")
     return Path(os.path.normpath(Path(folder).absolute() / value))
+
+
+def has_extractions_key(folder):
+    """True when the file KB_FILE in the KB folder folder holds the key extractions, else False."""
+    path = Path(folder) / KB_FILE
+    return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("extractions") is not None
 
 
 def record_extractions(source_list, documents, extractions):
@@ -1330,7 +1395,7 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     source again (module text, command extract, keep rule). earlier is the entry of the earlier manifest with the id
     of item, or None. The function keeps the entry when it has the same source_sha256 as digest, the same file name
     and the same class kind. A kept entry gets each non-empty value of METADATA_FIELDS of item in its metadata. An
-    entry of an HTML or Markdown file needs its DoclingDocument file with the recorded SHA-256, and an entry of a
+    entry of an HTML, Markdown or text file needs its DoclingDocument file with the recorded SHA-256, and an entry of a
     database or table file needs its row file with the recorded SHA-256 (rows_file_holds); else the function returns
     None. An entry with the key knowledge_base (is_knowledge_base) has no row file and needs none. A database entry
     also needs full counts for each keyed table, and a table entry needs the value of read equal to rows for each
@@ -1395,7 +1460,8 @@ def main(source_list, out_dir, extractions=None):
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
     no manifest entry, also when the earlier manifest holds the entry. A sqlite3 error of the read of a database
     source gives the same line with the reason "read failed: ...". The function then continues with the next entry.
-    Docling reads no structured source. A database source (database_rows) and a table source (table_rows) get class
+    Docling reads no structured source. A text document (TEXT_SUFFIX) gets one DoclingDocument file from
+    text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
     (TABLE_SUFFIXES) goes through table_class and table_rows. An .xml file without the ClaML root element gets class
@@ -1404,8 +1470,8 @@ def main(source_list, out_dir, extractions=None):
     "table output failed: ...". A table entry holds the keys rows, rows_sha256, tools, table and notes.
     Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
     the same id, the same source_sha256, the same file and the same class keeps its earlier manifest entry with no
-    metadata read and no conversion, and, for an HTML or Markdown file, when its DoclingDocument file exists with the
-    recorded SHA-256, for a database or table file, when its row file exists with the recorded SHA-256. A table
+    metadata read and no conversion, and, for an HTML, Markdown or text file, when its DoclingDocument file exists
+    with the recorded SHA-256, for a database or table file, when its row file exists with the recorded SHA-256. A table
     source takes the class of its earlier entry for this check, so a
     kept table entry gets no read of the file. A kept PDF keeps its key pdf; without its DoclingDocument file it gets
     docling null. Each other entry goes through the
@@ -1519,6 +1585,13 @@ def main(source_list, out_dir, extractions=None):
         elif src.suffix.lower() == ".pdf":
             entry["tools"] = {"pypdfium2": version("pypdfium2")}
             entry["pdf"] = pdf_record(src)
+        elif src.suffix.lower() == TEXT_SUFFIX:
+            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
+            text_document(src, item["id"], digest).save_as_json(target)
+            entry["tools"] = {"docling-core": version("docling-core")}
+            entry["docling"] = str(target.relative_to(out_dir))
+            entry["docling_sha256"] = sha256_file(target)
+            documents[item["id"]] = target
         else:
             target = out_dir / DOCLING_DIR / f"{item['id']}.json"
             convert_other(src).save_as_json(target)
@@ -2458,7 +2531,8 @@ if __name__ == "__main__":
     parser.add_argument("--extractions", type=Path, metavar="DIR",
                         help="extract: folder of the Docling extractions of the knowledge base; the command copies "
                              "each DoclingDocument file there and writes its location into the source list; "
-                             "default: the key extractions of kb.json in the folder of --source-list")
+                             "default: the key extractions of kb.json in the folder of --source-list, else "
+                             "$PWD/_local/sources/NAME with NAME the name of that folder")
     parser.add_argument("--short-pdf-pages", type=int, default=SHORT_PDF_PAGES, metavar="N",
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()

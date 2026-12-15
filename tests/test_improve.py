@@ -939,8 +939,11 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertEqual(state['reruns'][-1]['step'], 'facts')
         self.assertEqual(state['next']['step'], 'facts')
         self.assertLessEqual(set(state) - set(before), {'out', 'next', 'reruns', 'records', 'step_checks'})
+        # A state with extractions null takes the default folder $PWD/_local/sources/NAME of kb/extract.py
+        # kb_extractions: the rerun runs from the repository root and NAME is the folder of the database.
         self.assertEqual({key: state[key] for key in improve.build.RUN_OPTIONS},
-                         {key: before[key] for key in improve.build.RUN_OPTIONS})
+                         {key: before[key] for key in improve.build.RUN_OPTIONS} |
+                         {'extractions': str(self.repo.root / '_local' / 'sources' / self.repo.db.parent.name)})
         self.assertEqual(sorted(str(path.relative_to(build_out)) for path in build_out.rglob('*') if path.is_file()),
                          files)
 

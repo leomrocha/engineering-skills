@@ -8,7 +8,8 @@ Commands:
       Build of the targets: when the targets name files, the file of --db does not exist and the path of --db lies
       below the folder of --out, the command first writes
       OUT/sources.jsonl (one entry per target, format of kb/acquire.py) and runs the code steps of kb/build.py of
-      this repository: --db DB --source-list OUT/sources.jsonl --out OUT/build --max-ocr-agents 1 --domain DOMAIN.
+      this repository: --db DB --source-list OUT/sources.jsonl --out OUT/build --extractions OUT/extractions
+      --max-ocr-agents 1 --domain DOMAIN.
       kb/build.py stops before the first agent step, and the run starts no agent step. OUT/build.txt holds the output
       of kb/build.py; the key build of result.json holds the finished steps and the agent step that waits
       (next_step). Without the key maps in the profile, M2 reads the map index OUT/build/spans/maps/_index.json.
@@ -1037,7 +1038,8 @@ def target_source_list(targets, path):
 def build_targets(targets, db, folder, domain):
     """Build the database db from the target files with the code steps of kb/build.py of this repository (ROOT): the
     command writes FOLDER/sources.jsonl (target_source_list) and runs kb/build.py --db db --source-list
-    FOLDER/sources.jsonl --out FOLDER/build --max-ocr-agents 1 --domain domain --language-check log. The step
+    FOLDER/sources.jsonl --out FOLDER/build --extractions FOLDER/extractions --max-ocr-agents 1 --domain domain
+    --language-check log. The option --extractions keeps the copies of the Docling extractions in FOLDER. The step
     language-check of kb/build.py gets the result file FOLDER/build/language-check.json: each target without a result
     gets a result that is not sure (language null, by code, BUILD_LANGUAGE_REASON), so the texts of the targets
     without a tag get the tag und and the step runs no agent. kb/build.py stops before the next agent step; the run
@@ -1057,7 +1059,8 @@ def build_targets(targets, db, folder, domain):
     result_file.parent.mkdir(parents=True, exist_ok=True)
     result_file.write_text(json.dumps(results, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     command = [sys.executable, '-B', str(BUILD_SCRIPT), '--db', str(db), '--source-list', str(source_list),
-               '--out', str(folder / BUILD_FOLDER), '--max-ocr-agents', '1', '--domain', domain,
+               '--out', str(folder / BUILD_FOLDER), '--extractions', str(folder / 'extractions'),
+               '--max-ocr-agents', '1', '--domain', domain,
                '--language-check', 'log']
     done = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     (folder / 'build.txt').write_text(done.stdout + done.stderr, encoding='utf-8')

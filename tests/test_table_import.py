@@ -1,5 +1,6 @@
 """Tests of the code import of the table sources and the database sources (kb/table_import.py) and of the build steps
 maps, import and link of kb/build.py. Each test writes its synthetic files at test time in a temporary folder."""
+import contextlib
 from contextlib import closing
 from datetime import date
 import json
@@ -74,6 +75,9 @@ class TableImportBuildTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+        # The build takes the default folder of the Docling extractions $PWD/_local/sources/NAME: the working
+        # directory self.tmp keeps it in the temporary folder.
+        self.enterContext(contextlib.chdir(self.tmp))
         self.src = self.tmp / 'src'
         self.src.mkdir()
         (self.src / 'q.csv').write_text(CSV, encoding='utf-8')

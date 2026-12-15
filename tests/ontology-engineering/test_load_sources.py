@@ -126,9 +126,15 @@ class LoadSources(unittest.TestCase):
     def test_reads_no_file_outside_sources_and_out(self):
         for name in ('load_sources.py', 'extract.py', 'acquire.py'):
             source = (ROOT / 'kb' / name).read_text()
-            for text in ('_local', 'tmp/', 'REGISTER', 'DEFAULT_ONCE', 'DEFAULT_SOURCES', 'DEFAULT_DB',
-                         'DEFAULT_ARCHIVE', 'sources.json'):
-                self.assertNotIn(text, source, f'{name} holds {text}')
+            if name == 'extract.py':
+                # The folder _local of kb/extract.py is only the default folder $PWD/_local/sources/NAME of the
+                # Docling extractions (DEFAULT_EXTRACTIONS, kb_extractions): the code writes there and reads no file.
+                self.assertEqual(source.count('"_local"'), 1)
+                self.assertIn('DEFAULT_EXTRACTIONS = ("_local", "sources")', source)
+            for text in ('_local' if name != 'extract.py' else None, 'tmp/', 'REGISTER', 'DEFAULT_ONCE',
+                         'DEFAULT_SOURCES', 'DEFAULT_DB', 'DEFAULT_ARCHIVE', 'sources.json'):
+                if text is not None:
+                    self.assertNotIn(text, source, f'{name} holds {text}')
 
     def documents(self):
         with sqlite3.connect(self.db) as db:

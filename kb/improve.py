@@ -11,7 +11,7 @@ The options --iteration, --run-config and --out have no default value.
 findings_per_iteration and the optional key iteration_tests (suite, the default, or kb; check_run_config refuses each
 other value). --out is the output folder of the loop. DIR lies under tmp/ or _local/ of the repository, and
 Git ignores DIR (git check-ignore). --apply-changes sets apply_changes to true for the run. Without the option, the
-command takes the key APPLY_CHANGES of .env (kb/settings.py), else the value false.
+command takes the key APPLY_CHANGES of .env.local, else of .env (kb/settings.py), else the value false.
 
 The command checks the iteration file and the run configuration before it writes a file. A refused key or a refused
 identifier gives the exit code 2. When DIR is valid, the command writes the refusals into DIR/refusals.json (key
@@ -79,11 +79,12 @@ the folder G/check-K/SIDE/NAME/kb/ (prepare_probe): the tracked files of the kno
 files, kb.json without the key extractions, and sources.jsonl with the entries of the key sources, each with the
 absolute path of its source file and extraction null. Build command, from the repository root: the Python of the
 process, -B, TREE/kb/build.py, --db G/check-K/SIDE/NAME/kb/kb.sqlite3, --source-list of the prepared file, --out
-G/check-K/SIDE/NAME/build, --max-ocr-agents 1. The command runs each build command 1 time (run_probe_build) and
-writes G/check-K/builds.json (sides, and per build the side, the probe set, the tree, the command, the database, the
-build folder and the state file). While a build state has another status than complete and G/check-K/end-wait.json
-does not exist, the command stops with the exit code ROUND_CHECK_WAIT (3) and names the waiting builds. The driver gives
-the agent steps to agents, runs each build again and calls the command again. With end-wait.json, a probe set without 2
+G/check-K/SIDE/NAME/build, --max-ocr-agents 1, and --extractions G/check-K/SIDE/NAME/extractions when TREE/kb/build.py
+has the option. The command runs each build command 1 time (run_probe_build) and writes G/check-K/builds.json
+(sides, and per build the side, the probe set, the tree, the command, the database, the build folder and the state
+file). While a build state has another status than complete and G/check-K/end-wait.json does not exist, the command
+stops with the exit code ROUND_CHECK_WAIT (3) and names the waiting builds. The driver gives the agent steps to
+agents, runs each build again and calls the command again. With end-wait.json, a probe set without 2
 complete builds gets the status unavailable. Measures: for each probe set and side, the command writes the profile file
 G/check-K/SIDE/NAME/profile.json (name, targets, domain, db, agents false, and the key maps when the map index of the
 build folder exists) and runs kb/benchmark.py run of the repository root with --no-agents and --out
@@ -699,7 +700,8 @@ def json_text(text, path, what):
 
 
 def env_pairs(path):
-    """The pairs of the file .env path (settings.read_env). Refusal for a line with no pair."""
+    """The pairs of the file .env path (settings.read_env); with path None, the pairs of .env and .env.local, and a
+    value of .env.local wins. Refusal for a line with no pair."""
     try:
         return settings.read_env(path)
     except ValueError as error:
@@ -4931,6 +4933,7 @@ def probe_sources(root, probe):
 
 # Option of the mode of build step language-check (kb/build.py --language-check).
 LANGUAGE_CHECK_OPTION = '--language-check'
+EXTRACTIONS_OPTION = '--extractions'
 
 
 def prepare_probe(root, commit, tree, folder, probe, side):
@@ -4959,7 +4962,12 @@ def prepare_probe(root, commit, tree, folder, probe, side):
     script = Path(tree) / 'kb' / 'build.py'
     command = [sys.executable, '-B', str(script), '--db', str(target / 'kb.sqlite3'),
                '--source-list', str(target / 'sources.jsonl'), '--out', str(build_out), '--max-ocr-agents', '1']
-    if script.is_file() and LANGUAGE_CHECK_OPTION in script.read_text(encoding='utf-8'):
+    script_text = script.read_text(encoding='utf-8') if script.is_file() else ''
+    if EXTRACTIONS_OPTION in script_text:
+        # The copies of the Docling extractions stay in the probe folder, not in the default folder
+        # $PWD/_local/sources/NAME of kb/extract.py kb_extractions. The kb/build.py of an earlier commit has no option.
+        command += [EXTRACTIONS_OPTION, str(folder / 'extractions')]
+    if LANGUAGE_CHECK_OPTION in script_text:
         # A probe build has no user: mode log with a result that is not sure for each source without a language
         # (kb/build.py unsure_language_results). The kb/build.py of an earlier commit has no step language-check.
         command += [LANGUAGE_CHECK_OPTION, 'log']
@@ -5308,7 +5316,7 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
     try:
-        apply_changes = apply_changes_value(a.apply_changes, env_pairs(settings.ENV_FILE) if env is None else env)
+        apply_changes = apply_changes_value(a.apply_changes, env_pairs(None) if env is None else env)
         data = read_json(a.iteration, 'iteration file')
         config = read_json(a.run_config, 'run configuration')
         errors = check_run_config(config) + check_iteration_file(data, root)
