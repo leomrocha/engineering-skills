@@ -14,7 +14,7 @@ Terms:
 
 ## Inputs
 
-The coordinator gives you the values of `next.inputs`: `maps`, `wait_for_reviewed_maps`, `db`, `out` and `prompt` (path of this file).
+The coordinator gives you the values of `next.inputs` and the marker path: `maps`, `wait_for_reviewed_maps`, `db`, `out`, `prompt` (path of this file) and the value of `next.marker` (`OUT/agent-done/maps.json`).
 
 ## Work
 
@@ -49,9 +49,14 @@ Write one entry in `columns` for each column of the table: `titles` (the column 
 
 Use a template name `{NAME}` only for the `name` of a column of the same table. Give each column a `name` without spaces when a template uses it.
 
+
+5. **Source without a map**
+
+A source that you cannot map, for example a source whose columns hold no term, or a source of an unknown schema: write no map file. Write one entry `{"id": ID, "reason": TEXT}` into the list `open_work` of the marker file. The build then waits no more for that source. Step `import` writes one line of the error document for it, with your reason.
+
 ## Output
 
-The map file of each source of item 2. The step has no marker file: `kb/build.py` reads the map files at its next run.
+The map file of each source of item 2. `kb/build.py` reads the map files at its next run. Write the marker file only for a source of item 5: a JSON object with the keys `step` (`maps`), `producer` (your model ID) and `open_work` (the entries of item 5). Each run of the step adds its entries to the entries of an existing marker file.
 
 ```json
 {"@context": ["http://www.w3.org/ns/csvw", {"dc": "http://purl.org/dc/terms/", "kb": "urn:engineering-skills:kb:"}],
@@ -71,7 +76,7 @@ Write your model ID into the key `dc:contributor` of each map file that you writ
 ## Exclusions
 
 - Open no database except the file of `db`, and read it only.
-- Write no file except the map files of the input `maps`.
+- Write no file except the map files of the input `maps` and the marker file.
 - Change no map file with the status `reviewed` unless the input status of its source is `stale`.
 - Change no row file, no source file and no source list.
 - Run no `kb/build.py` command. Make no git commit.

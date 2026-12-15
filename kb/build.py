@@ -3,7 +3,7 @@
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
-         [--rerun STEP]
+         [--rerun STEP] [--recovery]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -32,6 +32,9 @@ maps only with --rerun maps.
 for the user) or log (log only). The agent asks the user at the start of the build. The command writes the value into
 OUT/build-state.json (key language_check); a later run without the option takes the stored value. A new value has an
 effect on a finished step language-check only with --rerun language-check.
+--recovery is a request of the user: after step gate, the agent step recovery reads the error document and tries to
+recover each failed file and to link each record, one by one (section Error document). The command writes the key
+recovery true into OUT/build-state.json until the step finishes. Without the option, the step does not run.
 
 Steps, in this order. Code steps run in this command. Agent steps run outside it.
   init          Code. Create --db with kb/ontology.py (open_db mode init) when the file does not exist.
@@ -43,7 +46,8 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 get class structured and no DoclingDocument file. The record of the step holds database_gaps: the
                 key database_gaps of manifest.json for each database source with a truncated table or a table
                 without a row key (database_gaps), and the keys extracted and kept of manifest.json (the ids that
-                the run extracted anew and the ids of the kept entries).
+                the run extracted anew and the ids of the kept entries). kb/extract.py writes the lines of step
+                extract of the error document (section Error document).
   plan          Code. kb/extract.py plan --short-pdf-pages N: OUT/pdf/<id>/plan.json with the sequences of each PDF.
   seed          Code. kb/load_sources.py seed: the row of --domain and the namespace rows.
   pdf           Agent. The command first checks each output file that exists for an open window (kb/extract.py
@@ -67,7 +71,7 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
   pdf-assemble  Code. For each PDF of pdf_work (the rule of step pdf-stitch): kb/extract.py assemble writes
                 OUT/docling/<id>.json, its SHA-256 and pdf_gaps into manifest.json. The record of the step holds
                 pdf_gaps of each PDF: the result of assemble for an assembled PDF, and the manifest key pdf_gaps for
-                a kept PDF.
+                a kept PDF. Each gap gives one line of the error document (log_pdf_gaps).
   spans         Code. kb/load_sources.py spans: the span files, the map files OUT/spans/maps/ID.json and the map
                 index OUT/spans/maps/_index.json in the format that kb/ontology.py gate reads.
   load          Code. kb/load_sources.py load: documents, editions, sections and passages.
@@ -91,7 +95,11 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 next.inputs holds maps (kb/table_import.py map_input: id, file, source_sha256, map, status and each
                 table with its columns, row count and sample rows), wait_for_reviewed_maps and the prompt file
                 skills/knowledge-curation/agents/maps.md. The map agent writes each missing map from the header and
-                the sample rows with kb:status proposed. The record of the step holds the status of each map.
+                the sample rows with kb:status proposed. A source that the agent cannot map goes into the list
+                open_work ({"id": ID, "reason": TEXT}) of the marker file OUT/agent-done/maps.json (next.marker,
+                maps_open_work); the step then waits no more for that source, and step import writes one line of
+                the error document for it, with the reason of the agent. The record of the step holds the status of
+                each map.
   import        Code. The code import of each structured source (import_structured), before each agent step that
                 reads records. An RDF source (a suffix of kb/extract.py STRUCTURED): kb/rdfimport.py write --domain
                 DOMAIN. A table source or a database source: kb/table_import.py import_source on its row file, with
@@ -101,11 +109,13 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 keeps it. The digest is the source_sha256 of the manifest entry, and for a source with a map
                 "SOURCE_SHA256 map MAP_SHA256". The step imports a source when imported holds no equal digest for its
                 id, or when the named step of the newest rerun is import. After each import the step sets the
-                digest. A map with a status that stops the import (kb/table_import.py map_blocks) gives no import and
-                one line in the error document OUT/errors.jsonl (kb/table_import.py append_errors); each row that
-                fails gives one line too. A new import of a source replaces the lines of its earlier import
-                (kb/table_import.py clear_errors) and closes the records that the new import gives no more
-                (kb/table_import.py, section New import).
+                digest. A map with a status that stops the import (kb/table_import.py map_blocks) or a failed RDF
+                import (kb/rdfimport.py write) gives no import and one line in the error document OUT/errors.jsonl
+                (section Error document); the step continues with the next source. Each row that fails gives one
+                line too. A source with an error of the whole file of step extract or verify-extraction gets no
+                import. A new import of a source replaces the lines of its earlier import (kb/error_document.py
+                clear) and closes the records that the new import gives no more (kb/table_import.py, section New
+                import).
                 The record of the step is {"files": [imported ids], "kept": [ids without a new import]}, with the
                 keys rows ({id: {rows, failed}} of each imported row source), knowledge_bases (ids) and not_imported
                 ({id: reason}) when they hold a value. A build state of an earlier version has no key imported: the
@@ -125,7 +135,9 @@ Steps, in this order. Code steps run in this command. Agent steps run outside it
                 and links them to existing records (section Step link).
   load-owl2rl   Code. The OWL 2 RL rules of kb/owl2rl.py (section Reasoning steps below).
   reason        Code. kb/reasoning.py reason: the derived facts at the as-of date (section Reasoning steps below).
-  gate          Code. The last step. kb/ontology.py gate on --db (section Step gate below).
+  gate          Code. kb/ontology.py gate on --db (section Step gate below). Then the command writes the report
+                OUT/errors.md of the error document (section Error document).
+  recovery      Agent. Only on a request of the user (--recovery), after step gate (section Error document).
 
 Reasoning steps. The steps load-owl2rl and reason run after the agent steps, so the reasoner reads the asserted facts
 of build step 1 (skills/knowledge-curation/SKILL.md, section "Step order"). The as-of date of both steps is the key
@@ -205,9 +217,12 @@ verify_extraction counts the spans of the text file and sets span_count and veri
 also after the failure of another edition. An RDF file that read_store cannot read is an error of its edition.
 The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
 without_text lists each file of manifest.json without a DoclingDocument file that is no RDF source, with the reason:
-kb/passages.py has no cut of a file of that class, or of a row file (a database source or a table source). When an
-edition has an error, the step fails after the check of every edition and stays unfinished; the records of the other
-editions stay.
+kb/passages.py has no cut of a file of that class, or of a row file (a database source or a table source). Each
+edition with an error gives one line of an error of the whole file of the error document (record null, reason: the
+edition and the cause). The step then finishes, and the build continues: steps language-check, terms, maps, import and
+link leave the source out (FILE_ERROR_STEPS). The records of the other editions stay. An RDF source
+that no syntax parses has an error of the whole file of step extract: the step gives its edition no check (record key
+failed_files).
 
 Term documents (term_documents). The step terms gets one entry for each file of manifest.json: id, document_id,
 edition_id, class (the class of manifest.json), source (the source file), text (the file that kb/passages.py terms
@@ -217,7 +232,8 @@ document_without_term_run holds the document, else true) and recognition (false 
 document without a passage has term_run true and recognition true, and its reason as before. A file of class docling has text OUT/docling/ID.json, format docling and
 map OUT/spans/maps/ID.json. A file of class structured (an RDF source, a database source or a table source) has text
 null and the reason IMPORT_REASON: step import reads it, and step terms skips it. A file of another class has text
-null and a reason.
+null and a reason. A file of class docling with an error of the whole file of a step of FILE_ERROR_STEPS (section
+Error document) has text null and the reason "error document: " with the reason of that error.
 
 Step decision-review. A form decision is a row of tmp_build_form_decision. A rule decision is a form decision that a
 triage rule gives (kb/triage.py); it needs no review. A reader agent reads the source text of a form decision and
@@ -308,11 +324,36 @@ name its document. The prompt file skills/knowledge-curation/agents/terms.md hol
 instructions). A move of OUT/docling/ID.json aside gives a new conversion or assembly of the source ID.
 --rerun pdf-assemble assembles each PDF again.
 
+Error document. Each code step appends each processing error to OUT/errors.jsonl (kb/error_document.py): one line
+with step, source, record (null for an error of the whole file), reason and time. A new run of a step first removes
+the lines of its earlier run. The lines come from:
+  extract             each invalid source mark (for example a JSON file that does not parse), each file of class
+                      unsupported, each metadata error (an RDF file that no syntax parses: an error of the whole
+                      file) and each truncated table or table without a row key of a database source (kb/extract.py
+                      entry_errors).
+  pdf-assemble        each failed page, point not found and unresolved overlap of a PDF (log_pdf_gaps).
+  verify-extraction   each edition with an error (an error of the whole file: record null).
+  import              each map status that stops the import, each failed RDF import and each row that fails.
+A later step gives no work to a source with an error of the whole file of step extract or verify-extraction
+(FILE_ERROR_STEPS): steps verify-extraction (for an error of step extract), language-check, terms, maps, import and
+link leave it out. The build continues to step gate. After step
+gate, the command writes the report OUT/errors.md (kb/error_document.py write_report) and the key errors of the build
+state (file, lines, sources). The user reviews the report. With --recovery, the command then stops at the agent step
+recovery while the error document holds a line and the marker file OUT/agent-done/recovery.json does not exist:
+next.inputs holds the skill, the database, the source list, the output folder, the domain, the line file (errors),
+the report (report), the count of lines (lines) and the prompt file skills/knowledge-curation/agents/recovery.md. The
+agent works on each line, one by one: it tries to recover each failed file and to link each record. It writes the
+marker file {"step": "recovery", "producer": ..., "recovered": [...], "open_work": [...], "rerun": STEP or null}. The
+command then finishes the step (error_recovery_stop): the record holds lines, marker, the counts of recovered and
+open_work, and rerun. The key recovery of the state becomes false. The coordinator then runs the build command with
+--rerun STEP when the marker names a step. A new --recovery after a finished recovery moves the marker file aside
+(rerun_from) and runs the step again.
+
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
 agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
-imported (step import), wait_for_reviewed_maps (section Map review), language_check (section Language check) and
-the options of the run
+imported (step import), wait_for_reviewed_maps (section Map review), language_check (section Language check),
+recovery and errors (section Error document) and the options of the run
 (db, source_list, max_ocr_agents, short_pdf_pages, domain, domain_label, extractions), cq_file and cq_expect (section
 Step gate). A later run reads the file,
 skips each finished step and continues with the first step that is not finished. One exception: when the state lists
@@ -339,6 +380,7 @@ import sys
 KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
+import error_document  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
 import ontology  # noqa: E402
@@ -410,6 +452,15 @@ LANGUAGE_WARNING = ('the language of these sources is not known: their texts wit
 LANGUAGE_EARLIER_STATE = 'build state before step language-check'
 # Reason of the results of an automated build (unsure_language_results): no user and no agent checks the language.
 AUTOMATED_LANGUAGE_REASON = 'automated build without a user: no language check'
+# Error document (module text, Error document): the steps whose errors of the whole file stop the work of each later
+# step on that file (kb/error_document.py failed_files), the agent step recovery that runs only on a request of the
+# user (--recovery), its prompt file and the steps with a marker file outside AGENT_STEPS.
+FILE_ERROR_STEPS = ('extract', 'verify-extraction')
+RECOVERY_STEP = 'recovery'
+RECOVERY_PROMPT = settings.value('ERROR_RECOVERY_PROMPT', 'skills/knowledge-curation/agents/recovery.md')
+RECOVERY_DESCRIPTION = ('Read the error document and try to recover each failed file and to link each record, one by '
+                        'one.')
+MARKER_STEPS = (MAPS_STEP, RECOVERY_STEP)
 
 # Prompt file of the agent of each agent step, relative to the repository root. The key of .env is the name of the
 # constant (kb/settings.py).
@@ -513,13 +564,15 @@ def pdf_work(out, state):
 def language_sources(out, source_list):
     """The sources of step language-check (module text, Language check): a list of (manifest entry, source list entry)
     for each file of manifest.json of class docling or structured with an entry in the source list, except an
-    engineering-skills knowledge base. [] when manifest.json does not exist."""
+    engineering-skills knowledge base and a source with an error of the whole file of a step of FILE_ERROR_STEPS
+    (kb/error_document.py failed_files). [] when manifest.json does not exist."""
     if not (Path(out) / 'manifest.json').is_file():
         return []
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    failed = error_document.failed_files(out, FILE_ERROR_STEPS)
     chosen = []
     for item in extract.read_manifest(out)['files']:
-        if item.get('class') not in ('docling', 'structured') or item['id'] not in entries:
+        if item.get('class') not in ('docling', 'structured') or item['id'] not in entries or item['id'] in failed:
             continue
         source = acquire.entry_path(source_list, entries[item['id']])
         if item['class'] == 'structured' and table_import.source_schema(out, item, source) == 'knowledge_base':
@@ -658,11 +711,13 @@ def structured_entries(out):
 
 def import_entries(out, source_list):
     """The structured sources of manifest.json that step import reads: a list of (manifest entry, source list entry,
-    source path, schema). schema: rdf, or the schema of kb/table_import.py source_schema."""
+    source path, schema). schema: rdf, or the schema of kb/table_import.py source_schema. A source with an error of
+    the whole file of a step of FILE_ERROR_STEPS (kb/error_document.py failed_files) is no entry."""
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
+    failed = error_document.failed_files(out, FILE_ERROR_STEPS)
     chosen = []
     for item in structured_entries(out):
-        if item['id'] not in entries:
+        if item['id'] not in entries or item['id'] in failed:
             continue
         source = acquire.entry_path(source_list, entries[item['id']])
         schema = 'rdf' if extract.rdf_entry(item) else table_import.source_schema(out, item, source)
@@ -687,8 +742,11 @@ def import_structured(db, source_list, out, domain, state=None):
     knowledge base of engineering-skills gets no import. state: the build state, or None for a state without
     imports. The key imported of state ({source id: import_digest}) names the imported files. The step imports a
     source when imported holds no equal digest for its id, or when the named step of the newest rerun is import
-    (rerun_step). After each import the step sets the digest and writes the build state (with out). Result:
-    {"files": [imported ids], "kept": [ids without a new import]}, with the keys rows, knowledge_bases and
+    (rerun_step). After each import the step sets the digest and writes the build state (with out). A failed import
+    (a ValueError of kb/rdfimport.py write or of kb/table_import.py import_source) gives one line of the error
+    document with record null, the key not_imported and no digest; the step continues with the next source. A source
+    with an error of the whole file of a step of FILE_ERROR_STEPS gets the key not_imported and no new line.
+    Result: {"files": [imported ids], "kept": [ids without a new import]}, with the keys rows, knowledge_bases and
     not_imported when they hold a value."""
     kb_folder = Path(db).parent
     write = state is not None
@@ -708,21 +766,31 @@ def import_structured(db, source_list, out, domain, state=None):
                                                                  table_import.SECTION_LOCATOR), conflict='IGNORE')
     finally:
         connection.close()
-    files, rows, not_imported = [], {}, {}
+    files, rows = [], {}
+    # A source with an error of the whole file of a step of FILE_ERROR_STEPS gets no import and no new line
+    # (import_entries).
+    structured = {item['id'] for item in structured_entries(out)}
+    not_imported = {source_id: reason for source_id, reason
+                    in error_document.failed_files(out, FILE_ERROR_STEPS).items() if source_id in structured}
+    agent_reasons = maps_open_work(out)
     for item, entry, source, schema, digest in todo:
         language = source_language(entry, results)
-        if schema == 'rdf':
-            run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
-                        *(['--language', language] if language else []))
-        else:
-            try:
+        try:
+            if schema == 'rdf':
+                error_document.clear(out, 'import', item['id'])
+                run_program('rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                            *(['--language', language] if language else []))
+            else:
                 result = table_import.import_source(db, out, item, dict(entry, language=language) if language
                                                     else entry, kb_folder, domain, schema)
-            except ValueError as error:
-                not_imported[item['id']] = str(error)
-                table_import.append_errors(out, 'import', item['id'], [(None, str(error))])
-                continue
-            rows[item['id']] = dict(rows=result['rows'], failed=result['failed'])
+                rows[item['id']] = dict(rows=result['rows'], failed=result['failed'])
+        except ValueError as error:
+            reason = str(error)
+            if item['id'] in agent_reasons:
+                reason += f"; maps agent: {agent_reasons[item['id']]}"
+            not_imported[item['id']] = reason
+            error_document.append(out, 'import', item['id'], [(None, reason)])
+            continue
         files.append(item['id'])
         imported[item['id']] = digest
         if write:
@@ -744,17 +812,37 @@ def map_sources(out, db, source_list):
             for item, _, _, schema in import_entries(out, source_list) if schema == 'map']
 
 
+def maps_open_work(out):
+    """{source id: reason} of the key open_work of the marker file OUT/agent-done/maps.json of the maps agent: the
+    sources that the agent cannot map (module text, Map review). {} without the marker file. ValueError for a marker
+    file without the list open_work of entries {"id": ID, "reason": TEXT}."""
+    marker = Path(out) / AGENT_DONE_DIR / f'{MAPS_STEP}.json'
+    if not marker.is_file():
+        return {}
+    data = json.loads(marker.read_text(encoding='utf-8'))
+    entries = data.get('open_work') if isinstance(data, dict) else None
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) and isinstance(entry.get('id'), str)
+                                                and isinstance(entry.get('reason'), str) and entry['reason'].strip()
+                                                for entry in entries):
+        raise ValueError(f'{marker}: give a JSON object with the list open_work of entries {{"id": ID, "reason": '
+                         'TEXT}')
+    return {entry['id']: entry['reason'] for entry in entries}
+
+
 def maps_stop(out, db, source_list, wait):
     """Step maps (module text). None when no source needs a map: no map status stops the import
     (kb/table_import.py map_blocks: a status other than proposed or reviewed; reviewed for a JSON source; reviewed
-    when wait is true). Else the stop with the map input of each such source (kb/table_import.py map_input)."""
+    when wait is true), or the marker file of the maps agent names the source in open_work (maps_open_work). Else the
+    stop with the map input of each such source (kb/table_import.py map_input) and the marker file."""
     kb_folder = Path(db).parent
+    given_up = maps_open_work(out)
     waiting = [table_import.map_input(out, item, kb_folder, status) for item, status in map_sources(out, db, source_list)
-               if table_import.map_blocks(item, status, wait)]
+               if table_import.map_blocks(item, status, wait) and item['id'] not in given_up]
     if not waiting:
         return None
     return {'step': MAPS_STEP, 'description': 'Write the column map of each table source and database source with '
                                               'publisher columns (kb/table_import.py, map file).',
+            'marker': str(Path(out) / AGENT_DONE_DIR / f'{MAPS_STEP}.json'),
             'inputs': {'maps': waiting, 'wait_for_reviewed_maps': wait, 'db': str(db), 'out': str(out),
                        'prompt': MAPS_PROMPT}}
 
@@ -791,8 +879,10 @@ def run_step(step, db, source_list, out, domain, domain_label=None, short_pdf_pa
                 for source_id in pdf_work(out, state)[0]}
     elif step == 'pdf-assemble':
         ids, entries = pdf_work(out, state)
-        return {source_id: extract.assemble(out, source_id, source_list, extractions) if source_id in ids
+        gaps = {source_id: extract.assemble(out, source_id, source_list, extractions) if source_id in ids
                 else entries[source_id].get('pdf_gaps') for source_id in entries}
+        log_pdf_gaps(out, gaps)
+        return gaps
     elif step == 'seed':
         label = ['--domain-label', domain_label] if domain_label else []
         run_program('load_sources.py', '--source-list', source_list, '--out', out, '--db', db, '--domain', domain,
@@ -895,14 +985,23 @@ def rdf_text(out, source_id, source):
 
 def verify_extractions(db, out, source_list, on=None):
     """Step verify-extraction (module text). on: the date of extracted_on and verified_on, else the date of today.
-    Result: dict(editions, without_text). ValueError after the check of every edition when an edition has an error."""
+    Result: dict(editions, without_text), with the key failed_files ({edition: reason}) when it holds a value. An
+    edition of a source with an error of the whole file of step extract (kb/error_document.py failed_files) gets no
+    check. The step first removes its lines of the error document and appends one line of an error of the whole file
+    (record null) for each edition with an error. The step then finishes: a later step leaves the source out
+    (FILE_ERROR_STEPS)."""
     on = on or date.today().isoformat()
     version = 'sha256 ' + acquire.sha256_file(KB / 'passages.py')
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
-    editions, without_text = {}, []
+    error_document.clear(out, 'verify-extraction')
+    failed_files = error_document.failed_files(out, FILE_ERROR_STEPS)
+    editions, without_text, skipped = {}, [], {}
     with closing(ontology.open_db(db, 'load')) as connection:
         for entry in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']:
             edition = 'ed:' + entry['id']
+            if entry['id'] in failed_files:
+                skipped[edition] = failed_files[entry['id']]
+                continue
             if not entry.get('docling') and not extract.rdf_entry(entry):
                 without_text.append(dict(edition_id=edition, file=entry['file'], **{'class': entry['class']},
                                          reason=ROW_FILE_REASON if extract.row_entry(entry) else
@@ -936,19 +1035,42 @@ def verify_extractions(db, out, source_list, on=None):
                 editions[edition] = dict(verified=result['verified'])
             except (OSError, ValueError, sqlite3.Error) as error:
                 editions[edition] = dict(error=str(error))
-    failed = {edition: value['error'] for edition, value in editions.items() if 'error' in value}
-    if failed:
-        raise ValueError('verify-extraction failed for ' + '; '.join(f'{k}: {v}' for k, v in failed.items()))
-    return dict(editions=editions, without_text=without_text)
+                error_document.append(out, 'verify-extraction', entry['id'], [(None, f'{edition}: {error}')])
+    result = dict(editions=editions, without_text=without_text)
+    if skipped:
+        result['failed_files'] = skipped
+    return result
+
+
+def log_pdf_gaps(out, gaps):
+    """Step pdf-assemble: remove the lines of the step from the error document, then append one line per gap of each
+    PDF (gaps: {id: pdf_gaps}): a failed page (record "page N"), a point that the agent did not find (record "page
+    N") and an unresolved overlap (record "pages A-B"). Result: the count of lines."""
+    error_document.clear(out, 'pdf-assemble')
+    count = 0
+    for source_id, value in gaps.items():
+        value = value or {}
+        failures = [(f"page {page['page']}", 'failed page: ' + json.dumps(page.get('defects'), ensure_ascii=False))
+                    for page in value.get('failed_pages') or []]
+        failures += [(f"page {point.get('page')}", 'point not found: ' + json.dumps(point, ensure_ascii=False))
+                     for point in value.get('not_found') or []]
+        failures += [(f"pages {min(overlap['pages'])}-{max(overlap['pages'])}" if overlap.get('pages') else 'pages',
+                      f"unresolved overlap of the outputs {overlap.get('before')} and {overlap.get('after')}")
+                     for overlap in value.get('unresolved_overlaps') or []]
+        count += error_document.append(out, 'pdf-assemble', source_id, failures)
+    return count
 
 
 def term_documents(out, source_list, db):
     """The documents of step terms: one entry for each file of manifest.json (module text, Term documents), with the
     keys term_run and recognition from the views document_without_term_run and document_without_recognition, and the
-    key language (source_language, else und). A structured source has no text: step terms skips it."""
+    key language (source_language, else und). A structured source has no text: step terms skips it. A file with an
+    error of the whole file of a step of FILE_ERROR_STEPS (kb/error_document.py failed_files) has no text and the
+    reason of that error."""
     out = Path(out)
     entries = {entry['id']: entry for entry in acquire.read_source_list(source_list)}
     results = read_language_results(out)
+    failed = error_document.failed_files(out, FILE_ERROR_STEPS)
     documents = []
     with closing(ontology.open_db(db, 'load')) as connection:
         without_run = {d for d, in connection.execute('SELECT document_id FROM document_without_term_run')}
@@ -962,7 +1084,9 @@ def term_documents(out, source_list, db):
                                       else None) or ontology.UNDETERMINED,
                             term_run=document_id not in without_run,
                             recognition=document_id not in without_recognition, **{'class': item['class']})
-            if item.get('docling'):
+            if item.get('docling') and item['id'] in failed:
+                document['reason'] = 'error document: ' + failed[item['id']]
+            elif item.get('docling'):
                 document.update(text=str(out / item['docling']), format='docling',
                                 map=str(out / 'spans' / 'maps' / f"{item['id']}.json"))
             elif item['class'] == 'structured':
@@ -1358,10 +1482,15 @@ def record_open_work(state, step, result):
     return len(entries)
 
 
+def rerun_order():
+    """The steps of option --rerun, in the order of the build."""
+    return FIRST_STEPS + list(AGENT_STEPS) + REASONING_STEPS + [GATE_STEP, RECOVERY_STEP]
+
+
 def rerun_from(out, state, step):
     """Prepare a new run of step and of each later step (module text, option --rerun). Changes state in place.
     Result: the entry of the key reruns. ValueError for an unknown step or when a target path exists."""
-    order = FIRST_STEPS + list(AGENT_STEPS) + REASONING_STEPS + [GATE_STEP]
+    order = rerun_order()
     if step not in order:
         raise ValueError(f'--rerun {step}: no such step; steps: {", ".join(order)}')
     steps = order[order.index(step):]
@@ -1372,7 +1501,7 @@ def rerun_from(out, state, step):
     out = Path(out)
     moves = []
     for name in steps:
-        if name not in AGENT_STEPS:
+        if name not in AGENT_STEPS and name not in MARKER_STEPS:
             continue
         marker = out / AGENT_DONE_DIR / f'{name}.json'
         if marker.is_file():
@@ -1435,14 +1564,42 @@ def run_gate(db, out, cq_file=None, cq_expect=None):
                 consistent=(derived.get('check_owl') or {}).get('consistent'), violates=derived.get('violates'))
 
 
+def error_recovery_stop(out, db, source_list, domain, report):
+    """Step recovery (module text, Error document). report: the result of kb/error_document.py write_report. Result:
+    (stop, record). stop is None when the marker file OUT/agent-done/recovery.json exists or when the error document
+    holds no line; record is then the record of the step: lines, and with the marker file the keys marker,
+    recovered, open_work (counts of the entries of the marker file) and rerun (the step that the agent names, or
+    None). Else stop holds the step, the description, the marker file and the inputs, with the prompt file
+    RECOVERY_PROMPT. ValueError when the marker file is no JSON object with the lists recovered and open_work, or
+    when its rerun is neither null nor a step of rerun_order."""
+    marker = Path(out) / AGENT_DONE_DIR / f'{RECOVERY_STEP}.json'
+    if marker.is_file():
+        data = json.loads(marker.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or not all(isinstance(data.get(key), list)
+                                                 for key in ('recovered', 'open_work')):
+            raise ValueError(f'{marker}: give a JSON object with the lists recovered and open_work')
+        if data.get('rerun') is not None and data['rerun'] not in rerun_order():
+            raise ValueError(f"{marker}: rerun {data['rerun']!r} is no step; give null or one of the steps: "
+                             + ', '.join(rerun_order()))
+        return None, dict(lines=report['lines'], marker=str(marker), recovered=len(data['recovered']),
+                          open_work=len(data['open_work']), rerun=data.get('rerun'))
+    if not report['lines']:
+        return None, dict(lines=0)
+    return {'step': RECOVERY_STEP, 'description': RECOVERY_DESCRIPTION, 'marker': str(marker),
+            'inputs': {'skill': SKILL, 'db': str(db), 'source_list': str(source_list), 'out': str(out),
+                       'domain': domain, 'errors': str(Path(out) / error_document.ERRORS_FILE),
+                       'report': report['file'], 'lines': report['lines'], 'prompt': RECOVERY_PROMPT}}, None
+
+
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None,
-          wait_for_reviewed_maps=None, language_check=None):
+          wait_for_reviewed_maps=None, language_check=None, recovery=False):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     rerun: a step that runs again with each later step (rerun_from), or None. wait_for_reviewed_maps: true to make
     step maps wait for the status reviewed of each map, false for the default, None for the value of the state
     (module text, Map review). language_check: the mode of step language-check (wait or log, LANGUAGE_MODES), or None
-    for the value of the state (module text, Language check).
+    for the value of the state (module text, Language check). recovery: true for a request of the user to run step
+    recovery after step gate (module text, Error document); a recovery that finished earlier runs again.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
@@ -1493,6 +1650,13 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if language_check is not None:
         state['language_check'] = language_check
     language_check = state.get('language_check')
+    if recovery:
+        # A request of the user: step recovery runs after step gate. A finished recovery runs again, and its marker
+        # file moves aside (rerun_from).
+        if RECOVERY_STEP in state['finished']:
+            rerun_from(out, state, RECOVERY_STEP)
+        state['recovery'] = True
+        write_state(out, state)
     if 'import' in state['finished'] and LANGUAGE_STEP not in state['finished']:
         # A build state before step language-check: the step finishes with no check, and the finished import stays.
         # A check of the sources needs --rerun language-check.
@@ -1579,6 +1743,13 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             finish(step, run_step(step, db, source_list, out, domain, domain_label, short_pdf_pages, extractions))
     if GATE_STEP not in state['finished']:
         finish(GATE_STEP, run_gate(db, out, cq_file, cq_expect))
+    state['errors'] = error_document.write_report(out)
+    if state.get('recovery') and RECOVERY_STEP not in state['finished']:
+        waiting, record = error_recovery_stop(out, db, source_list, domain, state['errors'])
+        if waiting:
+            return stop(waiting)
+        state['recovery'] = False
+        finish(RECOVERY_STEP, record)
     state['status'] = 'complete'
     write_state(out, state)
     return state
@@ -1617,6 +1788,10 @@ def main(argv=None):
                              '--no-wait-for-reviewed-maps: the import runs on a map with kb:status proposed (the '
                              'default); a finished step maps takes a new value with --rerun maps (module text, Map '
                              'review)')
+    parser.add_argument('--recovery', action='store_true',
+                        help='request of the user: after step gate, the agent step recovery tries to recover each '
+                             'failed file and to link each record of the error document, one by one (module text, '
+                             'Error document)')
     parser.add_argument('--language-check', choices=LANGUAGE_MODES, metavar='MODE',
                         help='answer of the user to the language check warning: wait (wait for the user) or log (log '
                              'only); the command stores it (module text, Language check)')
@@ -1624,7 +1799,7 @@ def main(argv=None):
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
-                      args.wait_for_reviewed_maps, args.language_check)
+                      args.wait_for_reviewed_maps, args.language_check, args.recovery)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
