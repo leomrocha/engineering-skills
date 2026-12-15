@@ -421,7 +421,9 @@ UND = 'und'
 
 def source_db():
     """A database with the source edition ed:SRC-FR (passage SOURCE_PASSAGE) and the entities ex:Valve, ex:Pump,
-    ex:Pipe, ex:Gate and ex:Code. Every meaning has a definition text only: load gives its item the tag und."""
+    ex:Pipe, ex:Gate and ex:Code. Every meaning has a definition text only, and its item gets the tag und by a
+    direct update after the load (load gives the item the tag of steps b and c): the state of a knowledge base of
+    before the language order."""
     db = new_db()
     with db:
         db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc:SRC-FR','test','Source fr')")
@@ -442,6 +444,7 @@ def source_db():
                dict(meaning_id='m-pump', written_form='Pump', language='und', form_type='variant'),
                dict(meaning_id='m-pipe', written_form='pipe', language='en', form_type='canonical'),
                dict(meaning_id='m-pipe', written_form='tuyau', language='fr', form_type='synonym')]))
+    db.execute("UPDATE kb_meaning SET definitions=json_array(json_object('@value',definition,'@language','und'))")
     db.commit()
     return db
 
@@ -485,7 +488,8 @@ class DefinitionLanguageOrderTests(unittest.TestCase):
         texts = dict(db.execute('SELECT meaning_id,definition FROM kb_meaning'))
         with db:
             counts = ontology.retag_definitions(db, self.sources)
-        self.assertEqual(counts, dict(source=1, forms=1, held=0, undetermined=3, meanings=2))
+        self.assertEqual(counts, dict(source=1, forms=1, held=0, undetermined=3, meanings=2,
+                                      examples=dict(source=0, forms=0, held=0, undetermined=0)))
         self.assertEqual(tags(db), {'m-valve': ['fr'], 'm-pump': ['en'], 'm-pipe': [UND], 'm-gate': [UND],
                                     'm-code': [UND]})
         self.assertEqual(dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning')), times)
@@ -575,7 +579,7 @@ class DefinitionLanguageCommandTests(unittest.TestCase):
         given = self.folder / 'languages.jsonl'
         given.write_text('\n'.join(json.dumps(line) for line in lines) + '\nnot json\n', encoding='utf-8')
         done = self.run_command('set-definition-languages', '--input', str(given))
-        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
         result = json.loads(done.stdout)
         self.assertEqual((result['written'], result['unchanged']), (1, 1))
         self.assertEqual([r['line'] for r in result['refused']], [3, 4, 5, 6, 7])
@@ -609,6 +613,237 @@ class RdfImportLanguageTests(unittest.TestCase):
         self.assertEqual(json.loads(definitions), [{'@value': EN['@value'], '@language': UND}])
         self.assertEqual(json.loads(examples), [{'@value': 'A gate valve.', '@language': UND}])
         self.assertEqual(forms, {UND})
+
+
+
+def definitions_of(db, meaning_id, column='definitions'):
+    return json.loads(db.execute(f'SELECT {column} FROM kb_meaning WHERE meaning_id=?', (meaning_id,)).fetchone()[0])
+
+
+def folder_db(folder, source_list=None):
+    """A copy of source_db in the file kb.sqlite3 of folder, with the source list sources.jsonl when source_list
+    gives its lines. Return the path."""
+    path = Path(folder) / 'kb.sqlite3'
+    if source_list is not None:
+        (Path(folder) / 'sources.jsonl').write_text(
+            ''.join(json.dumps(line) + '\n' for line in source_list), encoding='utf-8')
+    db = source_db()
+    db.execute(f"VACUUM INTO '{path}'")
+    db.close()
+    return path
+
+
+PUMP = 'A machine that moves fluid.'
+
+
+class OneItemPerTextTests(unittest.TestCase):
+    """One item for each definition text across tags; tags compare without regard to case; the language order runs
+    in load, create and init; the examples follow the same order."""
+
+    def test_untagged_fact_adds_no_second_item_after_a_tag_change(self):
+        # Finding 1: a stored item of a tag other than und holds the text of an untagged fact.
+        db = source_db()
+        literal = dict(object_kind='literal', passage_id=P3)
+        ontology.load(db, dict(facts=[dict(triple=['ex:Pump', 'skos:definition', PUMP], **literal)]))
+        self.assertEqual(definitions_of(db, 'm-pump'), [{'@value': PUMP, '@language': 'en'}])
+        ontology.load(db, dict(forms=[dict(meaning_id='m-pump', written_form='pompe', language='fr',
+                                           form_type='synonym')]))
+        self.assertEqual(ontology.fill_definition_languages(db), 0)
+        self.assertEqual(definitions_of(db, 'm-pump'), [{'@value': PUMP, '@language': 'en'}])
+
+    def test_merge_drops_a_new_und_item_whose_text_a_stored_item_holds(self):
+        # Finding 2: a re-import of an untagged definition after the retag.
+        db = source_db()
+        with db:
+            ontology.retag_definitions(db)
+        self.assertEqual(definitions_of(db, 'm-pump'), [{'@value': PUMP, '@language': 'en'}])
+        record = meaning(meaning_id='m-pump', entity_id='ex:Pump', definitions=[{'@value': PUMP, '@language': UND}])
+        with db:
+            self.assertFalse(ontology.merge_meaning_values(db, record))
+        self.assertEqual(definitions_of(db, 'm-pump'), [{'@value': PUMP, '@language': 'en'}])
+        stored = ontology.json_values([{'@value': PUMP, '@language': 'en'}])
+        self.assertEqual(ontology.merge_language_values(stored, ontology.json_values(
+            [{'@value': PUMP, '@language': UND}]), True), (None, False))
+        added = ontology.json_values([{'@value': 'Other text.', '@language': UND}])
+        self.assertEqual(json.loads(ontology.merge_language_values(stored, added, True)[0]),
+                         [{'@value': PUMP, '@language': 'en'}, {'@value': 'Other text.', '@language': UND}])
+
+    def test_held_tag_checks_ignore_the_case_and_keep_the_stored_case(self):
+        # Finding 3.
+        with tempfile.TemporaryDirectory() as folder:
+            source_list = Path(folder) / 'sources.jsonl'
+            source_list.write_text(json.dumps(dict(id='SRC-FR', path='fr.txt', language='pt-BR')) + '\n')
+            sources = ontology.source_list_languages(source_list)
+        self.assertEqual(sources, {'ed:SRC-FR': 'pt-br'})
+        db = source_db()
+        db.execute("UPDATE kb_meaning SET definitions=? WHERE meaning_id='m-valve'",
+                   (ontology.json_values([{'@value': 'Um órgão.', '@language': 'pt-BR'},
+                                          {'@value': 'Organe qui règle un débit.', '@language': UND}]),))
+        with db:
+            counts = ontology.retag_definitions(db, sources, ['m-valve'])
+        self.assertEqual((counts['held'], tags(db)['m-valve']), (1, ['pt-BR', UND]))
+        db.execute("UPDATE kb_meaning SET definitions=? WHERE meaning_id='m-pump'",
+                   (ontology.json_values([{'@value': PUMP, '@language': 'en'},
+                                          {'@value': 'Moves fluid.', '@language': UND}]),))
+        result = ontology.set_definition_languages(db, [(1, dict(meaning_id='m-pump', value='Moves fluid.',
+                                                                language='EN'), None)])
+        self.assertEqual((result['written'], result['refused'][0]['reason']),
+                         (0, 'another item of the meaning holds the language EN'))
+        stored = ontology.json_values([{'@value': PUMP, '@language': 'en-GB'}])
+        self.assertEqual(ontology.merge_language_values(stored, ontology.json_values(
+            [{'@value': 'Other.', '@language': 'en-gb'}]), True), (None, True))
+        literal = dict(object_kind='literal', passage_id=P3)
+        ontology.load(db, dict(facts=[dict(triple=['ex:Pump', 'skos:definition', PUMP], language='en', **literal),
+                                      dict(triple=['ex:Pump', 'skos:definition', 'Pumps.'], language='EN',
+                                           **literal)]))
+        self.assertEqual(ontology.fill_definition_languages(db), 0)
+        self.assertEqual(tags(db)['m-pump'], ['en', UND])
+
+    def test_step_c_reads_the_forms_of_current_meanings_only(self):
+        # Finding 4: the fr form of a withdrawn meaning of ex:Gate does not count.
+        db = source_db()
+        ontology.load(db, dict(
+            meanings=[meaning(meaning_id='m-gate-old', entity_id='ex:Gate', definition='Une porte.',
+                              valid_until='2020-01-01')],
+            forms=[dict(meaning_id='m-gate', written_form='gate', language='en', form_type='canonical'),
+                   dict(meaning_id='m-gate-old', written_form='porte', language='fr', form_type='canonical')]))
+        self.assertEqual(ontology.DefinitionLanguages(db).tag('m-gate', 'ex:Gate'), ('en', ontology.FORMS_STEP))
+        db.execute("UPDATE kb_meaning SET valid_until=NULL WHERE meaning_id='m-gate-old'")
+        self.assertEqual(ontology.DefinitionLanguages(db).tag('m-gate', 'ex:Gate'), (UND, None))
+
+    def test_definition_values_and_the_view_entity_definition(self):
+        # Finding 7: the view gives the column definitions unchanged; definition_values gives one und item.
+        db = source_db()
+        db.execute("UPDATE kb_meaning SET definitions='[]' WHERE meaning_id='m-gate'")
+        self.assertEqual(db.execute("SELECT definition,definitions FROM entity_definition WHERE meaning_id='m-gate'")
+                         .fetchone(), ('A barrier.', '[]'))
+        self.assertEqual(ontology.definition_values('A barrier.', '[]'), [{'@value': 'A barrier.', '@language': UND}])
+        self.assertNotIn('uses the same rule', ontology.definition_values.__doc__)
+
+    def test_load_gives_its_meanings_the_tag_of_the_language_order(self):
+        # Gap load: steps b and c after the records, only for the meanings of the records.
+        db = new_db()
+        ontology.load(db, dict(entities=[ENTITY, dict(entity_id='ex:Pump', kind='class')],
+                               meanings=[meaning(definition='A device.')]))
+        self.assertEqual(tags(db), {'m-valve': [UND]})
+        ontology.load(db, dict(meanings=[meaning(meaning_id='m-pump', entity_id='ex:Pump', definition=PUMP,
+                                                 examples=[{'@value': 'A gear pump.', '@language': UND}])],
+                               forms=[dict(meaning_id='m-pump', written_form='pump', language='en',
+                                           form_type='canonical')]))
+        self.assertEqual(tags(db), {'m-valve': [UND], 'm-pump': ['en']})
+        self.assertEqual(definitions_of(db, 'm-pump', 'examples'), [{'@value': 'A gear pump.', '@language': 'en'}])
+        other = source_db()
+        ontology.load(other, dict(meanings=[meaning(meaning_id='m-new', definition='Un organe.',
+                                                    passage_id=SOURCE_PASSAGE)]), sources={'ed:SRC-FR': 'fr'})
+        self.assertEqual(tags(other)['m-new'], ['fr'])
+        self.assertEqual(tags(other)['m-pipe'], [UND])
+        with tempfile.TemporaryDirectory() as folder:
+            path = folder_db(folder, [dict(id='SRC-FR', path='fr.txt', language='fr')])
+            db = sqlite3.connect(path)
+            db.execute('PRAGMA foreign_keys=ON')
+            ontology.use_as_of(db, AS_OF)
+            ontology.load(db, dict(meanings=[meaning(meaning_id='m-new', definition='Un organe.',
+                                                     passage_id=SOURCE_PASSAGE)]))
+            found = tags(db)
+            db.close()
+        self.assertEqual(found['m-new'], ['fr'])
+
+    def test_create_runs_the_language_order_with_the_source_list_of_the_folder(self):
+        # Gap create: steps b and c on every item of the tag und, with sources.jsonl of the folder.
+        with tempfile.TemporaryDirectory() as folder:
+            path = folder_db(folder, [dict(id='SRC-FR', path='fr.txt', language='fr')])
+            db = sqlite3.connect(path)
+            times = dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning'))
+            ontology.create(db)
+            found = tags(db)
+            after = dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning'))
+            db.close()
+        self.assertEqual(found, {'m-valve': ['fr'], 'm-pump': ['en'], 'm-pipe': [UND], 'm-gate': [UND],
+                                 'm-code': [UND]})
+        self.assertEqual(after, times)
+        db = source_db()
+        ontology.create(db, {})
+        self.assertEqual(tags(db)['m-valve'], ['en'])
+
+    def test_examples_follow_the_language_order(self):
+        # Gap examples: steps b and c, and held when the same item exists.
+        db = source_db()
+        db.execute("UPDATE kb_meaning SET examples=? WHERE meaning_id='m-pump'",
+                   (ontology.json_values([{'@value': 'A gear pump.', '@language': UND},
+                                          {'@value': 'A piston pump.', '@language': 'en'},
+                                          {'@value': 'A piston pump.', '@language': UND}]),))
+        db.execute("UPDATE kb_meaning SET examples=? WHERE meaning_id='m-pipe'",
+                   (ontology.json_values([{'@value': 'A steel pipe.', '@language': UND}]),))
+        with db:
+            counts = ontology.retag_definitions(db)
+        self.assertEqual(counts['examples'], dict(source=0, forms=1, held=1, undetermined=1))
+        self.assertEqual([v['@language'] for v in definitions_of(db, 'm-pump', 'examples')], ['en', 'en', UND])
+        self.assertEqual(definitions_of(db, 'm-pipe', 'examples'), [{'@value': 'A steel pipe.', '@language': UND}])
+        stored = ontology.json_values(definitions_of(db, 'm-pump', 'examples'))
+        self.assertEqual(ontology.merge_language_values(stored, ontology.json_values(
+            [{'@value': 'A gear pump.', '@language': UND}]), False), (None, False))
+        with db:
+            self.assertEqual(ontology.retag_definitions(db)['meanings'], 0)
+
+    def test_migrate_gives_a_term_alias_meaning_the_tag_of_the_language_order(self):
+        # Gap load, path of the term aliases of init.
+        import owl2rl
+        import relational
+        seed = owl2rl.source_seed()
+        seed['evidence'].append(dict(
+            id='TEST-ALIAS-S1', issuer='Org', title='Guide', revision='1', type='method guide',
+            url='https://org.example/guide', scope='test', limits='test fixture', status='active',
+            acquisition='local reading', statement_kind='recommendation', locator='Section 1',
+            claim='A term alias with a definition.'))
+        db = sqlite3.connect(':memory:')
+        db.execute('PRAGMA foreign_keys=ON')
+        relational.build(db, seed)
+        section = db.execute("SELECT section_id FROM source_statement WHERE statement_id='TEST-ALIAS-S1'").fetchone()[0]
+        with db:
+            db.execute('INSERT INTO term_alias(label,language,statement_id,source_section_id) VALUES (?,?,?,?)',
+                       ('alias', 'en', 'TEST-ALIAS-S1', section))
+        ontology.migrate(db)
+        self.assertEqual(definitions_of(db, 'mng:TEST-ALIAS-S1'),
+                         [{'@value': 'A term alias with a definition.', '@language': 'en'}])
+
+
+class DefinitionLanguageTransactionTests(unittest.TestCase):
+    setUp = DefinitionLanguageCommandTests.setUp
+    run_command = DefinitionLanguageCommandTests.run_command
+    read = DefinitionLanguageCommandTests.read
+
+    def test_write_commands_start_with_begin_immediate(self):
+        # Finding 5: another writer holds the reserved lock. A deferred transaction with nothing to write passes;
+        # BEGIN IMMEDIATE fails at the start.
+        given = self.folder / 'languages.jsonl'
+        given.write_text('', encoding='utf-8')
+        self.assertEqual(self.run_command('retag-definitions').returncode, 0)
+        holder = sqlite3.connect(self.path, timeout=0)
+        holder.execute('BEGIN IMMEDIATE')
+        try:
+            for arguments in (('retag-definitions',), ('set-definition-languages', '--input', str(given))):
+                with self.subTest(command=arguments[0]):
+                    done = self.run_command(*arguments)
+                    self.assertEqual(done.returncode, 2, done.stdout)
+                    self.assertIn('locked', done.stderr)
+        finally:
+            holder.rollback()
+            holder.close()
+        self.assertEqual(self.run_command('retag-definitions').returncode, 0)
+
+    def test_set_definition_languages_exit_code(self):
+        # Finding 6: code 0 when every line passes; code 1 with a refused line, and the accepted lines stay written.
+        given = self.folder / 'languages.jsonl'
+        given.write_text(json.dumps(dict(meaning_id='m-pipe', value='A tube.', language='en')) + '\n')
+        done = self.run_command('set-definition-languages', '--input', str(given))
+        self.assertEqual((done.returncode, json.loads(done.stdout)['written']), (0, 1), done.stderr)
+        given.write_text(json.dumps(dict(meaning_id='m-gate', value='A barrier.', language='en')) + '\n'
+                         + json.dumps(dict(meaning_id='m-none', value='A tube.', language='en')) + '\n')
+        done = self.run_command('set-definition-languages', '--input', str(given))
+        self.assertEqual(done.returncode, 1, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result['written'], [r['line'] for r in result['refused']]), (1, [2]))
+        self.assertEqual(self.read()[0]['m-gate'], ['en'])
 
 
 if __name__ == '__main__':
