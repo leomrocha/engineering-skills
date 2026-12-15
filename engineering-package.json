@@ -2327,6 +2327,7 @@
     "kb/triage.py",
     "kb/triage_rules.json",
     "kb/update_kbs.py",
+    "kb/merge_kbs.py",
     "profiles/README.md",
     "profiles/disciplines.md",
     "profiles/evidence.md",
