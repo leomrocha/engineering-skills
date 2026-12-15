@@ -10,7 +10,7 @@ Terms:
 - Source: one entry of the input `maps`: `id`, `file`, `source_sha256`, `map` (the path of the map file), `status` and `tables`.
 - Table: one entry of the key `tables` of a source: `table` (the table name of the row file), `columns` (the column names), `rows` (the row count) and `sample` (the first rows, each with `locator` and `columns`).
 - Map file: the file `KB/maps/ID.csvw.json` of the key `map`. The file follows the metadata format of CSV on the Web (CSVW) and adds the keys `dc:created`, `dc:modified`, `dc:creator`, `kb:status`, `kb:source_sha256` and `kb:field`.
-- Status of a source: `missing` (no map file), `invalid: REASON` (the map file breaks a rule of `read_map`), `stale` (the key `kb:source_sha256` differs from the source), `rejected` (the user rejected the map) or `proposed` (the coordinator waits for the review of the user: the input `wait_for_reviewed_maps` is true, or the source is a generic JSON file). The import of a generic JSON source always waits for `kb:status` `reviewed`.
+- Status of a source: `missing` (no map file), `invalid: REASON` (the map file breaks a rule of `read_map`), `stale` (the key `kb:source_sha256` differs from the source), `rejected` (the user rejected the map) or `proposed` (the coordinator waits for the review of the user: the input `wait_for_reviewed_maps` is true, or the source is a generic JSON file). The import of a generic JSON source always waits for `kb:status` `reviewed`. Each `.json` member of an archive is its own source and needs its own reviewed map. A `.json` member without data rows, for example package metadata, goes into the list `open_work` with the reason (item 5).
 
 ## Inputs
 

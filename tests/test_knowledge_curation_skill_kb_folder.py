@@ -31,7 +31,7 @@ import skillcheck  # noqa: E402
 # Rule of the scope of Docling: the skill, kb/EXTRACT.md, kb/ONTOLOGY.md and the module text of kb/extract.py and
 # kb/build.py state it.
 DOCLING_RULE = 'Docling reads text documents, image documents and PDF files only.'
-STRUCTURED_RULE = ('A structured source gets no Docling representation: RDF, CSV, TSV, XML, XLS, XLSX, other '
+STRUCTURED_RULE = ('A structured source gets no Docling representation: RDF, CSV, TSV, XML, JSON, XLS, XLSX, other '
                    'spreadsheets, Parquet and SQLite files.')
 
 

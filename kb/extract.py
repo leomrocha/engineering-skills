@@ -78,15 +78,20 @@ Commands (the first argument; the default is extract):
           text of the child elements joined, Reference text kept). Another .xml file gets class `unsupported` and
           the key class_reason "no ClaML root element". The root check of a .xml file stops at the root element and
           accepts an entity declaration before it.
-        .json (generic reader, _json_tables, no fixed schema): a top-level list of objects gives one table named
-          after the file; a top-level object gives one table per list of objects that it holds (also in a nested
-          object), named after the dotted key path of the list. Each object of a list is one row, row locator
-          TABLE {"row":N}, N from 1. Columns: the dotted key path of each scalar value; a nested list gives one
-          column with its JSON text. Each other value of a top-level object gives one note line "PATH: TEXT". A
-          file without a list of objects gives no table and the note line "not read: no list of objects". A .json
-          file that does not parse gives the invalid source mark with the reason "read failed: ...". The code
-          import of the build reads a JSON source only through a map with kb:status reviewed
-          (kb/table_import.py JSON_SUFFIXES).
+        .json (generic reader, _json_tables, no fixed schema): a top-level list gives one table named after the
+          file; a top-level object gives one table per list that it holds (also in a nested object), named after
+          the key path of the list. A list with an object gives one row per object; a list without an object
+          gives one row per string, number, true or false, with the column value. Row locator TABLE {"row":N}, N
+          the position of the item in the list, from 1. Each other item gives the note line "not read: item N of
+          TABLE (TYPE)". Columns: the key path of each scalar value; a nested list gives one column with its JSON
+          text. A key path joins the keys with a dot; a dot inside a key gives \\. and a backslash gives \\\\.
+          Each other value of a top-level object gives one note line "PATH: TEXT". A repeated key of an object
+          keeps its last value and gives the note line "repeated key KEY at PATH". A file without a table (a
+          top-level scalar, null, [], {}, a list of lists) gets class unsupported and the key class_reason "no
+          list of objects". A .json file that does not parse, or that holds NaN, Infinity, -Infinity or a number
+          outside the range of a float, gives the invalid source mark with the reason "read failed: ...". The
+          reader parses the file once with json.load and writes the rows from a generator. The code import of the
+          build reads a JSON source only through a map with kb:status reviewed (kb/table_import.py JSON_SUFFIXES).
         An error of a reader gives the invalid source mark with the reason "read failed: ...". A write error of the
         row file gives the invalid source mark with the reason "table output failed: ...".
       Row file: JSON Lines, one line per row in table order and row order, with the keys table (the table name),
@@ -154,6 +159,7 @@ import copy
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import re
@@ -1233,10 +1239,52 @@ def _claml_tables(src, parsed=None):
             "notes": notes, "tables": tables}
 
 
+NOT_PARSED = object()  # parsed value of table_class when the reader of table_rows reads the file itself
+JSON_NO_TABLE = "no list of objects"  # class_reason of a .json file that gives no table (_json_layout)
+JSON_TYPES = ((bool, "boolean"), (dict, "object"), (list, "list"), (str, "string"), ((int, float), "number"))
+
+
+class _RepeatedKeys(dict):
+    """A JSON object with a repeated key: each key holds its last value; repeated lists each repeated key once."""
+    __slots__ = ("repeated",)
+
+
+def _json_object(pairs):
+    """object_pairs_hook of read_json_source: the dict of the pairs with the last value of a repeated key. An object
+    with a repeated key gives a _RepeatedKeys."""
+    record = dict(pairs)
+    if len(record) == len(pairs):
+        return record
+    seen, repeated = set(), []
+    for key, _ in pairs:
+        if key in seen and key not in repeated:
+            repeated.append(key)
+        seen.add(key)
+    record = _RepeatedKeys(record)
+    record.repeated = repeated
+    return record
+
+
+def _json_constant(name):
+    """parse_constant of read_json_source: NaN, Infinity and -Infinity are no JSON numbers and raise ValueError."""
+    raise ValueError(f"no JSON number: {name}")
+
+
+def _json_float(text):
+    """parse_float of read_json_source: a number outside the range of a float raises ValueError."""
+    value = float(text)
+    if math.isinf(value):
+        raise ValueError(f"number outside the range of a float: {text}")
+    return value
+
+
 def read_json_source(src):
-    """The JSON value of the file src (UTF-8; the reader removes a byte order mark). A parse error raises."""
+    """The JSON value of the file src (UTF-8; the reader removes a byte order mark). A parse error raises. NaN,
+    Infinity, -Infinity and a number outside the range of a float raise ValueError. A repeated key of an object keeps
+    its last value (_json_object)."""
     with open(src, encoding="utf-8-sig") as stream:
-        return json.load(stream)
+        return json.load(stream, object_pairs_hook=_json_object, parse_constant=_json_constant,
+                         parse_float=_json_float)
 
 
 def _json_text(value):
@@ -1249,20 +1297,59 @@ def _json_text(value):
     return json.dumps(value)
 
 
-def _object_list(value):
-    """True when value is a non-empty list whose items are all JSON objects."""
-    return isinstance(value, list) and bool(value) and all(isinstance(item, dict) for item in value)
+def _json_key(key):
+    """Part of a key path for the JSON key key: a backslash gives \\\\ and a dot gives \\., so that a dot without a
+    backslash separates two keys of the path."""
+    return key.replace("\\", "\\\\").replace(".", "\\.")
 
 
-def _json_pairs(record, prefix=""):
-    """[(column, text)] of a JSON object record: the dotted key path of each scalar value; a nested object adds its
-    keys to the path; a nested list gives one column with its JSON text. A null value and an empty string give no
-    pair."""
+def _json_type(value):
+    """JSON type name of value: null, boolean, object, list, string or number."""
+    if value is None:
+        return "null"
+    return next(name for kind, name in JSON_TYPES if isinstance(value, kind))
+
+
+def _json_scalar(value):
+    """True for a string, a number, true and false."""
+    return isinstance(value, (str, int, float))
+
+
+def _list_kind(items):
+    """Table kind of the JSON list items: object when an item is an object, else value when an item is a string, a
+    number, true or false, else None (no table)."""
+    if any(isinstance(item, dict) for item in items):
+        return "object"
+    if any(_json_scalar(item) for item in items):
+        return "value"
+    return None
+
+
+def _row_item(kind, item):
+    """True when the item gives a row of a table of the kind (_list_kind)."""
+    return isinstance(item, dict) if kind == "object" else _json_scalar(item)
+
+
+def _repeated_notes(record, path, notes, seen):
+    """Append the note line "repeated key KEY at PATH" for each repeated key of the JSON object record
+    (_RepeatedKeys), once per path and key (seen)."""
+    for key in getattr(record, "repeated", ()):
+        if (path, key) not in seen:
+            seen.add((path, key))
+            notes.append(f"repeated key {key} at {path}")
+
+
+def _json_pairs(record, prefix="", visit=None):
+    """[(column, text)] of a JSON object record: the key path of each scalar value (_json_key, parts joined by a
+    dot); a nested object adds its keys to the path; a nested list gives one column with its JSON text. A null value
+    and an empty string give no pair. visit(object, prefix): a call for record and each nested object."""
+    if visit is not None:
+        visit(record, prefix)
     pairs = []
     for key, value in record.items():
-        path = f"{prefix}{key}"
+        path = prefix + _json_key(key)
         if isinstance(value, dict):
-            pairs.extend(_json_pairs(value, path + "."))
+            pairs.extend(_json_pairs(value, path + ".", visit))
             continue
         text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) and value else (
             None if isinstance(value, list) else _json_text(value))
@@ -1271,41 +1358,92 @@ def _json_pairs(record, prefix=""):
     return pairs
 
 
-def _json_lists(data, prefix, lists, notes):
-    """Walk the JSON object data: each list of objects goes to lists as (key path, list); each other value outside
-    such a list gives one note line "PATH: TEXT" (a list as its JSON text)."""
+def _json_lists(data, prefix, lists, notes, seen):
+    """Walk the JSON object data: each list with a table kind (_list_kind) goes to lists as (key path, list, kind).
+    A nested object adds its keys to the path. An empty list gives the note line "PATH: []", another list without a
+    table the note line "not read: PATH (list without an object or a scalar value)", a scalar value the note line
+    "PATH: TEXT"."""
     for key, value in data.items():
-        path = f"{prefix}{key}"
-        if _object_list(value):
-            lists.append((path, value))
+        path = prefix + _json_key(key)
+        kind = _list_kind(value) if isinstance(value, list) else None
+        if kind is not None:
+            lists.append((path, value, kind))
         elif isinstance(value, dict):
-            _json_lists(value, path + ".", lists, notes)
+            _repeated_notes(value, path, notes, seen)
+            _json_lists(value, path + ".", lists, notes, seen)
+        elif isinstance(value, list):
+            notes.append(f"{path}: []" if not value else
+                         f"not read: {path} (list without an object or a scalar value)")
         else:
-            text = json.dumps(value, ensure_ascii=False) if isinstance(value, list) else _json_text(value)
+            text = _json_text(value)
             if text is not None:
                 notes.append(f"{path}: {text}")
 
 
-def _json_tables(src, parsed=None):
-    """Generic JSON reader (no fixed schema). A top-level list of objects gives one table named after the file. A
-    top-level object gives one table per list of objects that it holds, also in a nested object; the table name is
-    the dotted key path of the list. Each object of a list is one row with the row locator TABLE {"row":N}, N from
-    1. Columns: _json_pairs. The header of a table holds the line "columns: ..." with the column names in the order
-    of their first row. Each value of a top-level object outside a list of objects gives one note line. Another
-    top-level value gives no table and the note line "not read: no list of objects"."""
-    data = parsed if parsed is not None else read_json_source(src)
-    notes, lists = [], []
-    if _object_list(data):
-        lists.append((src.name, data))
+def _json_layout(data, name):
+    """(lists, notes, seen) of the JSON value data of the file name: a top-level list with a table kind gives the
+    table name; a top-level object gives each list of _json_lists. seen: the (path, key) of each note line of a
+    repeated key."""
+    lists, notes, seen = [], [], set()
+    if isinstance(data, list):
+        kind = _list_kind(data)
+        if kind is not None:
+            lists.append((name, data, kind))
     elif isinstance(data, dict):
-        _json_lists(data, "", lists, notes)
+        _repeated_notes(data, name, notes, seen)
+        _json_lists(data, "", lists, notes, seen)
+    return lists, notes, seen
+
+
+def _json_rows(name, items, kind):
+    """Iterator of (row locator, [(column, text)]) of the list items of the table name: one row per item of the
+    table kind (_row_item), with N the position of the item in the list. An object gives _json_pairs, a scalar value
+    the column value."""
+    for number, item in enumerate(items, 1):
+        if not _row_item(kind, item):
+            continue
+        if kind == "object":
+            pairs = _json_pairs(item)
+        else:
+            text = _json_text(item)
+            pairs = [] if text is None else [("value", text)]
+        yield _row_locator(name, ["row"], [number]), pairs
+
+
+def _json_tables(src, parsed=NOT_PARSED):
+    """Generic JSON reader (no fixed schema). A list gives a table when an item is an object (one row per object) or
+    else when an item is a string, a number, true or false (one row per such value, column value). A top-level list
+    gives one table named after the file. A top-level object gives one table per such list that it holds, also in a
+    nested object; the table name is the key path of the list (_json_key: a dot inside a key gives \\., a backslash
+    \\\\). Each row has the row locator TABLE {"row":N}, N the position of the item in the list, from 1. Each other
+    item of the list gives the note line "not read: item N of TABLE (TYPE)". Columns: _json_pairs. The header of a
+    table holds the line "columns: ..." with the column names in the order of their first row. A repeated key gives
+    the note line "repeated key KEY at PATH" (PATH: the file name for the top-level object, the table name for a row).
+    Each value of a top-level object outside a table gives one note line (_json_lists). A file without a table gives
+    the note line "not read: no list of objects"; table_class gives it the class_reason JSON_NO_TABLE.
+    The rows come from a generator at write time (_json_rows); a first pass keeps only the column names."""
+    data = read_json_source(src) if parsed is NOT_PARSED else parsed
+    lists, notes, seen = _json_layout(data, src.name)
     if not lists:
-        notes.append("not read: no list of objects")
+        notes.append("not read: " + JSON_NO_TABLE)
     tables = []
-    for name, items in lists:
-        rows = [(_row_locator(name, ["row"], [number]), _json_pairs(item)) for number, item in enumerate(items, 1)]
-        columns = list(dict.fromkeys(column for _, pairs in rows for column, _ in pairs))
-        tables.append(_table(name, len(rows), ["columns: " + ", ".join(columns)], lambda rows=rows: iter(rows)))
+    for name, items, kind in lists:
+        columns, count = {}, 0
+
+        def visit(record, prefix, name=name):
+            _repeated_notes(record, name + ("." + prefix[:-1] if prefix else ""), notes, seen)
+
+        for number, item in enumerate(items, 1):
+            if not _row_item(kind, item):
+                notes.append(f"not read: item {number} of {name} ({_json_type(item)})")
+                continue
+            count += 1
+            if kind == "object":
+                columns.update(dict.fromkeys(column for column, _ in _json_pairs(item, "", visit)))
+            elif _json_text(item) is not None:
+                columns["value"] = None
+        tables.append(_table(name, count, ["columns: " + ", ".join(columns)],
+                             lambda name=name, items=items, kind=kind: _json_rows(name, items, kind)))
     return {"tools": {"json": platform.python_version()}, "notes": notes, "tables": tables}
 
 
@@ -1316,17 +1454,22 @@ TABLE_READERS = {".csv": _delimited_tables, ".tsv": _delimited_tables, ".xlsx": 
 
 def table_class(src):
     """(parsed, class_reason) of a table source src. An .xml file without the ClaML root element gets the reason
-    "no ClaML root element". parsed holds the JSON value of a .json file (read_json_source), else None. A read
-    error of the file raises: a .json file that does not parse gives the invalid source mark "read failed: ..."."""
+    "no ClaML root element". A .json file without a table (_json_layout: a top-level scalar, null, [], {}, a list of
+    lists) gets the reason JSON_NO_TABLE. parsed holds the JSON value of a .json file with a table
+    (read_json_source), else NOT_PARSED. A read error of the file raises: a .json file that does not parse gives
+    the invalid source mark "read failed: ..."."""
     suffix = Path(src).suffix.lower()
     if suffix == ".xml":
-        return None, None if claml_root(src) else "no ClaML root element"
+        return NOT_PARSED, None if claml_root(src) else "no ClaML root element"
     if suffix == ".json":
-        return read_json_source(src), None
-    return None, None
+        data = read_json_source(src)
+        if not _json_layout(data, Path(src).name)[0]:
+            return NOT_PARSED, JSON_NO_TABLE
+        return data, None
+    return NOT_PARSED, None
 
 
-def table_rows(src, target, parsed=None):
+def table_rows(src, target, parsed=NOT_PARSED):
     """Write the row file target (write_row_file) of the table source src (TABLE_READERS by suffix). Returns (tables,
     tools, notes): tables is the list {table, rows, read, header}, tools the library and its version, notes the
     lines of the file that no table holds. Publish the file only after each table matches its row count; else raise
@@ -1555,8 +1698,8 @@ def main(source_list, out_dir, extractions=None):
     text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
     A database file without the SQLite header gets class unsupported and the key class_reason. A table source
-    (TABLE_SUFFIXES) goes through table_class and table_rows: an .xml file without the ClaML root element gets class
-    unsupported and the key class_reason; an error of a reader
+    (TABLE_SUFFIXES) goes through table_class and table_rows: an .xml file without the ClaML root element and a .json file
+    without a table get class unsupported and the key class_reason; an error of a reader
     gives the invalid source mark with the reason "read failed: ...", a write error of the row file the reason
     "table output failed: ...". A table entry holds the keys rows, rows_sha256, tools, table and notes.
     Keep rule (kept_entry): the function reads OUT/manifest.json of the earlier run when it exists. An entry with
@@ -1596,7 +1739,7 @@ def main(source_list, out_dir, extractions=None):
         kind = entry_class(src)
         database = src.suffix.lower() in DATABASE_SUFFIXES
         table = src.suffix.lower() in TABLE_SUFFIXES
-        class_reason, parsed = None, None
+        class_reason, parsed = None, NOT_PARSED
         if database and not has_database_header(src):
             kind, class_reason = "unsupported", "no SQLite header"
         entry = None
@@ -1645,7 +1788,7 @@ def main(source_list, out_dir, extractions=None):
             except Exception as error:  # the readers raise errors of several unrelated classes
                 log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
                 continue
-            parsed = None
+            parsed = NOT_PARSED
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
                  "metadata": source_metadata(src, item, errors, digest)}
         if errors:

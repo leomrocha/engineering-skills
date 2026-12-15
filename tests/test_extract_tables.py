@@ -5,6 +5,7 @@ import json
 import struct
 import sys
 import tempfile
+import types
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -427,17 +428,92 @@ class ExtractTablesTest(unittest.TestCase):
                 "items": [{"code": "A"}, {"code": "B", "parts": [{"code": "B1"}]}],
                 "groups": {"members": [{"id": "m1", "codes": [1, 2]}]}}
         (self.src / "doc.json").write_text(json.dumps(data), encoding="utf-8")
-        entry = self.check("doc.json", [("items", 2), ("groups.members", 1)],
+        entry = self.check("doc.json", [("meta.tags", 1), ("items", 2), ("groups.members", 1)],
                            ['items {"row":1}', 'items {"row":2}', 'groups.members {"row":1}'],
                            'groups.members {"row":1}', ["id: m1", "codes: [1, 2]"])
-        self.assertEqual(entry["notes"], ["version: 2", "meta.name: quarx", 'meta.tags: ["a"]'])
-        self.assertEqual(self.rows()[1]["columns"], [["code", "B"], ["parts", '[{"code": "B1"}]']])
+        self.assertEqual(entry["notes"], ["version: 2", "meta.name: quarx"])
+        self.assertEqual(self.rows()[0]["columns"], [["value", "a"]])
+        self.assertEqual(self.rows()[2]["columns"], [["code", "B"], ["parts", '[{"code": "B1"}]']])
 
-    def test_json_file_without_a_list_of_objects_gives_no_table_and_a_note(self):
-        (self.src / "rules.json").write_text('{"kind": "rule", "values": [1, 2]}', encoding="utf-8")
-        entry = self.run_main(["rules.json"])["files"][0]
-        self.assertEqual((entry["class"], entry["table"]), ("structured", []))
-        self.assertEqual(entry["notes"], ["kind: rule", "values: [1, 2]", "not read: no list of objects"])
+    def test_json_list_of_scalars_in_an_object_gives_a_table_of_values(self):
+        (self.src / "rules.json").write_text('{"kind": "rule", "values": [1, "x", true, null]}', encoding="utf-8")
+        entry = self.check("rules.json", [("values", 3)],
+                           ['values {"row":1}', 'values {"row":2}', 'values {"row":3}'], 'values {"row":3}',
+                           ["value: true"])
+        self.assertEqual(entry["table"][0]["header"], ["columns: value"])
+        self.assertEqual(entry["notes"], ["kind: rule", "not read: item 4 of values (null)"])
+
+    def test_json_mixed_list_gives_a_row_per_object_and_a_note_per_other_item(self):
+        (self.src / "mixed.json").write_text('[{"a": 1}, 2, {"a": 3}]', encoding="utf-8")
+        entry = self.check("mixed.json", [("mixed.json", 2)], ['mixed.json {"row":1}', 'mixed.json {"row":3}'],
+                           'mixed.json {"row":3}', ["a: 3"])
+        self.assertEqual(entry["notes"], ["not read: item 2 of mixed.json (number)"])
+
+    def check_unsupported_json(self, text):
+        """A .json file without a table gets class unsupported, class_reason "no list of objects", no row file and
+        one line of the error document."""
+        (self.src / "x.json").write_text(text, encoding="utf-8")
+        entry = self.run_main(["x.json"])["files"][0]
+        self.assertEqual((entry["class"], entry["class_reason"]), ("unsupported", extract.JSON_NO_TABLE))
+        self.assertNotIn("rows", entry)
+        self.assertFalse((self.out / "rows" / "t0.jsonl").exists())
+        errors = [json.loads(line) for line in (self.out / "errors.jsonl").read_text().splitlines()]
+        self.assertEqual([(line["step"], line["source"], line["record"], line["reason"]) for line in errors],
+                         [("extract", "t0", None, "class unsupported: no list of objects")])
+
+    def test_json_top_level_scalar_is_unsupported(self):
+        self.check_unsupported_json("3")
+
+    def test_json_null_is_unsupported(self):
+        self.check_unsupported_json("null")
+
+    def test_json_empty_list_is_unsupported(self):
+        self.check_unsupported_json("[]")
+
+    def test_json_empty_object_is_unsupported(self):
+        self.check_unsupported_json("{}")
+
+    def test_json_list_of_lists_is_unsupported(self):
+        self.check_unsupported_json("[[1, 2], [3]]")
+
+    def test_json_key_path_of_three_levels_names_the_table(self):
+        (self.src / "deep.json").write_text('{"a": {"b": {"c": [{"k": {"m": {"n": "v"}}}]}}}', encoding="utf-8")
+        self.check("deep.json", [("a.b.c", 1)], ['a.b.c {"row":1}'], 'a.b.c {"row":1}', ["k.m.n: v"])
+
+    def test_json_dot_inside_a_key_gets_a_backslash(self):
+        text = json.dumps({"a.b": [{"x\\y": 1, "p.q": 2, "p": {"q": 3}}], "a": {"b": [{"x": 4}]}})
+        (self.src / "dots.json").write_text(text, encoding="utf-8")
+        entry = self.check("dots.json", [("a\\.b", 1), ("a.b", 1)], ['a\\.b {"row":1}', 'a.b {"row":1}'],
+                           'a\\.b {"row":1}', ["x\\\\y: 1", "p\\.q: 2", "p.q: 3"])
+        self.assertEqual(entry["table"][0]["header"], ["columns: x\\\\y, p\\.q, p.q"])
+
+    def test_json_repeated_key_keeps_the_last_value_and_gives_a_note(self):
+        text = '{"z": 1, "z": 2, "rows": [{"a": 1, "a": 2, "n": {"q": 1, "q": 2}}, {"a": 3, "a": 4}]}'
+        (self.src / "rep.json").write_text(text, encoding="utf-8")
+        entry = self.check("rep.json", [("rows", 2)], ['rows {"row":1}', 'rows {"row":2}'], 'rows {"row":1}',
+                           ["a: 2", "n.q: 2"])
+        self.assertEqual(entry["notes"], ["repeated key z at rep.json", "z: 2", "repeated key a at rows",
+                                          "repeated key q at rows.n"])
+
+    def test_json_nan_goes_to_the_error_document(self):
+        reason = self.check_broken("nan.json", b'[{"a": NaN}]')
+        self.assertIn("NaN", reason)
+        errors = [json.loads(line) for line in (self.out / "errors.jsonl").read_text().splitlines()]
+        self.assertEqual([(line["step"], line["record"], line["reason"]) for line in errors],
+                         [("extract", None, reason)])
+
+    def test_json_rows_come_from_a_generator(self):
+        path = self.src / "items.json"
+        path.write_text('[{"code": "A"}, {"code": "B"}]', encoding="utf-8")
+        spec = extract._json_tables(path)
+        self.assertIsInstance(spec["tables"][0]["rows_of"](), types.GeneratorType)
+        self.assertIsInstance(extract._json_rows("t", [{"a": 1}], "object"), types.GeneratorType)
+
+    def test_json_file_parses_once(self):
+        (self.src / "items.json").write_text('[{"code": "A"}]', encoding="utf-8")
+        with mock.patch.object(extract, "read_json_source", wraps=extract.read_json_source) as read:
+            self.run_main(["items.json"])
+        self.assertEqual(read.call_count, 1)
 
     def test_broken_json_goes_to_the_error_document(self):
         reason = self.check_broken("broken.json", b'{"items": [{"code": ')
