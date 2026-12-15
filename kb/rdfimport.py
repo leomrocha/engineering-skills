@@ -2,10 +2,11 @@
 
 Commands (JSON output):
   count FILE...                      print the counts of one or more files
-  write --db DB FILE SECTION --domain D [--base IRI] [--update]
+  write --db DB FILE SECTION --domain D [--base IRI] [--update] [--language TAG]
                                      write the rows of FILE into the knowledge base DB; SECTION is the
                                      document_section row that each passage of FILE cites; D is the
-                                     kb_domain row of the meanings (kb/load_sources.py seed writes it)
+                                     kb_domain row of the meanings (kb/load_sources.py seed writes it);
+                                     TAG is the language of the source (section Language)
 
 rdflib reads the file into triples. Formats: RDF/XML (.owl, .rdf, .xml), N-Triples (.nt), Turtle (.ttl). A file that
 fails in the format of its suffix gets the other formats (read_store). An .nt file gets the format nt only: a fallback
@@ -35,14 +36,28 @@ Own code rebuilds from the blank-node triples:
   types: one rdf:type fact per type of an entity or of a subject without a kind
   annotations: rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115
   meanings: one meaning per entity with a definition (skos:definition, obo:IAO_0000115 or rdfs:comment), with one
-            definition for each language tag of the first of these predicates with a value (key definitions; a literal
-            without a tag gets 'und') and the skos:example literals (key examples); an entity
+            definition for each language tag of the first of these predicates with a value (key definitions; the
+            tag of a literal follows section Language) and the skos:example literals (key examples); an entity
             with an rdfs:label and no definition gets a meaning with the definition '' and its labels as forms; the
             load gives it the mark of the case definition_missing (kb/marks.py). write() compares the meanings with
             the current meanings of the knowledge base in the domain: a meaning with the definition '' of an entity
             with a current meaning with a definition gives its forms to that meaning and gets no row; a meaning with a
             definition closes each current meaning with the definition '' of its entity (valid_until) and takes its
             forms
+
+Language: the language tag of a label (a form), a definition and an example is the tag of the literal, else the
+language of the source (write --language, Parsed language), else 'und'. kb/build.py gives the language of the source:
+the key language of the source list entry, else the sure result of step language-check. The code gives no literal the
+tag en by default. The text of the key definition of a meaning (the text of its identity) is the first text of the
+predicate in the order: a literal with the tag of the language of the source first, then a literal without a tag
+or with the tag KEY_DEFINITION_TAG (the order of the earlier imports: it keeps the meaning IDs), then the code-point
+order of the text. The fact of an annotation literal (rdfs:label, rdfs:comment, skos:definition, obo:IAO_0000115) takes the
+tag of the literal, else the language of the source for a text literal (no datatype or xsd:string), else no language
+(as kb/table_import.py). A new language of the source replaces the tag und: write gives each held meaning the form
+of the language of the source in place of the form with the same text and the tag und (the form leaves through
+kb/ontology.py hist_record_withdrawal), its definitions and examples of the tag und take the known tag
+(ontology.merge_meaning_values), and each current asserted fact of the section without a language closes (valid_until)
+when the import gives the same triple with the language of the source.
 
 Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
 namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
@@ -101,6 +116,10 @@ ORDERED = (OWL.propertyChainAxiom,)
 GROUP_AXIOMS = (OWL.AllDisjointClasses, OWL.AllDisjointProperties, OWL.AllDifferent)
 ANNOTATIONS = (RDFS.label, RDFS.comment, SKOS.definition, IAO_DEFINITION)
 DEFINITIONS = (SKOS.definition, IAO_DEFINITION, RDFS.comment)
+# Second rank of the key definition of a meaning (Parsed.definition_order): the order of the earlier imports, which
+# keeps the meaning IDs of the knowledge bases (the key definition text is part of the meaning ID). No literal gets
+# this tag from it.
+KEY_DEFINITION_TAG = 'en'
 KINDS = ((OWL.Class, 'class'), (RDFS.Class, 'class'), (OWL.ObjectProperty, 'object_property'),
          (OWL.DatatypeProperty, 'datatype_property'), (OWL.AnnotationProperty, 'annotation_property'),
          (RDFS.Datatype, 'datatype'), (SKOS.Concept, 'concept'), (OWL.NamedIndividual, 'individual'),
@@ -546,10 +565,12 @@ def turtle_lines(path, graph):
 
 class Parsed:
     """Result of one file: entities, expressions, facts, definitions and counts. graph: a TripleStore for an N-Triples
-    file and an RDF/XML file, an rdflib Graph for a Turtle file (read_store). close() closes the TripleStore."""
+    file and an RDF/XML file, an rdflib Graph for a Turtle file (read_store). close() closes the TripleStore.
+    language: the language tag of the source, or None (module text, Language)."""
 
-    def __init__(self, path, prefixes=None, base=None):
+    def __init__(self, path, prefixes=None, base=None, language=None):
         self.path = Path(path)
+        self.language = language.lower() if language else None
         self.name = self.path.name
         self.prefixes = dict(PREFIXES, **(prefixes or {}))
         self.graph, self.format = read_store(path, base)
@@ -771,6 +792,24 @@ class Parsed:
                 if isinstance(node, BNode):
                     self.emit(node)
 
+    def tag(self, literal):
+        """The language tag of a label, a definition or an example: the tag of the literal, else the language of the
+        source, else 'und' (module text, Language)."""
+        return literal.language or self.language or ontology.UNDETERMINED
+
+    def definition_order(self, literal):
+        """Sort key of the definition texts of one predicate (module text, Language): a literal with the tag of the
+        language of the source first, then a literal without a tag or with the tag KEY_DEFINITION_TAG, then the
+        code-point order of the text. The key gives no tag to a literal."""
+        return self.tag(literal) != self.language, literal.language not in (None, KEY_DEFINITION_TAG), str(literal)
+
+    def fact_language(self, literal, language):
+        """The language of the fact of an annotation literal: the tag of the literal (language), else the language of
+        the source for a text literal (no datatype or xsd:string), else None (module text, Language)."""
+        if language or literal.datatype not in (None, XSD.string):
+            return language
+        return self.language
+
     def _annotations(self):
         for predicate in ANNOTATIONS:
             for s, o in self.graph.subject_objects(predicate):
@@ -778,26 +817,27 @@ class Parsed:
                         str(s) not in self.entities and str(s) not in self.without_kind):
                     continue
                 text, kind, datatype, language = self.term(o)
-                self.add_fact(self.term_name(s), compact(predicate), text, s, kind, datatype, language)
+                self.add_fact(self.term_name(s), compact(predicate), text, s, kind, datatype,
+                              self.fact_language(o, language))
         for iri in self.entities:
             subject = URIRef(iri)
-            labels = sorted((str(o), o.language or 'en') for o in self.graph.objects(subject, RDFS.label)
+            labels = sorted((str(o), self.tag(o)) for o in self.graph.objects(subject, RDFS.label)
                             if isinstance(o, Literal))
             self.labels[iri] = labels
             for predicate in DEFINITIONS:
                 texts = sorted((o for o in self.graph.objects(subject, predicate) if isinstance(o, Literal)),
-                               key=lambda o: ((o.language or 'en') != 'en', str(o)))
+                               key=self.definition_order)
                 if texts:
-                    self.definitions[iri] = (str(texts[0]), texts[0].language or 'en')
+                    self.definitions[iri] = (str(texts[0]), self.tag(texts[0]))
                     # One definition for each language (SKOS Primer section 2.4): the first text of the sort order of
-                    # each tag. The text of self.definitions comes first. A literal without a tag gets 'und'.
+                    # each tag. The text of self.definitions comes first. The tag follows self.tag.
                     values = {}
                     for o in texts:
                         if str(o):
-                            values.setdefault(o.language or ontology.UNDETERMINED, str(o))
+                            values.setdefault(self.tag(o), str(o))
                     self.language_definitions[iri] = [{'@value': text, '@language': tag} for tag, text in values.items()]
                     break
-            examples = sorted({(str(o), o.language or ontology.UNDETERMINED) for o in self.graph.objects(subject, SKOS.example)
+            examples = sorted({(str(o), self.tag(o)) for o in self.graph.objects(subject, SKOS.example)
                                if isinstance(o, Literal) and str(o)})
             if examples:
                 self.examples[iri] = [{'@value': text, '@language': tag} for text, tag in examples]
@@ -952,8 +992,9 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
     data['meanings'] = kept
 
 
-def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False):
+def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False, language=None):
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
+    language: the language tag of the source, or None (module text, Language).
 
     A fact or a meaning that the knowledge base holds keeps its stored passage: write skips it, and skips the forms of
     a skipped meaning. A meaning that the knowledge base holds takes the definitions and examples of the file in the
@@ -969,7 +1010,7 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
             raise ValueError(f'no kb_domain {domain_id}: write the domain row before the import '
                              '(kb/load_sources.py seed --domain)')
         ontology.create(db)
-        parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base)
+        parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base, language)
         try:
             data = records(parsed, section_id, domain_id)
             counts = parsed.counts()
@@ -977,22 +1018,78 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
             parsed.close()
         stored = {r[0] for r in db.execute('SELECT fact_id FROM kb_fact')}
         from reasoning import fact_id
+        tagged_facts = [f for f in data['facts'] if parsed.language and f.get('object_kind') == 'literal'
+                        and f.get('language') == parsed.language]
         data['facts'] = [f for f in data['facts'] if fact_id(
             *f['triple'], f.get('object_kind', 'entity'), f.get('datatype'), f.get('language')) not in stored]
         meanings = {r[0] for r in db.execute('SELECT meaning_id FROM kb_meaning')}
         held = [m for m in data['meanings'] if m['meaning_id'] in meanings]
+        retag = _undetermined_forms(db, [f for f in data['forms'] if f['meaning_id'] in meanings])
         data['meanings'] = [m for m in data['meanings'] if m['meaning_id'] not in meanings]
         data['forms'] = [f for f in data['forms'] if f['meaning_id'] not in meanings]
-        _merge_empty_definitions(db, data, domain_id, _as_of(db_path))
+        as_of = _as_of(db_path)
+        _merge_empty_definitions(db, data, domain_id, as_of)
+        data['forms'] += [form for form, _ in retag]
         cited ={r['passage_id'] for key in ('facts', 'meanings', 'forms') for r in data[key]}
         data['passages'] = [p for p in data['passages'] if p['passage_id'] in cited]
         result = ontology.load(db, data)
         with db:
             db.execute('BEGIN IMMEDIATE')
             languages = sum(ontology.merge_meaning_values(db, m) for m in held)
+            forms = _withdraw_undetermined_forms(db, retag, as_of)
+            facts = _close_untagged_facts(db, tagged_facts, section_id, as_of)
     finally:
         db.close()
-    return dict(result, counts=counts, meanings_with_new_values=languages)
+    return dict(result, counts=counts, meanings_with_new_values=languages,
+                retagged=dict(forms=forms, facts=facts))
+
+
+def _undetermined_forms(db, forms):
+    """The forms of held meanings (forms: form records of `records` of meanings that the knowledge base holds) with a
+    tag other than und whose meaning holds the form with the same text and the tag und (module text, Language). A
+    list of (form record, form_id of the und form)."""
+    found = []
+    for f in forms:
+        if f['language'] == ontology.UNDETERMINED:
+            continue
+        old = ontology.form_id(f['written_form'], ontology.UNDETERMINED)
+        if db.execute('SELECT 1 FROM kb_meaning_form WHERE meaning_id=? AND form_id=?',
+                      (f['meaning_id'], old)).fetchone():
+            found.append((f, old))
+    return found
+
+
+def _withdraw_undetermined_forms(db, retag, as_of):
+    """Withdraw the und form of each item of retag (_undetermined_forms) from its meaning, after the load of the form
+    with the known tag. The removed rows go to hist_record_withdrawal (kb/ontology.py withdraw); a lexical form without
+    attachment and without occurrence leaves. The caller holds the transaction. Return the count of removed
+    attachments."""
+    reason = 'import with the language of the source: the form with the known tag replaces the tag und'
+    count = 0
+    for f, old in retag:
+        count += ontology._withdraw_row(db, 'kb_meaning_form', 'meaning_id=? AND form_id=?', [f['meaning_id'], old],
+                                        reason, as_of)
+    for old in sorted({old for _, old in retag}):
+        if not any(db.execute(f'SELECT 1 FROM {table} WHERE form_id=?', (old,)).fetchone()
+                   for table in ('kb_meaning_form', 'src_entity_occurrence')):
+            ontology._withdraw_row(db, 'kb_lexical_form', 'form_id=?', [old], reason, as_of)
+    return count
+
+
+def _close_untagged_facts(db, facts, section_id, as_of):
+    """Close (valid_until as_of) each current asserted fact without a language of a passage of section_id that has the
+    triple and the datatype of a fact of facts (the literal facts with the language of the source). The caller holds
+    the transaction. Return the count of closed facts."""
+    count = 0
+    for f in facts:
+        subject, predicate, value = f['triple']
+        count += ontology.write(
+            db, 'kb_fact', changes={'valid_until': as_of},
+            where="subject=? AND predicate=? AND object=? AND object_kind='literal' AND datatype IS ? AND language IS "
+                  "NULL AND origin='asserted' AND valid_until IS NULL AND passage_id IN (SELECT passage_id FROM "
+                  'src_source_passage WHERE section_id=?)',
+            params=(subject, predicate, value, f.get('datatype'), section_id)).rowcount
+    return count
 
 
 def main(argv=None):
@@ -1007,11 +1104,13 @@ def main(argv=None):
     w.add_argument('section')
     w.add_argument('--domain', required=True, help='kb_domain row of the meanings')
     w.add_argument('--base', help='base IRI of a file without xml:base or @base (default file:///FILE)')
+    w.add_argument('--language', metavar='TAG', help='language tag of the source: the tag of a label, a definition '
+                                                      'or an example without a tag; without it, und')
     args = parser.parse_args(argv)
     if args.command == 'count':
         out = [count(f) for f in args.files]
     else:
-        out = write(args.db, args.file, args.section, args.domain, args.base, args.update)
+        out = write(args.db, args.file, args.section, args.domain, args.base, args.update, args.language)
     print(json.dumps(out, indent=1, ensure_ascii=False))
 
 

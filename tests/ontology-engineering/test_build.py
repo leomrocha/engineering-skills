@@ -42,8 +42,9 @@ def make_sources(base):
     (src / 'b.md').write_text('# Head\n\nBody text.\n\n## Part\n\nMore text.\n', encoding='utf-8')
     (src / 'c.ttl').write_text(TURTLE, encoding='utf-8')
     listing = Path(base) / 'sources.jsonl'
-    acquire.write_source_list(listing, [dict(id='a', path='src/a.html'), dict(id='b', path='src/b.md'),
-                                        dict(id='c', path='src/c.ttl')])
+    acquire.write_source_list(listing, [dict(id='a', path='src/a.html', language='en'),
+                                        dict(id='b', path='src/b.md', language='en'),
+                                        dict(id='c', path='src/c.ttl', language='en')])
     return listing
 
 
@@ -83,7 +84,8 @@ class BuildTest(unittest.TestCase):
     def test_stops_at_the_first_agent_step(self):
         state = self.build()
         self.assertEqual(state['finished'], ['init', 'extract', 'plan', 'seed', 'pdf', 'pdf-stitch', 'pdf-recovery',
-                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'maps',
+                                             'pdf-assemble', 'spans', 'load', 'verify-extraction', 'language-check',
+                                             'maps',
                                              'import', 'clear-derived'])
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'terms')
@@ -93,7 +95,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['short_pdf_pages'], 4)
         self.assertEqual(state['records']['maps'], {})
         self.assertEqual(state['records']['import'], {'files': ['c'], 'kept': []})
-        self.assertEqual(state['imported'], {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
+        self.assertEqual(state['imported'], {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl') + ' language en'})
         import sqlite3
         with sqlite3.connect(self.db) as db:
             self.assertGreater(db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0], 0)
@@ -178,7 +180,7 @@ class BuildTest(unittest.TestCase):
         """Write src/NAME, add it to the source list and to manifest.json. Return its id."""
         source_id = Path(name).stem
         (self.tmp / 'src' / name).write_text(text, encoding='utf-8')
-        entries = acquire.read_source_list(self.listing) + [dict(id=source_id, path=f'src/{name}')]
+        entries = acquire.read_source_list(self.listing) + [dict(id=source_id, path=f'src/{name}', language='en')]
         acquire.write_source_list(self.listing, entries)
         manifest = json.loads((self.out / 'manifest.json').read_text())
         manifest['files'].append(dict(id=source_id, file=name, **{'class': kind}, docling=None))
@@ -187,7 +189,7 @@ class BuildTest(unittest.TestCase):
 
     def test_verify_extraction_checks_an_rdf_xml_structured_edition(self):
         (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
-        entries = acquire.read_source_list(self.listing) + [dict(id='e', path='src/e.rdf')]
+        entries = acquire.read_source_list(self.listing) + [dict(id='e', path='src/e.rdf', language='en')]
         acquire.write_source_list(self.listing, entries)
         state = self.build()
         source = self.tmp / 'src' / 'e.rdf'
@@ -738,7 +740,7 @@ class BuildTest(unittest.TestCase):
         """A source list with one PDF of two pages."""
         make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])
         listing = self.tmp / 'pdf-sources.jsonl'
-        acquire.write_source_list(listing, [dict(id='p', path='src/p.pdf')])
+        acquire.write_source_list(listing, [dict(id='p', path='src/p.pdf', language='en')])
         return listing
 
     def test_build_stops_at_pdf_with_the_windows_and_continues_after_valid_outputs(self):
@@ -831,7 +833,8 @@ class BuildTest(unittest.TestCase):
 
     def test_rerun_extract_after_a_new_source_keeps_the_finished_work(self):
         make_pdf(self.tmp / 'src' / 'p.pdf', [(612, 792, 'Page one'), (612, 792, 'Page two')])
-        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [dict(id='p', path='src/p.pdf')])
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing)
+                                  + [dict(id='p', path='src/p.pdf', language='en')])
         state = self.build_with_pdf(self.listing)
         documents = {d['id']: d for d in state['next']['inputs']['documents']}
         for source in ('a', 'b'):
@@ -844,7 +847,8 @@ class BuildTest(unittest.TestCase):
         gaps = json.loads((self.out / 'manifest.json').read_text())
         gaps = next(e for e in gaps['files'] if e['id'] == 'p')['pdf_gaps']
         (self.tmp / 'src' / 'd.md').write_text('# Vorn\n\nKelt text of the new source.\n', encoding='utf-8')
-        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [dict(id='d', path='src/d.md')])
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing)
+                                  + [dict(id='d', path='src/d.md', language='en')])
         state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
         self.assertEqual((state['status'], state['next']['step']), ('waiting', 'terms'))
         records = state['records']
@@ -891,7 +895,7 @@ class BuildTest(unittest.TestCase):
         state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
         self.assertEqual(state['records']['import'], {'files': ['c'], 'kept': []})
         self.assertEqual(json.loads((self.out / 'build-state.json').read_text())['imported'],
-                         {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl')})
+                         {'c': acquire.sha256_file(self.tmp / 'src' / 'c.ttl') + ' language en'})
         state = build.build(self.db, self.listing, self.out, 3, rerun='verify-extraction')
         self.assertEqual(state['records']['import'], {'files': [], 'kept': ['c']})
 
@@ -1000,14 +1004,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(state['status'], 'waiting')
         self.assertEqual(state['next']['step'], 'decision-review')
         self.assertEqual(state['finished'], [step for step in earlier if step != 'spans']
-                         + ['spans', 'verify-extraction', 'maps', 'import', 'clear-derived'])
+                         + ['spans', 'verify-extraction', 'language-check', 'maps', 'import', 'clear-derived'])
         self.assertTrue((self.out / 'spans' / 'maps' / '_index.json').is_file())
         [batch] = state['next']['inputs']['batches']
         self.review_output(batch, reviewed=('head', 'pump'))
         state = self.build()
         self.assertEqual(state['status'], 'complete')
         self.assertNotIn('next', state)
-        self.assertEqual(state['finished'][len(earlier) + 4:], ['decision-review', 'link', 'load-owl2rl', 'reason',
+        self.assertEqual(state['finished'][len(earlier) + 5:], ['decision-review', 'link', 'load-owl2rl', 'reason',
                                                                 'gate'])
         self.assertEqual({step: len(state['step_checks'][step]) for step in checks}, checks)
         self.assertEqual(self.open_work(state, 'decision-review'), {'closure.decision_without_review': 1})
@@ -1023,7 +1027,7 @@ class BuildTest(unittest.TestCase):
         with closing(sqlite3.connect(path)) as db:
             db.executescript((FIXTURES / 'source_database_a.sql').read_text(encoding='utf-8') + script)
             db.commit()
-        entries = acquire.read_source_list(self.listing) + [dict(id='s', path='src/s.sqlite3')]
+        entries = acquire.read_source_list(self.listing) + [dict(id='s', path='src/s.sqlite3', language='en')]
         acquire.write_source_list(self.listing, entries)
         return path
 
@@ -1109,7 +1113,7 @@ class GateStepTest(unittest.TestCase):
         (self.tmp / 'src' / 'b.md').write_text('# Pump\n\nA pump is a machine that moves a fluid through a pipe.\n',
                                                encoding='utf-8')
         self.listing = self.tmp / 'sources.jsonl'
-        acquire.write_source_list(self.listing, [dict(id='b', path='src/b.md')])
+        acquire.write_source_list(self.listing, [dict(id='b', path='src/b.md', language='en')])
         (self.tmp / 'kb.json').write_text(kb_keys())
         (self.tmp / 'questions.md').write_text('| ID | Level | Question |\n|---|---|---|\n'
                                                '| CQ-B-01 | L1 | Passages? |\n| CQ-B-02 | L2 | Derived facts? |\n')

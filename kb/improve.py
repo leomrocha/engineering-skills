@@ -2612,8 +2612,9 @@ def agent_wait(build_state):
 
 def build_wait(build_state, state_file):
     """The files that the build of the build state build_state waits for: None when the build state holds the status
-    complete. Else the output files of the agents of the waiting agent step (agent_wait), else the output files of the
-    windows and the recoveries of the key next and its marker file, else the build state file state_file. Steps
+    complete. Else the output files of the agents of the waiting agent step (agent_wait), else the result file of a
+    stop at step language-check (kb/build.py LANGUAGE_STEP), else the output files of the windows and the recoveries of
+    the key next and its marker file, else the build state file state_file. Steps
     measure-after, close and report run only after a build with the status complete or after the file
     DIR/iteration-N/content-change/end-wait.json (END_WAIT_FILE)."""
     if isinstance(build_state, dict) and build_state.get('status') == 'complete':
@@ -2623,6 +2624,11 @@ def build_wait(build_state, state_file):
         return waiting
     next_step = build_state.get('next') if isinstance(build_state, dict) else None
     files = []
+    if isinstance(next_step, dict) and next_step.get('step') == build.LANGUAGE_STEP:
+        # A stop at step language-check waits for its result file (kb/build.py LANGUAGE_RESULT).
+        result = (next_step.get('inputs') or {}).get('result')
+        if result:
+            return [str(result)]
     if isinstance(next_step, dict):
         inputs = next_step.get('inputs') if isinstance(next_step.get('inputs'), dict) else {}
         files += [str(unit['output']) for unit in (inputs.get('windows') or []) + (inputs.get('recoveries') or [])
@@ -4923,6 +4929,10 @@ def probe_sources(root, probe):
     return result
 
 
+# Option of the mode of build step language-check (kb/build.py --language-check).
+LANGUAGE_CHECK_OPTION = '--language-check'
+
+
 def prepare_probe(root, commit, tree, folder, probe, side):
     """Prepare the probe build of the probe set probe for one side: the folder FOLDER/kb with the tracked files of the
     knowledge base folder of the copy tree without the files .sqlite3, kb.json without the key extractions and
@@ -4946,8 +4956,14 @@ def prepare_probe(root, commit, tree, folder, probe, side):
     write_json(target / 'kb.json', config)
     write_jsonl(target / 'sources.jsonl', probe_sources(root, probe))
     build_out = folder / 'build'
-    command = [sys.executable, '-B', str(Path(tree) / 'kb' / 'build.py'), '--db', str(target / 'kb.sqlite3'),
+    script = Path(tree) / 'kb' / 'build.py'
+    command = [sys.executable, '-B', str(script), '--db', str(target / 'kb.sqlite3'),
                '--source-list', str(target / 'sources.jsonl'), '--out', str(build_out), '--max-ocr-agents', '1']
+    if script.is_file() and LANGUAGE_CHECK_OPTION in script.read_text(encoding='utf-8'):
+        # A probe build has no user: mode log with a result that is not sure for each source without a language
+        # (kb/build.py unsure_language_results). The kb/build.py of an earlier commit has no step language-check.
+        command += [LANGUAGE_CHECK_OPTION, 'log']
+        build.unsure_language_results(build_out, target / 'sources.jsonl')
     return dict(side=side, probe=probe['name'], tree=str(tree), command=command, db=str(target / 'kb.sqlite3'),
                 build=str(build_out), state=str(build_out / build.STATE_FILE), output=str(folder / 'build.txt'),
                 returncode=None)

@@ -8,10 +8,11 @@ Terms:
 
 - `OUT`: the folder of the input `out`.
 - DoclingDocument file: `OUT/docling/ID.json`, the text of one HTML, Markdown or PDF source. `ID` is the `id` of the entry of the source list.
-- Document list: the input `documents`. It holds one entry for each file of `OUT/manifest.json`, so each document of the build. An entry holds `id`, `document_id`, `edition_id`, `class`, `source`, `text`, `format`, `map` and `reason`.
+- Document list: the input `documents`. It holds one entry for each file of `OUT/manifest.json`, so each document of the build. An entry holds `id`, `document_id`, `edition_id`, `class`, `source`, `text`, `format`, `map`, `reason` and `language`.
 - `TEXT`: the value `text` of an entry of the document list. It is the file that `kb/passages.py terms` and `find` read: the DoclingDocument file of a source of class `docling`. A structured source (class `structured`) has `TEXT` null.
 - `FORMAT`: the value `format` of the entry, `docling` or null.
 - `MAP`: the value `map` of the entry. It maps each span key or span locator of `TEXT` to a passage ID.
+- `LANGUAGE`: the value `language` of the entry: the BCP 47 language tag of the source (the key `language` of the source list, else the sure result of the build step `language-check`), else `und`.
 - Extraction record: the record of `src_extraction_record` for an edition. The build step `verify-extraction` writes and checks it before this step. This step writes no extraction record.
 - `DB`: the value of the input `db`. `DOMAIN`: the value of the input `domain`. `DATE`: the date of today, `YYYY-MM-DD`.
 - Document ID: `doc:ID`. Edition ID: `ed:ID`.
@@ -48,17 +49,17 @@ Do steps 1 to 3 for each entry of the document list, in the order of the list. E
 
 1. **Term list**
 
-Run `kb/passages.py terms TEXT --format FORMAT --db DB > OUT/work/terms/ID.terms.json`.
+Run `kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE > OUT/work/terms/ID.terms.json`.
 
 
 2. **Candidates**
 
-Run `kb/passages.py terms TEXT --format FORMAT --db DB --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
+Run `kb/passages.py terms TEXT --format FORMAT --db DB --language LANGUAGE --document doc:ID --map MAP > OUT/work/terms/ID.candidates.json`. Then run `kb/ontology.py --db DB load OUT/work/terms/ID.candidates.json`.
 
 
 3. **Occurrences**
 
-Run `kb/passages.py find TEXT --format FORMAT --db DB --map MAP --domain DOMAIN --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
+Run `kb/passages.py find TEXT --format FORMAT --db DB --map MAP --domain DOMAIN --language LANGUAGE --terms OUT/work/terms/ID.terms.json > OUT/work/terms/ID.occurrences.json`. Add `--candidates REGEX` for prefixed names, `--stop-forms FILE` for forms that are common words of the source, `--resolve FILE` for a form with one meaning in the source (SKILL.md step 4.3). Then `load` the file.
 
 
 4. **Triage**
@@ -135,7 +136,7 @@ Marker file at the end of the step:
 
 ```json
 {"step": "terms", "producer": "MODEL_ID", "finished_on": "2026-12-10",
- "commands": ["uv run python -B kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB > OUT/work/terms/OC-S026.terms.json"],
+ "commands": ["uv run python -B kb/passages.py terms OUT/docling/OC-S026.json --format docling --db DB --language en > OUT/work/terms/OC-S026.terms.json"],
  "files": ["OUT/work/terms/OC-S026.terms.json", "OUT/work/terms/OC-S026.candidates.json", "RULES"],
  "counts": {"tmp_build_term_candidate": 412, "tmp_build_form_decision": 365},
  "open_work": []}

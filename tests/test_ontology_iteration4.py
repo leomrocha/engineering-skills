@@ -73,8 +73,8 @@ def old_layer():
                           method='pattern'),
                      dict(passage_id=P3, written_form='parameter declaration', language='en', start_offset=20,
                           end_offset=41, method='pattern', meaning_id='mP')],
-        candidates=[dict(document_id=document(db), term='test suite', count=4),
-                    dict(document_id=document(db), term='graph pattern', count=9)]))
+        candidates=[dict(document_id=document(db), term='test suite', language='en', count=4),
+                    dict(document_id=document(db), term='graph pattern', language='en', count=9)]))
     db.commit()
     db.executescript(OLD_TABLES)
     decisions = [('Test Suite', 'en', 'not_a_term', 'Label of a section heading.', 'tr:label'),
@@ -122,8 +122,9 @@ class DecisionKeyTests(unittest.TestCase):
     def test_a_decision_of_one_document_decides_the_candidate_of_that_document_only(self):
         other = self.db.execute('SELECT document_id FROM source_document WHERE document_id<>? ORDER BY 1',
                                 (self.document,)).fetchone()[0]
-        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='graph pattern', count=9),
-                                                dict(document_id=other, term='graph pattern', count=3)]))
+        ontology.load(self.db, dict(candidates=[
+            dict(document_id=self.document, term='graph pattern', language='en', count=9),
+            dict(document_id=other, term='graph pattern', language='en', count=3)]))
         ontology.load(self.db, dict(decisions=[dict(document_id=self.document, written_form='graph pattern', language='en',
                                                     decision='not_a_term', reason='A phrase.')]))
         self.assertEqual([r[0] for r in ontology.closure(self.db)['untriaged_candidate']['items']], [other])
@@ -170,10 +171,10 @@ class DecisionKeyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'g.html'
             path.write_text(GLOSSARY)
-            self.assertIn('focus node', {t['term'] for t in passages.terms(path, db=self.db)})
+            self.assertIn('focus node', {t['term'] for t in passages.terms(path, db=self.db, language='en')})
             ontology.load(self.db, dict(decisions=[dict(written_form='Focus node', language='en', decision='not_a_term',
                                                         reason='r')]))
-            self.assertNotIn('focus node', {t['term'] for t in passages.terms(path, db=self.db)})
+            self.assertNotIn('focus node', {t['term'] for t in passages.terms(path, db=self.db, language='en')})
 
     def test_terms_applies_a_decision_with_a_document_to_that_document_only(self):
         other = 'doc:other'
@@ -183,7 +184,7 @@ class DecisionKeyTests(unittest.TestCase):
             dict(written_form='Default graph', language='zxx', decision='not_a_term', reason='r')]))
 
         def found(document=None):
-            return {t['term'].casefold() for t in passages.terms(path, db=self.db, document=document)}
+            return {t['term'].casefold() for t in passages.terms(path, db=self.db, language='en', document=document)}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'g.html'
             path.write_text(GLOSSARY)
@@ -194,7 +195,8 @@ class DecisionKeyTests(unittest.TestCase):
             self.assertIn('default graph', found())
 
     def test_untriaged_candidate_matches_the_language_of_the_decision(self):
-        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='zebra node', count=4)],
+        ontology.load(self.db, dict(candidates=[dict(document_id=self.document, term='zebra node', language='en',
+                                                     count=4)],
                                     decisions=[dict(written_form='zebra node', language='zxx', decision='not_a_term',
                                                     reason='r')]))
         self.assertEqual(self.db.execute('SELECT normalized,language FROM untriaged_candidate').fetchall(),

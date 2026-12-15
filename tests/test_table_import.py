@@ -61,6 +61,14 @@ def database_map(digest):
                 {'titles': 'broader', 'kb:field': 'parent', 'propertyUrl': 'skos:broader'}]}}]}
 
 
+def write_language_results(out):
+    """Write the result file of build step language-check for the sources q and s without a language: a result that is
+    not sure. With mode log, the step finishes and the texts of q and s without a tag get the tag und."""
+    Path(out).mkdir(parents=True, exist_ok=True)
+    result = dict(language=None, sure=False, by='agent', reason='the sample holds codes and short labels only')
+    (Path(out) / build.LANGUAGE_RESULT).write_text(json.dumps({'sources': {'q': result, 's': result}}))
+
+
 class TableImportBuildTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -78,8 +86,10 @@ class TableImportBuildTest(unittest.TestCase):
         (self.tmp / 'kb.json').write_text(kb_keys())
         (self.tmp / 'checks.json').write_text(json.dumps({'as_of': date.today().isoformat()}))
         self.out = self.tmp / 'out'
+        write_language_results(self.out)
 
     def build(self, **options):
+        options.setdefault('language_check', 'log')
         return build.build(self.db, self.listing, self.out, 3, **options)
 
     def write_map(self, source_id, data):
@@ -106,7 +116,7 @@ class TableImportBuildTest(unittest.TestCase):
     def test_build_stops_at_maps_with_the_columns_and_sample_rows_of_each_source_with_publisher_columns(self):
         state = self.build()
         self.assertEqual(state['next']['step'], 'maps')
-        self.assertEqual(state['finished'][-1], 'verify-extraction')
+        self.assertEqual(state['finished'][-1], 'language-check')
         maps = {entry['id']: entry for entry in state['next']['inputs']['maps']}
         self.assertEqual(sorted(maps), ['q', 's'])
         self.assertEqual(maps['q']['status'], 'missing')
@@ -305,8 +315,9 @@ class TableImportBuildTest(unittest.TestCase):
         self.write_maps()
         self.build()
         other, out = self.tmp / 'paged.sqlite3', self.tmp / 'paged-out'
+        write_language_results(out)
         with mock.patch.object(table_import, 'BATCH_ROWS', 1):
-            build.build(other, self.listing, out, 3)
+            build.build(other, self.listing, out, 3, language_check='log')
         queries = ('SELECT entity_id,iri,kind FROM kb_entity',
                    'SELECT meaning_id,entity_id,definition,definitions,examples,passage_id,valid_until FROM kb_meaning',
                    'SELECT meaning_id,form_id,form_type,passage_id FROM kb_meaning_form',

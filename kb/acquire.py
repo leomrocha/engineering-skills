@@ -33,8 +33,13 @@ a .7z archive gets the mark with the reason "unpack failed: no 7z reader in the 
 earlier call that the call does not give again gets the mark with the reason "member absent from the archive" or
 "archive is an invalid source"; the result lists it under marked_members. The keys archive, member and unpacked
 appear only in the entries that hold a value for them. The command sets no size limit and no member count limit.
+Language: --language TAG writes the key language of the entry: the BCP 47 language tag of the text of the source
+(language_tag: a primary language subtag of 2 or 3 letters, then parts of 1 to 8 letters or digits, each after a '-';
+the command stores the tag in lowercase). A call without --language keeps the language of the existing entry. Each
+member entry of an archive takes the language of the archive entry. An entry without a language holds no key
+language. The build reads the key (kb/build.py, step language-check); no code gives a source a language by default.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
-       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT]
+       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG]
 """
 import argparse
 import datetime
@@ -43,6 +48,7 @@ import http.client
 import json
 import os
 from pathlib import Path, PurePosixPath
+import re
 import ssl
 import stat
 import sys
@@ -141,12 +147,25 @@ ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_
                 'extraction')
 MARK_FIELDS = ('status', 'reason')  # keys of the invalid source mark; an entry holds them only with the mark
 ARCHIVE_FIELDS = ('archive', 'member', 'unpacked')  # keys of an archive entry and of its member entries
+LANGUAGE_FIELDS = ('language',)  # the language tag of the text of the source; an entry holds it only with a value
+# Shape of a BCP 47 language tag: a primary language subtag of 2 or 3 letters (ISO 639, for example fr or und), then
+# parts of 1 to 8 letters or digits, each after a '-' (RFC 5646 section 2.1).
+LANGUAGE_TAG = re.compile(r'[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*')
+
+
+def language_tag(text):
+    """The language tag text in lowercase. ValueError for a text that does not have the shape of LANGUAGE_TAG."""
+    if not isinstance(text, str) or not LANGUAGE_TAG.fullmatch(text):
+        raise ValueError(f'language {text!r}: give a BCP 47 language tag, for example fr or en-gb')
+    return text.lower()
 
 
 def entry_record(entry):
-    """The keys of ENTRY_FIELDS of entry, and the keys of MARK_FIELDS and ARCHIVE_FIELDS that hold a value."""
+    """The keys of ENTRY_FIELDS of entry, and the keys of MARK_FIELDS, ARCHIVE_FIELDS and LANGUAGE_FIELDS that hold
+    a value."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
-    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS if entry.get(key) is not None})
+    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS
+                   if entry.get(key) is not None})
     return record
 
 
@@ -408,13 +427,16 @@ def unpack(archive):
 
 
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None):
+          licence=None, language=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
-    values that the call gives; a value that the call omits stays as in the existing entry of the same id. url takes
+    values that the call gives; a value that the call omits stays as in the existing entry of the same id. language:
+    a BCP 47 language tag (language_tag), or None; each member entry of an archive takes the language of the entry.
+    ValueError for a language without the shape of a tag, before the download. url takes
     download_url when the call and the existing entry give no url. A failed download (InvalidSource), a file without
     bytes or a read error (OSError) of the file gives the entry the keys status (INVALID_SOURCE) and reason; sha256 is
     then null when no readable file exists. A readable file with bytes gives an entry without both keys."""
+    language = language_tag(language) if language is not None else None
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
     status = reason = digest = None
@@ -434,7 +456,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     stored = stored_path(destination, list_file)
     existing = {e['id']: e for e in read_source_list(list_file)}
     old = existing.get(entry_id, {})
-    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence)
+    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language)
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
     entry['extraction'] = old.get('extraction')
     for key, value in given.items():
@@ -460,7 +482,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
                     publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
                     download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
                     extraction=other.get('extraction'), archive=entry_id, member=item['member'],
-                    written=item['written'], differs=item['differs']))
+                    language=entry['language'], written=item['written'], differs=item['differs']))
     # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
     given_ids = {m['id'] for m in members}
     for old_member in existing.values():
@@ -489,9 +511,12 @@ def main(argv=None):
     parser.add_argument('--edition')
     parser.add_argument('--url', help='URL of the publication page; default: DOWNLOAD_URL')
     parser.add_argument('--licence')
+    parser.add_argument('--language', metavar='TAG',
+                        help='BCP 47 language tag of the text of the source, for example fr; written into the key '
+                             'language of the entry')
     args = parser.parse_args(argv)
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
-                   args.edition, args.url, args.licence)
+                   args.edition, args.url, args.licence, args.language)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     for item in result.get('refused', []):
         print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)
