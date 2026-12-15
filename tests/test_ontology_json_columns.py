@@ -441,7 +441,7 @@ def source_db():
         forms=[dict(meaning_id='m-valve', written_form='valve', language='en', form_type='canonical'),
                dict(meaning_id='m-pump', written_form='pump', language='en', form_type='canonical'),
                dict(meaning_id='m-pump', written_form='ex:Pump', language='zxx', form_type='variant'),
-               dict(meaning_id='m-pump', written_form='Pump', language='und', form_type='variant'),
+               dict(meaning_id='m-pump', written_form='Pump', language='en', form_type='variant'),
                dict(meaning_id='m-pipe', written_form='pipe', language='en', form_type='canonical'),
                dict(meaning_id='m-pipe', written_form='tuyau', language='fr', form_type='synonym')]))
     db.execute("UPDATE kb_meaning SET definitions=json_array(json_object('@value',definition,'@language','und'))")
@@ -480,6 +480,13 @@ class DefinitionLanguageOrderTests(unittest.TestCase):
         self.assertEqual(order.tag('m-pipe', 'ex:Pipe'), (UND, None))
         self.assertEqual(order.tag('m-gate', 'ex:Gate'), (UND, None))
         self.assertEqual(ontology.DefinitionLanguages(db).tag('m-valve', 'ex:Valve'), ('en', ontology.FORMS_STEP))
+
+    def test_a_form_of_unknown_language_gives_no_tag_in_step_c(self):
+        db = source_db()
+        ontology.load(db, dict(forms=[dict(meaning_id='m-pump', written_form='Pompe', language='und',
+                                           form_type='variant')]))
+        db.commit()
+        self.assertEqual(ontology.DefinitionLanguages(db).tag('m-pump', 'ex:Pump'), (UND, None))
 
     def test_retag_definitions_gives_und_items_the_tag_of_steps_b_and_c_and_keeps_the_row_times(self):
         db = source_db()

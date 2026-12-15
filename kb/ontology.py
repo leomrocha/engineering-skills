@@ -365,7 +365,6 @@ def upgrade_json_columns(db, script):
 
 # Language tags that name no language of a text: und (undetermined) and zxx (no linguistic content, for example a
 # prefixed name; kb/passages.py candidate terms). Step c of DefinitionLanguages reads the other tags of the forms.
-NO_LANGUAGE = (UNDETERMINED, 'zxx')
 # Steps of the language order of a definition (DefinitionLanguages): b the language of the source, c the language of
 # the lexical forms of the entity. Step a, the tag of the source triple, belongs to fill_definitions and
 # fill_definition_languages.
@@ -417,7 +416,8 @@ class DefinitionLanguages:
     same tag.
     c: the language of the lexical forms of the entity: the tags of kb_lexical_form of the form attachments of every
     current meaning of the entity (kb_meaning.valid_until IS NULL: a withdrawn meaning keeps its forms, and they do
-    not count), without the tags of NO_LANGUAGE. The step gives a tag when exactly one tag remains.
+    not count), without the tag zxx. The step gives a tag when exactly one tag remains and no form of the entity has
+    the tag und or no tag: such a form makes the language of the forms unsure.
     tag(meaning_id, entity_id) returns (TAG, SOURCE_STEP or FORMS_STEP), else (UNDETERMINED, None)."""
 
     def __init__(self, db, sources=None):
@@ -441,10 +441,11 @@ class DefinitionLanguages:
         for entity, language in db.execute(
                 'SELECT DISTINCT m.entity_id,f.language FROM kb_meaning m '
                 'JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id JOIN kb_lexical_form f ON f.form_id=mf.form_id '
-                f"WHERE m.valid_until IS NULL AND f.language NOT IN ({','.join('?' for _ in NO_LANGUAGE)})",
-                NO_LANGUAGE):
-            forms.setdefault(entity, set()).add(language)
-        self.forms = {entity: tags.pop() for entity, tags in forms.items() if len(tags) == 1}
+                "WHERE m.valid_until IS NULL AND (f.language IS NULL OR f.language<>'zxx')"):
+            forms.setdefault(entity, set()).add(language or UNDETERMINED)
+        # A form of unknown language (und or no tag) makes the language of the forms unsure: no tag.
+        self.forms = {entity: tags.pop() for entity, tags in forms.items()
+                      if len(tags) == 1 and UNDETERMINED not in tags}
 
     def tag(self, meaning, entity):
         if meaning in self.sources:
