@@ -17,6 +17,20 @@ Commands (JSON output):
                              folder of --db; --rules gives another file), then from kb/triage_rules.json (kb/triage.py)
   coverage [--defects FILE]  documents without recognition or term run, cited passages without summary, documents
                              without extraction record; two shares per document (document_shares)
+  retag-definitions [--source-list FILE]
+                             give each definition item of the tag und the language of its source (the key language
+                             of the source list entry; default list: sources.jsonl in the folder of --db), else the
+                             one language of the lexical forms of its entity (function retag_definitions); one
+                             transaction; the row times stay
+  list-undetermined-definitions
+                             print one JSON line for each definition item of the tag und: meaning_id, entity_id,
+                             value and the labels of the entity with their languages (function
+                             undetermined_definitions)
+  set-definition-languages --input FILE
+                             give a definition item of the tag und a checked language. FILE: JSON Lines with
+                             meaning_id, value (the exact @value) and language (a BCP 47 tag; und allowed). Each
+                             refused line goes to stderr and to the key refused of the result (function
+                             set_definition_languages); one transaction; the row times stay
   definition-coverage FILE   coverage check of a source definition list: each item of FILE without an entity
                              (function definition_list_coverage). FILE: a JSON list of items, or an object with the
                              key items. Item keys: item_id, and entity_id, iri or term
@@ -347,11 +361,86 @@ def upgrade_json_columns(db, script):
     return added
 
 
-def fill_definitions(db):
+# Language tags that name no language of a text: und (undetermined) and zxx (no linguistic content, for example a
+# prefixed name; kb/passages.py candidate terms). Step c of DefinitionLanguages reads the other tags of the forms.
+NO_LANGUAGE = (UNDETERMINED, 'zxx')
+# Steps of the language order of a definition (DefinitionLanguages): b the language of the source, c the language of
+# the lexical forms of the entity. Step a, the tag of the source triple, belongs to fill_definitions and
+# fill_definition_languages.
+SOURCE_STEP, FORMS_STEP = 'source', 'forms'
+
+
+def source_list_languages(source_list):
+    """The language of each source of a source list: {edition_id: TAG}. The file is the JSON Lines source list of
+    kb/acquire.py (read_source_list); an entry with the key language gives the edition 'ed:' + id (the edition ID of
+    kb/build.py and kb/load_sources.py) the tag of that key (acquire.language_tag, in lowercase). A missing file or
+    None gives {}. ValueError names the entry when the key language is no language tag."""
+    if source_list is None:
+        return {}
+    import acquire
+    languages = {}
+    for entry in acquire.read_source_list(source_list):
+        if entry.get('language'):
+            try:
+                languages['ed:' + entry['id']] = acquire.language_tag(entry['language'])
+            except ValueError as error:
+                raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+    return languages
+
+
+class DefinitionLanguages:
+    """Steps b and c of the language order of a definition (requirement Language tags: the tag of the triple, else
+    the language of the source, else a sure check, else und).
+
+    b: the language of the source of the meaning. The source is the edition of the passage of the meaning
+    (kb_meaning.passage_id -> src_source_passage -> document_section -> edition_id); a meaning without a passage takes
+    the editions of the passages of its form attachments (kb_meaning_form.passage_id). sources: {edition_id: TAG}
+    (source_list_languages). The step gives a tag when every edition of the meaning has a language and all have the
+    same tag.
+    c: the language of the lexical forms of the entity: the tags of kb_lexical_form of the form attachments of every
+    meaning of the entity, without the tags of NO_LANGUAGE. The step gives a tag when exactly one tag remains.
+    tag(meaning_id, entity_id) returns (TAG, SOURCE_STEP or FORMS_STEP), else (UNDETERMINED, None)."""
+
+    def __init__(self, db, sources=None):
+        self.sources = {}
+        if sources:
+            editions = {}
+            for meaning, edition in db.execute(
+                    'SELECT m.meaning_id,s.edition_id FROM kb_meaning m '
+                    'JOIN src_source_passage p ON p.passage_id=m.passage_id '
+                    'JOIN document_section s ON s.section_id=p.section_id '
+                    'UNION SELECT m.meaning_id,s.edition_id FROM kb_meaning m '
+                    'JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id '
+                    'JOIN src_source_passage p ON p.passage_id=mf.passage_id '
+                    'JOIN document_section s ON s.section_id=p.section_id WHERE m.passage_id IS NULL'):
+                editions.setdefault(meaning, set()).add(edition)
+            for meaning, found in editions.items():
+                tags = {sources.get(edition) for edition in found}
+                if None not in tags and len(tags) == 1:
+                    self.sources[meaning] = tags.pop()
+        forms = {}
+        for entity, language in db.execute(
+                'SELECT DISTINCT m.entity_id,f.language FROM kb_meaning m '
+                'JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id JOIN kb_lexical_form f ON f.form_id=mf.form_id '
+                f"WHERE f.language NOT IN ({','.join('?' for _ in NO_LANGUAGE)})", NO_LANGUAGE):
+            forms.setdefault(entity, set()).add(language)
+        self.forms = {entity: tags.pop() for entity, tags in forms.items() if len(tags) == 1}
+
+    def tag(self, meaning, entity):
+        if meaning in self.sources:
+            return self.sources[meaning], SOURCE_STEP
+        if entity in self.forms:
+            return self.forms[entity], FORMS_STEP
+        return UNDETERMINED, None
+
+
+def fill_definitions(db, sources=None):
     """Write the column definitions of each meaning with a definition text and the value '[]' in definitions: one
-    JSON-LD value {"@value": definition, "@language": TAG}. TAG: the language of an asserted literal fact of the
-    entity with a predicate of DEFINITION_PREDICATES and the definition text as object (the first tag in code-point
-    order), else 'und'. The step keeps the row times: it moves a stored value and changes no content. Each run
+    JSON-LD value {"@value": definition, "@language": TAG}. TAG, in this order: (a) the language of an asserted
+    literal fact of the entity with a predicate of DEFINITION_PREDICATES and the definition text as object (the first
+    tag in code-point order); (b) the language of the source of the meaning and (c) the language of the lexical forms
+    of the entity (DefinitionLanguages; sources: {edition_id: TAG} of source_list_languages, or None); else 'und'. The
+    step keeps the row times: it moves a stored value and changes no content. Each run
     writes only the meanings in this state, so a repeated run writes nothing. A writer other than `load` (a direct
     insert with a definition text only) leaves such a meaning; the next create writes it. Return the count of
     written meanings."""
@@ -360,28 +449,32 @@ def fill_definitions(db):
         return 0
     timed = has_times(db, 'kb_meaning')
     rows = db.execute(
-        "SELECT m.meaning_id,m.definition,(SELECT min(f.language) FROM kb_fact f WHERE f.subject=m.entity_id "
+        "SELECT m.meaning_id,m.entity_id,m.definition,(SELECT min(f.language) FROM kb_fact f WHERE f.subject=m.entity_id "
         f"AND f.predicate IN ({','.join('?' for _ in DEFINITION_PREDICATES)}) AND f.object=m.definition "
         "AND f.object_kind='literal' AND f.origin='asserted' AND f.language IS NOT NULL),"
         f"{'m._last_updated_at' if timed else 'NULL'} FROM kb_meaning m "
         "WHERE m.definitions='[]' AND m.definition<>'' ORDER BY m.meaning_id", DEFINITION_PREDICATES).fetchall()
-    for meaning, text, language, updated in rows:
-        changes = {'definitions': json_values([{'@value': text, '@language': language or UNDETERMINED}])}
+    order = DefinitionLanguages(db, sources) if rows else None
+    for meaning, entity, text, language, updated in rows:
+        tag = language or order.tag(meaning, entity)[0]
+        changes = {'definitions': json_values([{'@value': text, '@language': tag}])}
         if timed:
             changes['_last_updated_at'] = updated
         write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(meaning,))
     return len(rows)
 
 
-def fill_definition_languages(db):
+def fill_definition_languages(db, sources=None):
     """Add to the column definitions of each meaning the definitions in the other languages of its source triples.
 
     Source predicate: the first predicate of DEFINITION_PREDICATES with an asserted literal fact of the entity that
     has the definition text of the meaning as object (kb/rdfimport.py Parsed takes the first predicate with a value).
     For each language tag of the asserted literal facts of the entity with that predicate, and with no item in
-    definitions, the step adds one item: the first object in code-point order. A fact without a language gives the
-    tag 'und'. The stored items stay first. A meaning with no item in definitions stays for fill_definitions. The
-    step keeps the row times. A repeated run writes nothing. Return the
+    definitions, the step adds one item: the first object in code-point order. A fact without a language takes the
+    tag of steps b and c of DefinitionLanguages (sources: {edition_id: TAG} of source_list_languages, or None), else
+    'und'. A fact without a language whose text is the value of a stored item of the tag 'und' adds nothing
+    (retag_definitions gives that item its tag). The stored items stay first. A meaning with no item in definitions
+    stays for fill_definitions. The step keeps the row times. A repeated run writes nothing. Return the
     count of written meanings."""
     columns = _columns(db, 'kb_meaning')
     if 'definitions' not in columns or 'definition' not in columns:
@@ -391,10 +484,11 @@ def fill_definition_languages(db):
                       "FROM kb_meaning WHERE definition<>'' AND definitions<>'[]' ORDER BY meaning_id").fetchall()
     facts = {}
     for subject, predicate, text, language in db.execute(
-            f"SELECT subject,predicate,object,COALESCE(language,'{UNDETERMINED}') FROM kb_fact "
+            "SELECT subject,predicate,object,language FROM kb_fact "
             f"WHERE predicate IN ({','.join('?' for _ in DEFINITION_PREDICATES)}) AND object_kind='literal' "
             "AND origin='asserted' AND object<>'' ORDER BY subject,predicate,object", DEFINITION_PREDICATES):
         facts.setdefault((subject, predicate), []).append((text, language))
+    order = None
     written = 0
     for meaning, entity, text, stored, updated in rows:
         source = next((facts[(entity, p)] for p in DEFINITION_PREDICATES
@@ -403,7 +497,14 @@ def fill_definition_languages(db):
             continue
         values = json.loads(stored)
         tags = {v['@language'] for v in values}
+        undetermined = {v['@value'] for v in values if v['@language'] == UNDETERMINED}
         for value, language in source:
+            if language is None:
+                if value in undetermined:
+                    continue
+                if order is None:
+                    order = DefinitionLanguages(db, sources)
+                language = order.tag(meaning, entity)[0]
             if language not in tags:
                 tags.add(language)
                 values.append({'@value': value, '@language': language})
@@ -415,6 +516,142 @@ def fill_definition_languages(db):
         write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(meaning,))
         written += 1
     return written
+
+
+def retag_definitions(db, sources=None):
+    """Give each item of the tag 'und' of the column definitions the tag of steps b and c of DefinitionLanguages
+    (sources: {edition_id: TAG} of source_list_languages, or None). The item keeps its value and its place. An item
+    whose new tag another item of the meaning holds keeps 'und' (one definition for each language, SKOS Primer
+    section 2.4). The step keeps the row times and changes no other column. The caller holds the transaction. A
+    repeated run writes nothing. Return the counts of items: source (step b), forms (step c), held (the tag of
+    another item) and undetermined (no step gives a tag), and meanings (the count of written meanings)."""
+    counts = {SOURCE_STEP: 0, FORMS_STEP: 0, 'held': 0, 'undetermined': 0, 'meanings': 0}
+    if 'definitions' not in _columns(db, 'kb_meaning'):
+        return counts
+    timed = has_times(db, 'kb_meaning')
+    rows = db.execute(f"SELECT m.meaning_id,m.entity_id,m.definitions,{'m._last_updated_at' if timed else 'NULL'} "
+                      "FROM kb_meaning m WHERE EXISTS (SELECT 1 FROM json_each(m.definitions) j "
+                      "WHERE json_extract(j.value,'$.\"@language\"')=?) ORDER BY m.meaning_id",
+                      (UNDETERMINED,)).fetchall()
+    order = DefinitionLanguages(db, sources) if rows else None
+    for meaning, entity, stored, updated in rows:
+        values = json.loads(stored)
+        changed = False
+        for value in values:
+            if value['@language'] != UNDETERMINED:
+                continue
+            tag, step = order.tag(meaning, entity)
+            if step is None:
+                counts['undetermined'] += 1
+            elif any(v['@language'] == tag for v in values):
+                counts['held'] += 1
+            else:
+                value['@language'] = tag
+                counts[step] += 1
+                changed = True
+        if not changed:
+            continue
+        changes = {'definitions': json_values(values)}
+        if timed:
+            changes['_last_updated_at'] = updated
+        write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(meaning,))
+        counts['meanings'] += 1
+    return counts
+
+
+def retag_definitions_command(db, source_list):
+    """Command retag-definitions: retag_definitions with the languages of the source list source_list (a path, or
+    None). Return the counts and the path of the source list."""
+    counts = retag_definitions(db, source_list_languages(source_list))
+    return dict(counts, source_list=str(source_list) if source_list is not None else None)
+
+
+def undetermined_definitions(db):
+    """Each item of the tag 'und' of the column definitions: a list of {meaning_id, entity_id, value, labels} in
+    meaning order, with the labels of the entity (the lexical forms of the form attachments of every meaning of the
+    entity: written_form, language, form_type), for a check of the language (command
+    list-undetermined-definitions; set-definition-languages writes the result)."""
+    labels = {}
+    for entity, written, language, kind in db.execute(
+            'SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m '
+            'JOIN kb_meaning_form mf ON mf.meaning_id=m.meaning_id JOIN kb_lexical_form f ON f.form_id=mf.form_id '
+            'ORDER BY 1,2,3,4'):
+        labels.setdefault(entity, []).append(dict(written_form=written, language=language, form_type=kind))
+    items = []
+    for meaning, entity, value in db.execute(
+            "SELECT m.meaning_id,m.entity_id,json_extract(j.value,'$.\"@value\"') FROM kb_meaning m, "
+            "json_each(m.definitions) j WHERE json_extract(j.value,'$.\"@language\"')=? ORDER BY m.meaning_id,j.key",
+            (UNDETERMINED,)):
+        items.append(dict(meaning_id=meaning, entity_id=entity, value=value, labels=labels.get(entity, [])))
+    return items
+
+
+def read_language_lines(path):
+    """The lines of the input file of set-definition-languages: a list of (line number, parsed value or None, error
+    text or None). An empty line counts as no line."""
+    lines = []
+    for number, line in enumerate(Path(path).read_text(encoding='utf-8').splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            lines.append((number, json.loads(line), None))
+        except json.JSONDecodeError as error:
+            lines.append((number, None, f'no JSON: {error}'))
+    return lines
+
+
+def set_definition_languages(db, lines):
+    """Command set-definition-languages: give an item of the tag 'und' of the column definitions a checked language.
+
+    lines: read_language_lines. Each line is a JSON object with the keys meaning_id, value (the exact @value of the
+    item) and language (a BCP 47 language tag, the shape of kb/acquire.py LANGUAGE_TAG; 'und' allowed). The command
+    changes only the @language of the item of that meaning with that value and the tag 'und'. It refuses a line
+    without this shape, a line whose meaning has no item with that value and the tag 'und', and a line whose language
+    another item of the meaning holds (one definition for each language). The command keeps the row times and changes
+    no other column. The caller holds the transaction (main: one transaction). A repeated run writes nothing.
+    Return {written, unchanged, refused: [{line, reason, record}]}; unchanged counts the lines with the language
+    'und'."""
+    import acquire
+    written, unchanged, refused = 0, 0, []
+    timed = has_times(db, 'kb_meaning')
+    for number, record, error in lines:
+        def refuse(reason):
+            refused.append(dict(line=number, reason=reason, record=record))
+        if error is not None:
+            refuse(error)
+            continue
+        if not (isinstance(record, dict) and set(record) == {'meaning_id', 'value', 'language'}
+                and all(isinstance(record[k], str) and record[k] for k in record)):
+            refuse('give a JSON object with the keys meaning_id, value and language, each a text')
+            continue
+        if not acquire.LANGUAGE_TAG.fullmatch(record['language']):
+            refuse(f"language {record['language']!r}: give a BCP 47 language tag, for example fr or en-GB")
+            continue
+        stored = db.execute(f"SELECT definitions,{'_last_updated_at' if timed else 'NULL'} FROM kb_meaning "
+                            'WHERE meaning_id=?', (record['meaning_id'],)).fetchone()
+        if stored is None:
+            refuse('no meaning with this meaning_id')
+            continue
+        values = json.loads(stored[0])
+        item = next((v for v in values if v['@value'] == record['value'] and v['@language'] == UNDETERMINED), None)
+        if item is None:
+            tags = [v['@language'] for v in values if v['@value'] == record['value']]
+            refuse(f"the tag of the item is {', '.join(tags)}, not und" if tags else
+                   'the meaning has no item of definitions with this value')
+            continue
+        if record['language'] == UNDETERMINED:
+            unchanged += 1
+            continue
+        if any(v['@language'] == record['language'] for v in values):
+            refuse(f"another item of the meaning holds the language {record['language']}")
+            continue
+        item['@language'] = record['language']
+        changes = {'definitions': json_values(values)}
+        if timed:
+            changes['_last_updated_at'] = stored[1]
+        write(db, 'kb_meaning', changes=changes, where='meaning_id=?', params=(record['meaning_id'],))
+        written += 1
+    return dict(written=written, unchanged=unchanged, refused=refused)
 
 
 def definition_values(definition, definitions):
@@ -431,10 +668,10 @@ def definition_values(definition, definitions):
 JSON_COLUMN_VIEWS = ('entity_definition',)
 
 
-def migrate_json_columns(db):
+def migrate_json_columns(db, sources=None):
     """Bring the JSON columns to a database of the ontology layer and change nothing else: upgrade_json_columns,
-    fill_definitions, fill_definition_languages, and the views of JSON_COLUMN_VIEWS again with the text of
-    ontology.sql. create runs the same steps among the other steps of upgrade; this function serves a shipped
+    fill_definitions, fill_definition_languages (sources: {edition_id: TAG} of source_list_languages, or None), and
+    the views of JSON_COLUMN_VIEWS again with the text of ontology.sql. create runs the same steps among the other steps of upgrade; this function serves a shipped
     database whose other differences from ontology.sql stay. One transaction. Return the added columns, the count of
     filled meanings and the count of meanings with added languages."""
     script = (ROOT / 'ontology.sql').read_text()
@@ -442,8 +679,8 @@ def migrate_json_columns(db):
     with db:
         db.execute('BEGIN IMMEDIATE')
         added = upgrade_json_columns(db, script)
-        filled = fill_definitions(db)
-        languages = fill_definition_languages(db)
+        filled = fill_definitions(db, sources)
+        languages = fill_definition_languages(db, sources)
         for name in JSON_COLUMN_VIEWS:
             start = script.index(f'CREATE VIEW IF NOT EXISTS {name} AS')
             db.execute(f'DROP VIEW IF EXISTS main.{name}')
@@ -2720,6 +2957,13 @@ def command_parser():
     sub.add_parser('query').add_argument('sql')
     sub.add_parser('cq').add_argument('file', type=Path)
     sub.add_parser('definition-coverage').add_argument('file', type=Path)
+    rt = sub.add_parser('retag-definitions')
+    rt.add_argument('--source-list', type=Path, help='JSON Lines source list with the key language (kb/acquire.py); '
+                                                      'default: sources.jsonl in the folder of --db')
+    sub.add_parser('list-undetermined-definitions')
+    sl = sub.add_parser('set-definition-languages')
+    sl.add_argument('--input', type=Path, required=True,
+                    help='JSON Lines file: meaning_id, value (the exact @value) and language (a BCP 47 tag)')
     check_parsers = {name: sub.add_parser(name) for name in ('closure', 'coverage', 'structure', 'sql-checks')}
     check_parsers['sql-checks'].add_argument('group', help='value of the key group of the checks of kind sql')
     for name, command in check_parsers.items():
@@ -2803,7 +3047,8 @@ def main():
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
-    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage')
+    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage',
+                          'retag-definitions', 'set-definition-languages')
     options = values = None
     if a.action in check_parsers:
         given = dict(as_of=a.as_of)
@@ -2838,6 +3083,10 @@ def main():
             raise ValueError(f'{a.file}: not a JSON object')
     elif a.action == 'definition-coverage':
         data = read_definition_list(a.file)
+    elif a.action == 'set-definition-languages':
+        data = read_language_lines(a.input)
+    elif a.action == 'retag-definitions':
+        data = a.source_list if a.source_list is not None else Path(a.db).parent / 'sources.jsonl'
     db = open_db(a.db, open_mode, a.archive)
     try:
         result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
@@ -2857,6 +3106,13 @@ def main():
         check = f'source.{a.group}' if a.action == 'sql-checks' else a.action
         result = write_defects(result, a.defects, check, as_of)
         result['options'] = options
+    if a.action == 'list-undetermined-definitions':
+        for item in result:
+            print(json.dumps(item, ensure_ascii=False, sort_keys=True))
+        return
+    if a.action == 'set-definition-languages':
+        for item in result['refused']:
+            print(json.dumps({'refused': item}, ensure_ascii=False, sort_keys=True), file=sys.stderr)
     print(paths.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
 
 
@@ -2896,6 +3152,12 @@ def _run(a, db, data, as_of, writes, values):
             result = coverage(db)
         elif a.action == 'definition-coverage':
             result = definition_list_coverage(db, data)
+        elif a.action == 'retag-definitions':
+            result = retag_definitions_command(db, data)
+        elif a.action == 'list-undetermined-definitions':
+            result = undetermined_definitions(db)
+        elif a.action == 'set-definition-languages':
+            result = set_definition_languages(db, data)
         elif a.action == 'structure':
             result = structure(db, values['declaration'], values['upper'])
         elif a.action == 'sql-checks':

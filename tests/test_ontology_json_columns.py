@@ -414,5 +414,202 @@ class RdfImportTests(unittest.TestCase):
         self.assertEqual(record['examples'], [{'@value': 'A gate valve.', '@language': 'en'}])
 
 
+
+SOURCE_PASSAGE = 'psg:SRC-FR-1'
+UND = 'und'
+
+
+def source_db():
+    """A database with the source edition ed:SRC-FR (passage SOURCE_PASSAGE) and the entities ex:Valve, ex:Pump,
+    ex:Pipe, ex:Gate and ex:Code. Every meaning has a definition text only: load gives its item the tag und."""
+    db = new_db()
+    with db:
+        db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc:SRC-FR','test','Source fr')")
+        db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                   "VALUES('ed:SRC-FR','doc:SRC-FR','1','file','file:fr')")
+        db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec:SRC-FR','ed:SRC-FR','all')")
+    ontology.load(db, dict(
+        passages=[dict(passage_id=SOURCE_PASSAGE, section_id='sec:SRC-FR', locator='fr.txt:1')],
+        entities=[ENTITY] + [dict(entity_id=f'ex:{n}', kind='class') for n in ('Pump', 'Pipe', 'Gate', 'Code')],
+        meanings=[meaning(definition='Organe qui règle un débit.', passage_id=SOURCE_PASSAGE),
+                  meaning(meaning_id='m-pump', entity_id='ex:Pump', definition='A machine that moves fluid.'),
+                  meaning(meaning_id='m-pipe', entity_id='ex:Pipe', definition='A tube.'),
+                  meaning(meaning_id='m-gate', entity_id='ex:Gate', definition='A barrier.'),
+                  meaning(meaning_id='m-code', entity_id='ex:Code', definition='A sign.')],
+        forms=[dict(meaning_id='m-valve', written_form='valve', language='en', form_type='canonical'),
+               dict(meaning_id='m-pump', written_form='pump', language='en', form_type='canonical'),
+               dict(meaning_id='m-pump', written_form='ex:Pump', language='zxx', form_type='variant'),
+               dict(meaning_id='m-pump', written_form='Pump', language='und', form_type='variant'),
+               dict(meaning_id='m-pipe', written_form='pipe', language='en', form_type='canonical'),
+               dict(meaning_id='m-pipe', written_form='tuyau', language='fr', form_type='synonym')]))
+    db.commit()
+    return db
+
+
+def tags(db):
+    return {m: [v['@language'] for v in json.loads(d)] for m, d in db.execute('SELECT meaning_id,definitions FROM kb_meaning')}
+
+
+class DefinitionLanguageOrderTests(unittest.TestCase):
+    """Requirement Language tags: (a) the tag of the triple, (b) the language of the source, (c) the one language of
+    the lexical forms of the entity, else und. No step gives en by default."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.source_list = Path(self.folder.name) / 'sources.jsonl'
+        self.source_list.write_text(json.dumps(dict(id='SRC-FR', path='fr.txt', language='fr')) + '\n'
+                                    + json.dumps(dict(id='SRC-X', path='x.txt')) + '\n', encoding='utf-8')
+        self.sources = ontology.source_list_languages(self.source_list)
+
+    def test_source_list_languages_gives_the_edition_of_each_entry_with_a_language(self):
+        self.assertEqual(self.sources, {'ed:SRC-FR': 'fr'})
+        self.assertEqual(ontology.source_list_languages(None), {})
+        self.source_list.write_text(json.dumps(dict(id='SRC-FR', path='fr.txt', language='fr_FR')) + '\n')
+        with self.assertRaisesRegex(ValueError, 'SRC-FR'):
+            ontology.source_list_languages(self.source_list)
+
+    def test_each_step_of_the_order(self):
+        db = source_db()
+        order = ontology.DefinitionLanguages(db, self.sources)
+        self.assertEqual(order.tag('m-valve', 'ex:Valve'), ('fr', ontology.SOURCE_STEP))
+        self.assertEqual(order.tag('m-pump', 'ex:Pump'), ('en', ontology.FORMS_STEP))
+        self.assertEqual(order.tag('m-pipe', 'ex:Pipe'), (UND, None))
+        self.assertEqual(order.tag('m-gate', 'ex:Gate'), (UND, None))
+        self.assertEqual(ontology.DefinitionLanguages(db).tag('m-valve', 'ex:Valve'), ('en', ontology.FORMS_STEP))
+
+    def test_retag_definitions_gives_und_items_the_tag_of_steps_b_and_c_and_keeps_the_row_times(self):
+        db = source_db()
+        self.assertEqual(set(sum(tags(db).values(), [])), {UND})
+        times = dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning'))
+        texts = dict(db.execute('SELECT meaning_id,definition FROM kb_meaning'))
+        with db:
+            counts = ontology.retag_definitions(db, self.sources)
+        self.assertEqual(counts, dict(source=1, forms=1, held=0, undetermined=3, meanings=2))
+        self.assertEqual(tags(db), {'m-valve': ['fr'], 'm-pump': ['en'], 'm-pipe': [UND], 'm-gate': [UND],
+                                    'm-code': [UND]})
+        self.assertEqual(dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning')), times)
+        self.assertEqual(dict(db.execute('SELECT meaning_id,definition FROM kb_meaning')), texts)
+        with db:
+            self.assertEqual(ontology.retag_definitions(db, self.sources)['meanings'], 0)
+
+    def test_retag_keeps_und_when_another_item_holds_the_tag(self):
+        db = source_db()
+        db.execute("UPDATE kb_meaning SET definitions=? WHERE meaning_id='m-pump'",
+                   (ontology.json_values([{'@value': 'A pump.', '@language': 'en'},
+                                          {'@value': 'A machine that moves fluid.', '@language': UND}]),))
+        with db:
+            counts = ontology.retag_definitions(db)
+        self.assertEqual((counts['held'], tags(db)['m-pump']), (1, ['en', UND]))
+
+    def test_fill_definitions_follows_the_order(self):
+        db = source_db()
+        ontology.load(db, dict(facts=[dict(triple=['ex:Gate', 'skos:definition', 'A barrier.'], object_kind='literal',
+                                           language='de', passage_id=P3)]))
+        db.execute("UPDATE kb_meaning SET definitions='[]'")
+        self.assertEqual(ontology.fill_definitions(db, self.sources), 5)
+        self.assertEqual(tags(db), {'m-valve': ['fr'], 'm-pump': ['en'], 'm-pipe': [UND], 'm-gate': ['de'],
+                                    'm-code': [UND]})
+
+    def test_fill_definition_languages_tags_an_untagged_fact_by_steps_b_and_c(self):
+        db = source_db()
+        db.execute("UPDATE kb_meaning SET definitions=? WHERE meaning_id='m-pump'",
+                   (ontology.json_values([{'@value': 'A machine that moves fluid.', '@language': 'de'}]),))
+        literal = dict(object_kind='literal', passage_id=P3)
+        ontology.load(db, dict(facts=[
+            dict(triple=['ex:Pump', 'skos:definition', 'A machine that moves fluid.'], language='de', **literal),
+            dict(triple=['ex:Pump', 'skos:definition', 'Moves fluid.'], **literal),
+            dict(triple=['ex:Code', 'skos:definition', 'A sign.'], **literal)]))
+        self.assertEqual(ontology.fill_definition_languages(db, self.sources), 1)
+        stored = json.loads(db.execute("SELECT definitions FROM kb_meaning WHERE meaning_id='m-pump'").fetchone()[0])
+        self.assertEqual(stored[1], {'@value': 'Moves fluid.', '@language': 'en'})
+        self.assertEqual(tags(db)['m-code'], [UND])
+        self.assertEqual(ontology.fill_definition_languages(db, self.sources), 0)
+
+
+class DefinitionLanguageCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.folder))
+        self.path = self.folder / 'kb.sqlite3'
+        db = source_db()
+        db.execute(f"VACUUM INTO '{self.path}'")
+        db.close()
+        (self.folder / 'checks.json').write_text(json.dumps(dict(as_of=AS_OF)))
+
+    def run_command(self, *arguments):
+        import subprocess
+        return subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'ontology.py'), '--db', str(self.path),
+                               *arguments], capture_output=True, text=True, cwd=ROOT)
+
+    def read(self):
+        db = sqlite3.connect(self.path)
+        try:
+            return tags(db), dict(db.execute('SELECT meaning_id,_last_updated_at FROM kb_meaning'))
+        finally:
+            db.close()
+
+    def test_retag_definitions_reads_the_source_list_of_the_kb_folder(self):
+        (self.folder / 'sources.jsonl').write_text(json.dumps(dict(id='SRC-FR', path='fr.txt', language='fr')) + '\n')
+        done = self.run_command('retag-definitions')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result['source'], result['forms'], result['undetermined']), (1, 1, 3))
+        self.assertEqual(self.read()[0]['m-valve'], ['fr'])
+
+    def test_list_and_set_definition_languages(self):
+        done = self.run_command('list-undetermined-definitions')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        items = [json.loads(line) for line in done.stdout.splitlines()]
+        self.assertEqual([i['meaning_id'] for i in items], ['m-code', 'm-gate', 'm-pipe', 'm-pump', 'm-valve'])
+        pipe = next(i for i in items if i['meaning_id'] == 'm-pipe')
+        self.assertEqual((pipe['entity_id'], pipe['value']), ('ex:Pipe', 'A tube.'))
+        self.assertEqual({(l['written_form'], l['language']) for l in pipe['labels']}, {('pipe', 'en'), ('tuyau', 'fr')})
+        _, times = self.read()
+        lines = [dict(meaning_id='m-pipe', value='A tube.', language='en'),
+                 dict(meaning_id='m-gate', value='A barrier.', language='und'),
+                 dict(meaning_id='m-code', value='Another text.', language='en'),
+                 dict(meaning_id='m-none', value='A tube.', language='en'),
+                 dict(meaning_id='m-pump', value='A machine that moves fluid.', language='en_GB'),
+                 dict(meaning_id='m-pump', value='A machine that moves fluid.')]
+        given = self.folder / 'languages.jsonl'
+        given.write_text('\n'.join(json.dumps(line) for line in lines) + '\nnot json\n', encoding='utf-8')
+        done = self.run_command('set-definition-languages', '--input', str(given))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual((result['written'], result['unchanged']), (1, 1))
+        self.assertEqual([r['line'] for r in result['refused']], [3, 4, 5, 6, 7])
+        self.assertEqual(len(done.stderr.splitlines()), 5)
+        stored, after = self.read()
+        self.assertEqual(stored['m-pipe'], ['en'])
+        self.assertEqual(stored['m-gate'], [UND])
+        self.assertEqual(after, times)
+        again = self.run_command('set-definition-languages', '--input', str(given))
+        result = json.loads(again.stdout)
+        self.assertEqual(result['written'], 0)
+        self.assertEqual(result['refused'][0], dict(line=1, reason='the tag of the item is en, not und',
+                                                    record=lines[0]))
+        self.assertEqual(self.read(), (stored, times))
+
+
+class RdfImportLanguageTests(unittest.TestCase):
+    def test_untagged_literal_without_source_language_gets_und_never_en(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db_path = schema_db(folder, [('ex', 'https://example.org/x#')])
+            path = Path(folder) / 'plain.ttl'
+            path.write_text(TURTLE.replace('"valve"@en', '"valve"').replace(
+                ' "A device that controls a flow."@en , "Organe qui règle un débit."@fr',
+                ' "A device that controls a flow."').replace('"A gate valve."@en', '"A gate valve."'), encoding='utf-8')
+            rdfimport.write(db_path, path, 'S1')
+            db = sqlite3.connect(db_path)
+            definitions, examples = db.execute("SELECT definitions,examples FROM kb_meaning "
+                                               "WHERE entity_id='ex:Valve'").fetchone()
+            forms = {r for r, in db.execute('SELECT language FROM kb_lexical_form')}
+            db.close()
+        self.assertEqual(json.loads(definitions), [{'@value': EN['@value'], '@language': UND}])
+        self.assertEqual(json.loads(examples), [{'@value': 'A gate valve.', '@language': UND}])
+        self.assertEqual(forms, {UND})
+
+
 if __name__ == '__main__':
     unittest.main()
