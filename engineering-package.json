@@ -2320,6 +2320,7 @@
     "kb/settings.py",
     "kb/skillcheck.py",
     "kb/source_representation.sql",
+    "kb/sssom.py",
     "kb/table72.py",
     "kb/table_import.py",
     "kb/error_document.py",
