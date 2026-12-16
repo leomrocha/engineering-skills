@@ -42,7 +42,7 @@ def row(kind,ident,title,record,**extra):
 
 
 class Handler(BaseHTTPRequestHandler):
-    calls=[];external=[];image=b'';pdf=b''
+    calls=[];aborted=[];external=[];image=b'';pdf=b''
     def log_message(self,*_):pass
     def send_json(self,value,status=200):
         raw=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json')
@@ -51,6 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         url=urlsplit(self.path)
         if url.path=='/api/activity':return self.send_json([])
         if url.path=='/calls':return self.send_json(self.calls)
+        if url.path=='/aborted':return self.send_json(self.aborted)
         if url.path=='/media':
             ident=parse_qs(url.query).get('id',[''])[0]
             raw,mime=(self.image,'image/png') if ident=='m-image' else (self.pdf,'application/pdf')
@@ -91,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
             data={'requested':['fixture'],'selected':['fixture'],'sources':[],'matches':[opened],'linked':[],'links':[],'outcome':'complete'}
         else:return self.send_error(400)
         try:self.send_json({'id':'fixture-call','reply':{'structuredContent':{'result':data}}})
-        except (BrokenPipeError,ConnectionResetError):pass
+        except (BrokenPipeError,ConnectionResetError):self.aborted.append({'name':name,'term':args.get('term')})
 
 
 NODE_RUNNER=r"""
@@ -130,17 +131,17 @@ for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textC
 await wait(450);const stale=await ev("document.querySelector('#context h2')?.textContent");
 await ev("(()=>{document.querySelector('#term').value='error';document.querySelector('#search').requestSubmit()})()");
 for(let i=0;i<100;i++){if(await ev("document.querySelector('#notice button')?.textContent==='Retry search'"))break;await wait(25)}
-const recovery=await ev("({retry:document.querySelector('#notice button')?.textContent,oldResults:document.querySelectorAll('#results .search-result').length})");
+const recovery=await ev("({retry:document.querySelector('#notice button')?.textContent,oldResults:document.querySelectorAll('#results .search-result').length})"),aborted=await json(`http://127.0.0.1:${port}/aborted`);
 await send('Page.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(100);
 const mobile=await ev("({viewport:innerWidth,document:document.documentElement.scrollWidth,search:document.querySelector('#search').getBoundingClientRect().width,controls:[...document.querySelectorAll('#search input,#search select,#search button')].every(x=>x.getBoundingClientRect().width>0)})");
-console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,mobile,external_requests:external.length}));ws.close();
+console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,mobile,external_requests:external.length}));ws.close();
 """
 
 
 def main():
     executable=os.getenv('CHROMIUM') or shutil.which('chromium') or '/snap/bin/chromium';node=shutil.which('node')
     if not Path(executable).exists() or not node:raise SystemExit('Chromium and Node.js are required; this harness installs no packages.')
-    Handler.calls=[];Handler.external=[];Handler.image=png_fixture();Handler.pdf=pdf_fixture()
+    Handler.calls=[];Handler.aborted=[];Handler.external=[];Handler.image=png_fixture();Handler.pdf=pdf_fixture()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler);port=server.server_address[1];Thread(target=server.serve_forever,daemon=True).start()
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));debug_port=sock.getsockname()[1]
     with tempfile.TemporaryDirectory(prefix='search-ui-browser-') as profile:
@@ -162,6 +163,7 @@ def main():
             assert result['first']['highlight'].casefold()=='bridge' and result['first']['preview']==8 and result['first']['explanation'] and not result['first']['hybridScore'] and result['first']['semanticState'] and result['first']['graphButton'] and result['first']['recent']>0,result
             assert result['next']['pdf'] and result['next']['title']=='Drawing PDF',result
             assert result['graphCalls']>0 and result['unavailable']['disabled'] and 'unavailable' in result['unavailable']['notice'] and result['beforeUnavailable']==result['afterUnavailable'] and result['stale']=='fast',result
+            assert {'name':'search_kbs','term':'slow'} in result['aborted'],result
             assert result['recovery']['retry']=='Retry search' and result['recovery']['oldResults']>0,result
             assert result['mobile']['document']<=result['mobile']['viewport'] and result['mobile']['controls'],result
             assert result['external_requests']==0,result

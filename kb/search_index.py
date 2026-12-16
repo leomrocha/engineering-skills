@@ -13,7 +13,7 @@ import time
 import unicodedata
 from fnmatch import fnmatchcase
 
-INDEX_VERSION = "4"
+INDEX_VERSION = "5"
 MAX_PAGE = 500
 MAX_TYPO_CANDIDATES = 500
 KINDS = {"statement", "passage", "fact", "resource", "media"}
@@ -112,11 +112,13 @@ def _documents(source: sqlite3.Connection):
                "group_concat(lf.language,',') AS languages FROM kb_meaning m "
                "JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) "
                "GROUP BY m.entity_id" if {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables else empty.replace('statement_id','entity_id'))
-        query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages "
-               "FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject ORDER BY f.fact_id")
-        for ident, subject, predicate, obj, lang, form_labels, form_languages in source.execute(query):
-            labels=unpack_labels(form_labels,lang or '')
-            langs=",".join(sorted({x for x in (form_languages or '').split(',') if x} | ({lang} if lang else set())))
+        query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
+               "o.labels,o.languages FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
+               "LEFT JOIN ("+forms+") o ON o.entity_id=f.object ORDER BY f.fact_id")
+        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages in source.execute(query):
+            labels=unpack_labels(form_labels,lang or '')+unpack_labels(object_labels,lang or '')
+            langs=",".join(sorted({x for values in (form_languages,object_languages)
+                                   for x in (values or '').split(',') if x} | ({lang} if lang else set())))
             yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
                 str(v) for v in (subject,predicate,obj) if v), " ".join(x for x,_ in labels), subject or "", labels, "")
     if "resource_revision" in tables:
@@ -282,17 +284,27 @@ def _edit_distance_one_transposition(left: str, right: str) -> int:
     return previous[-1]
 
 
-def _typo_query(index: sqlite3.Connection, term: str) -> str:
+def _typo_query(index: sqlite3.Connection, term: str, cancel_event=None) -> str:
     """Map misspelled query words to bounded near-spellings in the indexed vocabulary."""
     alternatives = []
     for word in dict.fromkeys(re.findall(r"[^\W_]+", _normalize(term), re.UNICODE)):
         if len(word) < 4:
             alternatives.append([word])
             continue
-        prefix = word[:3]
-        candidates = index.execute(
-            'SELECT term FROM search_term WHERE term>=? AND term<? ORDER BY term LIMIT 4096',
-            (prefix, prefix + '\uffff')).fetchall()
+        prefixes={word[:3]}
+        if word[0].isascii() and word[0].isalpha():
+            prefixes.update(letter+word[1:3] for letter in 'abcdefghijklmnopqrstuvwxyz')
+        if len(word)>=2 and word[0].isascii() and word[1].isascii():
+            prefixes.add(word[1]+word[0]+word[2:3])
+        candidates=[]
+        # Bound each indexed prefix range while allowing a substitution at the first character.
+        for prefix in sorted(prefixes):
+            if cancel_event is not None and cancel_event.is_set():
+                return ''
+            limit=4096 if prefix==word[:3] else 256
+            candidates.extend(index.execute(
+                'SELECT term FROM search_term WHERE term>=? AND term<? ORDER BY term LIMIT ?',
+                (prefix,prefix+'\uffff',limit)).fetchall())
         maximum = 1 if len(word) <= 5 else 2
         near = [(candidate[0], _edit_distance_one_transposition(word, candidate[0]))
                 for candidate in candidates]
@@ -315,8 +327,17 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
     index,state=_open_index(source)
     if index is None:
         return [],dict(kb=alias,index=state,count=0,reason='search index is '+state)
-    index.set_progress_handler(lambda: int(deadline is not None and time.monotonic()>deadline),1000)
+    cancel_event=args.get('_cancel_event')
+    stopped=lambda: bool((deadline is not None and time.monotonic()>deadline) or
+                         (cancel_event is not None and cancel_event.is_set()))
+    index.set_progress_handler(lambda: int(stopped()),1000)
     try:
+        if stopped():
+            cancelled=cancel_event is not None and cancel_event.is_set()
+            return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',
+                           outcome='incomplete',count=0,has_more=False,
+                           reason='search cancelled' if cancelled else 'search deadline reached',
+                           elapsed_ms=(time.monotonic()-started)*1000)
         mode=args.get('mode','auto');term=args.get('term','')
         if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
             raise ValueError('unsupported search mode')
@@ -334,7 +355,13 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
         if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
         channel,query=_fts_query(term,mode)
         if mode=='typo':
-            channel='fts';query=_typo_query(index,term)
+            channel='fts';query=_typo_query(index,term,cancel_event)
+        if stopped():
+            cancelled=cancel_event is not None and cancel_event.is_set()
+            return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',
+                           outcome='incomplete',count=0,has_more=False,
+                           reason='search cancelled' if cancelled else 'search deadline reached',
+                           elapsed_ms=(time.monotonic()-started)*1000)
         table='search_tri' if channel=='trigram' else 'search_fts'
         filters=[]
         params=[]
@@ -382,7 +409,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
                         values.extend([pattern]*len(FIELDS))
             if clauses: sql+=' WHERE '+' AND '.join(clauses)
             sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
-            values.extend((min(limit+1,MAX_TYPO_CANDIDATES) if mode=='typo' else limit+1,offset))
+            values.extend((min(limit+1,MAX_TYPO_CANDIDATES+1) if mode=='typo' else limit+1,offset))
         rows=index.execute(sql,values).fetchall()
         has_more=len(rows)>limit;rows=rows[:limit]
         output=[]
@@ -402,7 +429,11 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
         return output,dict(kb=alias,index='ready',count=len(output),has_more=has_more,
                            elapsed_ms=(time.monotonic()-started)*1000)
     except sqlite3.Error as exc:
-        return [],dict(kb=alias,index='unavailable',count=0,reason=str(exc),
+        cancelled=cancel_event is not None and cancel_event.is_set()
+        timed_out=deadline is not None and time.monotonic()>deadline
+        return [],dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded' if timed_out else 'unavailable',
+                       outcome='incomplete' if cancelled or timed_out else 'complete',count=0,has_more=False,
+                       reason='search cancelled' if cancelled else 'search deadline reached' if timed_out else str(exc),
                        elapsed_ms=(time.monotonic()-started)*1000)
     finally:
         index.set_progress_handler(None,0)
@@ -449,7 +480,14 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
     needle=_normalize(term.strip('"'))
     kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     language=(args.get('language') or '').casefold();subject=_normalize(args.get('subject') or '')
-    output=[];started=time.monotonic();source.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
+    output=[];started=time.monotonic();cancel_event=args.get('_cancel_event')
+    stopped=lambda: bool(time.monotonic()>deadline or (cancel_event is not None and cancel_event.is_set()))
+    source.set_progress_handler(lambda:int(stopped()),1000)
+    if stopped():
+        source.set_progress_handler(None,0)
+        return [],dict(kb=alias,index='bounded-readonly-fallback',outcome='incomplete',count=0,
+                       elapsed_ms=(time.monotonic()-started)*1000,
+                       reason='search cancelled' if cancel_event is not None and cancel_event.is_set() else 'search deadline reached')
     # Exact identifiers use primary-key lookups. Keep this fast path ahead of the bounded
     # compatibility scan so a missing sidecar can still return a directly addressable record.
     if mode=='exact' and term.strip():
@@ -526,12 +564,14 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         except sqlite3.OperationalError:
             pass
     statement_subjects={}
-    if {'statement_subject','subject'} <= tables:
+    subject_kinds={'passage','resource'}
+    need_subjects=bool(subject) and (not kinds or bool(subject_kinds.intersection(kinds)))
+    if need_subjects and {'statement_subject','subject'} <= tables:
         for statement_id,labels in source.execute(
                 'SELECT ss.statement_id,group_concat(s.name,\' \') FROM statement_subject ss '
                 'JOIN subject s USING(subject_id) GROUP BY ss.statement_id'):
             statement_subjects[statement_id]=labels or ''
-    if {'statement_subject','subject_alias'} <= tables:
+    if need_subjects and {'statement_subject','subject_alias'} <= tables:
         for statement_id,labels in source.execute(
                 'SELECT ss.statement_id,group_concat(a.label,\' \') FROM statement_subject ss '
                 'JOIN subject_alias a USING(subject_id) GROUP BY ss.statement_id'):
@@ -554,8 +594,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         return all(q in ' '.join(text) for q in needle.split())
     try:
         docs=[]
-        if 'source_statement' in tables:
-            if {'statement_subject','subject'} <= tables:
+        if 'source_statement' in tables and (not kinds or 'statement' in kinds):
+            if subject and {'statement_subject','subject'} <= tables:
                 if 'subject_alias' in tables:
                     subject_rows=("SELECT ss.statement_id,s.name AS label FROM statement_subject ss "
                                   "JOIN subject s USING(subject_id) UNION ALL "
@@ -581,7 +621,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     if term and not matches(values,ident,(alias_terms or '').split(chr(31))):continue
                     docs.append(('statement',ident,None,title, ' '.join(str(v) for v in values if v),alias_text or '', subject_text or ''))
                     if len(docs)>=cap:break
-        if 'src_source_passage' in tables and len(docs)<cap:
+        if 'src_source_passage' in tables and len(docs)<cap and (not kinds or 'passage' in kinds):
             with closing(source.execute(
                     'SELECT passage_id,statement_id,locator,summary FROM src_source_passage ORDER BY passage_id')) as cursor:
                 for ident,statement,locator,summary in cursor:
@@ -592,7 +632,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     if term and not matches(values,ident):continue
                     docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
                     if len(docs)>=cap:break
-        if 'kb_fact' in tables and len(docs)<cap:
+        if 'kb_fact' in tables and len(docs)<cap and (not kinds or 'fact' in kinds):
             with closing(source.execute(
                     'SELECT fact_id,subject,predicate,object,language FROM kb_fact ORDER BY fact_id')) as cursor:
                 for ident,subj,pred,obj,lang in cursor:
@@ -603,7 +643,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     if term and not matches(values,ident):continue
                     docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),'',subj or ''))
                     if len(docs)>=cap:break
-        if 'resource_revision' in tables and len(docs)<cap:
+        if 'resource_revision' in tables and len(docs)<cap and (not kinds or 'resource' in kinds):
             with closing(source.execute(
                     'SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text '
                     'FROM resource_revision r JOIN source_statement s USING(statement_id) '
@@ -616,7 +656,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     if term and not matches(values,ident):continue
                     docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
                     if len(docs)>=cap:break
-        if {'media_reference','media_segment'} <= tables and len(docs)<cap:
+        if {'media_reference','media_segment'} <= tables and len(docs)<cap and (not kinds or 'media' in kinds):
             requested_media=args.get('media_types') or []
             sql=('SELECT m.media_reference_id,m.revision,m.title,m.media_type,m.language,m.provider,m.record_id,'
                  'm.creator,m.license_name,m.attribution,m.metadata_json,group_concat(s.text,\' \'),'
