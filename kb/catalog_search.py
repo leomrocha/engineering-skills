@@ -101,8 +101,9 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         return deadline[0] is not None and time.monotonic() > deadline[0]
 
     if 'page_size' in args:
-        result=search_bounded(databases,catalog,args,dispatch,records,providers,observe)
-        return add_media_matches(result,databases,catalog,args)
+        return search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+    if args.get('mode') in {'semantic','hybrid'}:
+        raise ValueError('semantic and hybrid modes require page_size')
     if args.get('sources'):
         result=search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
         return add_media_matches(result,databases,catalog,args)
@@ -196,7 +197,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     if not isinstance(term,str) or len(term)>512:
         raise ValueError('term must be a string of at most 512 characters')
     mode=args.get('mode','auto')
-    if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
+    if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media'} for kind in requested_kinds):
@@ -207,6 +208,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         raise ValueError('language must be a BCP 47 language tag')
     if args.get('subject') is not None and (not isinstance(args['subject'],str) or len(args['subject'])>256):
         raise ValueError('subject must be a string of at most 256 characters')
+    media_types=args.get('media_types') or []
+    if not isinstance(media_types,list) or any(t not in {'image','audio','video','document','drawing','transcript','other'} for t in media_types):
+        raise ValueError('unsupported media type filter')
     requested=list(args.get('sources',[]))
     selected=requested or list(catalog)
     deadline=time.monotonic()+SEARCH_SECONDS
@@ -223,27 +227,48 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,reason='search deadline reached'))
             continue
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
+        if 'media_record' in info.get('tools',[]):supported.add('media')
         local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported)}
         if requested_kinds is not None:
             local_args['kinds']=sorted(supported.intersection(requested_kinds))
         try:
-            rows=[];index_states=[];more_flags=[];index_outcomes=[]
+            rows=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[]
             private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
-            if private_requested and (args.get('language') or args.get('subject')):
+            if private_requested and mode=='semantic':
+                index_states.append('private-semantic-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
+            elif private_requested and (args.get('language') or args.get('subject')):
                 index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             elif private_requested:
                 private_args={**local_args,'limit':per_source+1}
                 db.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
                 try:
-                    private_rows=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
+                    found_private=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
                 finally:
                     db.set_progress_handler(None,0)
-                private_more=len(private_rows)>per_source
-                rows.extend(dict(kind='private',id=r['record_id'],revision=r['revision'],score=0.0,_index='bounded-private-scan',
+                private_more=len(found_private)>per_source
+                private_rows.extend(dict(kind='private',id=r['record_id'],revision=r['revision'],score=0.0,_index='bounded-private-scan',
                                  matches=['bounded-private-scan'],fields={'title':'','body':'','alias':'','subject':''})
-                            for r in private_rows[:per_source])
+                            for r in found_private[:per_source])
                 index_states.append('bounded-private-scan');more_flags.append(private_more);index_outcomes.append('complete')
-            if local_args['kinds']:
+            if mode in {'semantic','hybrid'}:
+                semantic_state=dict(kb=alias,index='semantic-unavailable',count=0,has_more=False,
+                                    reason='pretrained semantic encoder unavailable')
+                lexical_rows=[];lexical_state=dict(kb=alias,index='skipped',count=0,has_more=False)
+                if mode=='hybrid' and local_args['kinds']:
+                    lexical_args={**local_args,'mode':'auto'}
+                    lexical_rows,lexical_state=indexed_search(db,alias,lexical_args,deadline)
+                    if lexical_state.get('index')!='ready':
+                        lexical_rows,lexical_state=bounded_fallback(db,alias,lexical_args,deadline,cap=per_source)
+                if mode=='semantic':
+                    rows=[]
+                    index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
+                else:
+                    rows=lexical_rows+private_rows
+                    for row in lexical_rows:row['_index']='hybrid-lexical-fallback'
+                    index_states.extend((lexical_state.get('index','unavailable'),'semantic-unavailable'))
+                    more_flags.extend((lexical_state.get('has_more',False),False))
+                    index_outcomes.extend((lexical_state.get('outcome','complete'),'incomplete'))
+            elif local_args['kinds']:
                 indexed_rows,index_state=indexed_search(db,alias,local_args,deadline)
                 if index_state.get('index')!='ready':
                     indexed_rows,index_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
@@ -253,13 +278,23 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 index_states.append(index_state.get('index','unavailable'))
                 more_flags.append(index_state.get('has_more',False))
                 index_outcomes.append(index_state.get('outcome','complete'))
+                rows.extend(private_rows)
+            else:
+                rows.extend(private_rows)
             state=dict(kb=alias,index=index_states[0] if len(set(index_states))<=1 and index_states else 'mixed' if index_states else 'ready',
                        outcome='incomplete' if 'incomplete' in index_outcomes or 'timed_out' in index_outcomes else 'complete',
-                       has_more=any(more_flags))
+                       has_more=any(more_flags),indexes=index_states)
+            if mode in {'semantic','hybrid'}:
+                state['semantic']=semantic_state
+                if mode=='hybrid':state['lexical']=lexical_state
             if 'bounded-private-scan' in index_states:
                 state['reason']='private record content uses a bounded read-only scan'
             if 'private-filter-unsupported' in index_states:
                 state['reason']='language and subject filters are unavailable for private records'
+            if 'private-semantic-unsupported' in index_states:
+                state['reason']='private record content does not support semantic retrieval'
+            if 'semantic-unavailable' in index_states:
+                state['reason']='pretrained semantic encoder unavailable'
             state.update(access='local',attempted=True,queried=True,match_count=len(rows))
             state['outcome']='incomplete' if state.get('outcome') in ('incomplete','timed_out') else 'complete_with_results' if rows else 'complete_no_match'
             states.append(state)
@@ -291,6 +326,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             item['rank_score']=candidate['_rrf']
             item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':candidate.get('matches',[]),
                                        'method':('bounded authorized private scan' if candidate.get('_index')=='bounded-private-scan' else
+                                                 'lexical fallback; semantic unavailable' if args.get('mode')=='hybrid' and candidate.get('_index')=='hybrid-lexical-fallback' else
                                                  'exact identifier or alias' if args.get('mode')=='exact' else
                                                  'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
                                                  'bounded read-only fallback'),
