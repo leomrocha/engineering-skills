@@ -12,21 +12,31 @@
      --out path/to/batches/SOURCE_ID --kb-revision COORDINATOR_REVISION
    ```
 
-   Preparation extracts only the selected source into `out/`. It creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
+   Preparation extracts only the selected source into `out/`. For a PDF, it also runs the normal page plan and cuts the initial page windows under that batch's `out/pdf/SOURCE_ID/windows/`. It returns each window's input path, output path, page range, and existing PDF agent prompt. The source PDF stays at its registered path. The code creates only the temporary page-window PDFs needed by the existing extraction workflow.
 
-2. Inspect a batch without writing to it or opening a database:
+   Preparation creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
+
+2. **Complete PDF windows.** Give each returned `pdf_windows` item to the existing agent at the path in `prompt`. The agent reads `window_file` and writes the checked JSON output to `output`. Then run:
+
+   ```sh
+   uv run --offline --no-sync python kb/build.py advance-batch-pdf --batch path/to/batches/SOURCE_ID
+   ```
+
+   The command applies the existing output checks, retries a failed window, advances each sequence, creates the next temporary windows, runs stitch and recovery, assembles the DoclingDocument, and writes passage spans. Repeat the handoff for returned `pdf_windows` or `pdf_recovery` until the batch reports `status: prepared` and `phase: prepared`. Output files and progress remain inside the worker batch directory, so workers use separate window, recovery, and extraction paths. Re-running `advance-batch-pdf` resumes from recorded PDF progress. The command writes no database.
+
+3. Inspect a batch without writing to it or opening a database:
 
    ```sh
    uv run --offline --no-sync python kb/build.py inspect-batch --batch path/to/batches/SOURCE_ID
    ```
 
-3. After a reviewer has read the source evidence, extraction manifest, span index, records, media references, language tags, evidence gaps, and conflicts, mark that batch ready:
+4. After a reviewer has read the source evidence, extraction manifest, span index, records, media references, language tags, evidence gaps, and conflicts, mark that batch ready:
 
    ```sh
    uv run --offline --no-sync python kb/build.py mark-batch-ready --batch path/to/batches/SOURCE_ID
    ```
 
-   The command validates batch identity and artifact shape. It preserves incomplete records and does not resolve evidence gaps.
+   The command validates batch identity and artifact shape. A PDF batch must contain an assembled DoclingDocument and at least one source passage span. A batch with no PDF content or an empty span map remains resumable and cannot become ready. PDF recovery gaps are copied into `review.json` for coordinator review.
 
 ## Coordinator import
 

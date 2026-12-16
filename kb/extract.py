@@ -1724,7 +1724,9 @@ def main(source_list, out_dir, extractions=None):
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
     files, documents, extracted, kept = [], {}, [], []
     for item in entries:
-        src = acquire.entry_path(source_list, item)
+        # Normalize relative parent components before a path enters the manifest. Otherwise paths.dumps() can
+        # rewrite an embedded home-directory component as `~` while leaving the prefix before it intact.
+        src = acquire.entry_path(source_list, item).resolve(strict=False)
         if item.get("status") == acquire.INVALID_SOURCE:
             log_invalid_source(out_dir, item["id"], src, item.get("reason"))
             continue
