@@ -1,6 +1,7 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
+import json
 import os
 from pathlib import Path
 import re
@@ -30,6 +31,16 @@ LEFT JOIN document_edition e USING(edition_id) LEFT JOIN source_document d USING
 FACTS = """
 SELECT fact_id, subject, predicate, object, object_kind, datatype, language, origin,
        passage_id, run_id, valid_from, valid_until FROM kb_fact"""
+
+FACTS_WITH_ANNOTATIONS = """
+SELECT fact_id, subject, predicate, object, object_kind, datatype, language, origin,
+       passage_id, run_id, valid_from, valid_until, annotations FROM kb_fact"""
+
+PUBLIC_FACT_ANNOTATION_KEYS = (
+    'confidence', 'mapping_date', 'mapping_justification', 'printed_scale', 'printed_values',
+    'punctuation_review', 'source_id', 'span_language', 'unit_status', 'view',
+)
+PUBLIC_PUNCTUATION_REVIEW_KEYS = ('location', 'readable_digits', 'unresolved')
 
 FACT_SUBJECT_FORM = """
 subject IN (
@@ -83,6 +94,41 @@ def has_subject_forms(db):
     tables = table_names(db)
     return all(table in tables and required <= {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
                for table, required in SUBJECT_FORM_COLUMNS.items())
+
+
+def public_fact_annotations(value):
+    """Return the documented public annotation fields and omit unknown or private fields."""
+    if not value:
+        return None
+    try:
+        annotations = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(annotations, dict):
+        return None
+    result = {}
+    for key in PUBLIC_FACT_ANNOTATION_KEYS:
+        if key not in annotations:
+            continue
+        item = annotations[key]
+        if key == 'punctuation_review':
+            if not isinstance(item, list):
+                continue
+            reviews = []
+            for review in item:
+                if isinstance(review, dict):
+                    reviews.append({name: review[name] for name in PUBLIC_PUNCTUATION_REVIEW_KEYS
+                                    if name in review and isinstance(review[name], str)})
+            result[key] = reviews
+        elif key == 'printed_values':
+            if isinstance(item, list) and all(isinstance(value, str) for value in item):
+                result[key] = item
+        elif key == 'confidence':
+            if type(item) in (int, float):
+                result[key] = item
+        elif isinstance(item, str):
+            result[key] = item
+    return result or None
 
 
 def capabilities(db):
@@ -206,6 +252,12 @@ def statements_with_meanings(db, rows):
 def records(db, name, args, *, alias=None, exact_id=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
+    fact_annotations_available = False
+    if search == 'facts':
+        fact_columns = {row['name'] for row in db.execute('PRAGMA table_info(kb_fact)')}
+        fact_annotations_available = 'annotations' in fact_columns
+        if fact_annotations_available:
+            sql = FACTS_WITH_ANNOTATIONS
     if name in SOURCES:
         row = db.execute(sql + ' WHERE ' + key + '=?', (args['id'],)).fetchone()
         if row is None:
@@ -250,6 +302,10 @@ def records(db, name, args, *, alias=None, exact_id=None):
 
         object_entities={}
         for fact in result:
+            if fact_annotations_available:
+                annotations = public_fact_annotations(fact.pop('annotations', None))
+                if annotations is not None:
+                    fact['annotations'] = annotations
             if fact.get('object_kind')=='entity':
                 object_entities.setdefault(fact['object'],None)
             if (fact['subject'].startswith(OCCURRENCE_PREFIX) or fact['predicate'].startswith(OCCURRENCE_PREFIX)
