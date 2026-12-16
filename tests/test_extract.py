@@ -877,6 +877,33 @@ class ExtractTest(unittest.TestCase):
         progress = json.loads((out / "pdf" / "p" / "progress.json").read_text())
         self.assertEqual(progress["sequences"]["1"]["failed_pages"], [{"page": 3, "defects": ["cut: text differs"]}])
 
+    def test_open_windows_resolves_tilde_in_serialized_pdf_path(self):
+        import pypdfium2
+        with tempfile.TemporaryDirectory(prefix="kb-tilde-pdf-", dir=Path.home()) as source_folder:
+            pdf = Path(source_folder) / "source.pdf"
+            original = [(612, 792, f"Tilde path page {n}") for n in range(1, 8)]
+            make_pdf(pdf, original)
+            original_bytes = pdf.read_bytes()
+            out = self.tmp / "tilde-out"
+            write_pdf_state(out, pdf, 7, 7)
+            plan_path = out / "pdf" / "p" / "plan.json"
+            plan = json.loads(plan_path.read_text())
+            self.assertTrue(plan["pdf"].startswith("~/"), plan["pdf"])
+            with mock.patch.object(extract, "window_differences", return_value={}):
+                [window] = extract.open_windows(out, 7)
+            document = pypdfium2.PdfDocument(str(window["window_file"]))
+            try:
+                self.assertEqual(len(document), 7)
+                for number, (_, _, expected) in enumerate(original, 1):
+                    page = document.get_page(number - 1)
+                    text = page.get_textpage()
+                    self.assertIn(expected, text.get_text_range())
+                    text.close()
+                    page.close()
+            finally:
+                document.close()
+            self.assertEqual(pdf.read_bytes(), original_bytes)
+
     def test_page_conversion_of_an_agent_output(self):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 30, 4, [{"title": "A", "level": 1, "page": 21}])

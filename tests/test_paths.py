@@ -27,6 +27,7 @@ class PortableTest(unittest.TestCase):
     def test_local_resolves_a_relative_text_from_the_root(self):
         self.assertEqual(paths.local('tmp/build-demo'), paths.ROOT / 'tmp/build-demo')
         self.assertEqual(paths.local('/var/data'), Path('/var/data'))
+        self.assertEqual(paths.local('~/project/source.pdf'), Path.home() / 'project/source.pdf')
         self.assertEqual(json.loads(paths.dumps({'a': paths.ROOT / 'kb'})), {'a': 'kb'})
 
 
