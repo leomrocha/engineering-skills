@@ -12,7 +12,7 @@ import unittest
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path.insert(0, str(KB))
-from mcp_catalog import has_subject_forms, open_catalog, records
+from mcp_catalog import catalog_dispatch, has_subject_forms, open_catalog, records
 
 
 def digest(path):
@@ -119,6 +119,72 @@ class Catalog(unittest.TestCase):
             self.assertEqual((alias['written_form'],alias['language'],alias['form_type']),('足固め','ja','variant'))
             self.assertEqual(alias['evidence']['passage_id'],'p-form')
             self.assertEqual(records(db,'facts',{'term':'足固め'})[0]['fact_id'],'fact-01')
+
+    def test_fact_search_returns_public_annotations_and_preserves_citations(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.executescript((KB/'ontology.sql').read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Test publisher','Drawing')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed','doc','1','test','https://example.test/drawing')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','Sheet 1')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) "
+                       "VALUES('p-annotated','sec',1,'Central profile','Dimension callout')")
+            annotations={
+                'printed_values':['.30','.70'],
+                'unit_status':'unknown; the source drawing states no unit for these callouts',
+                'span_language':'ja',
+                'punctuation_review':[{'location':'Upper-right plan','readable_digits':'30',
+                                       'unresolved':'Small point overlaps the printed line.',
+                                       'reviewer_email':'private@example.test'}],
+                'source_id':'SRC-01','view':'上部胴付平面','printed_scale':'縮尺 拾分之壹',
+                'mapping_justification':'manual source review','confidence':0.9,'mapping_date':'2026-12-16',
+                'author_id':'orcid:private','private_note':'do not expose','unrecognized_field':'secret',
+            }
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,datatype,language,origin,"
+                       "passage_id,annotations) VALUES('fact-public','joint:01','dimension','.30 .70','literal',"
+                       "'xsd:string',NULL,'asserted','p-annotated',?)",(json.dumps(annotations,ensure_ascii=False),))
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES('fact-empty','joint:01','label','joint','literal','asserted','p-annotated')")
+            catalog={'fixture':{'tools':['facts','passage_source']}}
+            dispatch=catalog_dispatch(catalog,None)
+            databases={'fixture':db}
+            rows=dispatch(databases,'facts',{'kb':'fixture','term':'fact-public'})['result']
+            self.assertEqual(len(rows),1)
+            hit=rows[0]
+            self.assertEqual(hit['annotations'],{
+                'confidence':0.9,'mapping_date':'2026-12-16','mapping_justification':'manual source review',
+                'printed_scale':'縮尺 拾分之壹','printed_values':['.30','.70'],
+                'punctuation_review':[{'location':'Upper-right plan','readable_digits':'30',
+                                       'unresolved':'Small point overlaps the printed line.'}],
+                'source_id':'SRC-01','span_language':'ja',
+                'unit_status':'unknown; the source drawing states no unit for these callouts',
+                'view':'上部胴付平面',
+            })
+            self.assertEqual((hit['object'],hit['datatype'],hit['passage_id']),('.30 .70','xsd:string','p-annotated'))
+            self.assertNotIn('author_id',hit['annotations'])
+            self.assertNotIn('private_note',hit['annotations'])
+            self.assertNotIn('unrecognized_field',hit['annotations'])
+            source=dispatch(databases,'passage_source',{'kb':'fixture','id':'p-annotated'})['result']
+            self.assertEqual((source['passage_id'],source['locator'],source['summary']),
+                             ('p-annotated','Central profile','Dimension callout'))
+            unannotated,=dispatch(databases,'facts',{'kb':'fixture','term':'fact-empty'})['result']
+            self.assertNotIn('annotations',unannotated)
+            self.assertEqual(unannotated['passage_id'],'p-annotated')
+
+    def test_fact_search_keeps_legacy_schema_without_annotations_column(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.executescript((KB/'ontology.sql').read_text())
+            db.create_function('as_of_date',0,lambda:'2026-12-16',deterministic=True)
+            db.execute('ALTER TABLE kb_fact DROP COLUMN annotations')
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES('fact-legacy','legacy:subject','label','legacy','literal','asserted','source')")
+            hit,=records(db,'facts',{'term':'fact-legacy'})
+            self.assertEqual((hit['fact_id'],hit['object']),('fact-legacy','legacy'))
+            self.assertNotIn('annotations',hit)
 
     def test_statement_search_accepts_exact_alias_without_a_type_axiom(self):
         with closing(sqlite3.connect(':memory:')) as db:
