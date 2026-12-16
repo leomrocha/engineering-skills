@@ -160,10 +160,21 @@ console.log(JSON.stringify({image,audio,video,pdf,external_requests:external.len
 """
 
 
+def browser_executable():
+    configured=os.getenv('CHROMIUM')
+    if configured:return configured
+    candidates=sorted(Path.home().glob('.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell'))
+    if candidates:return str(candidates[-1])
+    for name in ('chromium','chromium-browser','google-chrome','chrome-headless-shell'):
+        found=shutil.which(name)
+        if found:return found
+    return None
+
+
 def main():
-    chromium=os.getenv('CHROMIUM') or '/home/leo/.cache/ms-playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell'
+    chromium=browser_executable()
     node=shutil.which('node');ffmpeg=shutil.which('ffmpeg')
-    if not Path(chromium).exists() or not node or not ffmpeg:raise SystemExit('Existing Chromium, Node.js and ffmpeg runtimes are required; this script installs nothing.')
+    if not chromium or not Path(chromium).exists() or not node or not ffmpeg:raise SystemExit('Existing Chromium, Node.js and ffmpeg runtimes are required; this script installs nothing.')
     with tempfile.TemporaryDirectory(prefix='media-ui-fixture-') as tmp:
         root=Path(tmp);media=root/'media';media.mkdir()
         (media/'image.png').write_bytes(png_fixture());(media/'drawing.pdf').write_bytes(pdf_fixture());wav_fixture(media/'audio.wav')
