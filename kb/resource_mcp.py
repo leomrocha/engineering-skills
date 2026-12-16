@@ -23,7 +23,8 @@ SCHEMAS={
 
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
-               'facts': ('object', dict), 'history': ('boolean', bool), 'sources': ('array', list)}
+               'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
+               'sources': ('array', list), 'kinds': ('array', list)}
 TEXT = ('string', str)
 
 
@@ -31,8 +32,9 @@ def tools_list(schemas=SCHEMAS):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
-        if 'sources' in props:
-            props['sources']['items']={'type':'string'}
+        for key in ('sources','kinds'):
+            if key in props:
+                props[key]['items']={'type':'string'}
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
                           additionalProperties=False,required=required.split()),
                           annotations=dict(readOnlyHint=True,openWorldHint=False)))
@@ -47,8 +49,8 @@ def validate_arguments(name, args, schemas):
         expected = FIELD_TYPES.get(key, TEXT)[1]
         if type(value) is not expected:
             raise ValueError('invalid type for ' + key)
-        if key=='sources' and any(type(item) is not str or not item.strip() for item in value):
-            raise ValueError('sources must contain nonempty names')
+        if key in {'sources','kinds'} and any(type(item) is not str or not item.strip() for item in value):
+            raise ValueError(key+' must contain nonempty strings')
 
 
 def tool_result(data):

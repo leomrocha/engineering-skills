@@ -2,6 +2,7 @@
 from collections import deque
 import sqlite3
 import time
+import re
 
 from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
@@ -69,6 +70,8 @@ def resolve(key, databases, dispatch, records):
         if len(values)!=1:
             raise ValueError('exact fact identity unavailable or ambiguous')
         return values[0]
+    if kind=='private':
+        return dispatch(databases,'private_record_exact',dict(kb=alias,id=ident,revision=revision))['result']
     tool = {'statement':'statement_source','passage':'passage_source','resource':'get'}[kind]
     args = dict(kb=alias,id=ident)
     if revision is not None:
@@ -88,6 +91,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     def expired():
         return deadline[0] is not None and time.monotonic() > deadline[0]
 
+    if 'page_size' in args:
+        return search_bounded(databases,catalog,args,dispatch,records,providers,observe)
     if args.get('sources'):
         return search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
     connections = list({id(db): db for db in databases.values()}.values())
@@ -98,6 +103,136 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     finally:
         for db in connections:
             db.set_progress_handler(None, 0)
+
+
+def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
+    """Search with a bounded page, then hydrate and expand only that page."""
+    from search_index import MAX_PAGE, bounded_fallback, search as indexed_search
+
+    page_size=args['page_size'];offset=args.get('offset',0)
+    if type(page_size) is not int or not 1<=page_size<=100:
+        raise ValueError('page_size must be an integer from 1 to 100')
+    if type(offset) is not int or not 0<=offset<=400:
+        raise ValueError('offset must be an integer from 0 to 400')
+    term=args.get('term','')
+    if not isinstance(term,str) or len(term)>512:
+        raise ValueError('term must be a string of at most 512 characters')
+    mode=args.get('mode','auto')
+    if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
+        raise ValueError('unsupported search mode')
+    requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
+    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private'} for kind in requested_kinds):
+        raise ValueError('unsupported search kind')
+    language=args.get('language')
+    if language is not None and (not isinstance(language,str) or len(language)>63 or
+            not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
+        raise ValueError('language must be a BCP 47 language tag')
+    if args.get('subject') is not None and (not isinstance(args['subject'],str) or len(args['subject'])>256):
+        raise ValueError('subject must be a string of at most 256 characters')
+    requested=list(args.get('sources',[]))
+    selected=requested or list(catalog)
+    deadline=time.monotonic()+SEARCH_SECONDS
+    per_source=min(MAX_PAGE,offset+page_size+1)
+    candidates=[];states=[]
+    for alias in selected:
+        info=catalog.get(alias,{})
+        if alias not in databases:
+            states.append(dict(kb=alias,outcome='unavailable',match_count=0,
+                               reason=info.get('error','unknown KB alias')))
+            continue
+        db=databases[alias]
+        if time.monotonic()>=deadline:
+            states.append(dict(kb=alias,outcome='incomplete',match_count=0,reason='search deadline reached'))
+            continue
+        supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
+        local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported)}
+        if requested_kinds is not None:
+            local_args['kinds']=sorted(supported.intersection(requested_kinds))
+        try:
+            rows=[];index_states=[];more_flags=[];index_outcomes=[]
+            private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
+            if private_requested and (args.get('language') or args.get('subject')):
+                index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
+            elif private_requested:
+                private_args={**local_args,'limit':per_source+1}
+                db.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
+                try:
+                    private_rows=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
+                finally:
+                    db.set_progress_handler(None,0)
+                private_more=len(private_rows)>per_source
+                rows.extend(dict(kind='private',id=r['record_id'],revision=r['revision'],score=0.0,_index='bounded-private-scan',
+                                 matches=['bounded-private-scan'],fields={'title':'','body':'','alias':'','subject':''})
+                            for r in private_rows[:per_source])
+                index_states.append('bounded-private-scan');more_flags.append(private_more);index_outcomes.append('complete')
+            if local_args['kinds']:
+                indexed_rows,index_state=indexed_search(db,alias,local_args,deadline)
+                if index_state.get('index')!='ready':
+                    indexed_rows,index_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
+                for row in indexed_rows:
+                    row['_index']=index_state.get('index')
+                rows.extend(indexed_rows)
+                index_states.append(index_state.get('index','unavailable'))
+                more_flags.append(index_state.get('has_more',False))
+                index_outcomes.append(index_state.get('outcome','complete'))
+            state=dict(kb=alias,index=index_states[0] if len(set(index_states))<=1 and index_states else 'mixed' if index_states else 'ready',
+                       outcome='incomplete' if 'incomplete' in index_outcomes or 'timed_out' in index_outcomes else 'complete',
+                       has_more=any(more_flags))
+            if 'bounded-private-scan' in index_states:
+                state['reason']='private record content uses a bounded read-only scan'
+            if 'private-filter-unsupported' in index_states:
+                state['reason']='language and subject filters are unavailable for private records'
+            state.update(access='local',attempted=True,queried=True,match_count=len(rows))
+            state['outcome']='incomplete' if state.get('outcome') in ('incomplete','timed_out') else 'complete_with_results' if rows else 'complete_no_match'
+            states.append(state)
+            rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
+            for rank,row in enumerate(rows,1):
+                row['_kb']=alias;row['_local_rank']=rank
+                candidates.append(row)
+        except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
+            states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,
+                               outcome='incomplete',index='unavailable',reason=str(exc)))
+    # Rank fusion combines source-local BM25 ranks without comparing BM25 magnitudes from different corpora.
+    for item in candidates:
+        item['_rrf']=1.0/(60+item['_local_rank'])
+    candidates.sort(key=lambda r:(-r['_rrf'],r['score'],r['_kb'],r['kind'],str(r['id']),r['revision'] or 0))
+    has_more=len(candidates)>offset+page_size or any(s.get('has_more') for s in states)
+    page=candidates[offset:offset+page_size]
+    known={};matches=[];hydrate_gaps=[]
+    for candidate in page:
+        key=(candidate['_kb'],candidate['kind'],candidate['id'],candidate.get('revision'))
+        try:
+            connections=list({id(db):db for db in databases.values()}.values())
+            for connection in connections:
+                connection.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
+            record=resolve(key,databases,dispatch,records)
+            for connection in connections:
+                connection.set_progress_handler(None,0)
+            item=shaped(key,record)
+            item['bm25']=candidate['score']
+            item['rank_score']=candidate['_rrf']
+            item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':candidate.get('matches',[]),
+                                       'method':('bounded authorized private scan' if candidate.get('_index')=='bounded-private-scan' else
+                                                 'exact identifier or alias' if args.get('mode')=='exact' else
+                                                 'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
+                                                 'bounded read-only fallback'),
+                                       'source_rank':candidate['_local_rank']}
+            matches.append(item);known[key]=record
+        except ERRORS as exc:
+            for connection in locals().get('connections',[]):
+                connection.set_progress_handler(None,0)
+            hydrate_gaps.append(dict(kb=key[0],kind=key[1],id=key[2],reason=str(exc)))
+    resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
+    linked,links=expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=200,
+                        max_edges=500,deadline=deadline)
+    complete=all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
+        edge['outcome']=='resolved' for edge in links)
+    result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
+                skipped=[],outcome='complete' if complete else 'incomplete',
+                page=dict(offset=offset,page_size=page_size,has_more=has_more,
+                          next_offset=offset+len(page) if has_more else None))
+    if hydrate_gaps: result['gaps']=hydrate_gaps
+    return result
 
 
 def interrupted(error):
@@ -201,12 +336,18 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
                 skipped=[], outcome='complete' if complete else 'incomplete')
 
 
-def expand(databases,dispatch,records,resource_sources,known,observe):
+def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=None,max_edges=None,deadline=None):
     queue, links = deque(known), []
     if observe and queue:
         observe('Follow stored links', origins=len(queue))
     expanded = []
     while queue:
+        if deadline is not None and time.monotonic()>=deadline:
+            links.append(dict(outcome='incomplete',reason='interactive request deadline reached'))
+            break
+        if max_nodes is not None and len(known)>=max_nodes:
+            links.append(dict(outcome='incomplete',reason='interactive link expansion limit reached'))
+            break
         key = queue.popleft()
         record = known[key]
         try:
@@ -215,6 +356,9 @@ def expand(databases,dispatch,records,resource_sources,known,observe):
             else:
                 edges = ((relation,target,None) for relation,target in targets(databases[key[0]],key,record))
             for relation,target,error in edges:
+                if max_edges is not None and len(links)>=max_edges:
+                    links.append(dict(outcome='incomplete',reason='interactive link edge limit reached'))
+                    return expanded,links
                 link = dict(source=key,relation=relation,target=target)
                 links.append(link)
                 if error:

@@ -1,0 +1,66 @@
+# SQLite indexed knowledge-base search backend
+
+Observation date: 2026-12-16. Actual implementation model: `gpt-6-luna`.
+
+## Storage and index refresh
+
+The MCP and HTTP catalog servers open canonical SQLite knowledge bases in read-only mode. The server validates each source, commits its discovery read transaction, and releases the source transaction before serving requests. The server never creates or updates a search index.
+
+The offline builder reads each source with SQLite `mode=ro` and writes a disposable SQLite FTS5 sidecar. The default sidecar path is `$XDG_CACHE_HOME/engineering-skills/kb-search/<24-hex-source-path-hash>.sqlite3`; when `XDG_CACHE_HOME` is absent, the builder uses `$HOME/.cache/engineering-skills/kb-search/`. The sidecar stores record IDs, revisions, language and subject filters, searchable text fields, term aliases, an FTS5 token index and an FTS5 trigram index. It does not store canonical records or evidence graphs.
+
+Run the builder from the repository root:
+
+```sh
+uv run --offline --no-sync python -B kb/search_index.py build --db PATH_TO_KNOWLEDGE_BASE.sqlite3
+```
+
+Supply `--index PATH_TO_SIDECAR.sqlite3` to select a sidecar path. The builder compares the source file identity, size, modification time, WAL metadata and SQLite schema version. An unchanged source returns `status=current` without scanning record content. A changed source triggers an offline comparison of search documents; the builder updates changed documents, removes deleted documents, refreshes the autocomplete term table and marks the sidecar current only when the source fingerprint stays stable through the build. The builder never writes the source database.
+
+The server checks the sidecar version and source fingerprint before an indexed search. A missing, stale or unavailable sidecar produces a per-source index status and starts a bounded read-only fallback. The fallback obeys the request deadline and result cap; the server reports `index=bounded-readonly-fallback`, so callers can distinguish fallback search from indexed search. The server does not silently return an empty result after an index error.
+
+## Search request fields
+
+Calls to `search_kbs` without `page_size` keep the existing exhaustive behavior. Interactive callers add `page_size` to use indexed bounded search. `page_size` accepts 1–100 results; `offset` accepts 0–400. The response includes `page.offset`, `page.page_size`, `page.has_more` and `page.next_offset`. Callers pass `page.next_offset` as `offset` on the next request.
+
+Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `kinds` (an array), `language` (a BCP 47 language tag) and `subject` (a subject ID or indexed subject label). The sidecar indexes `statement`, `passage`, `fact` and `resource` records. Authorized `private` records use a deadline-limited literal substring candidate scan, reported as `index=bounded-private-scan`; the server hydrates stored references only for returned page entries. Private records do not use FTS5 modes, language or subject filters. The server intersects requested kinds with record kinds supported by each source.
+
+The `mode` field accepts:
+
+- `auto`: all query tokens must match; a query surrounded by quotes uses phrase matching.
+- `exact`: match an exact record identifier or authored term alias.
+- `phrase`: match the ordered phrase.
+- `prefix`: match query-token prefixes.
+- `substring`: match indexed three-character substrings; shorter terms return no trigram match.
+- `wildcard`: apply `*` and `?` within terms after the trigram index narrows candidates; a literal run of at least three characters is required.
+- `typo`: use overlapping trigram candidates and BM25 order for loose typo retrieval. This mode favors candidate recall and can return false positives.
+
+SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. The server combines source-local ranks with reciprocal-rank fusion; it does not compare BM25 magnitudes from separate databases. Stable ties use source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
+
+The `search_autocomplete` tool accepts `term`, optional `sources` and `limit` (1–20). It returns vocabulary-prefix suggestions and per-source index status. If the sidecar is unavailable, the tool uses the source's term-alias table for bounded fallback suggestions.
+
+## Deadlines and record expansion
+
+Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires. The server selects a bounded candidate page before hydrating full records. It follows links only for page results, with at most 200 expanded records and 500 link edges. The link expansion stops when the request deadline expires and reports an incomplete link outcome.
+
+## Verification
+
+Run focused search regressions from the repository root:
+
+```sh
+PYTHONPATH=tests uv run --offline --no-sync python -B -m unittest -v \
+  test_search_index test_multi_kb_search test_search_kbs_time_limit \
+  test_mcp_catalog test_kb_search_benchmark
+```
+
+The offline benchmark `benchmarks/kb_search.py` compares substring scans with SQLite FTS5 on generated corpora. A future target-scale performance run should report index-build time, incremental refresh time, sidecar bytes, query p50/p95, indexed-result recall@k and fallback status at 1 million and 10 million rows. The benchmark does not measure source-specific relevance or linked-record hydration.
+
+Run the existing comparison benchmark at 1 million rows with:
+
+```sh
+uv run --offline --no-sync python -B benchmarks/kb_search.py \
+  --synthetic-rows 1000000 --mode both --rebuild-synthetic \
+  --synthetic-db tmp/kb-search-benchmark/synthetic-1m.sqlite3 \
+  --out tmp/kb-search-benchmark/result-1m.json
+```
+
+Run it again with `--synthetic-rows 10000000` and a distinct database/output path for 10 million rows. The benchmark measures its own scan and FTS5 fixture. It does not exercise sidecar build, the `search_kbs` page API, source filters or result hydration.
