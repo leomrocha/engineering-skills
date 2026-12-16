@@ -7,7 +7,9 @@ Commands (JSON output):
       List candidate terms of FILE for named entity recognition. Method 'parser': HTML <dfn>, <dt> and <abbr title>
       elements, and RDF/XML labels (rdfs:label, skos:prefLabel, skos:altLabel). Method 'statistical': word
       sequences of 1 to 4 words (one word only with a hyphen) that occur at least N times (default 3), with no
-      stop word at either end. With --db, terms that are lexical forms of DB are left out.
+      stop word at either end. Method 'japanese-ngram': overlapping 2-to-6-character Japanese-script candidates
+      in spans tagged ja that occur at least N times. Candidates keep the language of their Docling span. This
+      method does not segment Japanese text into lexical words. With --db, terms that are lexical forms of DB are left out.
       With --db, a form decision of DB removes a term with the same normalized string and the same language, when
       the decision names no document or names DOC. Without --document, only a decision that names no document
       removes a term.
@@ -31,7 +33,7 @@ Commands (JSON output):
   support FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-words N] [--min-share S] [--as-of DATE]
           [--document ID]
       Citation check. For each current meaning that cites a mapped passage, report the span when it holds fewer than N
-      words after its heading line (default 25), when it is a listing (front matter, table of contents, index,
+      length units after its heading line (default 25; Latin word tokens and Japanese-script characters), when it is a listing (front matter, table of contents, index,
       references), when it holds none of the forms of the meaning, or when it holds less than the share S
       (default 0.3) of the content words of the definition. Key findings lists these records.
       Fields: meaning_id, passage_id, key, words, form_found, listing, content_share.
@@ -42,7 +44,8 @@ Commands (JSON output):
       else ALL_CHECKED. The document is --document ID, else each document of the passages that MAP names.
   cut FILE [--format F] [--heading REGEX]
       List the spans of FILE. A span starts at a heading and ends before the next heading.
-      Fields: ordinal, level, locator (heading text), anchor (HTML id or null), key, start, end, span_sha256.
+      Fields: ordinal, level, locator (heading text), anchor (HTML id or null), key, start, end, span_sha256 and
+      language when Docling metadata supplies source__language.
       key is the anchor, else the locator; the n-th span (n > 1) with the same locator and no anchor has the key
       'LOCATOR #n', as in `ontology.py compare-editions`.
   map FILE --prefix PREFIX [--format F] [--heading REGEX]
@@ -138,6 +141,8 @@ STOP = set("""a an and are as at be been but by can do does each for from has ha
 of on one or other shall should so such than that the their then there these this those to two was were what when where
 which while who will with within without would we you our also more most only same some any all both between""".split())
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*")
+JAPANESE_RUN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]+")
+JAPANESE_CHAR = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 
 BLOCK = {'p', 'li', 'tr', 'dt', 'dd', 'br', 'div', 'pre', 'section', 'table', 'ul', 'ol', 'dl', 'blockquote',
          'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th', 'caption', 'figcaption'}
@@ -292,14 +297,17 @@ def normalize_docling(source):
             continue
         locator = getattr(item.meta, LOCATOR_META, None) if getattr(item, 'meta', None) is not None else None
         locator = locator if isinstance(locator, str) and locator.strip() else None
+        language = getattr(item.meta, 'source__language', None) if getattr(item, 'meta', None) is not None else None
+        language = language.strip() if isinstance(language, str) and language.strip() else None
         if item.label.value in ('section_header', 'title'):
             level = 1 if item.label.value == 'title' else max(int(getattr(item, 'level', 1) or 1), 1) + 1
             locator = locator or (f'{item.self_ref} p.{page}' if page else item.self_ref)
             marks.append(dict(level=level, anchor=item.self_ref, line=len(lines), page=page or None,
-                              locator=locator))
+                              locator=locator, language=language))
         elif locator and not isinstance(item, TableItem):
             # A text item with a locator (a paragraph of a .txt file, kb/extract.py text_document) starts a span.
-            marks.append(dict(level=1, anchor=item.self_ref, line=len(lines), page=page or None, locator=locator))
+            marks.append(dict(level=1, anchor=item.self_ref, line=len(lines), page=page or None, locator=locator,
+                              language=language))
         lines += body
     return '\n'.join(lines) + '\n', marks
 
@@ -350,6 +358,8 @@ def _spans(path, fmt=None, heading=None):
                         start=start, end=end, span_sha256=hashlib.sha256(span.encode()).hexdigest()))
         if mark.get('page'):
             out[-1]['page'] = mark['page']
+        if mark.get('language'):
+            out[-1]['language'] = mark['language']
         bound_of.append(i)
     return text, out, bound_of
 
@@ -460,6 +470,38 @@ def _grams(text, longest=4):
     return grams
 
 
+def _japanese_grams(text, longest=6):
+    """Overlapping 2-to-`longest` character candidates from Japanese-script runs, with text offsets."""
+    grams = {}
+    for run in JAPANESE_RUN.finditer(text):
+        value = run.group()
+        for size in range(2, min(longest, len(value)) + 1):
+            for start in range(len(value) - size + 1):
+                term = value[start:start + size]
+                item = grams.setdefault(term, dict(count=0, offsets=[]))
+                item['count'] += 1
+                if len(item['offsets']) < 1000:
+                    item['offsets'].append(run.start() + start)
+    return grams
+
+
+def _language_base(language):
+    return (language or UNDETERMINED).replace('_', '-').split('-', 1)[0].casefold()
+
+
+def _support_word_count(text):
+    """Count Latin words and Japanese-script characters for span-length checks."""
+    return len(_words(text)) + sum(1 for char in text if JAPANESE_CHAR.fullmatch(char))
+
+
+def _form_in_text(text, form):
+    """Match an English word form by word boundary and a Japanese-script form by exact substring."""
+    if JAPANESE_RUN.search(form):
+        return form in text
+    words = _words(form)
+    return bool(words) and ' ' + ' '.join(words) + ' ' in ' ' + ' '.join(_words(text)) + ' '
+
+
 def ngrams(text, min_count=3, longest=4):
     """Word sequences of 1 to `longest` words that occur at least min_count times, case folded.
 
@@ -530,22 +572,45 @@ def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=N
                 if tag in LABELS:
                     add(value, lang or language, 'parser', span=by_anchor.get(about))
     grams = _grams(text)
+    japanese_grams = _japanese_grams(text)
     listing = {n for n, span in enumerate(items) if is_listing(text[span['start']:span['end']], span['locator'])}
-    for gram, data in grams.items():
-        if data['count'] >= min_count:
-            item = add(gram, language, 'statistical', data['count'])
-            if item and item['ordinal'] is None:
-                per_span = {}
-                for o in data['offsets']:
-                    n = bisect.bisect_right(starts, o) - 1
-                    per_span[n] = per_span.get(n, 0) + 1
-                place(item, min(per_span, key=lambda n: (n in listing, -per_span[n], n)))
+    term_stats = {}
+    for source, method in ((grams, 'statistical'), (japanese_grams, 'japanese-ngram')):
+        for gram, data in source.items():
+            by_language = {}
+            for offset in data['offsets']:
+                n = bisect.bisect_right(starts, offset) - 1
+                if not 0 <= n < len(items):
+                    continue
+                lang = items[n].get('language') or language or UNDETERMINED
+                japanese = _language_base(lang) == 'ja'
+                if (method == 'japanese-ngram') != japanese:
+                    continue
+                key = (n, lang)
+                by_language.setdefault(key, []).append(offset)
+            offsets_by_language = {}
+            for (n, lang), offsets in by_language.items():
+                offsets_by_language.setdefault(lang, []).extend((n, offset) for offset in offsets)
+            for lang, values in offsets_by_language.items():
+                if len(values) < min_count:
+                    continue
+                item = add(gram, lang, method, len(values))
+                if item and item['ordinal'] is None:
+                    per_span = {}
+                    for n, _ in values:
+                        per_span[n] = per_span.get(n, 0) + 1
+                    place(item, min(per_span, key=lambda n: (n in listing, -per_span[n], n)))
+                stat = term_stats.setdefault((gram.casefold(), lang), dict(offsets=set(), spans=set(), count=0))
+                stat['offsets'].update(offset for _, offset in values)
+                stat['spans'].update(n for n, _ in values)
+                stat['count'] += len(values)
     alone = _alone(grams, min_count)
     for item in found.values():
+        stat = term_stats.get((item['term'].casefold(), item['language']))
         data = grams.get(item['term'].casefold())
-        if data:
-            item['spans'] = len({bisect.bisect_right(starts, o) for o in data['offsets']})
-            item['alone'] = alone.get(item['term'].casefold(), 0)
+        if stat:
+            item['spans'] = len(stat['spans'])
+            item['alone'] = alone.get(item['term'].casefold(), 0) if item['method'] != 'japanese-ngram' else None
         item['noise'] = noise(item['term'], data['count'] if data else 0, data['adjacent'] if data else 0)
         item['listing'] = item['ordinal'] is not None and item['ordinal'] in listing
     known, decided = set(), set()
@@ -915,14 +980,18 @@ def support(path, db, mapping, fmt=None, heading=None, min_words=25, min_share=0
             continue
         raw = text[item['start']:item['end']]
         body = raw.split('\n', 1)[1] if '\n' in raw else ''
-        words = len(_words(body))
+        words = _support_word_count(body)
         span_words = set(_words(raw))
-        haystack = ' ' + ' '.join(_words(raw)) + ' '
         listing = is_listing(raw, item['locator'])
         for meaning, definition in meanings[passage]:
-            forms = [w for w, in db.execute('SELECT f.written_form FROM kb_meaning_form mf JOIN kb_lexical_form f USING(form_id) '
-                                            'WHERE mf.meaning_id=?', (meaning,))]
-            found = any(' ' + ' '.join(_words(f)) + ' ' in haystack for f in forms if _words(f))
+            forms = db.execute('SELECT f.written_form,f.language FROM kb_meaning_form mf '
+                               'JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?', (meaning,)).fetchall()
+            source_language = item.get('language')
+            forms = [(form, form_language) for form, form_language in forms if not source_language or
+                     _language_base(source_language) == 'und' or not form_language or
+                     _language_base(form_language) == 'und' or
+                     _language_base(source_language) == _language_base(form_language)]
+            found = any(_form_in_text(raw, form) for form, _ in forms)
             share = content_share(definition, span_words)
             if words < min_words or listing or (forms and not found) or share < min_share:
                 out.append(dict(meaning_id=meaning, passage_id=passage, key=item['key'], words=words, form_found=found,

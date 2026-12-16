@@ -6,7 +6,9 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
@@ -195,6 +197,62 @@ class Terms(unittest.TestCase):
                          [('https://example.org/onto', 'onto'), ('https://example.org/onto#Part', 'Part')])
         found = {(t['term'], t['language'], t['method']) for t in passages.terms(path)}
         self.assertIn(('temporal part', 'en', 'parser'), found)
+
+    def test_japanese_and_english_terms_keep_docling_span_language_and_passage(self):
+        docling = ModuleType('docling_core.types.doc')
+        docling.TableItem = type('TableItem', (), {})
+        packages = {'docling_core': ModuleType('docling_core'), 'docling_core.types': ModuleType('docling_core.types'),
+                    'docling_core.types.doc': docling}
+        def item(index, label, text, language, locator=None):
+            return SimpleNamespace(self_ref=f'#/texts/{index}', label=SimpleNamespace(value=label), text=text,
+                                   level=1, prov=[], meta=SimpleNamespace(source__language=language,
+                                                                          source__locator=locator))
+        doc_items = [
+            item(0, 'title', '日本語資料', 'ja'),
+            item(1, 'text', '渡りあご 足固め mm mm.', 'ja'),
+            item(2, 'section_header', 'English abstract', 'en', 'English abstract p.1'),
+            item(3, 'text', 'Early-modern clan documents describe early-modern clan documents and early-modern clan documents.', 'en'),
+            item(4, 'section_header', '日本語本文', 'ja', 'Japanese body p.2'),
+            item(5, 'text', ('渡りあごと足固めを記録する。' * 4) + '寸法 12 mm を記す。', 'ja'),
+        ]
+        path = self.write('mixed.json', '{}')
+        with mock.patch.dict(sys.modules, packages), mock.patch.object(passages, '_docling_items',
+                                                                        return_value=[(x, 1) for x in doc_items]):
+            found = passages.terms(path, 'docling', min_count=3, language='ja')
+        terms = {(item['term'], item['language']): item for item in found}
+        for term in ('渡りあご', '足固め'):
+            self.assertIn((term, 'ja'), terms)
+            self.assertEqual(terms[(term, 'ja')]['key'], '#/texts/4')
+        self.assertIn(('early-modern clan documents', 'en'), terms)
+        self.assertNotIn(('early-modern clan documents', 'ja'), terms)
+        self.assertFalse(any(value == 'mm mm' and language == 'ja' for value, language in terms))
+
+    def test_support_matches_japanese_forms_under_their_span_language(self):
+        docling = ModuleType('docling_core.types.doc')
+        docling.TableItem = type('TableItem', (), {})
+        packages = {'docling_core': ModuleType('docling_core'), 'docling_core.types': ModuleType('docling_core.types'),
+                    'docling_core.types.doc': docling}
+        header = SimpleNamespace(self_ref='#/texts/0', label=SimpleNamespace(value='section_header'),
+                                 text='Japanese passage', level=1, prov=[],
+                                 meta=SimpleNamespace(source__language='ja', source__locator='p.1'))
+        body = SimpleNamespace(self_ref='#/texts/1', label=SimpleNamespace(value='text'),
+                               text='渡りあごと足固めを説明する日本語本文を十分な長さで記録しており、形と接合の説明を続けます。',
+                               level=1, prov=[], meta=SimpleNamespace(source__language='ja', source__locator=None))
+        path = self.write('japanese.json', '{}')
+        db = sqlite3.connect(':memory:')
+        db.executescript("""
+CREATE TABLE kb_lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+CREATE TABLE kb_meaning(meaning_id TEXT, definition TEXT, passage_id TEXT, valid_until TEXT);
+CREATE TABLE kb_meaning_form(meaning_id TEXT, form_id TEXT);
+INSERT INTO kb_lexical_form VALUES('ja','渡りあご','ja');
+INSERT INTO kb_meaning VALUES('m-ja','渡りあご','psg:ja',NULL);
+INSERT INTO kb_meaning_form VALUES('m-ja','ja');
+""")
+        with mock.patch.dict(sys.modules, packages), mock.patch.object(passages, '_docling_items',
+                                                                        return_value=[(header, 1), (body, 1)]):
+            out = passages.support(path, db, {'#/texts/0': 'psg:ja'}, fmt='docling', min_words=25, as_of=AS_OF)
+        self.assertEqual(out['findings'], [])
+        self.assertEqual((out['status'], out['checked'], out['findings_count']), ('ALL_CHECKED', 1, 0))
 
     def test_find_turns_candidate_terms_into_open_occurrences(self):
         path = self.write('g.html', GLOSSARY)
