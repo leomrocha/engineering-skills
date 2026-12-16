@@ -156,7 +156,69 @@ def _batch_output_hashes(out, extracted):
     return hashes
 
 
-def prepare_batch(source_list, source_id, out, kb_revision):
+def parse_pdf_pages(value):
+    """Parse one inclusive physical page range written START-END."""
+    match = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*", str(value or ""))
+    if not match:
+        raise ValueError("PDF pages must use one inclusive physical page range, for example 94-96")
+    first, last = map(int, match.groups())
+    if first < 1 or last < first:
+        raise ValueError("PDF page range must start at page 1 or later and end at or after its start")
+    return first, last
+
+
+def _page_ranges(pages):
+    values = sorted(set(pages))
+    ranges = []
+    for page in values:
+        if ranges and page == ranges[-1][1] + 1:
+            ranges[-1][1] = page
+        else:
+            ranges.append([page, page])
+    return ranges
+
+
+def pdf_coverage(out, source_id):
+    """Return selected, inspected, unreadable, deferred and pending physical page ranges for one PDF."""
+    import extract
+    folder = extract.pdf_folder(out, source_id)
+    plan = extract.read_json(folder / "plan.json")
+    progress = extract.read_progress(folder, plan)
+    total = set(range(1, plan["pages"] + 1))
+    selected = {page for first, last in (plan.get("page_ranges") or [[1, plan["pages"]]])
+                for page in range(first, last + 1)}
+    inspected, unreadable = set(), set()
+    for part in plan["sequences"]:
+        state = progress["sequences"][str(part["sequence"])]
+        unreadable.update(row["page"] for row in state.get("failed_pages", []))
+        for accepted in state.get("accepted", []):
+            output = extract.read_output(accepted)
+            pages = {page for kind in extract.ITEM_LISTS for item in output.get(kind, [])
+                     for page in extract.item_pages(item)}
+            pages.update(page for page in output.get("empty_pages", []) if type(page) is int)
+            end_page = output.get("end", {}).get("page")
+            start_page = accepted.get("start_page")
+            if type(start_page) is int and type(end_page) is int:
+                pages.update(range(start_page, end_page + 1))
+            inspected.update(pages & selected)
+    recovery = extract.recovery_state(out, source_id)
+    if recovery and not recovery.get("defects"):
+        recovery_input = extract.recovery_input(out, source_id)
+        recovered = extract.recovery_to_original(extract.read_json(recovery["output"]), recovery_input)
+        recovered_pages = {page for kind in extract.ITEM_LISTS for item in recovered.get(kind, [])
+                           for page in extract.item_pages(item)}
+        recovered_pages.update(page for page in recovered.get("empty_pages", []) if type(page) is int)
+        inspected.update(recovered_pages & selected)
+        unreadable.difference_update(recovered_pages)
+    deferred = total - selected
+    pending = selected - inspected - unreadable
+    return {"status": "PARTIAL" if deferred or unreadable or pending else "COMPLETE",
+            "total_pages": plan["pages"], "selected": _page_ranges(selected),
+            "inspected": _page_ranges(inspected), "unreadable": _page_ranges(unreadable & selected),
+            "deferred": _page_ranges(deferred), "pending": _page_ranges(pending)}
+
+
+def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     """Prepare one independently resumable source batch; never write to the source register or a KB database."""
     source_list = Path(source_list).resolve(strict=True)
     root = Path(out).absolute()
@@ -223,8 +285,21 @@ def prepare_batch(source_list, source_id, out, kb_revision):
     if not review_path.exists():
         _batch_write(review_path, {'language_tags': {}, 'evidence_gaps': [], 'conflicts': []})
     if manifest.get('phase') == 'pdf' and manifest.get('status') == 'awaiting-pdf':
+        if pdf_pages:
+            first, last = parse_pdf_pages(pdf_pages)
+            import extract
+            current = extract.read_json(extract.pdf_folder(root / manifest['out'], source_id) / 'plan.json')
+            if current.get('page_ranges') != [[first, last]]:
+                raise ValueError('finish the current PDF selection and use extend-batch-pdf to widen its page range')
         return inspect_batch(root)
     if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete'):
+        if pdf_pages:
+            first, last = parse_pdf_pages(pdf_pages)
+            import extract
+            plan_path = extract.pdf_folder(root / manifest['out'], source_id) / 'plan.json'
+            current = extract.read_json(plan_path) if plan_path.is_file() else {}
+            if current.get('page_ranges') != [[first, last]]:
+                raise ValueError('use extend-batch-pdf to widen a prepared PDF page selection')
         return inspect_batch(root)
     import extract
     extraction_manifest = out_dir / 'manifest.json'
@@ -245,8 +320,18 @@ def prepare_batch(source_list, source_id, out, kb_revision):
     extract.main(one_source_list, out_dir)
     # PDFs use the existing per-window agent handoff before a span map can be built.
     extracted = next((item for item in extract.read_manifest(out_dir)['files'] if item['id'] == source_id), None)
+    if pdf_pages and (not extracted or not extracted.get('pdf')):
+        raise ValueError('--pdf-pages requires a PDF source')
     if extracted and extracted.get('pdf') and not extracted.get('docling'):
-        extract.plan(out_dir)
+        selected_pages = [parse_pdf_pages(pdf_pages)] if pdf_pages else None
+        if selected_pages:
+            if selected_pages[0][1] > extracted['pdf']['pages']:
+                raise ValueError(f"PDF page range ends after the source's last physical page {extracted['pdf']['pages']}")
+            extraction_manifest = extract.read_manifest(out_dir)
+            selected_entry = next(item for item in extraction_manifest['files'] if item['id'] == source_id)
+            selected_entry['pdf_page_selection'] = True
+            extract.write_json(out_dir / 'manifest.json', extraction_manifest, 2)
+        extract.plan(out_dir, page_ranges=selected_pages)
         windows = extract.open_windows(out_dir)
         manifest['status'] = 'awaiting-pdf'
         manifest['phase'] = 'pdf'
@@ -335,6 +420,7 @@ def inspect_batch(batch):
                             'ended_sequences': sum(state['ended'] for state in progress['sequences'].values()),
                             'failed_pages': sum(len(state['failed_pages']) for state in progress['sequences'].values()),
                             'recovery': progress.get('recovery')}
+    coverage = pdf_coverage(out, manifest['source_id']) if pdf_entry and (extract.pdf_folder(out, manifest['source_id']) / 'plan.json').is_file() else None
     return {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
             'source_id': manifest['source_id'], 'edition': manifest['edition'],
             'source_sha256': manifest['source_sha256'], 'kb_revision': manifest['kb_revision'],
@@ -346,7 +432,7 @@ def inspect_batch(batch):
                            'pdf_gaps': extracted.get('pdf_gaps')},
             'span_count': span_count, 'records': manifest['records'], 'media_rows': len(media_rows),
             'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', []),
-            'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress}
+            'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress, 'pdf_coverage': coverage}
 
 
 def advance_batch_pdf(batch):
@@ -385,19 +471,47 @@ def advance_batch_pdf(batch):
     span_count = sum(item.get('span_count', 0) for item in index.values())
     if span_count <= 0:
         raise ValueError('PDF assembly produced no passage spans; batch remains resumable and cannot become ready')
+    review_path = root / manifest['review']
+    review = json.loads(review_path.read_text(encoding='utf-8'))
     if gaps:
-        review_path = root / manifest['review']
-        review = json.loads(review_path.read_text(encoding='utf-8'))
         evidence_gaps = review.setdefault('evidence_gaps', [])
         record = {'source_id': source_id, 'pdf_gaps': gaps}
         if record not in evidence_gaps:
             evidence_gaps.append(record)
-            _batch_write(review_path, review)
+    review['pdf_coverage'] = pdf_coverage(out, source_id)
+    _batch_write(review_path, review)
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
     manifest['span_index_sha256'] = acquire.sha256_file(out / MAP_INDEX)
     _batch_write(root / 'batch.json', manifest)
     return inspect_batch(root)
+
+
+def extend_batch_pdf(batch, pages):
+    """Widen a completed selected PDF range and return new worker windows without replacing prior progress."""
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    if manifest.get('phase') != 'prepared' or manifest.get('status') != 'prepared':
+        raise ValueError('finish the current batch before widening its selected PDF range')
+    first, last = parse_pdf_pages(pages)
+    _batch_source(root, manifest)
+    out = root / manifest['out']
+    extraction_path = out / 'manifest.json'
+    extraction_manifest = json.loads(extraction_path.read_text(encoding='utf-8'))
+    selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
+    if len(selected) != 1 or not selected[0].get('pdf'):
+        raise ValueError('batch must contain exactly one selected PDF source')
+    if not selected[0].get('pdf_page_selection'):
+        raise ValueError('prepare the PDF batch with --pdf-pages before widening its range')
+    import extract
+    extract.extend_page_selection(out, manifest['source_id'], first, last)
+    manifest.pop('output_sha256', None)
+    manifest.pop('artifact_sha256', None)
+    manifest['status'] = 'awaiting-pdf'
+    manifest['phase'] = 'pdf'
+    _batch_write(root / 'batch.json', manifest)
+    windows = extract.open_windows(out)
+    return inspect_batch(root) | {'pdf_windows': windows}
 
 
 def mark_batch_ready(batch):
@@ -410,7 +524,7 @@ def mark_batch_ready(batch):
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
         raise ValueError('records and review artifacts must contain JSON objects')
-    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts'} or
+    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts', 'pdf_coverage'} or
             not isinstance(review.get('language_tags', {}), dict) or
             not isinstance(review.get('evidence_gaps', []), list) or
             not isinstance(review.get('conflicts', []), list)):
@@ -429,6 +543,9 @@ def mark_batch_ready(batch):
         index = json.loads((out / MAP_INDEX).read_text(encoding='utf-8'))
         if sum(item.get('span_count', 0) for item in index.values()) <= 0:
             raise ValueError('PDF batch needs at least one source passage span before readiness')
+        coverage = pdf_coverage(out, manifest['source_id'])
+        if review.get('pdf_coverage') != coverage or coverage['pending']:
+            raise ValueError('PDF page coverage needs inspection and review before readiness')
         pdf_gaps = selected[0].get('pdf_gaps')
         if pdf_gaps:
             gap_record = {'source_id': manifest['source_id'], 'pdf_gaps': pdf_gaps}
@@ -611,8 +728,20 @@ def write_spans(out):
         digest, fmt, heading, cut, _ = cut_text(entry['path'])
         if digest != entry['text_sha256']:
             raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
+        source = next((candidate for candidate in read_manifest(out)['files']
+                       if candidate['id'] == entry['source']), {})
+        page_scoped = bool(source.get('pdf_page_selection'))
+        page_ordinals = {}
         for item in cut:
-            item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
+            if page_scoped and type(item.get('page')) is int:
+                page = item['page']
+                page_ordinals[page] = page_ordinals.get(page, 0) + 1
+                within_page = page_ordinals[page]
+                item['ordinal'] = page * 1_000_000 + within_page
+                item['locator'] = f"PDF physical page {page}"
+                item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
+            else:
+                item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
                       text_sha256=digest, span_count=len(cut), spans=cut)
         (spans_dir / f"{entry['text']}.spans.json").write_text(paths.dumps(record, indent=1, ensure_ascii=False) + '\n')

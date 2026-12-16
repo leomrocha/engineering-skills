@@ -1875,9 +1875,18 @@ def pdf_folder(out_dir, source_id):
     return Path(out_dir) / PDF_DIR / source_id
 
 
-def sequences(record, short_pdf_pages):
+def sequences(record, short_pdf_pages, page_ranges=None):
     """The sequences of one PDF (key "pdf" of its manifest entry): [{sequence, start_page, end_page}]."""
     pages = record["pages"]
+    if page_ranges is not None:
+        parts = []
+        for number, (first, last) in enumerate(page_ranges, 1):
+            if type(first) is not int or type(last) is not int or first < 1 or last < first or last > pages:
+                raise ValueError(f"PDF page range {first}-{last} is outside 1-{pages}")
+            parts.append({"sequence": number, "start_page": first, "end_page": last})
+        if not parts:
+            raise ValueError("a selected PDF page range is required")
+        return parts
     if pages <= short_pdf_pages:
         return [{"sequence": 1, "start_page": 1, "end_page": pages}]
     marks = [mark for mark in record["outline"] if mark["page"] and 1 <= mark["page"] <= pages]
@@ -1892,7 +1901,7 @@ def sequences(record, short_pdf_pages):
             for number, first in enumerate(starts, 1)]
 
 
-def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
+def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES, page_ranges=None):
     """Write OUT/pdf/<id>/plan.json for each PDF of the manifest. Returns {id: count of sequences}."""
     if short_pdf_pages < 1:
         raise ValueError("--short-pdf-pages must be 1 or more")
@@ -1901,12 +1910,49 @@ def plan(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
         if not entry.get("pdf"):
             continue
         record = entry["pdf"]
-        parts = sequences(record, short_pdf_pages)
+        selected = page_ranges.get(entry["id"]) if isinstance(page_ranges, dict) else page_ranges
+        parts = sequences(record, short_pdf_pages, selected)
         write_json(pdf_folder(out_dir, entry["id"]) / "plan.json",
                    {"source_id": entry["id"], "pdf": record["path"], "pages": record["pages"],
-                    "short_pdf_pages": short_pdf_pages, "sequences": parts})
+                    "short_pdf_pages": short_pdf_pages, "page_ranges": selected,
+                    "sequences": parts})
         report[entry["id"]] = len(parts)
     return report
+
+
+def extend_page_selection(out_dir, source_id, first, last):
+    """Widen one selected PDF range and append only newly selected physical pages to its resumable plan."""
+    folder = pdf_folder(out_dir, source_id)
+    plan_path = folder / "plan.json"
+    plan_data = read_json(plan_path)
+    if plan_data.get("page_ranges") is None:
+        raise ValueError("only an explicitly selected PDF page range can be widened")
+    if type(first) is not int or type(last) is not int or first < 1 or last < first or last > plan_data["pages"]:
+        raise ValueError(f"PDF page range {first}-{last} is outside 1-{plan_data['pages']}")
+    old_ranges = plan_data["page_ranges"]
+    if len(old_ranges) != 1 or first > old_ranges[0][0] or last < old_ranges[0][1] or \
+            (first == old_ranges[0][0] and last == old_ranges[0][1]):
+        raise ValueError("the new PDF page range must strictly contain the existing selected range")
+    progress = read_progress(folder, plan_data)
+    if any(not state["ended"] for state in progress["sequences"].values()):
+        raise ValueError("finish or recover the current selected PDF range before widening it")
+    additions = []
+    if first < old_ranges[0][0]:
+        additions.append((first, old_ranges[0][0] - 1))
+    if last > old_ranges[0][1]:
+        additions.append((old_ranges[0][1] + 1, last))
+    next_sequence = max((part["sequence"] for part in plan_data["sequences"]), default=0) + 1
+    new_parts = [{"sequence": next_sequence + i, "start_page": start, "end_page": end}
+                 for i, (start, end) in enumerate(additions)]
+    plan_data["sequences"].extend(new_parts)
+    plan_data["page_ranges"] = [[first, last]]
+    write_json(plan_path, plan_data)
+    for part in new_parts:
+        progress["sequences"][str(part["sequence"])] = {
+            "next": {"start_page": part["start_page"], "start": None, "attempt": 1},
+            "accepted": [], "failed_pages": [], "outputs": [], "ended": False}
+    write_json(folder / "progress.json", progress)
+    return plan_data
 
 
 def read_progress(folder, plan_data):
@@ -2355,8 +2401,9 @@ def failed_page_text(out_dir, source_id):
 
 def accepted_outputs(folder, plan_data, progress):
     """The accepted windows of the PDF in sequence order, then in acceptance order."""
-    return [dict(window, sequence=part["sequence"]) for part in plan_data["sequences"]
-            for window in progress["sequences"][str(part["sequence"])]["accepted"]]
+    return sorted((dict(window, sequence=part["sequence"]) for part in plan_data["sequences"]
+                   for window in progress["sequences"][str(part["sequence"])]["accepted"]),
+                  key=lambda window: (window["start_page"], window["sequence"], window["output"]))
 
 
 def item_key(kind, item):
