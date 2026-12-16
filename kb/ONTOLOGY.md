@@ -16,9 +16,10 @@ The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology
 4. Mode `load`: a write command without a mode option inserts new rows and keeps each row whose key exists. The command prints the count of kept rows under the key `skipped`.
 5. Mode `update`: `--update` before a write command changes existing rows. The row with the same key takes each value that the record gives.
 6. Mode `overwrite`: `--overwrite --archive DIR` before `init` or `load` copies the file to `DIR/NAME.DIGEST.sqlite3` (the first 12 characters of the SHA-256 of the file), compares both digests, and creates the file again as `init` does.
-7. Mode `read`: a command that writes nothing opens the file read-only. `passages.py` and `benchmark.py` open the database in this mode.
+7. Mode `read`: a command that writes nothing opens the file read-only and sets `PRAGMA query_only=ON`. `passages.py` and `benchmark.py` open the database in this mode.
 8. Each mode except `init` stops with an error when the file does not exist.
 9. `load_sources.py` takes the write modes as `--mode init`, `--mode load` (default), `--mode update` and `--mode overwrite` with `--archive DIR`.
+10. A write command can take `--wal` before its subcommand to set `PRAGMA journal_mode=WAL` before the write. SQLite keeps WAL mode in the database. A read command rejects `--wal`. The MCP and HTTP servers never change journal mode.
 
 ## Folders of a knowledge base
 

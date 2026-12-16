@@ -4,7 +4,7 @@ Observation date: 2026-12-16. Actual implementation model: `gpt-6-luna`.
 
 ## Storage and index refresh
 
-The MCP and HTTP catalog servers open canonical SQLite knowledge bases in read-only mode. The server validates each source, commits its discovery read transaction, and releases the source transaction before serving requests. The server never creates or updates a search index.
+The MCP and HTTP catalog servers open canonical SQLite knowledge bases with SQLite URI mode `ro` and `PRAGMA query_only=ON`. The single-database MCP reader uses the same connection helper. The catalog server validates each source and commits that validation before it serves requests. Each request exhausts or closes its SQL cursors and removes its progress handler on success or error. The servers never create or update a knowledge base, change its journal mode, or build a search index.
 
 The offline builder reads each source with SQLite `mode=ro` and writes a disposable SQLite FTS5 sidecar. The default sidecar path is `$XDG_CACHE_HOME/engineering-skills/kb-search/<24-hex-source-path-hash>.sqlite3`; when `XDG_CACHE_HOME` is absent, the builder uses `$HOME/.cache/engineering-skills/kb-search/`. The sidecar stores record IDs, revisions, language and subject filters, searchable text fields, term aliases, an FTS5 token index and an FTS5 trigram index. It does not store canonical records or evidence graphs.
 
@@ -41,6 +41,14 @@ The `search_autocomplete` tool accepts `term`, optional `sources` and `limit` (1
 ## Deadlines and record expansion
 
 Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires. The server selects a bounded candidate page before hydrating full records. It follows links only for page results, with at most 200 expanded records and 500 link edges. The link expansion stops when the request deadline expires and reports an incomplete link outcome.
+
+## Writer concurrency and SQLite journal modes
+
+An idle read-only connection does not hold a read transaction between requests. A completed request also releases its SQLite read transaction. SQLite holds a shared read lock while a source `SELECT` runs in rollback-journal mode. A writer can begin and perform changes while that reader runs, but SQLite can return `SQLITE_BUSY` from the writer's `COMMIT` until the reader finishes. The bounded fallback scan can hold that lock for the duration of its active `SELECT`, up to the request deadline. The server cannot remove this SQLite rollback-journal limit without changing the source journal mode or reading a snapshot that can become stale.
+
+SQLite WAL mode lets a writer commit while an existing reader finishes its snapshot. The server never enables WAL. An operator can explicitly enable WAL from an ontology write command with `uv run --offline --no-sync python kb/ontology.py --db PATH --wal load INPUT.json`; the mode change persists in that database. Run that writer command only when SQLite can change the journal mode. Other writer programs keep their existing journal-mode behavior. The MCP and HTTP servers remain read-only in both modes, and each later request sees committed changes.
+
+The server connection's default SQLite busy timeout remains 5 seconds. A read can wait when a writer already holds an incompatible lock; a read-only server never obtains a write lock. In rollback-journal mode, a long active reader can delay a writer commit. WAL mode removes that reader-to-writer commit wait while preserving the reader's current snapshot.
 
 ## Verification
 

@@ -123,6 +123,8 @@ def dbopen(path,mode='ro'):
     db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode='+mode,uri=True)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
+    if mode=='ro':
+        db.execute('PRAGMA query_only=ON')
     return db
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import difflib
+from contextlib import closing
 import os
 from pathlib import Path
 import re
@@ -417,46 +418,50 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                  "group_concat(a.label,char(31)) "
                  "FROM source_statement t LEFT JOIN term_alias a USING(statement_id) "+subject_join+
                  " GROUP BY t.statement_id ORDER BY t.statement_id")
-            for ident,title,text,scope,limits,alias_text,langs,subject_text,alias_terms in source.execute(sql):
-                if kinds and 'statement' not in kinds:continue
-                if language and language not in {part for part in (langs or '').casefold().split(',') if part}:continue
-                if subject and subject not in _normalize(subject_text or ''):continue
-                values=(ident,title,text,scope,limits,alias_text,subject_text)
-                if term and not matches(values,ident,(alias_terms or '').split(chr(31))):continue
-                docs.append(('statement',ident,None,title, ' '.join(str(v) for v in values if v),alias_text or '', subject_text or ''))
-                if len(docs)>=cap:break
+            with closing(source.execute(sql)) as cursor:
+                for ident,title,text,scope,limits,alias_text,langs,subject_text,alias_terms in cursor:
+                    if kinds and 'statement' not in kinds:continue
+                    if language and language not in {part for part in (langs or '').casefold().split(',') if part}:continue
+                    if subject and subject not in _normalize(subject_text or ''):continue
+                    values=(ident,title,text,scope,limits,alias_text,subject_text)
+                    if term and not matches(values,ident,(alias_terms or '').split(chr(31))):continue
+                    docs.append(('statement',ident,None,title, ' '.join(str(v) for v in values if v),alias_text or '', subject_text or ''))
+                    if len(docs)>=cap:break
         if 'src_source_passage' in tables and len(docs)<cap:
-            for ident,statement,locator,summary in source.execute(
-                    'SELECT passage_id,statement_id,locator,summary FROM src_source_passage ORDER BY passage_id'):
-                if kinds and 'passage' not in kinds:continue
-                subject_text=statement_subjects.get(statement,'')
-                if subject and subject not in _normalize(subject_text):continue
-                values=(ident,statement,locator,summary,subject_text)
-                if term and not matches(values,ident):continue
-                docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
-                if len(docs)>=cap:break
+            with closing(source.execute(
+                    'SELECT passage_id,statement_id,locator,summary FROM src_source_passage ORDER BY passage_id')) as cursor:
+                for ident,statement,locator,summary in cursor:
+                    if kinds and 'passage' not in kinds:continue
+                    subject_text=statement_subjects.get(statement,'')
+                    if subject and subject not in _normalize(subject_text):continue
+                    values=(ident,statement,locator,summary,subject_text)
+                    if term and not matches(values,ident):continue
+                    docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
+                    if len(docs)>=cap:break
         if 'kb_fact' in tables and len(docs)<cap:
-            for ident,subj,pred,obj,lang in source.execute(
-                    'SELECT fact_id,subject,predicate,object,language FROM kb_fact ORDER BY fact_id'):
-                if kinds and 'fact' not in kinds:continue
-                if language and language not in {part for part in (lang or '').casefold().split(',') if part}:continue
-                if subject and subject not in _normalize(subj or ''):continue
-                values=(ident,subj,pred,obj,lang)
-                if term and not matches(values,ident):continue
-                docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),'',subj or ''))
-                if len(docs)>=cap:break
+            with closing(source.execute(
+                    'SELECT fact_id,subject,predicate,object,language FROM kb_fact ORDER BY fact_id')) as cursor:
+                for ident,subj,pred,obj,lang in cursor:
+                    if kinds and 'fact' not in kinds:continue
+                    if language and language not in {part for part in (lang or '').casefold().split(',') if part}:continue
+                    if subject and subject not in _normalize(subj or ''):continue
+                    values=(ident,subj,pred,obj,lang)
+                    if term and not matches(values,ident):continue
+                    docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),'',subj or ''))
+                    if len(docs)>=cap:break
         if 'resource_revision' in tables and len(docs)<cap:
-            for ident,rev,title,goal,scope,kind,statement_id,statement in source.execute(
+            with closing(source.execute(
                     'SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text '
                     'FROM resource_revision r JOIN source_statement s USING(statement_id) '
-                    'ORDER BY r.resource_id,r.revision'):
-                if kinds and 'resource' not in kinds:continue
-                subject_text=statement_subjects.get(statement_id,'')
-                if subject and subject not in _normalize(subject_text):continue
-                values=(ident,title,goal,scope,kind,statement)
-                if term and not matches(values,ident):continue
-                docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
-                if len(docs)>=cap:break
+                    'ORDER BY r.resource_id,r.revision')) as cursor:
+                for ident,rev,title,goal,scope,kind,statement_id,statement in cursor:
+                    if kinds and 'resource' not in kinds:continue
+                    subject_text=statement_subjects.get(statement_id,'')
+                    if subject and subject not in _normalize(subject_text):continue
+                    values=(ident,title,goal,scope,kind,statement)
+                    if term and not matches(values,ident):continue
+                    docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
+                    if len(docs)>=cap:break
         for kind,ident,revision,title,body,alias_text,subject_text in docs:
             output.append(dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['bounded-scan'],
                                fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
