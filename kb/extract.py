@@ -1980,6 +1980,7 @@ def window_differences(pdf, window_file, start_page, end_page):
     reader independent of PDFium: page k of the window file against page start_page + k - 1 of pdf, the text lines
     and the image count. Returns {page of the original PDF: [defect]}. An empty dict means no difference."""
     from docling_parse.pdf_parser import ContentConfig, DoclingPdfParser, PdfLoadError
+    pdf = paths.local(pdf)
     pages = range(start_page, end_page + 1)
     parser = DoclingPdfParser(loglevel="fatal")
     documents = []
@@ -2031,6 +2032,7 @@ def cut_window(pdf, window_file, start_page, end_page):
     name window_file + ".part" and gives it the name window_file only when no page holds a difference; else code
     deletes it. Returns {page of pdf: [defect]}. An empty dict means a valid window file."""
     import pypdfium2
+    pdf = paths.local(pdf)
     window_file = Path(window_file)
     window_file.parent.mkdir(parents=True, exist_ok=True)
     part = window_file.with_name(window_file.name + ".part")
@@ -2336,7 +2338,7 @@ def failed_page_text(out_dir, source_id):
              for number, state in progress["sequences"].items() for failed in state["failed_pages"]]
     if pages:
         import pypdfium2
-        document = pypdfium2.PdfDocument(str(plan_data["pdf"]))
+        document = pypdfium2.PdfDocument(str(paths.local(plan_data["pdf"])))
         try:
             for failed in pages:
                 page = document.get_page(failed["page"] - 1)

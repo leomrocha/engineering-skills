@@ -8,7 +8,8 @@ on each computer, and no stored file names the home folder of a user.
 portable(value) returns a copy of a JSON value: in each text, the command replaces ROOT followed by / with nothing
 and ROOT alone with '.'. Then it replaces the home folder of the user with ~ (a path outside ROOT, for example the
 Python interpreter of a command line). dumps(value, ...) is json.dumps of portable(value). local(text) gives the path
-of a stored text: a relative text starts at ROOT."""
+of a stored text: a leading ~ expands to the user's home folder, an absolute path stays absolute, and a relative
+path starts at ROOT."""
 import json
 from pathlib import Path
 import re
@@ -50,6 +51,6 @@ def dumps(value, **options):
 
 
 def local(text):
-    """The path of a stored text: an absolute path as it is, a relative path from ROOT."""
-    path = Path(text)
+    """The path of a stored text: expand `~`, keep absolute paths, and resolve relative paths from ROOT."""
+    path = Path(text).expanduser()
     return path if path.is_absolute() else ROOT / path
