@@ -1,5 +1,9 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
+Separate workers can prepare one-source batches with `prepare-batch`, inspect them read-only with `inspect-batch`,
+mark reviewed batches with `mark-batch-ready`, and import one batch at a time with `import-batch`. See
+`kb/SOURCE-BATCHES.md`.
+
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
@@ -1794,6 +1798,10 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
 
 
 def main(argv=None):
+    batch_actions = {'prepare-batch', 'inspect-batch', 'mark-batch-ready', 'import-batch'}
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] in batch_actions:
+        return source_batch_main(arguments)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
@@ -1845,5 +1853,40 @@ def main(argv=None):
     print(paths.dumps(state, indent=1, ensure_ascii=False))
 
 
+def source_batch_main(argv):
+    """Prepare, inspect, review or import one resumable source batch."""
+    parser = argparse.ArgumentParser(description='Prepare, review or import one source batch')
+    sub = parser.add_subparsers(dest='action', required=True)
+    prepare = sub.add_parser('prepare-batch', help='prepare a separate one-source extraction batch')
+    prepare.add_argument('--source-list', type=Path, required=True)
+    prepare.add_argument('--source-id', required=True)
+    prepare.add_argument('--out', type=Path, required=True, help='new or matching batch directory')
+    prepare.add_argument('--kb-revision', required=True, help='coordinator-supplied KB revision identifier')
+    inspect = sub.add_parser('inspect-batch', help='read-only validation and review of one batch')
+    inspect.add_argument('--batch', type=Path, required=True)
+    ready = sub.add_parser('mark-batch-ready', help='mark a reviewed batch ready for coordinator import')
+    ready.add_argument('--batch', type=Path, required=True)
+    load = sub.add_parser('import-batch', help='import one ready batch into an existing KB')
+    load.add_argument('--batch', type=Path, required=True)
+    load.add_argument('--db', type=Path, required=True)
+    load.add_argument('--kb-revision', required=True, help='must match the manifest provenance identifier')
+    load.add_argument('--media-root', type=Path, help='explicit root for local relative media references')
+    args = parser.parse_args(argv)
+    try:
+        if args.action == 'prepare-batch':
+            result = load_sources.prepare_batch(args.source_list, args.source_id, args.out, args.kb_revision)
+        elif args.action == 'inspect-batch':
+            result = load_sources.inspect_batch(args.batch)
+        elif args.action == 'mark-batch-ready':
+            result = load_sources.mark_batch_ready(args.batch)
+        else:
+            result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(paths.dumps(result, indent=1, ensure_ascii=False))
+    return 0
+
+
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

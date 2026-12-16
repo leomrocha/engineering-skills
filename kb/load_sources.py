@@ -1,11 +1,14 @@
-"""Load the sources of an ontology creation process into a knowledge base.
+"""Load sources and prepare independently resumable one-source batches.
 
 Input: --source-list FILE (the JSON Lines source list of kb/acquire.py), --out DIR (the output folder of
 kb/extract.py: manifest.json, docling/) and --db FILE. The command reads the metadata of each source (title,
 publisher, edition, URL) from the entry of the source list; a field that the entry leaves empty comes from the
 manifest of kb/extract.py. It reads no register file and no path outside the source list, its files, --out and the
 file kb.json in the folder of --db.
-Each entry of the source list becomes a source document and an edition, also an entry without a DoclingDocument.
+The legacy source-list command reads no separate register file or path outside its source list, its files, --out and
+the file kb.json in the folder of --db. Each entry becomes a source document and an edition, also an entry without a
+DoclingDocument. The batch commands separately copy the supplied full source register into a batch directory; they
+write no database during preparation, inspection or readiness review. See kb/SOURCE-BATCHES.md.
 
 Steps (all run by default, in this order):
   spans       Cut each DoclingDocument file of OUT/docling into spans with kb/passages.py (format docling).
@@ -45,11 +48,16 @@ Command: uv run python -B kb/load_sources.py --source-list FILE --out DIR --db F
 The output is one JSON object with the row counts per table.
 """
 import argparse
+import fcntl
+import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
+from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -66,6 +74,392 @@ MAP_ROOT = 'out'
 MAP_INDEX = 'spans/maps/_index.json'
 UNKNOWN = 'unknown'
 TABLES = ('source_document', 'document_edition', 'document_section', 'src_source_passage', 'kb_namespace', 'kb_domain')
+
+
+def _batch_root(batch):
+    raw = Path(batch)
+    if raw.is_symlink():
+        raise ValueError('batch path must not be a symbolic link')
+    root = raw.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError('batch path must name a directory')
+    return root
+
+
+def _batch_write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=1) + '\n'
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, prefix='.batch-', delete=False) as stream:
+        stream.write(text)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+
+
+def _batch_manifest(root):
+    path = root / 'batch.json'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f'{path}: batch manifest is missing or unsafe')
+    manifest = json.loads(path.read_text(encoding='utf-8'))
+    if manifest.get('schema') != 'engineering-skills-source-batch/1':
+        raise ValueError('unsupported source batch schema')
+    if manifest.get('status') not in ('preparing', 'prepared', 'ready', 'importing', 'complete'):
+        raise ValueError('batch manifest has an unsupported status')
+    if manifest.get('phase') not in ('preparing', 'prepared', 'source-loaded', 'records-loaded', 'complete'):
+        raise ValueError('batch manifest has an unsupported import phase')
+    for key in ('source_list', 'source_register', 'out', 'records', 'media', 'review'):
+        rel = Path(manifest[key])
+        if rel.is_absolute() or '..' in rel.parts:
+            raise ValueError(f'batch manifest {key} path must stay inside the batch directory')
+        target = root / rel
+        if target.is_symlink() or not target.resolve(strict=False).is_relative_to(root):
+            raise ValueError(f'batch manifest {key} path escapes the batch directory')
+    return manifest
+
+
+def _batch_source(root, manifest):
+    register = root / manifest['source_register']
+    if register.is_symlink() or not register.is_file() or acquire.sha256_file(register) != manifest['source_register_sha256']:
+        raise ValueError('copied source register changed after preparation')
+    source_list = root / manifest['source_list']
+    entries = acquire.read_source_list(source_list)
+    if len(entries) != 1 or entries[0]['id'] != manifest['source_id']:
+        raise ValueError('batch source list must contain exactly its recorded source ID')
+    source_path = acquire.entry_path(source_list, entries[0]).resolve(strict=True)
+    digest = acquire.sha256_file(source_path)
+    if digest != manifest['source_sha256']:
+        raise ValueError('source bytes differ from the batch source digest')
+    if entries[0].get('edition') != manifest['edition']:
+        raise ValueError('source edition differs from the batch manifest')
+    return source_list, entries, digest
+
+
+def _batch_output_hashes(out, extracted):
+    out = Path(out).resolve(strict=True)
+    candidates = [out / 'manifest.json', out / MAP_INDEX]
+    spans = out / 'spans'
+    if spans.is_dir():
+        candidates.extend(path for path in spans.rglob('*') if path.is_file())
+    for key in ('docling', 'rows'):
+        if extracted.get(key):
+            candidates.append(out / extracted[key])
+    hashes = {}
+    for path in candidates:
+        relative = path.relative_to(out)
+        if path.is_symlink() or not path.resolve(strict=False).is_relative_to(out):
+            raise ValueError(f'batch output {relative} escapes the batch or uses a symbolic link')
+        hashes[relative.as_posix()] = acquire.sha256_file(path)
+    return hashes
+
+
+def prepare_batch(source_list, source_id, out, kb_revision):
+    """Prepare one independently resumable source batch; never write to the source register or a KB database."""
+    source_list = Path(source_list).resolve(strict=True)
+    root = Path(out).absolute()
+    if root.exists() and root.is_symlink():
+        raise ValueError('batch output directory must not be a symbolic link')
+    root.mkdir(parents=True, exist_ok=True)
+    for relative in ('source-register.jsonl', 'source.jsonl', 'batch.json', 'records.json', 'media.jsonl',
+                     'review.json', 'out'):
+        candidate = root / relative
+        if candidate.is_symlink() or not candidate.resolve(strict=False).is_relative_to(root.resolve()):
+            raise ValueError(f'batch artifact {relative} must stay inside the batch directory and avoid symbolic links')
+    entries = acquire.read_source_list(source_list)
+    selected = [entry for entry in entries if entry['id'] == source_id]
+    if len(selected) != 1:
+        raise ValueError(f'source ID {source_id!r} must occur exactly once in the source register')
+    entry = selected[0]
+    source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    source_digest = acquire.sha256_file(source_path)
+    if entry.get('sha256') and entry['sha256'] != source_digest:
+        raise ValueError('source register SHA-256 differs from source bytes')
+    if not isinstance(kb_revision, str) or not kb_revision.strip() or len(kb_revision) > 512:
+        raise ValueError('kb_revision must be the supplied nonempty KB revision identifier')
+    original_bytes = source_list.read_bytes()
+    register = root / 'source-register.jsonl'
+    if register.exists() and register.read_bytes() != original_bytes:
+        raise ValueError('existing batch source register differs; preserve it and use another batch directory')
+    if not register.exists():
+        register.write_bytes(original_bytes)
+    rel_source = os.path.relpath(source_path, root)
+    one_entry = dict(entry, path=rel_source)
+    registered_extraction = entry.get('extraction')
+    original_extraction = (source_list.parent / registered_extraction).resolve(strict=False) if registered_extraction else None
+    if original_extraction is not None and original_extraction.is_file():
+        one_entry['extraction'] = os.path.relpath(original_extraction, root)
+    one_source_list = root / 'source.jsonl'
+    source_text = json.dumps(one_entry, ensure_ascii=False) + '\n'
+    if one_source_list.exists() and one_source_list.read_text(encoding='utf-8') != source_text:
+        raise ValueError('existing one-source register differs from this source; preserve it and use another batch')
+    if not one_source_list.exists():
+        one_source_list.write_text(source_text, encoding='utf-8')
+    manifest_path = root / 'batch.json'
+    manifest = None
+    if manifest_path.exists():
+        manifest = _batch_manifest(root)
+        identity = (manifest.get('source_id'), manifest.get('edition'), manifest.get('source_sha256'),
+                    manifest.get('kb_revision'))
+        requested = (source_id, entry.get('edition'), source_digest, kb_revision)
+        if identity != requested:
+            raise ValueError('existing batch identity differs from the requested source or KB revision')
+    else:
+        manifest = {'schema': 'engineering-skills-source-batch/1', 'status': 'preparing',
+                    'phase': 'preparing', 'source_id': source_id, 'edition': entry.get('edition'),
+                    'source_sha256': source_digest, 'kb_revision': kb_revision,
+                    'source_list': 'source.jsonl', 'source_register': 'source-register.jsonl',
+                    'out': 'out', 'records': 'records.json', 'media': 'media.jsonl', 'review': 'review.json',
+                    'source_register_sha256': hashlib.sha256(original_bytes).hexdigest()}
+        _batch_write(manifest_path, manifest)
+    out_dir = root / manifest['out']
+    records_path, media_path, review_path = (root / manifest[key] for key in ('records', 'media', 'review'))
+    if not records_path.exists():
+        _batch_write(records_path, {})
+    if not media_path.exists():
+        media_path.write_text('', encoding='utf-8')
+    if not review_path.exists():
+        _batch_write(review_path, {'language_tags': {}, 'evidence_gaps': [], 'conflicts': []})
+    if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete'):
+        return inspect_batch(root)
+    import extract
+    extraction_manifest = out_dir / 'manifest.json'
+    if not extraction_manifest.exists() and original_extraction is not None and original_extraction.is_file():
+        kind = extract.entry_class(source_path)
+        if kind == 'docling':
+            target = out_dir / 'docling' / f'{source_id}.json'
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(original_extraction.read_bytes())
+            file_record = {'id': source_id, 'file': source_path.name, 'class': 'docling',
+                           'source_sha256': source_digest, 'metadata': {key: entry.get(key) for key in
+                           ('title', 'publisher', 'edition', 'url', 'download_url', 'licence') if entry.get(key)},
+                           'docling': f'docling/{source_id}.json',
+                           'docling_sha256': acquire.sha256_file(target)}
+            if source_path.suffix.lower() == '.pdf':
+                file_record['pdf'] = {'path': rel_source}
+            _batch_write(extraction_manifest, {'files': [file_record]})
+    extract.main(one_source_list, out_dir)
+    # Structured sources produce rows and have no Docling spans. Text sources produce span files here.
+    try:
+        index = write_spans(out_dir)
+    except (OSError, KeyError) as error:
+        raise ValueError(f'source extraction has no complete span map: {error}') from error
+    manifest['status'] = 'prepared'
+    manifest['phase'] = 'prepared'
+    manifest['prepared_source_sha256'] = source_digest
+    manifest['span_index_sha256'] = acquire.sha256_file(out_dir / MAP_INDEX)
+    _batch_write(manifest_path, manifest)
+    return inspect_batch(root)
+
+
+def inspect_batch(batch):
+    """Read and validate a batch manifest and its worker artifacts without writing any file or database."""
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    _batch_source(root, manifest)
+    for key in ('records', 'review'):
+        path = root / manifest[key]
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'batch artifact {key} is missing or unsafe')
+        json.loads(path.read_text(encoding='utf-8'))
+    media = root / manifest['media']
+    if media.is_symlink() or not media.is_file():
+        raise ValueError('batch media artifact is missing or unsafe')
+    media_rows = [json.loads(line) for line in media.read_text(encoding='utf-8').splitlines() if line.strip()]
+    for key in ('records', 'media', 'review'):
+        expected = manifest.get('artifact_sha256', {}).get(key)
+        if expected and acquire.sha256_file(root / manifest[key]) != expected:
+            raise ValueError(f'batch artifact {key} changed after coordinator review')
+    out = root / manifest['out']
+    extraction_path = out / 'manifest.json'
+    if extraction_path.is_symlink() or not extraction_path.is_file():
+        raise ValueError('batch extraction manifest is missing or unsafe')
+    extraction_manifest = json.loads(extraction_path.read_text(encoding='utf-8'))
+    entries = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
+    if len(entries) != 1 or entries[0].get('source_sha256') != manifest['source_sha256']:
+        raise ValueError('batch extraction manifest must contain the selected source ID and digest')
+    extracted = entries[0]
+    for path_key, digest_key in (('docling', 'docling_sha256'), ('rows', 'rows_sha256')):
+        rel = extracted.get(path_key)
+        if not rel:
+            continue
+        rel_path = Path(rel)
+        artifact = out / rel_path
+        if (rel_path.is_absolute() or '..' in rel_path.parts or artifact.is_symlink() or
+                not artifact.resolve(strict=False).is_relative_to(out.resolve()) or not artifact.is_file()):
+            raise ValueError(f'extraction {path_key} path is missing or escapes the batch')
+        expected = extracted.get(digest_key)
+        if not expected or acquire.sha256_file(artifact) != expected:
+            raise ValueError(f'extraction {path_key} digest does not match the manifest')
+    span_index = out / MAP_INDEX
+    if span_index.is_symlink() or not span_index.is_file():
+        raise ValueError('batch span index is missing or unsafe')
+    if manifest.get('span_index_sha256') and acquire.sha256_file(span_index) != manifest['span_index_sha256']:
+        raise ValueError('batch span index changed after preparation')
+    index = json.loads(span_index.read_text(encoding='utf-8'))
+    span_count = sum(item.get('span_count', 0) for item in index.values())
+    expected_output = manifest.get('output_sha256')
+    if expected_output and _batch_output_hashes(out, extracted) != expected_output:
+        raise ValueError('batch extraction or span files changed after coordinator review')
+    return {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
+            'source_id': manifest['source_id'], 'edition': manifest['edition'],
+            'source_sha256': manifest['source_sha256'], 'kb_revision': manifest['kb_revision'],
+            'source_register_sha256': manifest['source_register_sha256'],
+            'extraction': {'class': extracted.get('class'), 'file': extracted.get('file'),
+                           'source_sha256': extracted.get('source_sha256'),
+                           'docling': extracted.get('docling'), 'docling_sha256': extracted.get('docling_sha256'),
+                           'rows': extracted.get('rows'), 'rows_sha256': extracted.get('rows_sha256')},
+            'span_count': span_count, 'records': manifest['records'], 'media_rows': len(media_rows),
+            'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', [])}
+
+
+def mark_batch_ready(batch):
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    _batch_source(root, manifest)
+    if manifest.get('phase') != 'prepared':
+        raise ValueError('batch extraction must finish before curator review')
+    records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
+    review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
+    if not isinstance(records, dict) or not isinstance(review, dict):
+        raise ValueError('records and review artifacts must contain JSON objects')
+    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts'} or
+            not isinstance(review.get('language_tags', {}), dict) or
+            not isinstance(review.get('evidence_gaps', []), list) or
+            not isinstance(review.get('conflicts', []), list)):
+        raise ValueError('review artifact needs language_tags, evidence_gaps and conflicts with matching JSON types')
+    for language in review.get('language_tags', {}).values():
+        acquire.language_tag(language)
+    manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
+                                   for key in ('records', 'media', 'review')}
+    out = root / manifest['out']
+    extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
+    selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
+    if len(selected) != 1:
+        raise ValueError('batch extraction manifest must contain exactly the selected source ID')
+    manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
+    manifest['status'] = 'ready'
+    _batch_write(root / 'batch.json', manifest)
+    return inspect_batch(root)
+
+
+def preflight_batch_source(db, out, entries):
+    """Reject changes to stable source identity rows before the idempotent loader skips existing keys."""
+    files = {e['id']: e for e in read_manifest(out)['files']}
+    text_by_source = {t['source']: t for t in source_texts(out)}
+    for entry in entries:
+        source_id = entry['id']
+        metadata = dict((files.get(source_id) or {}).get('metadata') or {})
+        metadata.update({k: v for k, v in entry.items() if v})
+        document, edition = 'doc:' + source_id, 'ed:' + source_id
+        wanted_document = (metadata.get('publisher') or UNKNOWN, metadata.get('title') or source_id)
+        wanted_edition = (document, metadata.get('edition') or UNKNOWN, 'unclassified',
+                          metadata.get('download_url') or metadata.get('url') or '')
+        for table, key, wanted in (('source_document', 'document_id', wanted_document),
+                                   ('document_edition', 'edition_id', wanted_edition)):
+            row = db.execute(f'SELECT * FROM {table} WHERE {key}=?', (document if table == 'source_document' else edition,)).fetchone()
+            if row:
+                names = [column[1] for column in db.execute(f'PRAGMA table_info({table})')]
+                comparable = tuple(row[names.index(column)] for column in
+                                   (('issuer', 'title') if table == 'source_document' else
+                                    ('document_id', 'revision', 'publication_type', 'url')))
+                if comparable != wanted:
+                    raise ValueError(f'{table} identity {document if table == "source_document" else edition} conflicts with stored metadata')
+        text = text_by_source.get(source_id)
+        if text:
+            section = 'sec:' + source_id
+            existing = db.execute('SELECT edition_id,locator FROM document_section WHERE section_id=?', (section,)).fetchone()
+            if existing and tuple(existing) != (edition, 'whole document'):
+                raise ValueError(f'document_section identity {section} conflicts with stored metadata')
+            record = json.loads((Path(out) / 'spans' / f"{text['text']}.spans.json").read_text())
+            for span in record['spans']:
+                old = db.execute('SELECT section_id,ordinal,locator,span_sha256 FROM src_source_passage WHERE passage_id=?',
+                                 (span['passage_id'],)).fetchone()
+                wanted = (section, span['ordinal'], span['locator'], span['span_sha256'])
+                if old and tuple(old) != wanted:
+                    raise ValueError(f"passage {span['passage_id']} conflicts with stored source evidence")
+
+
+def import_batch(batch, db_path, kb_revision, media_root=None):
+    """Import one reviewed batch sequentially. Each committed phase resumes idempotently after interruption."""
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    if manifest.get('status') not in ('ready', 'importing', 'complete'):
+        raise ValueError('batch must pass read-only review and be marked ready before import')
+    if kb_revision != manifest.get('kb_revision'):
+        raise ValueError('coordinator KB revision does not match the batch provenance')
+    source_list, entries, digest = _batch_source(root, manifest)
+    out = root / manifest['out']
+    records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
+    if not isinstance(records, dict):
+        raise ValueError('records artifact must contain an ontology.load JSON object')
+    db_path = Path(db_path).absolute()
+    lock_path = Path(str(db_path) + '.source-batch.lock')
+    lock_fd = os.open(lock_path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        db = ontology.open_db(db_path, 'load')
+        try:
+            with db:
+                db.execute('BEGIN IMMEDIATE')
+                preflight_batch_source(db, out, entries)
+                load(db, out, entries)
+                if db.execute('PRAGMA foreign_key_check').fetchall():
+                    raise ValueError('source batch violates foreign keys')
+            if manifest['phase'] in ('prepared', 'ready'):
+                manifest['phase'] = 'source-loaded'
+                manifest['status'] = 'importing'
+                _batch_write(root / 'batch.json', manifest)
+            if manifest['phase'] == 'source-loaded':
+                _validate_batch_records(records, db, entries[0]['id'])
+                db.write_mode = None
+                review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
+                source_language = entries[0].get('language') or review.get('language_tags', {}).get(entries[0]['id']) or 'und'
+                sources = {'ed:' + entries[0]['id']: source_language}
+                ontology.load(db, records, sources=sources)
+                if db.execute('PRAGMA foreign_key_check').fetchall():
+                    raise ValueError('ontology records violate foreign keys')
+                manifest['phase'] = 'records-loaded'
+                _batch_write(root / 'batch.json', manifest)
+            if manifest['phase'] == 'records-loaded':
+                import media_reference
+                rows = [json.loads(line) for line in (root / manifest['media']).read_text(encoding='utf-8').splitlines() if line.strip()]
+                with db:
+                    db.execute('BEGIN IMMEDIATE')
+                    for media in rows:
+                        if media.get('passage_id') and not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
+                                                                       (media['passage_id'],)).fetchone():
+                            raise ValueError(f"media reference passage {media['passage_id']} is not present in the KB")
+                        media_reference.add_reference(db, media, media_root)
+                    if db.execute('PRAGMA foreign_key_check').fetchall():
+                        raise ValueError('media references violate foreign keys')
+                manifest['phase'] = 'complete'
+                manifest['status'] = 'complete'
+                _batch_write(root / 'batch.json', manifest)
+            return inspect_batch(root)
+        finally:
+            db.close()
+    finally:
+        os.close(lock_fd)
+
+
+def _validate_batch_records(data, db, source_id):
+    allowed = {'namespaces','passages','domains','entities','meanings','forms','occurrences','facts','rules',
+               'extractions','decisions','decision_reviews','edition_watch','candidates'}
+    if set(data) - allowed:
+        raise ValueError(f"records artifact has unsupported keys: {', '.join(sorted(set(data)-allowed))}")
+    lower = 'psg:' + source_id + ':'
+    upper = lower[:-1] + ';'
+    passage_ids = {row[0] for row in db.execute(
+        'SELECT passage_id FROM src_source_passage WHERE passage_id>=? AND passage_id<?', (lower, upper))}
+    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
+        for row in data.get(field, []):
+            pid = row.get('passage_id')
+            if pid is not None and pid not in passage_ids:
+                raise ValueError(f'{field} record references passage outside source batch: {pid}')
+    for field in ('occurrences', 'facts'):
+        for row in data.get(field, []):
+            if row.get('passage_id') not in passage_ids:
+                raise ValueError(f'{field} record requires a passage from the source batch')
 
 
 def read_manifest(out):
