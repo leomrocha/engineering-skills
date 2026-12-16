@@ -10,6 +10,8 @@ PROJECTIONS = {
     'statement': ('source_statement','statement_id,NULL,statement_text','statement_id'),
     'passage': ('src_source_passage','passage_id,NULL,summary,locator','passage_id'),
     'fact': ('kb_fact','fact_id,NULL,subject,predicate,object','subject,predicate,object,fact_id'),
+    'media': ('media_reference','media_reference_id,revision,title,media_type,language,provider,record_id',
+              'title COLLATE NOCASE,provider,record_id,revision'),
 }
 FIELDS = ('title','goal','scope','summary','statement_text','subject','predicate','object',
           'content','wikitext','label','locator','description','abstract')

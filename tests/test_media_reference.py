@@ -14,6 +14,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
 
 from catalog_search import add_media_matches,graph_neighbors,media_record,search_media
+from catalog_ranking import browse
 from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
 from media_reference import add_reference,main,normalize,safe_relative_path,safe_url
@@ -208,8 +209,11 @@ class MediaReferenceTests(unittest.TestCase):
 
     def test_catalog_advertises_read_only_media_api_and_graph_edges(self):
         result=add_reference(self.db,self.reference,self.media_root)
+        passage_only=add_reference(self.db,{**self.reference,'record_id':'File:Passage_only.png',
+            'canonical_uri':'https://commons.wikimedia.org/w/index.php?title=File%3APassage_only.png&oldid=987654',
+            'source_statement_id':None,'passage_id':'P1','local_path':None,'segments':[]})
         self.db.commit()
-        catalog={'fixture':{'kb':'fixture','tools':['statements','statement_source','media_record']}}
+        catalog={'fixture':{'kb':'fixture','tools':['statements','statement_source','passages','passage_source','media_record']}}
         self.db.execute('PRAGMA query_only=ON')
         layers,tools=capabilities(self.db)
         self.assertIn('media',layers);self.assertIn('media_record',tools)
@@ -218,13 +222,27 @@ class MediaReferenceTests(unittest.TestCase):
         appended=add_media_matches(envelope,{'fixture':self.db},catalog,{'term':'bridge'})
         self.assertEqual(appended['matches'][0]['kind'],'media')
         self.assertFalse(self.db.in_transaction)
-        def dispatch(databases,name,args):
-            if name=='media_record':return {'result':media_record(self.db,args['id'])}
-            return {'result':{'statement_id':args['id'],'statement_text':'Evidence record'}}
+        dispatch=catalog_dispatch(catalog,None)
         graph=graph_neighbors({'fixture':self.db},catalog,dispatch,None,
           {'kb':'fixture','kind':'media','id':result['media_reference_id'],'direction':'outgoing'})
         self.assertEqual(graph['links'][0]['relation'],'media-source-statement')
         self.assertEqual(graph['neighbors'][0]['id'],'S1')
+        passage_graph=graph_neighbors({'fixture':self.db},catalog,dispatch,None,
+          {'kb':'fixture','kind':'media','id':passage_only['media_reference_id'],'direction':'both'})
+        self.assertEqual(passage_graph['outcome'],'complete')
+        self.assertEqual({edge['relation'] for edge in passage_graph['links']}, {'media-source-passage'})
+        self.assertTrue(all(edge['outcome']=='resolved' for edge in passage_graph['links']))
+        self.assertFalse(any(edge.get(endpoint,(None,None,None,None))[1:3]==('statement',None)
+                             for edge in passage_graph['links'] for endpoint in ('source','target')))
+        statement_graph=graph_neighbors({'fixture':self.db},catalog,dispatch,None,
+          {'kb':'fixture','kind':'statement','id':'S1','direction':'incoming'})
+        self.assertIn(result['media_reference_id'],[row['id'] for row in statement_graph['neighbors']])
+        listing=browse(self.db,'fixture',['media'],{'kind':'media','offset':0})
+        self.assertEqual(listing['counts']['media'],2)
+        self.assertEqual(len(listing['rows']),2)
+        self.assertEqual({row['id'] for row in listing['rows']},
+                         {result['media_reference_id'],passage_only['media_reference_id']})
+        self.assertNotIn('local_path',listing['rows'][0]['record'])
         readonly=catalog_dispatch(catalog,None)
         response=readonly({'fixture':self.db},'media_record',{'kb':'fixture','id':result['media_reference_id']})
         self.assertEqual(response['result']['provider'],'commons')
