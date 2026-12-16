@@ -4,7 +4,7 @@
 
 `kb/media_reference.sql` adds the optional `media_reference` and `media_segment` tables to an existing common knowledge database. `media_reference` stores a stable `(provider, record_id, revision)` identity, pinned record URI, optional media and source-page URIs, media type and MIME type, title, language, duration in milliseconds, creator, per-record license and attribution, observation timestamp, linked source statement and optional passage, local relative path, locator JSON and provider metadata JSON. `media_segment` stores transcript, caption, chapter, description, page and figure text with language, time interval in milliseconds, page number, coordinate-frame region, source locator and attribution. These tables store no image, audio, video or PDF bytes.
 
-`source_statement_id` must identify a stored source record. `passage_id`, when supplied, must identify an existing stored passage. Segment times use integer milliseconds. Page numbers start at 1. Image and page regions use `x`, `y`, `width`, `height`, `frame_width` and `frame_height` in the same page or image coordinate frame.
+At least one of `source_statement_id` and `passage_id` must identify a stored source record. The normal `kb/load_sources.py` builder creates passages with a canonical `passage_id`, `section_id`, edition and document; a media reference can point directly to that passage without adding a source statement or duplicating builder rows. Segment times use integer milliseconds. Page numbers start at 1. Image and page regions use `x`, `y`, `width`, `height`, `frame_width` and `frame_height` in the same page or image coordinate frame.
 
 ## Explicit writer command
 
@@ -28,7 +28,7 @@ Named providers use record identity evidence:
 | `commons` | `File:` record ID, matching Commons file title, numeric file-page revision ID and matching `oldid`; the schema retains creator, license and attribution per file, and the UI labels absent rights metadata. |
 | `wikidata` | A `Q` entity ID in `record_id`, matching Wikidata entity URI and numeric revision ID. |
 | `dbpedia` | A resource path matching `record_id` and a nonempty dataset release in `revision`. |
-| `url`, `other` | A stable supplied record ID/revision pair and a linked `source_statement_id` that records the source evidence. |
+| `url`, `other` | A stable supplied record ID/revision pair and at least one source evidence identity: `source_statement_id` or `passage_id`. |
 
 ## Read-only catalog interface
 

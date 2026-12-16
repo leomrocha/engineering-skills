@@ -91,8 +91,8 @@ def _id(prefix,value):
 
 def normalize(reference,media_root=None):
     required={'provider','record_id','revision','canonical_uri','media_type','mime_type','title',
-              'observed_at','source_statement_id'}
-    allowed=required|{'media_uri','source_page_uri','language','duration_ms','creator','license_name',
+              'observed_at'}
+    allowed=required|{'source_statement_id','media_uri','source_page_uri','language','duration_ms','creator','license_name',
                       'license_uri','attribution','passage_id','local_path','locator','metadata','segments'}
     if not isinstance(reference,dict) or required-reference.keys() or reference.keys()-allowed:
         raise ValueError('media reference has missing or unknown fields')
@@ -159,6 +159,14 @@ def normalize(reference,media_root=None):
     if provider=='wikidata' and not revision.isdecimal():
         raise ValueError('Wikidata revision must be numeric')
     local_path=safe_relative_path(reference.get('local_path'),media_root)
+    source_statement_id=_clean(reference.get('source_statement_id'),'source_statement_id',512)
+    passage_id=_clean(reference.get('passage_id'),'passage_id',512)
+    if not any(value and value.strip() for value in (source_statement_id,passage_id)):
+        raise ValueError('source_statement_id or passage_id is required')
+    if source_statement_id is not None and not source_statement_id.strip():
+        raise ValueError('source_statement_id must identify a stored source record')
+    if passage_id is not None and not passage_id.strip():
+        raise ValueError('passage_id must identify a stored source passage')
     row={
       'media_reference_id':_id('media',[provider,record_id,revision]),'provider':provider,
       'record_id':record_id,'revision':revision,'canonical_uri':uri,'media_uri':media_uri,
@@ -168,8 +176,8 @@ def normalize(reference,media_root=None):
       'license_uri':safe_url(reference.get('license_uri'),optional=True),
       'attribution':_clean(reference.get('attribution'),'attribution',2048),
       'observed_at':_iso_datetime(reference['observed_at']),
-      'source_statement_id':_clean(reference['source_statement_id'],'source_statement_id',512,False),
-      'passage_id':_clean(reference.get('passage_id'),'passage_id',512),
+      'source_statement_id':source_statement_id,
+      'passage_id':passage_id,
       'local_path':local_path,'locator_json':json.dumps(locator,ensure_ascii=False,sort_keys=True),
       'metadata_json':json.dumps(metadata,ensure_ascii=False,sort_keys=True),
     }
@@ -205,10 +213,93 @@ def normalize(reference,media_root=None):
     return row
 
 
+def _schema_statements(script):
+    pending=''
+    for line in script.splitlines(keepends=True):
+        pending+=line
+        if sqlite3.complete_statement(pending):
+            if pending.strip():
+                yield pending.strip()
+            pending=''
+    if pending.strip():
+        raise ValueError('media schema ends with an incomplete SQL statement')
+
+
+def _migrate_passage_provenance(db,create_sql):
+    columns={row[1]:row for row in db.execute('PRAGMA table_info(media_reference)')}
+    definition=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='media_reference'").fetchone()[0]
+    normalized=' '.join(definition.casefold().split())
+    if (columns.get('source_statement_id') is not None
+            and columns['source_statement_id'][3]==0
+            and 'check(source_statement_id is not null or passage_id is not null)' in normalized):
+        return False
+    if db.in_transaction:
+        raise ValueError('media schema migration needs a connection without an active transaction')
+    objects=db.execute("SELECT type,sql FROM sqlite_schema WHERE tbl_name='media_reference' "
+                       "AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name").fetchall()
+    replacement=re.sub(r'(?i)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+media_reference\b',
+                       'CREATE TABLE media_reference_rebuild',create_sql,count=1)
+    if replacement==create_sql:
+        raise ValueError('media schema lacks the media_reference table definition')
+    foreign_keys=db.execute('PRAGMA foreign_keys').fetchone()[0]
+    temporary_as_of=False
+    try:
+        db.execute('SELECT as_of_date()').fetchone()
+    except sqlite3.OperationalError as exc:
+        if 'no such function: as_of_date' not in str(exc):
+            raise
+        # SQLite reparses ontology views while renaming the rebuilt table. It
+        # resolves this function name but does not execute those view queries.
+        # Keep raw writer connections usable for this schema-only operation.
+        db.create_function('as_of_date',0,lambda:'0001-01-01',deterministic=True)
+        temporary_as_of=True
+    db.execute('PRAGMA foreign_keys=OFF')
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute(replacement)
+        old_columns=[row[1] for row in db.execute('PRAGMA table_info(media_reference)')]
+        new_columns=[row[1] for row in db.execute('PRAGMA table_info(media_reference_rebuild)')]
+        if old_columns!=new_columns:
+            raise ValueError('media_reference schema has unrecognized columns; preserve and migrate separately')
+        names=','.join('"'+name.replace('"','""')+'"' for name in old_columns)
+        db.execute(f'INSERT INTO media_reference_rebuild({names}) SELECT {names} FROM media_reference')
+        db.execute('DROP TABLE media_reference')
+        db.execute('ALTER TABLE media_reference_rebuild RENAME TO media_reference')
+        for _,sql in objects:
+            db.execute(sql)
+        violations=[row for row in db.execute('PRAGMA foreign_key_check')
+                    if row[0] in {'media_reference','media_segment'}]
+        if violations:
+            raise ValueError('media schema migration would break foreign-key references')
+        db.commit()
+        return True
+    except BaseException:
+        db.rollback()
+        raise
+    finally:
+        db.execute('PRAGMA foreign_keys='+('ON' if foreign_keys else 'OFF'))
+        if temporary_as_of:
+            db.create_function('as_of_date',0,None)
+
+
+def _ensure_schema(db):
+    script=(Path(__file__).with_name('media_reference.sql')).read_text()
+    statements=list(_schema_statements(script))
+    create_sql=next((statement for statement in statements
+                     if re.match(r'(?is)CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+media_reference\b',statement)),None)
+    if create_sql is None:
+        raise ValueError('media schema lacks the media_reference table definition')
+    for statement in statements:
+        db.execute(statement)
+    _migrate_passage_provenance(db,create_sql)
+    for statement in statements:
+        db.execute(statement)
+
+
 def add_reference(db,reference,media_root=None):
     """Insert a reference and its text locators idempotently; reject identity rewrites."""
     normalized=normalize(reference,media_root)
-    db.executescript((Path(__file__).with_name('media_reference.sql')).read_text())
+    _ensure_schema(db)
     if normalized['passage_id'] is not None:
         tables={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         if 'src_source_passage' not in tables or not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',(normalized['passage_id'],)).fetchone():
