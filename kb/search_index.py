@@ -13,10 +13,10 @@ import time
 import unicodedata
 from fnmatch import fnmatchcase
 
-INDEX_VERSION = "3"
+INDEX_VERSION = "4"
 MAX_PAGE = 500
 MAX_TYPO_CANDIDATES = 500
-KINDS = {"statement", "passage", "fact", "resource"}
+KINDS = {"statement", "passage", "fact", "resource", "media"}
 FIELDS = ("identifier", "title", "body", "alias", "subject")
 
 
@@ -48,7 +48,7 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE TABLE IF NOT EXISTS search_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS search_meta(
         rowid INTEGER PRIMARY KEY,kind TEXT NOT NULL,ident TEXT NOT NULL,revision INTEGER,
-        language TEXT NOT NULL DEFAULT '',subject TEXT NOT NULL DEFAULT '');
+        language TEXT NOT NULL DEFAULT '',subject TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL DEFAULT '');
       CREATE INDEX IF NOT EXISTS search_meta_identity ON search_meta(kind,ident,revision);
       CREATE INDEX IF NOT EXISTS search_meta_ident ON search_meta(ident,kind,revision);
       CREATE INDEX IF NOT EXISTS search_meta_language ON search_meta(language,kind);
@@ -65,6 +65,9 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE VIRTUAL TABLE IF NOT EXISTS search_vocab USING fts5vocab(search_fts,'row');
       CREATE TABLE IF NOT EXISTS search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL);
     """)
+    columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
+    if 'media_type' not in columns:
+        db.execute("ALTER TABLE search_meta ADD COLUMN media_type TEXT NOT NULL DEFAULT ''")
 
 
 def _documents(source: sqlite3.Connection):
@@ -93,7 +96,7 @@ def _documents(source: sqlite3.Connection):
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("statement", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
                    ident, statement_kind or "", " ".join(str(v) for v in (text, scope, limits) if v),
-                   " ".join(label for label, _ in labels), subject_text, labels)
+                   " ".join(label for label, _ in labels), subject_text, labels, "")
     if "src_source_passage" in tables:
         query=("SELECT p.passage_id,p.statement_id,p.locator,p.summary,a.labels,a.languages,s.labels "
                "FROM src_source_passage p LEFT JOIN ("+alias_rows+") a ON a.statement_id=p.statement_id "
@@ -103,7 +106,7 @@ def _documents(source: sqlite3.Connection):
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("passage", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
                    ident, "", " ".join(str(v) for v in (summary,locator,statement_id) if v),
-                   " ".join(label for label,_ in labels), subject_text, labels)
+                   " ".join(label for label,_ in labels), subject_text, labels, "")
     if "kb_fact" in tables:
         forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
                "group_concat(lf.language,',') AS languages FROM kb_meaning m "
@@ -115,7 +118,7 @@ def _documents(source: sqlite3.Connection):
             labels=unpack_labels(form_labels,lang or '')
             langs=",".join(sorted({x for x in (form_languages or '').split(',') if x} | ({lang} if lang else set())))
             yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
-                str(v) for v in (subject,predicate,obj) if v), " ".join(x for x,_ in labels), subject or "", labels)
+                str(v) for v in (subject,predicate,obj) if v), " ".join(x for x,_ in labels), subject or "", labels, "")
     if "resource_revision" in tables:
         details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM resource_detail "
                  "GROUP BY resource_id,revision" if 'resource_detail' in tables else
@@ -130,21 +133,32 @@ def _documents(source: sqlite3.Connection):
             subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
             yield ("resource", ident, revision, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})),
                    subject_text, ident, title or "", " ".join(str(v) for v in (goal,scope,kind,statement,detail) if v),
-                   " ".join(label for label,_ in labels), subject_text, labels)
+                   " ".join(label for label,_ in labels), subject_text, labels, "")
+    if {'media_reference','media_segment'} <= tables:
+        segment_rows=("SELECT media_reference_id,group_concat(text,' ') AS segments,"
+                      "group_concat(language,',') AS languages FROM media_segment GROUP BY media_reference_id")
+        query=("SELECT m.media_reference_id,m.revision,m.language,m.media_type,m.title,m.provider,m.record_id,"
+               "m.canonical_uri,m.media_uri,m.source_page_uri,m.creator,m.license_name,m.license_uri,m.attribution,"
+               "m.locator_json,m.metadata_json,s.segments,s.languages FROM media_reference m "
+               "LEFT JOIN ("+segment_rows+") s USING(media_reference_id) ORDER BY m.media_reference_id")
+        for ident,revision,language,media_type,title,provider,record_id,canonical,media_uri,page_uri,creator,license_name,license_uri,attribution,locator,metadata,segments,segment_languages in source.execute(query):
+            langs=','.join(sorted({part for value in (language,segment_languages or '') for part in (value or '').split(',') if part}))
+            body=' '.join(str(v) for v in (provider,record_id,canonical,media_uri,page_uri,creator,license_name,license_uri,attribution,locator,metadata,segments) if v)
+            yield ("media",ident,revision,langs,"",ident,title or "",body,"","",[],media_type or "")
 
 
 def _index_rows(index: sqlite3.Connection, rows) -> int:
     index.execute('DELETE FROM search_refresh_seen')
     changed = 0
-    for kind, ident, revision, language, subject, identifier, title, body, alias, subject_text, labels in rows:
+    for kind, ident, revision, language, subject, identifier, title, body, alias, subject_text, labels, media_type in rows:
         key=(kind,ident,revision)
         doc_key=f'{kind}\x1f{ident}\x1f{revision or ""}'
         index.execute('INSERT OR IGNORE INTO search_refresh_seen VALUES(?)',(doc_key,))
         language_norm=','.join(sorted({_normalize(part) for part in language.split(',') if part}))
         subject_norm=_normalize(subject)
         fields=tuple(_normalize(str(value)) for value in (identifier,title,body,alias,subject_text))
-        values=(language_norm,subject_norm,*fields)
-        old=index.execute('SELECT m.language,m.subject,f.identifier,f.title,f.body,f.alias,f.subject '
+        values=(language_norm,subject_norm,media_type or '',*fields)
+        old=index.execute('SELECT m.language,m.subject,m.media_type,f.identifier,f.title,f.body,f.alias,f.subject '
                           'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid '
                           'WHERE m.kind=? AND m.ident=? AND m.revision IS ?',key).fetchone()
         if old is not None and tuple(old)==values:
@@ -155,8 +169,8 @@ def _index_rows(index: sqlite3.Connection, rows) -> int:
             index.execute("DELETE FROM search_tri WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_meta WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_alias WHERE kind=? AND ident=? AND revision IS ?",key)
-        rowid=index.execute("INSERT INTO search_meta(kind,ident,revision,language,subject) VALUES(?,?,?,?,?)",
-                            (kind,ident,revision,language_norm,subject_norm)).lastrowid
+        rowid=index.execute("INSERT INTO search_meta(kind,ident,revision,language,subject,media_type) VALUES(?,?,?,?,?,?)",
+                            (kind,ident,revision,language_norm,subject_norm,media_type or '')).lastrowid
         index.execute("INSERT INTO search_fts(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         for label, lang in labels:
@@ -278,6 +292,11 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
             filters.append('m.kind IN ('+','.join('?' for _ in kinds)+')');params.extend(kinds)
         if language: filters.append("(','||lower(m.language)||',') LIKE ?");params.append('%,'+language+',%')
         if subject: filters.append('m.subject LIKE ? COLLATE NOCASE');params.append('%'+subject+'%')
+        media_types=args.get('media_types') or []
+        if media_types:
+            if any(value not in {'image','audio','video','document','drawing','transcript','other'} for value in media_types):
+                raise ValueError('unsupported media type filter')
+            filters.append("(m.kind!='media' OR m.media_type IN ("+','.join('?' for _ in media_types)+'))');params.extend(media_types)
         if mode=='exact':
             sql=('SELECT m.kind,m.ident,m.revision,1.0,f.identifier,f.title,f.body,f.alias,f.subject '
                  'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid WHERE '
@@ -461,6 +480,22 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
                     values=(ident,title,goal,scope,kind,statement)
                     if term and not matches(values,ident):continue
                     docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
+                    if len(docs)>=cap:break
+        if {'media_reference','media_segment'} <= tables and len(docs)<cap:
+            requested_media=args.get('media_types') or []
+            sql=('SELECT m.media_reference_id,m.revision,m.title,m.media_type,m.language,m.provider,m.record_id,'
+                 'm.creator,m.license_name,m.attribution,m.metadata_json,group_concat(s.text,\' \'),'
+                 'group_concat(s.language,\',\') FROM media_reference m LEFT JOIN media_segment s '
+                 'USING(media_reference_id) GROUP BY m.media_reference_id ORDER BY m.media_reference_id')
+            with closing(source.execute(sql)) as cursor:
+                for ident,rev,title,media_type,lang,provider,record_id,creator,license_name,attribution,metadata,segments,segment_languages in cursor:
+                    if kinds and 'media' not in kinds:continue
+                    if requested_media and media_type not in requested_media:continue
+                    available_languages={part.casefold() for value in (lang,segment_languages or '') for part in (value or '').split(',') if part}
+                    if language and language not in available_languages:continue
+                    values=(ident,title,provider,record_id,creator,license_name,attribution,metadata,segments)
+                    if term and not matches(values,ident):continue
+                    docs.append(('media',ident,rev,title or '', ' '.join(str(v) for v in values if v),'',''))
                     if len(docs)>=cap:break
         for kind,ident,revision,title,body,alias_text,subject_text in docs:
             output.append(dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['bounded-scan'],
