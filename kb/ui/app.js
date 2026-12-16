@@ -231,6 +231,10 @@ $('search').onsubmit = e => {
     page_size:Number($('page-size').value),offset:0};
   if ($('media-type').value) args.media_types=[$('media-type').value];
   if (!args.term) return;
+  if (['semantic','hybrid'].includes(args.mode)) {
+    $('notice').textContent='Semantic and hybrid search are unavailable in this runtime. Choose a lexical search mode.';
+    return;
+  }
   if ($('kind').value) args.kinds=[$('kind').value];
   if ($('subject').value.trim()) args.subject=$('subject').value.trim();
   if ($('language').value.trim()) args.language=$('language').value.trim();
@@ -320,10 +324,14 @@ $('term').addEventListener('keydown',event=>{
 });
 document.addEventListener('click',event=>{if(!event.target.closest('.search-query'))closeSuggestions();});
 $('access').addEventListener('change',()=>{
-  for(const option of $('search-mode').options)if(['semantic','hybrid'].includes(option.value))option.disabled=$('access').value!=='local';
+  for(const option of $('search-mode').options)if(['semantic','hybrid'].includes(option.value))option.disabled=true;
   if($('access').value!=='local'&&['semantic','hybrid'].includes($('search-mode').value))$('search-mode').value='auto';
 });
 async function search(args, options={}) {
+  if (['semantic','hybrid'].includes(args.mode)) {
+    $('notice').textContent='Semantic and hybrid search are unavailable in this runtime. Choose a lexical search mode.';
+    return;
+  }
   const serial = ++searchSerial;
   searchAbort?.abort();searchAbort=new AbortController();
   $('notice').textContent = 'Searching… Follow the request in My activity.';
