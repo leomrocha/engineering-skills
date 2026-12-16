@@ -82,6 +82,44 @@ class Catalog(unittest.TestCase):
             self.assertFalse(has_subject_forms(db))
             self.assertEqual([row['fact_id'] for row in records(db,'facts',{'term':'sample-subject'})], ['f'])
 
+    def test_fact_search_returns_object_forms_language_and_source_evidence(self):
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory=sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.executescript((KB/'ontology.sql').read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Test publisher','Joinery guide')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed','doc','3','test','https://example.test/guide')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','§5.2')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) "
+                       "VALUES('p-form','sec',1,'PDF page 12','Traditional frame method')")
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','joinery')")
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('method:01','concept')")
+            db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) "
+                       "VALUES('m-01','method:01','d','traditional frame method','domain_passage','p-form')")
+            db.execute("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) "
+                       "VALUES('f-ja','足固め・二方差し','ja','足固め・二方差し')")
+            db.execute("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) "
+                       "VALUES('f-ja-alias','足固め','ja','足固め')")
+            db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type,passage_id) "
+                       "VALUES('m-01','f-ja','canonical','p-form')")
+            db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type,passage_id) "
+                       "VALUES('m-01','f-ja-alias','variant','p-form')")
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                       "VALUES('fact-01','assembly:01','uses-method','method:01','entity','asserted','p-form')")
+            rows=records(db,'facts',{'term':'足固め・二方差し'})
+            self.assertEqual([row['fact_id'] for row in rows],['fact-01'])
+            form=rows[0]['object_entity']['canonical_forms'][0]
+            self.assertEqual((form['written_form'],form['language'],form['form_type']),
+                             ('足固め・二方差し','ja','canonical'))
+            self.assertEqual(form['evidence']['passage_id'],'p-form')
+            self.assertEqual(form['evidence']['locator'],'PDF page 12')
+            self.assertEqual(form['evidence']['revision'],'3')
+            alias=rows[0]['object_entity']['aliases'][0]
+            self.assertEqual((alias['written_form'],alias['language'],alias['form_type']),('足固め','ja','variant'))
+            self.assertEqual(alias['evidence']['passage_id'],'p-form')
+            self.assertEqual(records(db,'facts',{'term':'足固め'})[0]['fact_id'],'fact-01')
+
     def test_statement_search_accepts_exact_alias_without_a_type_axiom(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
@@ -108,9 +146,9 @@ class Catalog(unittest.TestCase):
             self.assertNotIn('ontology_meaning', hit)  # Matching ID and wording alone do not entail a link.
             db.execute("UPDATE src_source_passage SET statement_id='q' WHERE passage_id='p'")
             hit, = records(db,'statements',{'term':'rdf:subject'})
-            self.assertEqual((hit['ontology_meaning']['entity_id'], hit['ontology_meaning']['kind']),
-                             ('rdf:subject', 'rdf_property'))
-            self.assertEqual(records(db,'statement_source',{'id':'q'})['ontology_meaning'], hit['ontology_meaning'])
+            self.assertEqual([(meaning['entity_id'], meaning['kind']) for meaning in hit['ontology_meanings']],
+                             [('rdf:subject', 'rdf_property')])
+            self.assertEqual(records(db,'statement_source',{'id':'q'})['ontology_meanings'], hit['ontology_meanings'])
             db.execute("UPDATE kb_meaning SET definition='Different scoped wording' WHERE meaning_id='q'")
             self.assertNotIn('ontology_meaning', records(db,'statement_source',{'id':'q'}))
 

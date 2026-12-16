@@ -39,6 +39,14 @@ subject IN (
     WHERE instr(lower(lf.written_form),lower(?))>0
 )"""
 
+FACT_OBJECT_FORM = """
+object_kind='entity' AND object IN (
+    SELECT m.entity_id FROM kb_meaning m
+    JOIN kb_meaning_form mf USING(meaning_id)
+    JOIN kb_lexical_form lf USING(form_id)
+    WHERE instr(lower(lf.written_form),lower(?))>0
+)"""
+
 SUBJECT_FORM_COLUMNS = {
     'kb_meaning': {'meaning_id', 'entity_id'},
     'kb_meaning_form': {'meaning_id', 'form_id'},
@@ -123,6 +131,53 @@ def passage_with_evidence(db, row):
     return row
 
 
+def fact_object_forms(db, entity_ids):
+    """Return source-linked forms for entity objects on fact records."""
+    if not {'kb_meaning','kb_meaning_form','kb_lexical_form'} <= table_names(db):
+        return {}
+    evidence_tables={'src_source_passage','document_section','document_edition','source_document'}
+    evidence_available=evidence_tables <= table_names(db)
+    result={}
+    ids=sorted(set(entity_ids))
+    for offset in range(0,len(ids),500):
+        chunk=ids[offset:offset+500]
+        placeholders=','.join('?' for _ in chunk)
+        citation=("LEFT JOIN src_source_passage p ON p.passage_id=COALESCE(mf.passage_id,m.passage_id) "
+                  "LEFT JOIN document_section s USING(section_id) LEFT JOIN document_edition e USING(edition_id) "
+                  "LEFT JOIN source_document d USING(document_id)" if evidence_available else "")
+        evidence=("p.passage_id,p.locator,s.locator AS section_locator,e.edition_id,e.revision,e.url,"
+                  "d.document_id,d.issuer,d.title" if evidence_available else
+                  "NULL AS passage_id,NULL AS locator,NULL AS section_locator,NULL AS edition_id,NULL AS revision,"
+                  "NULL AS url,NULL AS document_id,NULL AS issuer,NULL AS title")
+        query=f"""SELECT m.entity_id,m.meaning_id,m.authority,m.reference_title,m.reference_uri,
+                         m.reference_edition,m.reference_locator,mf.form_type,lf.written_form,lf.language,
+                         {evidence}
+                  FROM kb_meaning m JOIN kb_meaning_form mf USING(meaning_id)
+                  JOIN kb_lexical_form lf USING(form_id) {citation}
+                  WHERE m.entity_id IN ({placeholders})
+                  ORDER BY m.entity_id,m.meaning_id,lf.language,lf.written_form,mf.form_type"""
+        for row in db.execute(query,chunk):
+            entity_id=row['entity_id']
+            forms=result.setdefault(entity_id,[])
+            form=dict(meaning_id=row['meaning_id'],written_form=row['written_form'],
+                      language=row['language'],form_type=row['form_type'],evidence=None)
+            passage_id=row['passage_id']
+            if passage_id:
+                evidence={'source_type':'passage','passage_id':passage_id}
+                evidence.update({key:row[key] for key in ('locator','section_locator','edition_id','revision','url',
+                                                          'document_id','issuer','title') if row[key] is not None})
+                form['evidence']=evidence
+            elif row['reference_uri']:
+                form['evidence']={'source_type':'reference','authority':row['authority'],
+                    'title':row['reference_title'],'url':row['reference_uri'],
+                    'edition':row['reference_edition'],'locator':row['reference_locator']}
+            forms.append(form)
+    return {entity_id:{'entity_id':entity_id,
+            'canonical_forms':[form for form in forms if form['form_type']=='canonical'],
+            'aliases':[form for form in forms if form['form_type']!='canonical']}
+            for entity_id,forms in result.items() if forms}
+
+
 def statements_with_meanings(db, rows):
     if not {'kb_meaning', 'kb_entity', 'src_source_passage'} <= table_names(db):
         return rows
@@ -172,6 +227,7 @@ def records(db, name, args, *, alias=None, exact_id=None):
         matches = [f'instr(lower({field}),lower(?))>0' for field in fields]
         if search == 'facts' and has_subject_forms(db):
             matches.append(FACT_SUBJECT_FORM)
+            matches.append(FACT_OBJECT_FORM)
         if search == 'statements' and 'term_alias' in table_names(db):
             matches.append('EXISTS (SELECT 1 FROM term_alias a WHERE a.statement_id=t.statement_id '
                            'AND a.label=? COLLATE NOCASE)')
@@ -192,10 +248,18 @@ def records(db, name, args, *, alias=None, exact_id=None):
     if name == 'facts':
         from scoped_union import add_scoped_union_evidence
 
+        object_entities={}
         for fact in result:
+            if fact.get('object_kind')=='entity':
+                object_entities.setdefault(fact['object'],None)
             if (fact['subject'].startswith(OCCURRENCE_PREFIX) or fact['predicate'].startswith(OCCURRENCE_PREFIX)
                     or fact['object_kind']=='entity' and fact['object'].startswith(OCCURRENCE_PREFIX)):
                 fact['record_role'] = 'source-evidence-occurrence'
+        object_forms=fact_object_forms(db,object_entities)
+        for fact in result:
+            forms=object_forms.get(fact.get('object'))
+            if forms:
+                fact['object_entity']=forms
         return add_scoped_union_evidence(db, add_attestations(db, result, alias), alias)
     return result
 
