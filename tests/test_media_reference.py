@@ -1,5 +1,6 @@
 """Check explicit metadata-only media registration and read-only search."""
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,9 @@ sys.path.insert(0,str(ROOT/'kb'))
 from catalog_search import add_media_matches,graph_neighbors,media_record,search_media
 from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
-from media_reference import add_reference,main,safe_relative_path,safe_url
+from media_reference import add_reference,main,normalize,safe_relative_path,safe_url
+import acquire
+import load_sources
 
 
 class MediaReferenceTests(unittest.TestCase):
@@ -69,6 +72,111 @@ class MediaReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'different metadata'):
             add_reference(self.db,{**self.reference,'title':'Changed title'},self.media_root)
 
+    def test_existing_media_schema_migrates_without_losing_rows_or_indexes(self):
+        legacy_sql=(ROOT/'kb/media_reference.sql').read_text()
+        legacy_sql=legacy_sql.replace('source_statement_id TEXT REFERENCES source_statement,',
+                                      'source_statement_id TEXT NOT NULL REFERENCES source_statement,')
+        legacy_sql=legacy_sql.replace(' UNIQUE(provider,record_id,revision),\n CHECK(source_statement_id IS NOT NULL OR passage_id IS NOT NULL)',
+                                      ' UNIQUE(provider,record_id,revision)')
+        self.db.executescript(legacy_sql)
+        self.db.execute('CREATE INDEX legacy_media_provider ON media_reference(provider)')
+        old=normalize(self.reference,self.media_root)
+        columns=tuple(key for key in old if key!='segments')
+        self.db.execute('INSERT INTO media_reference('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',
+                        tuple(old[key] for key in columns))
+        for segment in old['segments']:
+            row={**segment,'media_reference_id':old['media_reference_id']}
+            columns=tuple(row)
+            self.db.execute('INSERT INTO media_segment('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',
+                            tuple(row.values()))
+        self.db.commit()
+        previous_reference=self.db.execute('SELECT * FROM media_reference WHERE media_reference_id=?',
+                                           (old['media_reference_id'],)).fetchone()
+        previous_segment=self.db.execute('SELECT * FROM media_segment WHERE media_reference_id=?',
+                                         (old['media_reference_id'],)).fetchall()
+        direct={**self.reference,'record_id':'File:Passage_only.png',
+                'canonical_uri':'https://commons.wikimedia.org/w/index.php?title=File%3APassage_only.png&oldid=987654',
+                'source_statement_id':None,'passage_id':'P1','local_path':None,'segments':[]}
+        result=add_reference(self.db,direct)
+        self.assertFalse(result['idempotent'])
+        self.assertEqual(self.db.execute('SELECT * FROM media_reference WHERE media_reference_id=?',
+                                         (old['media_reference_id'],)).fetchone(),previous_reference)
+        self.assertEqual(self.db.execute('SELECT * FROM media_segment WHERE media_reference_id=?',
+                                         (old['media_reference_id'],)).fetchall(),previous_segment)
+        migrated=self.db.execute('SELECT source_statement_id,passage_id FROM media_reference WHERE media_reference_id=?',
+                                 (result['media_reference_id'],)).fetchone()
+        self.assertEqual(tuple(migrated),(None,'P1'))
+        self.assertEqual(self.db.execute("SELECT 1 FROM sqlite_schema WHERE name='legacy_media_provider'").fetchone()[0],1)
+        self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0],1)
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(),[])
+        self.assertEqual(self.db.execute('PRAGMA table_info(media_reference)').fetchall()[17][3],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM media_reference').fetchone()[0],2)
+
+    def test_normal_builder_passage_is_media_search_and_citation_source(self):
+        base=self.root/'normal-builder'
+        sources=base/'sources';out=base/'out';db_path=base/'kb'/'ontology.sqlite3'
+        sources.mkdir(parents=True);db_path.parent.mkdir()
+        (db_path.parent/'kb.json').write_text((ROOT/'kb/ontology-engineering/kb.json').read_text())
+        (sources/'source.html').write_text('<html><head><title>Figure source</title></head><body>'
+                                           '<h1>Bridge inspection figure</h1><p>Figure caption: bearing seat wear.</p>'
+                                           '</body></html>')
+        source_list=base/'sources.jsonl'
+        acquire.write_source_list(source_list,[dict(id='FIGURE-SOURCE',path='sources/source.html',
+                                                    publisher='Test publisher',edition='1',url='https://example.org/source')])
+        out.mkdir();(out/'docling').mkdir();(out/'spans'/'maps').mkdir(parents=True)
+        docling_path=out/'docling'/'FIGURE-SOURCE.json'
+        docling_path.write_text('{"fixture":"Docling extraction provenance is represented by its builder span map"}')
+        manifest_path=out/'manifest.json'
+        manifest={'files':[{'id':'FIGURE-SOURCE','file':'source.html','docling':'docling/FIGURE-SOURCE.json',
+                            'docling_sha256':hashlib.sha256(docling_path.read_bytes()).hexdigest()}]}
+        manifest_path.write_text(json.dumps(manifest))
+        span={'ordinal':0,'passage_id':'psg:FIGURE-SOURCE:0001','locator':'#/texts/0 p.6',
+              'span_sha256':hashlib.sha256(b'Bearing seat wear').hexdigest()}
+        (out/'spans'/'FIGURE-SOURCE.json.spans.json').write_text(json.dumps(
+            {'text_sha256':manifest['files'][0]['docling_sha256'],'spans':[span]}))
+        (out/'spans'/'maps'/'_index.json').write_text('{}')
+        load_sources.run(out,source_list,db_path,['seed','load'],mode='init')
+        with sqlite3.connect(db_path) as writer:
+            writer.row_factory=sqlite3.Row
+            passage=writer.execute('SELECT passage_id,section_id,statement_id,locator FROM src_source_passage').fetchone()
+            self.assertIsNone(passage['statement_id'])
+            self.assertTrue(passage['locator'].endswith('p.6'))
+            before={table:writer.execute('SELECT count(*) FROM '+table).fetchone()[0]
+                    for table in ('source_document','document_edition','document_section','src_source_passage','source_statement')}
+            direct={**self.reference,'source_statement_id':None,'passage_id':passage['passage_id'],
+                    'local_path':None,'segments':[{'segment_type':'figure','language':'en','page_number':6,
+                    'text':'Bearing seat wear caption','source_locator':passage['locator']}]}
+            first=add_reference(writer,direct)
+            second=add_reference(writer,direct)
+            self.assertFalse(first['idempotent']);self.assertTrue(second['idempotent'])
+            after={table:writer.execute('SELECT count(*) FROM '+table).fetchone()[0] for table in before}
+            self.assertEqual(after,before)
+            writer.commit()
+        db=sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro',uri=True)
+        db.row_factory=sqlite3.Row;db.execute('PRAGMA query_only=ON')
+        alias='builder-fixture'
+        layers,tools=capabilities(db)
+        catalog={alias:{'kb':alias,'layers':layers,'tools':tools}}
+        dispatch=catalog_dispatch(catalog,None)
+        search=dispatch({alias:db},'search_kbs',{'sources':[alias],'term':'bearing seat wear',
+                                                  'mode':'auto','page_size':10,'kinds':['media']})
+        self.assertIn(first['media_reference_id'],[row['id'] for row in search['matches']])
+        record=dispatch({alias:db},'media_record',{'kb':alias,'id':first['media_reference_id']})['result']
+        self.assertEqual(record['passage_id'],passage['passage_id'])
+        self.assertEqual(record['segments'][0]['text'],'Bearing seat wear caption')
+        from catalog_search import graph_neighbors
+        def graph_dispatch(databases,name,args):
+            if name=='passage_source':
+                from mcp_catalog import records
+                return {'result':records(databases[alias],name,args,alias=alias)}
+            return dispatch(databases,name,args)
+        graph=graph_neighbors({alias:db},catalog,graph_dispatch,None,
+                              {'kb':alias,'kind':'media','id':first['media_reference_id'],'direction':'outgoing'})
+        self.assertEqual(graph['links'][0]['relation'],'media-source-passage')
+        self.assertEqual(graph['neighbors'][0]['id'],passage['passage_id'])
+        self.assertTrue(db.execute('PRAGMA query_only').fetchone()[0])
+        db.close()
+
     def test_path_and_url_validation_rejects_escape_symlink_and_unsafe_hosts(self):
         for path in ('../secret','/tmp/secret','a\\b','folder//file'):
             with self.subTest(path=path),self.assertRaises(ValueError):
@@ -89,6 +197,9 @@ class MediaReferenceTests(unittest.TestCase):
             os.close(fd)
         with self.assertRaises(OSError):
             open_scoped_media(self.media_root,'link/file')
+        for unsafe in ('/etc/passwd','//etc/passwd','C:\\Windows\\win.ini','C:/Windows/win.ini'):
+            with self.subTest(path=unsafe),self.assertRaises(ValueError):
+                open_scoped_media(self.media_root,unsafe)
         self.assertEqual(byte_range(10), (200,0,9,None))
         self.assertEqual(byte_range(10,'bytes=2-5'),(206,2,5,'bytes 2-5/10'))
         self.assertEqual(byte_range(10,'bytes=-3'),(206,7,9,'bytes 7-9/10'))

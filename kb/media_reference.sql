@@ -16,14 +16,15 @@ CREATE TABLE IF NOT EXISTS media_reference (
  license_uri TEXT,
  attribution TEXT,
  observed_at TEXT NOT NULL,
- source_statement_id TEXT NOT NULL REFERENCES source_statement,
+ source_statement_id TEXT REFERENCES source_statement,
  passage_id TEXT,
  local_path TEXT,
  locator_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(locator_json) AND json_type(locator_json)='object'),
  metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json) AND json_type(metadata_json)='object'),
  _created_at TEXT,
  _last_updated_at TEXT,
- UNIQUE(provider,record_id,revision)
+ UNIQUE(provider,record_id,revision),
+ CHECK(source_statement_id IS NOT NULL OR passage_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS media_reference_type_title ON media_reference(media_type,title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS media_reference_passage ON media_reference(passage_id);

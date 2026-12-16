@@ -1,13 +1,20 @@
 """Open reference-only media paths beneath an explicit local root."""
 import os
 from pathlib import Path
+from pathlib import PureWindowsPath
 import stat
 import re
 
 
 def open_scoped_media(root,relative):
     """Return a regular-file descriptor and size without following path symlinks."""
-    parts=Path(relative).parts
+    if not isinstance(relative,(str,os.PathLike)):
+        raise ValueError('media path must be a nonempty relative POSIX path')
+    raw=os.fspath(relative)
+    if (not isinstance(raw,str) or not raw or '\\' in raw or raw.startswith('~')
+            or Path(raw).is_absolute() or PureWindowsPath(raw).is_absolute() or PureWindowsPath(raw).drive):
+        raise ValueError('media path must be a nonempty relative POSIX path')
+    parts=Path(raw).parts
     if not parts or any(part in ('','.','..') for part in parts):
         raise ValueError('media path must be a nonempty relative path')
     flags=os.O_RDONLY|getattr(os,'O_CLOEXEC',0)|getattr(os,'O_NOFOLLOW',0)
