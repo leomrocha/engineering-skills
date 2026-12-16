@@ -34,8 +34,24 @@ def make_source(path):
     db.execute("INSERT INTO src_source_passage VALUES('P-1','S-1','§1','Café bearing maintenance')")
     db.execute('CREATE TABLE kb_fact(fact_id TEXT,subject TEXT,predicate TEXT,object TEXT,language TEXT)')
     db.execute("INSERT INTO kb_fact VALUES('F-1','urn:part:seal','urn:hasLabel','café bearing seal','fr')")
+    db.executescript('''
+      CREATE TABLE kb_meaning(meaning_id TEXT,entity_id TEXT);
+      CREATE TABLE kb_meaning_form(meaning_id TEXT,form_id TEXT);
+      CREATE TABLE kb_lexical_form(form_id TEXT,written_form TEXT,language TEXT);
+      INSERT INTO kb_meaning VALUES('M-OBJECT','urn:label:seal');
+      INSERT INTO kb_meaning_form VALUES('M-OBJECT','LF-OBJECT');
+      INSERT INTO kb_lexical_form VALUES('LF-OBJECT','渡りあご工法','ja');
+      INSERT INTO kb_fact VALUES('F-JA','urn:part:frame','urn:hasMethod','urn:label:seal','ja');
+      INSERT INTO subject(subject_id,name) VALUES('SUB-1','橋梁');
+      INSERT INTO statement_subject(statement_id,subject_id) VALUES('S-1','SUB-1');
+    ''')
     db.execute('CREATE TABLE resource_revision(resource_id TEXT,revision INTEGER,title TEXT,goal TEXT,scope TEXT,kind TEXT,statement_id TEXT)')
     db.execute("INSERT INTO resource_revision VALUES('R-1',1,'Bearing procedure','Design bearing seal','fixture','procedure','S-2')")
+    db.executescript((ROOT/'kb/media_reference.sql').read_text())
+    db.execute("INSERT INTO media_reference(media_reference_id,provider,record_id,canonical_uri,media_type,mime_type,title,language,observed_at,passage_id) "
+               "VALUES('M-1','fixture','FIG-1','urn:media:1','document','application/pdf','Japanese figure','en','2026-12-16','P-1')")
+    db.execute("INSERT INTO media_segment(segment_id,media_reference_id,segment_type,language,text) "
+               "VALUES('MS-1','M-1','caption','ja','渡りあご工法 試験体')")
     db.commit();db.close()
 
 
@@ -91,6 +107,100 @@ class SearchIndexTests(unittest.TestCase):
         candidate=next(row for row in rows if row['id']=='S-1')
         self.assertIn('body',candidate['matches'])
 
+    def test_typo_mode_checks_bounded_alternative_initial_prefixes(self):
+        rows,state=search(self.db,'fixture',dict(term='tearing',mode='typo',page_size=10))
+        self.assertEqual(state['index'],'ready',state)
+        self.assertIn('S-1',[row['id'] for row in rows])
+
+    def test_object_entity_forms_are_indexed_for_fact_search(self):
+        rows,state=search(self.db,'fixture',dict(term='渡りあご工法',mode='exact',language='ja',page_size=10))
+        self.assertEqual(state['index'],'ready',state)
+        self.assertIn('F-JA',[row['id'] for row in rows])
+
+    def test_media_segment_search_matches_in_index_and_fallback(self):
+        from search_index import bounded_fallback,_cache_path
+        args=dict(term='りあご工',mode='substring',kind='media',language='JA',page_size=10)
+        indexed,state=search(self.db,'fixture',args)
+        self.assertEqual(state['index'],'ready',state)
+        self.assertIn('M-1',[row['id'] for row in indexed])
+        _cache_path(self.db_path).unlink()
+        fallback,state=bounded_fallback(self.db,'fixture',args,time.monotonic()+2)
+        self.assertEqual(state['index'],'bounded-readonly-fallback',state)
+        self.assertIn('M-1',[row['id'] for row in fallback])
+
+    def test_fallback_kind_filter_skips_subject_map_prepass(self):
+        from search_index import bounded_fallback,_cache_path
+        _cache_path(self.db_path).unlink()
+        statements=[]
+        self.db.set_trace_callback(statements.append)
+        try:
+            rows,_=bounded_fallback(self.db,'fixture',dict(term='seal',mode='auto',kind='fact'),
+                                    time.monotonic()+2)
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertIn('F-1',[row['id'] for row in rows])
+        self.assertFalse(any('FROM statement_subject ss JOIN subject s' in sql for sql in statements),statements)
+
+    def test_fallback_kind_and_subject_filter_skip_other_record_kinds(self):
+        from search_index import bounded_fallback,_cache_path
+        _cache_path(self.db_path).unlink()
+        statements=[]
+        self.db.set_trace_callback(statements.append)
+        try:
+            rows,_=bounded_fallback(self.db,'fixture',dict(term='bearing',mode='auto',kind='statement',subject='橋梁'),
+                                    time.monotonic()+2)
+        finally:
+            self.db.set_trace_callback(None)
+        self.assertIn('S-1',[row['id'] for row in rows])
+        self.assertFalse(any('SELECT ss.statement_id,group_concat(s.name' in sql for sql in statements),statements)
+        self.assertFalse(any('SELECT fact_id,subject,predicate,object,language' in sql for sql in statements),statements)
+        self.assertFalse(any('FROM media_reference m LEFT JOIN media_segment s' in sql for sql in statements),statements)
+
+    def test_typo_result_cap_retains_has_more_sentinel(self):
+        with sqlite3.connect(self.db_path) as writer:
+            writer.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                               "VALUES(?,'section','definition','bearing','test','','active','fixture')",
+                               [(f'TYPO-{n:04d}',) for n in range(510)])
+        build_index(self.db_path)
+        rows,state=search(self.db,'fixture',dict(term='bearng',mode='typo',page_size=500))
+        self.assertEqual(state['index'],'ready',state)
+        self.assertEqual(len(rows),500)
+        self.assertTrue(state['has_more'])
+
+    def test_cancelled_index_query_reports_gap_and_keeps_following_query_available(self):
+        from threading import Event
+        cancelled=Event();cancelled.set()
+        rows,state=search(self.db,'fixture',dict(term='bearing',page_size=10,_cancel_event=cancelled))
+        self.assertEqual(rows,[])
+        self.assertEqual(state['index'],'cancelled')
+        self.assertEqual(state['outcome'],'incomplete')
+        rows,state=search(self.db,'fixture',dict(term='bearing',page_size=10))
+        self.assertEqual(state['index'],'ready')
+        self.assertIn('S-1',[row['id'] for row in rows])
+
+    def test_expired_index_deadline_remains_distinct_from_cancellation(self):
+        rows,state=search(self.db,'fixture',dict(term='bearing',page_size=10),time.monotonic()-1)
+        self.assertEqual(rows,[])
+        self.assertEqual(state['index'],'deadline-exceeded')
+        self.assertEqual(state['reason'],'search deadline reached')
+        rows,state=search(self.db,'fixture',dict(term='bearing',page_size=10))
+        self.assertEqual(state['index'],'ready')
+        self.assertIn('S-1',[row['id'] for row in rows])
+
+    def test_page_search_cancellation_preserves_following_catalog_search(self):
+        from threading import Event
+        cancelled=Event();cancelled.set()
+        catalog={'fixture':{'tools':['statements','statement_source','facts','passages','resources','media_record']}}
+        dispatch=catalog_dispatch(catalog,lambda db,name,args:{'result':[]})
+        result=search_kbs({'fixture':self.db},catalog,
+                          {'term':'bearing','page_size':10,'_cancel_event':cancelled},dispatch,records)
+        self.assertEqual(result['outcome'],'incomplete')
+        self.assertEqual(result['matches'],[])
+        self.assertEqual(result['sources'][0]['reason'],'search cancelled')
+        next_result=search_kbs({'fixture':self.db},catalog,{'term':'bearing','page_size':10},dispatch,records)
+        self.assertIn('S-1',[row['id'] for row in next_result['matches']])
+        self.assertFalse(self.db.in_transaction)
+
     def test_language_filter_and_autocomplete_use_sidecar(self):
         rows,_=search(self.db,'fixture',dict(term='palier',mode='exact',language='fr',page_size=10))
         self.assertEqual({row['id'] for row in rows},{'P-1','S-1'})
@@ -118,6 +228,8 @@ class SearchIndexTests(unittest.TestCase):
         result=search_kbs({'fixture':self.db},catalog,{'term':'cafe','page_size':5},dispatch,records)
         self.assertEqual(result['matches'][0]['id'],'S-1')
         self.assertEqual(result['sources'][0]['index'],'bounded-readonly-fallback')
+        self.assertEqual(result['sources'][0]['index_cause'],'missing')
+        self.assertEqual(result['sources'][0]['reason'],'search index is missing; bounded read-only fallback used')
         from search_index import autocomplete
         self.assertEqual(autocomplete(self.db,'fixture','pa',5)['index'],'bounded-readonly-fallback')
         self.assertTrue(self.db.execute('PRAGMA query_only').fetchone()[0])
@@ -125,6 +237,11 @@ class SearchIndexTests(unittest.TestCase):
         exact=search_kbs({'fixture':self.db},catalog,{'term':'S-1','mode':'exact','page_size':5},dispatch,records)
         self.assertEqual(exact['matches'][0]['id'],'S-1')
         self.assertEqual(exact['sources'][0]['index'],'bounded-readonly-fallback')
+        index_path=_cache_path(self.db_path)
+        index_path.write_bytes(b'corrupt sidecar')
+        unavailable=search_kbs({'fixture':self.db},catalog,{'term':'cafe','page_size':5},dispatch,records)
+        self.assertEqual(unavailable['sources'][0]['index'],'bounded-readonly-fallback')
+        self.assertEqual(unavailable['sources'][0]['index_cause'],'unavailable')
 
     def test_paginated_search_hydrates_only_selected_results_and_exposes_interface(self):
         catalog={'fixture':{'tools':['statements','statement_source']}}
@@ -149,6 +266,12 @@ class SearchIndexTests(unittest.TestCase):
         rows,state=search(self.db,'fixture',dict(term='copper',page_size=10))
         self.assertEqual(state['index'],'stale')
         self.assertEqual(rows,[])
+        catalog={'fixture':{'tools':['statements','statement_source']}}
+        dispatch=catalog_dispatch(catalog,lambda db,name,args:{'result':[]})
+        fallback=search_kbs({'fixture':self.db},catalog,{'term':'copper','page_size':10},dispatch,records)
+        self.assertEqual(fallback['sources'][0]['index'],'bounded-readonly-fallback')
+        self.assertEqual(fallback['sources'][0]['index_cause'],'stale')
+        self.assertIn('S-3',[row['id'] for row in fallback['matches']])
         result=build_index(self.db_path)
         self.assertGreater(result['changed_documents'],0)
         rows,state=search(self.db,'fixture',dict(term='copper',page_size=10))

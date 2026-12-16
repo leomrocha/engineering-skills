@@ -9,7 +9,7 @@ import json
 from hashlib import sha256
 import os
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
 from uuid import uuid4
 
@@ -137,7 +137,7 @@ def application(port,media_root=None):
                 await asyncio.gather(*pending, return_exceptions=True)
                 await app.state.run(lambda: catalog.__exit__(None, None, None))
 
-    async def execute(origin, name, args, rpc_id, session):
+    async def execute(origin, name, args, rpc_id, session, cancel_event):
         key = journal.begin(origin, name, args, rpc_id, session)
         start = monotonic()
 
@@ -155,7 +155,10 @@ def application(port,media_root=None):
             observe('Read stored proof' if name == 'proof' else 'Dispatch query', kb=args.get('kb'))
             if name == 'proof':
                 return app.state.proof(args['kb'], args['id'])
-            return app.state.dispatch(None, name, args, observe)
+            query_args=args
+            if cancel_event is not None:
+                query_args={**args,'_cancel_event':cancel_event}
+            return app.state.dispatch(None, name, query_args, observe)
 
         observe('Request received')
         try:
@@ -176,11 +179,16 @@ def application(port,media_root=None):
         return dict(id=key, reply=reply)
 
     async def call(origin, name, args, rpc_id=None, session=None):
-        # A client disconnect must not leave an active query in the journal forever.
-        task = asyncio.create_task(execute(origin, name, args, rpc_id, session))
+        cancel_event=Event() if name=='search_kbs' and 'page_size' in args else None
+        task = asyncio.create_task(execute(origin, name, args, rpc_id, session, cancel_event))
         pending.add(task)
         task.add_done_callback(pending.discard)
-        return await asyncio.shield(task)
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if cancel_event is not None:
+                cancel_event.set()
+            raise
 
     @server.list_tools()
     async def tools():
@@ -239,7 +247,19 @@ def application(port,media_root=None):
                 raise ValueError
         except (ValueError, UnicodeError):
             return PlainTextResponse('Invalid tool request', 400)
-        result = await call('Browser', body['name'], body.get('arguments', {}))
+        name=body['name'];args=body.get('arguments',{})
+        if name=='search_kbs' and 'page_size' in args:
+            task=asyncio.create_task(call('Browser',name,args))
+            while not task.done():
+                done,_=await asyncio.wait((task,),timeout=.05)
+                if done:
+                    break
+                if await request.is_disconnected():
+                    task.cancel()
+                    return PlainTextResponse('',status_code=499)
+            result=await task
+        else:
+            result=await call('Browser',name,args)
         return await asyncio.to_thread(JSONResponse, result)
 
     async def activity(request):

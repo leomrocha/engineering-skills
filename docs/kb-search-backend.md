@@ -1,6 +1,6 @@
 # SQLite indexed knowledge-base search backend
 
-Observation date: 2026-12-16. Actual implementation model: `gpt-6-luna`.
+Observation date: 2026-12-17. Actual implementation model: `gpt-6-luna`.
 
 ## Storage and index refresh
 
@@ -16,13 +16,13 @@ uv run --offline --no-sync python -B kb/search_index.py build --db PATH_TO_KNOWL
 
 Supply `--index PATH_TO_SIDECAR.sqlite3` to select a sidecar path. The builder compares the source file identity, size, modification time, WAL metadata and SQLite schema version. An unchanged source returns `status=current` without scanning record content. A changed source triggers an offline comparison of search documents; the builder updates changed documents, removes deleted documents, refreshes the autocomplete term table and marks the sidecar current only when the source fingerprint stays stable through the build. The builder never writes the source database.
 
-The server checks the sidecar version and source fingerprint before an indexed search. A missing, stale or unavailable sidecar produces a per-source index status and starts a bounded read-only fallback. The fallback obeys the request deadline and result cap; the server reports `index=bounded-readonly-fallback`, so callers can distinguish fallback search from indexed search. The server does not silently return an empty result after an index error.
+The server checks the sidecar version and source fingerprint before an indexed search. A missing, stale or unavailable sidecar starts a bounded read-only fallback. The source response keeps `index=bounded-readonly-fallback` and adds `index_cause=missing`, `index_cause=stale` or `index_cause=unavailable`, with a reason naming that cause. The fallback obeys the request deadline and result cap; kind filters skip unrelated record scans, and subject mappings load only when a requested kind needs them. A sidecar version change makes existing indexes stale until the explicit offline builder refreshes them. The server does not silently return an empty result after an index error.
 
 ## Search request fields
 
 Calls to `search_kbs` without `page_size` keep the existing exhaustive behavior. Interactive callers add `page_size` to use indexed bounded search. `page_size` accepts 1–100 results; `offset` accepts 0–400. The response includes `page.offset`, `page.page_size`, `page.has_more` and `page.next_offset`. Callers pass `page.next_offset` as `offset` on the next request.
 
-Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `kinds` (an array), `language` (a BCP 47 language tag) and `subject` (a subject ID or indexed subject label). The sidecar indexes `statement`, `passage`, `fact` and `resource` records. Authorized `private` records use a deadline-limited literal substring candidate scan, reported as `index=bounded-private-scan`; the server hydrates stored references only for returned page entries. Private records do not use FTS5 modes, language or subject filters. The server intersects requested kinds with record kinds supported by each source.
+Callers can filter with `sources` (catalog aliases), `kind` (one record kind), `kinds` (an array), `language` (a BCP 47 language tag) and `subject` (a subject ID or indexed subject label). The sidecar indexes `statement`, `passage`, `fact`, `resource` and `media` records. Fact aliases include lexical forms for subject and object entities. Media documents include metadata and segment text. Authorized `private` records use a deadline-limited literal substring candidate scan, reported as `index=bounded-private-scan`; the server hydrates stored references only for returned page entries. Private records do not use FTS5 modes, language or subject filters. The server intersects requested kinds with record kinds supported by each source.
 
 The `mode` field accepts:
 
@@ -32,7 +32,7 @@ The `mode` field accepts:
 - `prefix`: match query-token prefixes.
 - `substring`: match indexed three-character substrings; shorter terms return no trigram match.
 - `wildcard`: apply `*` and `?` within terms after the trigram index narrows candidates; a literal run of at least three characters is required.
-- `typo`: use overlapping trigram candidates and BM25 order for loose typo retrieval. This mode favors candidate recall and can return false positives.
+- `typo`: find vocabulary terms within one edit for query words up to five characters and within two edits for longer query words, then rank document candidates with BM25. The original three-character prefix returns at most 4,096 terms; each alternate initial-ASCII prefix returns at most 256 terms. Candidate caps can omit corrections in dense vocabularies, and loose matching can return false positives.
 
 SQLite FTS5 computes BM25 over all indexed record kinds in each source. It weights identifiers 8, titles 5, body text 1, aliases 6 and subjects 4. Lower SQLite BM25 values rank first within a source. The server combines source-local ranks with reciprocal-rank fusion; it does not compare BM25 magnitudes from separate databases. Stable ties use source alias, record kind, identifier and revision. Each returned result includes `bm25`, `rank_score` and `match_explanation` with the query mode, matched fields, ranking method and source-local rank.
 
@@ -40,7 +40,7 @@ The `search_autocomplete` tool accepts `term`, optional `sources` and `limit` (1
 
 ## Deadlines and record expansion
 
-Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires. The server selects a bounded candidate page before hydrating full records. It follows links only for page results, with at most 200 expanded records and 500 link edges. The link expansion stops when the request deadline expires and reports an incomplete link outcome.
+Interactive search applies a shared 30-second source-search deadline. SQLite progress handlers interrupt sidecar queries and fallback scans when the deadline expires or a browser cancels a bounded `search_kbs` request. The server records the canceled request and reports its source as incomplete; a separate request has its own cancellation event. The server selects a bounded candidate page before hydrating full records. It follows links only for page results, with at most 200 expanded records and 500 link edges. The link expansion stops when the request deadline expires or cancellation arrives and reports an incomplete link outcome.
 
 ## Writer concurrency and SQLite journal modes
 

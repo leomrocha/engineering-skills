@@ -24,6 +24,7 @@ except ImportError as exc:
     raise unittest.SkipTest(f'Optional UI test dependency missing: {exc}')
 
 import catalog_search
+import search_index
 from local_ui import application, Journal
 
 NASA = dict(term='R-SEH-VERIFY-READY', sources=['engineering'], access='local')
@@ -217,6 +218,41 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             await page.locator('#search summary').click()
             await page.set_viewport_size({'width':390,'height':844})
             self.assertTrue(await page.evaluate('document.body.scrollWidth <= innerWidth'))
+
+    async def test_cancelled_browser_search_stops_its_query_and_keeps_other_calls(self):
+        started=threading.Event()
+        real=search_index.search
+
+        def wait_for_cancel(source,alias,args,deadline=None):
+            if args.get('term')=='cancel-me':
+                started.set()
+                cancel_event=args.get('_cancel_event')
+                if cancel_event is None or not cancel_event.wait(10):
+                    raise TimeoutError('Browser search did not signal cancellation')
+            return real(source,alias,args,deadline)
+
+        with patch.object(search_index,'search',wait_for_cancel):
+            async with launch(threading.Event()) as (client,page,mcp):
+                await page.locator('#source').select_option('engineering')
+                await page.locator('#term').fill('cancel-me')
+                await page.locator('#search .primary').click()
+                self.assertTrue(await asyncio.to_thread(started.wait,5))
+                await page.locator('#term').fill(NASA['term'])
+                await page.locator('#search .primary').click()
+                await expect(page.locator('#reader')).to_contain_text('Review readiness')
+                catalogs=await tool(mcp,'list_kbs',{})
+                self.assertIn('engineering',{row['kb'] for row in catalogs})
+                for _ in range(100):
+                    rows=(await client.get('/api/activity')).json()
+                    cancelled=next((row for row in rows if row['args'].get('term')=='cancel-me'),None)
+                    if cancelled and cancelled['outcome']!='running':
+                        break
+                    await asyncio.sleep(.05)
+                self.assertIsNotNone(cancelled,rows)
+                self.assertEqual(cancelled['outcome'],'incomplete')
+                self.assertNotIn('_cancel_event',cancelled['args'])
+                self.assertEqual(cancelled['events'][-1]['label'],'Reply ready')
+                self.assertEqual(cancelled['events'][-1]['outcome'],'incomplete')
 
     async def test_active_and_retained(self):
         release = threading.Event()

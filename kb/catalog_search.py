@@ -214,6 +214,21 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     requested=list(args.get('sources',[]))
     selected=requested or list(catalog)
     deadline=time.monotonic()+SEARCH_SECONDS
+    cancel_event=args.get('_cancel_event')
+    def stopped():
+        return time.monotonic()>=deadline or (cancel_event is not None and cancel_event.is_set())
+    def indexed_with_fallback(db,alias,local_args):
+        rows,index_state=indexed_search(db,alias,local_args,deadline)
+        if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
+            cause=index_state.get('index','unavailable')
+            rows,fallback_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
+            fallback_reason=fallback_state.get('reason')
+            fallback_state['index_cause']=cause
+            fallback_state['reason']=f'search index is {cause}; bounded read-only fallback used'
+            if fallback_reason:
+                fallback_state['fallback_reason']=fallback_reason
+            index_state=fallback_state
+        return rows,index_state
     per_source=min(MAX_PAGE,offset+page_size+1)
     candidates=[];states=[]
     for alias in selected:
@@ -223,8 +238,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                reason=info.get('error','unknown KB alias')))
             continue
         db=databases[alias]
-        if time.monotonic()>=deadline:
-            states.append(dict(kb=alias,outcome='incomplete',match_count=0,reason='search deadline reached'))
+        if stopped():
+            states.append(dict(kb=alias,outcome='incomplete',match_count=0,
+                               reason='search cancelled' if cancel_event is not None and cancel_event.is_set() else 'search deadline reached'))
             continue
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
@@ -232,7 +248,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if requested_kinds is not None:
             local_args['kinds']=sorted(supported.intersection(requested_kinds))
         try:
-            rows=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[]
+            rows=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[];index_causes=[];fallback_reasons=[]
             private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
             if private_requested and mode=='semantic':
                 index_states.append('private-semantic-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
@@ -240,7 +256,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             elif private_requested:
                 private_args={**local_args,'limit':per_source+1}
-                db.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
+                db.set_progress_handler(lambda:int(stopped()),1000)
                 try:
                     found_private=dispatch(databases,'private_candidates',{**private_args,'kb':alias})['result']
                 finally:
@@ -256,9 +272,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 lexical_rows=[];lexical_state=dict(kb=alias,index='skipped',count=0,has_more=False)
                 if mode=='hybrid' and local_args['kinds']:
                     lexical_args={**local_args,'mode':'auto'}
-                    lexical_rows,lexical_state=indexed_search(db,alias,lexical_args,deadline)
-                    if lexical_state.get('index')!='ready':
-                        lexical_rows,lexical_state=bounded_fallback(db,alias,lexical_args,deadline,cap=per_source)
+                    lexical_rows,lexical_state=indexed_with_fallback(db,alias,lexical_args)
+                    if lexical_state.get('index_cause'):
+                        index_causes.append(lexical_state['index_cause'])
+                        if lexical_state.get('fallback_reason'):
+                            fallback_reasons.append(lexical_state['fallback_reason'])
                 if mode=='semantic':
                     rows=[]
                     index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
@@ -269,9 +287,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     more_flags.extend((lexical_state.get('has_more',False),False))
                     index_outcomes.extend((lexical_state.get('outcome','complete'),'incomplete'))
             elif local_args['kinds']:
-                indexed_rows,index_state=indexed_search(db,alias,local_args,deadline)
-                if index_state.get('index')!='ready':
-                    indexed_rows,index_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
+                indexed_rows,index_state=indexed_with_fallback(db,alias,local_args)
+                if index_state.get('index_cause'):
+                    index_causes.append(index_state['index_cause'])
+                    if index_state.get('fallback_reason'):
+                        fallback_reasons.append(index_state['fallback_reason'])
                 for row in indexed_rows:
                     row['_index']=index_state.get('index')
                 rows.extend(indexed_rows)
@@ -284,6 +304,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             state=dict(kb=alias,index=index_states[0] if len(set(index_states))<=1 and index_states else 'mixed' if index_states else 'ready',
                        outcome='incomplete' if 'incomplete' in index_outcomes or 'timed_out' in index_outcomes else 'complete',
                        has_more=any(more_flags),indexes=index_states)
+            if len(index_causes)==1:
+                state['index_cause']=index_causes[0]
+            elif index_causes:
+                state['index_causes']=index_causes
             if mode in {'semantic','hybrid'}:
                 state['semantic']=semantic_state
                 if mode=='hybrid':state['lexical']=lexical_state
@@ -295,6 +319,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 state['reason']='private record content does not support semantic retrieval'
             if 'semantic-unavailable' in index_states:
                 state['reason']='pretrained semantic encoder unavailable'
+            if 'cancelled' in index_states:
+                state['reason']='search cancelled'
+            if 'deadline-exceeded' in index_states:
+                state['reason']='search deadline reached'
+            if index_causes:
+                causes=', '.join(dict.fromkeys(index_causes))
+                state['reason']=f'search index is {causes}; bounded read-only fallback used'
+                if fallback_reasons:
+                    state['fallback_reason']='; '.join(dict.fromkeys(fallback_reasons))
             state.update(access='local',attempted=True,queried=True,match_count=len(rows))
             state['outcome']='incomplete' if state.get('outcome') in ('incomplete','timed_out') else 'complete_with_results' if rows else 'complete_no_match'
             states.append(state)
@@ -317,7 +350,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         try:
             connections=list({id(db):db for db in databases.values()}.values())
             for connection in connections:
-                connection.set_progress_handler(lambda:int(time.monotonic()>=deadline),1000)
+                connection.set_progress_handler(lambda:int(stopped()),1000)
             record=resolve(key,databases,dispatch,records)
             for connection in connections:
                 connection.set_progress_handler(None,0)
@@ -337,9 +370,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 connection.set_progress_handler(None,0)
             hydrate_gaps.append(dict(kb=key[0],kind=key[1],id=key[2],reason=str(exc)))
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
-    linked,links=expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=200,
-                        max_edges=500,deadline=deadline)
-    complete=all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
+    if cancel_event is not None and cancel_event.is_set():
+        linked,links=[],[dict(outcome='incomplete',reason='search cancelled')]
+    else:
+        linked,links=expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=200,
+                            max_edges=500,deadline=deadline,cancel_event=cancel_event)
+    complete=not (cancel_event is not None and cancel_event.is_set()) and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 skipped=[],outcome='complete' if complete else 'incomplete',
@@ -450,20 +486,26 @@ def search_within_limit(databases, catalog, args, dispatch, records, providers, 
                 skipped=[], outcome='complete' if complete else 'incomplete')
 
 
-def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=None,max_edges=None,deadline=None):
+def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=None,max_edges=None,deadline=None,cancel_event=None):
     queue, links = deque(known), []
     if observe and queue:
         observe('Follow stored links', origins=len(queue))
     expanded = []
     while queue:
-        if deadline is not None and time.monotonic()>=deadline:
-            links.append(dict(outcome='incomplete',reason='interactive request deadline reached'))
+        if (deadline is not None and time.monotonic()>=deadline) or (cancel_event is not None and cancel_event.is_set()):
+            links.append(dict(outcome='incomplete',reason='search cancelled' if cancel_event is not None and cancel_event.is_set()
+                              else 'interactive request deadline reached'))
             break
         if max_nodes is not None and len(known)>=max_nodes:
             links.append(dict(outcome='incomplete',reason='interactive link expansion limit reached'))
             break
         key = queue.popleft()
         record = known[key]
+        connections=list({id(db):db for db in databases.values()}.values())
+        if deadline is not None or cancel_event is not None:
+            for connection in connections:
+                connection.set_progress_handler(lambda:int((deadline is not None and time.monotonic()>=deadline) or
+                                                             (cancel_event is not None and cancel_event.is_set())),1000)
         try:
             if key[1]=='private':
                 edges = private_targets(key,record,resource_sources,databases)
@@ -488,6 +530,10 @@ def expand(databases,dispatch,records,resource_sources,known,observe,max_nodes=N
                     link.update(outcome='unavailable',reason=str(problem))
         except ERRORS as problem:
             links.append(dict(source=key,outcome='incomplete',reason=str(problem)))
+        finally:
+            if deadline is not None or cancel_event is not None:
+                for connection in connections:
+                    connection.set_progress_handler(None,0)
     return expanded, links
 
 
