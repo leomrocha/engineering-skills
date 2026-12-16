@@ -48,12 +48,15 @@ class OpenDbTests(unittest.TestCase):
         seed_passage(db)
         db.close()
 
-    def test_read_mode_sets_query_only(self):
+    def test_read_mode_keeps_persistent_database_read_only_and_allows_temporary_work(self):
         self.make()
         db = ontology.open_db(self.path, 'read')
         self.addCleanup(db.close)
-        self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 1)
+        self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 0)
         self.assertFalse(db.in_transaction)
+        db.execute('CREATE TEMP TABLE read_only_work(value TEXT)')
+        db.execute("INSERT INTO read_only_work VALUES('temporary')")
+        self.assertEqual(db.execute('SELECT value FROM read_only_work').fetchone()[0], 'temporary')
         with self.assertRaisesRegex(sqlite3.OperationalError, 'readonly'):
             db.execute("UPDATE kb_domain SET label='changed' WHERE domain_id='general'")
 

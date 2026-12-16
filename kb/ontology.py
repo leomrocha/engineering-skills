@@ -178,7 +178,9 @@ def open_db(path, mode='load', archive=None):
     mode 'update': open an existing file; inserts change existing rows.
     mode 'overwrite': copy the file to ARCHIVE/NAME.SHA256PREFIX.sqlite3 (archive: a folder, required), check that the
     copy has the digest of the original, then create the file again as in mode 'init'.
-    mode 'read': open an existing file read-only.
+    mode 'read': open an existing file with SQLite URI mode=ro. Persistent database writes are rejected by SQLite;
+    connection-local temporary tables and views remain available. MCP and HTTP server readers additionally set
+    PRAGMA query_only=ON in their server-specific openers.
     Mode 'overwrite' sets db.archive_copy to the path of the archive copy."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
@@ -216,8 +218,6 @@ def open_db(path, mode='load', archive=None):
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
     db.execute('PRAGMA foreign_keys=ON')
-    if mode == 'read':
-        db.execute('PRAGMA query_only=ON')
     db.write_mode = None if mode == 'read' else mode
     return db
 
