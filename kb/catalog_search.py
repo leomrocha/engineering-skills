@@ -539,7 +539,8 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
         incoming = []
         if kind == 'media':
             incoming.extend((r[0],'statement',None,'media-source-statement') for r in db.execute(
-                'SELECT source_statement_id FROM media_reference WHERE media_reference_id=?',(ident,)))
+                'SELECT source_statement_id FROM media_reference WHERE media_reference_id=? '
+                'AND source_statement_id IS NOT NULL',(ident,)))
             incoming.extend((r[0],'passage',None,'media-source-passage') for r in db.execute(
                 'SELECT passage_id FROM media_reference WHERE media_reference_id=? AND passage_id IS NOT NULL',(ident,)))
         elif kind == 'statement':
