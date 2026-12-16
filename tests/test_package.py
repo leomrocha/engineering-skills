@@ -99,6 +99,19 @@ class PackageTests(unittest.TestCase):
             resolved = invoke(self.install, self.work, '--config', config, 'location', group, 'demo')
             self.assertEqual(Path(resolved['path']), location)
 
+    def test_packaged_media_and_bounded_search_modules(self):
+        required = {
+            'kb/catalog_ranking.py', 'kb/catalog_search.py', 'kb/search_index.py',
+            'kb/media_reference.py', 'kb/media_reference.sql', 'kb/mcp_catalog.py',
+        }
+        self.assertTrue(required <= set(self.manifest['files']))
+        result = subprocess.run(
+            [sys.executable, '-B', '-c',
+             'import catalog_search, media_reference, mcp_catalog, search_index'],
+            cwd=self.work, env=dict(os.environ, PYTHONPATH=str(self.install / 'kb')),
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_lookup_in_relocated_provider(self):
         sample = json.loads((ROOT / 'tests/fixtures/catalogue-lookup.json').read_text())
         op = json.loads((ROOT / 'contracts/catalogue-lookup.json').read_text())
