@@ -21,6 +21,30 @@ main{max-width:1900px;margin:auto;padding:22px 3% 50px}
 #search details{font-size:.87rem;margin:.6rem 0}
 #search details[open]{background:white;padding:12px;border-radius:8px}
 #search label{display:grid;gap:4px}
+.search-main{display:grid;grid-template-columns:minmax(260px,1fr) minmax(150px,.45fr) minmax(175px,.45fr) auto;gap:8px;align-items:end}
+.search-query{position:relative;min-width:0}
+.search-query>input{width:100%}
+#suggestions{position:absolute;z-index:20;top:calc(100% + 3px);left:0;right:0;max-height:300px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #172a3d24}
+.suggestion{width:100%;display:flex;justify-content:space-between;gap:12px;text-align:left;border:0;border-radius:0;padding:10px 12px}
+.suggestion[aria-selected=true],.suggestion:hover{background:#e8f4fa}
+.search-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+#query-history{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.history-chip{font-size:.8rem;padding:.35rem .65rem}
+.search-result{padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:9px;background:#fff}
+.search-result.active{border-color:#64bba8;background:#f2fbf8}
+.search-result-open{margin:0;border-color:transparent}
+.search-result-open strong{font-size:1rem}
+.search-result-open .result-snippet{font-weight:400;color:#344b62;line-height:1.45}
+.search-result mark{background:#ffdf72;color:#1a2938;border-radius:2px;padding:0 1px}
+.result-image{display:block;width:min(100%,240px);max-height:130px;object-fit:contain;background:#eef3f8;border-radius:6px;margin:4px auto}
+.result-document{display:block;width:100%;height:150px;border:1px solid var(--line);border-radius:6px;margin:5px 0}
+.match-explanation{font-size:.8rem;margin:5px 10px}
+.match-explanation summary{font-weight:650}
+.match-explanation small{margin:4px 0}
+.graph-launch{font-size:.83rem;padding:.35rem .65rem}
+.search-pagination{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 4px;border-top:1px solid var(--line);margin-top:8px}
+.search-back-history{display:flex;flex-wrap:wrap;gap:5px;width:100%;align-items:center}
+.search-back-history .eyebrow{margin:0}
 .primary,.primary:disabled{background:var(--teal);color:#fff;border-color:var(--teal);padding:.68rem 1.45rem}
 h1,h2,h3,p{margin:0 0 .75rem}
 h1,h2,h3{line-height:1.24;letter-spacing:-.025em}
@@ -91,7 +115,7 @@ li{margin:.55rem 0}
 .event[open]{background:#f3f8fc;border-color:var(--teal)}
 #inspector .primary{margin-top:12px}
 @media(max-width:1080px){.panels{grid-template-columns:minmax(310px,1fr) minmax(300px,1fr)}#results{grid-column:1/-1;max-height:165px;min-height:0}#results .row{display:inline-block;width:230px;vertical-align:top}header{gap:12px}}
-@media(max-width:760px){header{gap:9px}nav{order:3;width:100%;gap:0}nav button{font-size:.9rem}#connection{font-size:.75rem}.brand{font-size:1.08rem}.panels,.monitor-grid,#examples{grid-template-columns:1fr}main{padding:15px 12px}.panels>*,.monitor-grid>*{min-height:0;max-height:none}#requests{max-height:300px}#home{margin:2rem 0}#term{flex-basis:100%}#source{flex:1;min-width:0}#examples{gap:9px}#examples button{padding:16px}#reader{padding:16px}#search input{max-width:100%}}
+@media(max-width:760px){header{gap:9px}nav{order:3;width:100%;gap:0}nav button{font-size:.9rem}#connection{font-size:.75rem}.brand{font-size:1.08rem}.panels,.monitor-grid,#examples{grid-template-columns:1fr}main{padding:15px 12px}.panels>*,.monitor-grid>*{min-height:0;max-height:none}#requests{max-height:300px}#home{margin:2rem 0}#term{flex-basis:100%}#source{flex:1;min-width:0}#examples{gap:9px}#examples button{padding:16px}#reader{padding:16px}#search input{max-width:100%}.search-main{grid-template-columns:1fr}.search-options{grid-template-columns:1fr 1fr}.result-document{height:120px}.search-result{padding:7px}.search-pagination>*{flex:1 1 auto}}
 
 .call-graph{margin:1rem 0}
 .call-scroll{overflow:auto;background:radial-gradient(#d6e1ec 1px,transparent 1px) 0 0/17px 17px,#f8fbff;border:1px solid var(--line);border-radius:10px;margin:.6rem 0}

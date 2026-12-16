@@ -21,12 +21,22 @@
 <section id="explore">
 <div id="route-title"></div>
 <form id="search">
-<div class="line"><input id="term" aria-label="Search records" placeholder="Search knowledge bases by phrase or record ID" required>
+<div class="search-main">
+<div class="search-query"><input id="term" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" aria-label="Search records" placeholder="Search by title, phrase, subject or record ID" required>
+<div id="suggestions" role="listbox" aria-label="Search suggestions" hidden></div></div>
 <select id="source" aria-label="Knowledge base"><option value="">All local sources</option></select>
-<select id="media-type" aria-label="Filter media type"><option value="">All media types</option><option>image</option><option>audio</option><option>video</option><option>document</option><option>drawing</option><option>transcript</option><option>other</option></select>
-<button class="primary">Search</button></div>
-<details><summary>Request options</summary>
-<p>Choose multiple sources or send a separate public phrase to an external provider. Provider requests send the public phrase and any explicit DBpedia resource name.</p>
+<label>Search mode <select id="search-mode" aria-label="Search mode"><option value="auto">Automatic</option><option value="exact">Exact ID or alias</option><option value="phrase">Phrase</option><option value="prefix">Prefix</option><option value="substring">Substring</option><option value="wildcard">Wildcard</option><option value="typo">Loose (typo tolerant)</option><option value="semantic">Semantic</option><option value="hybrid">Hybrid</option></select></label>
+<button class="primary" id="search-submit">Search</button></div>
+<details id="search-filters"><summary>Filters and page size</summary>
+<div class="search-options">
+<label>Record type <select id="kind"><option value="">All record types</option><option value="resource">Resource</option><option value="statement">Statement</option><option value="passage">Passage</option><option value="fact">Fact</option><option value="media">Media</option><option value="private">Private record</option></select></label>
+<label>Subject <input id="subject" autocomplete="off" placeholder="Optional subject or entity ID"></label>
+<label>Language <input id="language" autocomplete="off" placeholder="e.g. en or fr"></label>
+<label>Media type <select id="media-type"><option value="">All media types</option><option>image</option><option>audio</option><option>video</option><option>document</option><option>drawing</option><option>transcript</option><option>other</option></select></label>
+<label>Results per page <select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
+</div></details>
+<details id="request-options"><summary>Provider and source options</summary>
+<p>Choose additional local sources or send a separate public phrase to an external provider. Provider requests send only the public phrase and any explicit DBpedia resource name.</p>
 <div class="line">
 <label>Sources, comma separated <input id="sources" placeholder="Use selection above"></label>
 <label>Access <select id="access"><option value="local">Local</option><option value="external">External</option><option value="live">Live provider</option></select></label>
@@ -35,6 +45,7 @@
 </details>
 </form>
 <div id="notice" role="status"></div>
+<nav id="query-history" aria-label="Recent searches" hidden></nav>
 <div id="home">
 <div id="catalog"></div>
 <h2>Open a worked example</h2>
