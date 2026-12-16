@@ -249,6 +249,11 @@ def _fts_query(term: str, mode: str):
     if mode=='prefix':
         words=re.findall(r"[^\W_]+",raw,re.UNICODE)
         return 'fts',' AND '.join('"'+w.replace('"','""')+'"*' for w in words)
+    if mode=='wildcard':
+        patterns=[part for part in raw.split() if part]
+        if patterns and all(re.fullmatch(r'[^*?%_]+\*',part) for part in patterns):
+            words=[part[:-1] for part in patterns]
+            return 'fts',' AND '.join('"'+word.replace('"','""')+'"*' for word in words)
     if mode=='substring': return 'trigram','"'+_normalize(raw).replace('"','""')+'"'
     if mode=='wildcard':
         runs=[run.strip() for run in re.findall(r"[^*?%_]+",raw) if run.strip()]
@@ -256,6 +261,52 @@ def _fts_query(term: str, mode: str):
         return ('trigram','"'+_normalize(longest).replace('"','""')+'"') if len(longest)>=3 else ('none','')
     words=re.findall(r"[^\W_]+",raw,re.UNICODE)
     return 'fts',' AND '.join('"'+w.replace('"','""')+'"' for w in words)
+
+
+def _edit_distance_one_transposition(left: str, right: str) -> int:
+    """Return optimal-string-alignment distance for one adjacent transposition."""
+    if len(left) > len(right):
+        left, right = right, left
+    previous_previous = None
+    previous = list(range(len(right) + 1))
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            value = min(current[j - 1] + 1, previous[j] + 1,
+                        previous[j - 1] + (a != b))
+            if (previous_previous is not None and i > 1 and j > 1
+                    and a == right[j - 2] and left[i - 2] == b):
+                value = min(value, previous_previous[j - 2] + 1)
+            current.append(value)
+        previous_previous, previous = previous, current
+    return previous[-1]
+
+
+def _typo_query(index: sqlite3.Connection, term: str) -> str:
+    """Map misspelled query words to bounded near-spellings in the indexed vocabulary."""
+    alternatives = []
+    for word in dict.fromkeys(re.findall(r"[^\W_]+", _normalize(term), re.UNICODE)):
+        if len(word) < 4:
+            alternatives.append([word])
+            continue
+        prefix = word[:3]
+        candidates = index.execute(
+            'SELECT term FROM search_term WHERE term>=? AND term<? ORDER BY term LIMIT 4096',
+            (prefix, prefix + '\uffff')).fetchall()
+        maximum = 1 if len(word) <= 5 else 2
+        near = [(candidate[0], _edit_distance_one_transposition(word, candidate[0]))
+                for candidate in candidates]
+        near = [candidate for candidate in near if candidate[1] <= maximum]
+        if near:
+            minimum=min(distance for _,distance in near)
+            alternatives.append([candidate for candidate,distance in near if distance==minimum][:8])
+        else:
+            alternatives.append([])
+    if not alternatives or any(not words for words in alternatives):
+        return ''
+    return ' AND '.join('(' + ' OR '.join('"' + word.replace('"', '""') + '"'
+                                          for word in words) + ')'
+                        for words in alternatives)
 
 
 def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
@@ -283,8 +334,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
         if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
         channel,query=_fts_query(term,mode)
         if mode=='typo':
-            grams=sorted({_normalize(term)[i:i+3] for i in range(max(0,len(_normalize(term))-2))})
-            channel='trigram';query=' OR '.join('"'+g+'"' for g in grams)
+            channel='fts';query=_typo_query(index,term)
         table='search_tri' if channel=='trigram' else 'search_fts'
         filters=[]
         params=[]
@@ -298,12 +348,17 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
                 raise ValueError('unsupported media type filter')
             filters.append("(m.kind!='media' OR m.media_type IN ("+','.join('?' for _ in media_types)+'))');params.extend(media_types)
         if mode=='exact':
-            sql=('SELECT m.kind,m.ident,m.revision,1.0,f.identifier,f.title,f.body,f.alias,f.subject '
-                 'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid WHERE '
-                 '(m.ident=? OR EXISTS(SELECT 1 FROM search_alias a WHERE a.kind=m.kind AND a.ident=m.ident '
-                 'AND a.revision IS m.revision AND a.normalized=?))')
-            values=[term.strip(),query]
-            if filters: sql+=' AND '+' AND '.join(filters);values.extend(params)
+            id_query=('SELECT m.kind,m.ident,m.revision,1.0 AS score,m.ident AS identifier,\'\' AS title, '
+                      '\'\' AS body,\'\' AS alias,m.subject FROM search_meta m WHERE m.ident=?')
+            alias_query=('SELECT m.kind,m.ident,m.revision,1.0,m.ident,\'\',\'\',min(a.alias),m.subject '
+                         'FROM search_alias AS a INDEXED BY search_alias_exact '
+                         'JOIN search_meta m ON m.kind=a.kind AND m.ident=a.ident '
+                         'AND m.revision IS a.revision WHERE a.normalized=? AND m.ident<>?')
+            if filters:
+                clause=' AND '+' AND '.join(filters)
+                id_query+=clause;alias_query+=clause
+            sql='SELECT * FROM ('+id_query+' UNION ALL '+alias_query+' GROUP BY m.kind,m.ident,m.revision) AS m'
+            values=[term.strip(),*params,query,term.strip(),*params]
             sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?';values.extend((limit+1,offset))
         else:
             if channel=='none' or not query:
@@ -316,19 +371,23 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
             clauses=list(filters)
             if mode=='wildcard':
                 terms=[t for t in re.split(r'\s+',term.strip()) if t]
-                for token in terms:
-                    pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-                    pattern=pattern.replace('*','%').replace('?','_')
-                    pattern='%'+pattern+'%'
-                    clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
-                    values.extend([pattern]*len(FIELDS))
+                if not (terms and all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms)):
+                    for token in terms:
+                        pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+                        if '*' in token or '?' in token:
+                            pattern='%'+pattern.replace('*','%').replace('?','_')+'%'
+                        else:
+                            pattern='%'+pattern+'%'
+                        clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
+                        values.extend([pattern]*len(FIELDS))
             if clauses: sql+=' WHERE '+' AND '.join(clauses)
             sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
             values.extend((min(limit+1,MAX_TYPO_CANDIDATES) if mode=='typo' else limit+1,offset))
         rows=index.execute(sql,values).fetchall()
         has_more=len(rows)>limit;rows=rows[:limit]
         output=[]
-        tokens=[t.casefold() for t in re.findall(r"[^\W_]+",term,re.UNICODE)]
+        tokens=([t.casefold() for t in re.findall(r'"([^\"]+)"',query)] if mode=='typo' else
+                [t.casefold() for t in re.findall(r"[^\W_]+",term,re.UNICODE)])
         for row in rows:
             kind,ident,revision,score,identifier,title,body,alias_text,subject_text=row
             matched=[]
@@ -336,7 +395,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
                 normalized_value=_normalize(value or '')
                 if value and (mode in {'substring','wildcard'} and _normalize(term.replace('*','').replace('?','')) in normalized_value
                               or tokens and any(_normalize(token) in normalized_value for token in tokens)
-                              or mode=='typo'):
+                              ):
                     matched.append(field)
             output.append(dict(kind=kind,id=ident,revision=revision,score=float(score),matches=matched,
                                fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
@@ -391,6 +450,81 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
     kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     language=(args.get('language') or '').casefold();subject=_normalize(args.get('subject') or '')
     output=[];started=time.monotonic();source.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
+    # Exact identifiers use primary-key lookups. Keep this fast path ahead of the bounded
+    # compatibility scan so a missing sidecar can still return a directly addressable record.
+    if mode=='exact' and term.strip():
+        direct=[]
+        def direct_subjects(statement_id):
+            if not statement_id or not {'statement_subject','subject'} <= tables:return ''
+            rows=source.execute('SELECT s.name FROM statement_subject ss JOIN subject s USING(subject_id) '
+                                'WHERE ss.statement_id=?',(statement_id,)).fetchall()
+            labels=[row[0] for row in rows]
+            if 'subject_alias' in tables:
+                labels.extend(row[0] for row in source.execute(
+                    'SELECT a.label FROM statement_subject ss JOIN subject_alias a USING(subject_id) '
+                    'WHERE ss.statement_id=?',(statement_id,)))
+            return ' '.join(labels)
+        def append(kind, ident, revision, title, body, alias_text='', subject_text=''):
+            if kinds and kind not in kinds:return
+            if subject and subject not in _normalize(subject_text):return
+            direct.append(dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['identifier'],
+                               fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
+        try:
+            if 'source_statement' in tables:
+                row=source.execute("SELECT t.statement_id,t.statement_kind,t.statement_text,t.scope,t.limits,"
+                    "(SELECT group_concat(label,' ') FROM term_alias WHERE statement_id=t.statement_id),"
+                    "(SELECT group_concat(language,',') FROM term_alias WHERE statement_id=t.statement_id) "
+                    "FROM source_statement t "
+                    "WHERE t.statement_id=? COLLATE NOCASE",(term.strip(),)).fetchone()
+                if row:
+                    ident,kind,title,scope,limits,alias_text,languages=row
+                    subject_text=direct_subjects(ident)
+                    if (not language or language in {v.casefold() for v in (languages or '').split(',')}) and \
+                            (not subject or subject in _normalize(subject_text or '')):
+                        append('statement',ident,None,title,' '.join(str(v) for v in (ident,kind,title,scope,limits) if v),
+                               alias_text or '',subject_text or '')
+            if 'src_source_passage' in tables:
+                row=source.execute('SELECT passage_id,statement_id,locator,summary FROM src_source_passage '
+                                   'WHERE passage_id=? COLLATE NOCASE',(term.strip(),)).fetchone()
+                if row:
+                    ident,statement,locator,summary=row
+                    subject_text=direct_subjects(statement)
+                    append('passage',ident,None,'',' '.join(str(v) for v in (ident,statement,locator,summary) if v),
+                           '',subject_text)
+            if 'kb_fact' in tables:
+                row=source.execute('SELECT fact_id,subject,predicate,object,language FROM kb_fact '
+                                   'WHERE fact_id=? COLLATE NOCASE',(term.strip(),)).fetchone()
+                if row:
+                    ident,subj,pred,obj,lang=row
+                    if not language or language in {v.casefold() for v in (lang or '').split(',')}:
+                        append('fact',ident,None,'',' '.join(str(v) for v in row if v), '',subj or '')
+            if 'resource_revision' in tables:
+                for row in source.execute('SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text '
+                    'FROM resource_revision r JOIN source_statement s USING(statement_id) '
+                    'WHERE r.resource_id=? COLLATE NOCASE ORDER BY r.revision',(term.strip(),)):
+                    ident,revision,title,goal,scope,kind,statement_id,statement=row
+                    subject_text=direct_subjects(statement_id)
+                    append('resource',ident,revision,title or '', ' '.join(str(v) for v in
+                           (ident,title,goal,scope,kind,statement) if v),'',subject_text)
+            if {'media_reference','media_segment'} <= tables:
+                row=source.execute('SELECT media_reference_id,revision,title,media_type,language,provider,record_id,creator,'
+                    'license_name,attribution,metadata_json,EXISTS(SELECT 1 FROM media_segment s '
+                    'WHERE s.media_reference_id=media_reference.media_reference_id AND s.language=?) '
+                    'FROM media_reference '
+                    'WHERE media_reference_id=? COLLATE NOCASE',(language,term.strip())).fetchone()
+                if row:
+                    ident,revision,title,media_type,lang,provider,record_id,creator,license_name,attribution,metadata,segment_language=row
+                    if (not language or language in {v.casefold() for v in (lang or '').split(',')} or segment_language) and \
+                            (not args.get('media_types') or media_type in args['media_types']):
+                        append('media',ident,revision,title or '', ' '.join(str(v) for v in
+                               (ident,title,provider,record_id,creator,license_name,attribution,metadata) if v))
+            if direct:
+                direct.sort(key=lambda row:(row['kind'],row['id'],row['revision'] or 0))
+                return direct[:cap],dict(kb=alias,index='bounded-readonly-fallback',outcome='complete',
+                    count=min(len(direct),cap),has_more=len(direct)>cap,elapsed_ms=(time.monotonic()-started)*1000,
+                    reason='index unavailable; exact identifier used primary-key lookup')
+        except sqlite3.OperationalError:
+            pass
     statement_subjects={}
     if {'statement_subject','subject'} <= tables:
         for statement_id,labels in source.execute(
@@ -411,7 +545,8 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         if mode=='substring':return any(needle in v for v in text)
         if mode=='wildcard':
             parts=term.split()
-            return all(any(fnmatchcase(' '+v+' ','*'+_normalize(p)+'*') for v in text) for p in parts)
+            return all(any(fnmatchcase(word,_normalize(p)) for v in text
+                           for word in re.findall(r"[^\W_]+",v,re.UNICODE)) for p in parts)
         if mode=='typo':
             words=[word for value in text for word in re.findall(r"[^\W_]+",value)]
             return any(difflib.SequenceMatcher(None,q,w).ratio()>=0.70

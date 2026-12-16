@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -64,11 +65,31 @@ class SearchIndexTests(unittest.TestCase):
             self.assertEqual(state['index'],'ready',state)
             self.assertIn(expected,[row['id'] for row in rows],(mode,term))
 
+    def test_trailing_wildcard_uses_token_prefix_and_keeps_fallback_semantics(self):
+        rows,_=search(self.db,'fixture',dict(term='bear*',mode='wildcard',page_size=10))
+        self.assertIn('S-1',[row['id'] for row in rows])
+        rows,_=search(self.db,'fixture',dict(term='ear*',mode='wildcard',page_size=10))
+        self.assertNotIn('S-1',[row['id'] for row in rows])
+        from search_index import bounded_fallback,_cache_path
+        _cache_path(self.db_path).unlink()
+        rows,_=bounded_fallback(self.db,'fixture',dict(term='bear* des?gn',mode='wildcard',kinds=['statement']),
+                                time.monotonic()+2)
+        self.assertIn('S-1',[row['id'] for row in rows])
+        rows,_=bounded_fallback(self.db,'fixture',dict(term='ear*',mode='wildcard',kinds=['statement']),
+                                time.monotonic()+2)
+        self.assertNotIn('S-1',[row['id'] for row in rows])
+
     def test_bm25_uses_field_term_frequency_and_stable_identifier_ties(self):
         rows,_=search(self.db,'fixture',dict(term='bearing',page_size=10))
         ids=[row['id'] for row in rows]
         self.assertLess(ids.index('S-2'),ids.index('S-1'))
         self.assertEqual(ids, [row['id'] for row in sorted(rows,key=lambda row:(row['score'],row['kind'],row['id']))])
+
+    def test_typo_mode_uses_nearby_vocabulary_terms(self):
+        rows,state=search(self.db,'fixture',dict(term='bearng',mode='typo',page_size=10))
+        self.assertEqual(state['index'],'ready',state)
+        candidate=next(row for row in rows if row['id']=='S-1')
+        self.assertIn('body',candidate['matches'])
 
     def test_language_filter_and_autocomplete_use_sidecar(self):
         rows,_=search(self.db,'fixture',dict(term='palier',mode='exact',language='fr',page_size=10))
@@ -101,6 +122,9 @@ class SearchIndexTests(unittest.TestCase):
         self.assertEqual(autocomplete(self.db,'fixture','pa',5)['index'],'bounded-readonly-fallback')
         self.assertTrue(self.db.execute('PRAGMA query_only').fetchone()[0])
         self.assertFalse(self.db.in_transaction)
+        exact=search_kbs({'fixture':self.db},catalog,{'term':'S-1','mode':'exact','page_size':5},dispatch,records)
+        self.assertEqual(exact['matches'][0]['id'],'S-1')
+        self.assertEqual(exact['sources'][0]['index'],'bounded-readonly-fallback')
 
     def test_paginated_search_hydrates_only_selected_results_and_exposes_interface(self):
         catalog={'fixture':{'tools':['statements','statement_source']}}
