@@ -55,13 +55,14 @@ SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
     'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search.',
-                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject', ''),
+                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Search stored fact terms and subject forms by literal substring.', 'kb term limit offset', 'kb'),
     'private_records': ('Find project-authorized private records and their stored resource links.', 'kb term', 'kb'),
+    'media_record': ('Read one reference-only media record, provenance and text segments.', 'kb id', 'kb id'),
     **{name: ('Read the source record and citation by exact ID in the selected KB.', 'kb id', 'kb id') for name in SOURCES},
 }
 
@@ -99,6 +100,13 @@ def capabilities(db):
     for name in ops:
         if name in SEARCH:
             db.execute(SEARCH[name][0] + ' LIMIT 0')
+    if 'media_reference' in tables or 'media_segment' in tables:
+        if not {'media_reference','media_segment'} <= tables:
+            raise ValueError('incomplete media reference schema')
+        db.execute('SELECT media_reference_id FROM media_reference LIMIT 0')
+        db.execute('SELECT segment_id FROM media_segment LIMIT 0')
+        ops.append('media_record')
+        layers.append('media')
     if 'resources' not in layers and db.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('broken source or KB reference')
     if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
@@ -121,15 +129,22 @@ def statements_with_meanings(db, rows):
     for row in rows:
         if row['statement_kind'] != 'definition':
             continue
-        linked = db.execute("""
+        meanings=db.execute("""
             SELECT m.meaning_id,e.entity_id,e.iri,e.kind,m.domain_id,m.authority,
-                   m.passage_id,m.valid_from,m.valid_until
+                   m.passage_id,m.definition,m.definitions,m.examples,m.valid_from,m.valid_until
             FROM kb_meaning m JOIN kb_entity e USING(entity_id)
-            JOIN src_source_passage p USING(passage_id)
-            WHERE m.meaning_id=? AND p.statement_id=? AND m.definition=?
-        """, (row['statement_id'], row['statement_id'], row['statement_text'])).fetchone()
-        if linked is not None:
-            row['ontology_meaning'] = dict(linked)
+            JOIN src_source_passage p ON p.passage_id=m.passage_id
+            WHERE p.statement_id=? AND m.definition=? ORDER BY m.meaning_id
+        """,(row['statement_id'],row['statement_text'])).fetchall()
+        if meanings:
+            row['ontology_meanings']=[]
+            for meaning in meanings:
+                item=dict(meaning)
+                item['forms']=[dict(form) for form in db.execute("""
+                  SELECT f.written_form,f.language,mf.form_type FROM kb_meaning_form mf
+                  JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=? ORDER BY f.language,f.written_form,mf.form_type
+                """,(item['meaning_id'],))]
+                row['ontology_meanings'].append(item)
     return rows
 
 
@@ -355,6 +370,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}
         db = databases[alias]
+        if name == 'media_record':
+            from catalog_search import media_record
+            return {'kb':alias,'result':media_record(db,params['id'])}
         if name == 'private_records':
             project,path,identity = access[alias]
             try:
@@ -435,9 +453,11 @@ def coordinator(config, resource_query, data_root=None):
                 if alias not in connections:
                     raise ValueError(catalog.get(alias,{}).get('error','Unknown catalog'))
                 kinds = [TOOLS[t] for t in catalog[alias]['tools'] if t in TOOLS]
+                if 'media_record' in catalog[alias]['tools']:
+                    kinds.append('media')
                 if name == 'browse':
                     return browse(connections[alias],alias,kinds,args)
-                if args['kind'] not in kinds or args['kind'] not in PROJECTIONS:
+                if args['kind'] not in kinds or (args['kind'] not in PROJECTIONS and args['kind']!='media'):
                     raise ValueError('Record type unavailable')
                 return open_record(connections,operation,records,args,observe)
             if name == 'search_kbs':

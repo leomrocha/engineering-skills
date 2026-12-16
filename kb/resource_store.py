@@ -48,6 +48,7 @@ def digest(data):
 BASE_TABLES=('source_document','document_edition','document_section','source_statement','acquisition_receipt',
              'statement_relationship','term_alias','rule_version','rule_premise','subject','subject_alias',
              'statement_subject','edition_timing','edition_successor','statement_discipline')
+MEDIA_TABLES=('media_reference','media_segment')
 
 
 # Ontology layer (ontology.sql). The resource seal does not cover it.
@@ -81,7 +82,7 @@ def public_only(db):
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES)-derived
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES)-derived
             -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
     validate_layout(db, names)
