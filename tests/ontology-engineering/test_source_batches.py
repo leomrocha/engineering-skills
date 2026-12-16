@@ -17,6 +17,7 @@ import acquire  # noqa: E402
 import load_sources  # noqa: E402
 import mcp_catalog  # noqa: E402
 import ontology  # noqa: E402
+import test_extract  # noqa: E402
 
 
 class SourceBatchTest(unittest.TestCase):
@@ -46,6 +47,17 @@ class SourceBatchTest(unittest.TestCase):
         batch = self.root / 'batches' / source_id
         load_sources.prepare_batch(self.register, source_id, batch, 'revision-42')
         return batch
+
+    def prepare_pdf(self):
+        path = self.sources / 'window.pdf'
+        test_extract.make_pdf(path, [(612, 792, 'Fixture source statement.')])
+        register = self.root / 'pdf-sources.jsonl'
+        acquire.write_source_list(register, [dict(id='pdf-fixture', path='sources/window.pdf',
+                                                   title='PDF window fixture', publisher='Fixture publisher',
+                                                   edition='pdf-edition-1', language='en')])
+        batch = self.root / 'batches' / 'pdf-fixture'
+        state = load_sources.prepare_batch(register, 'pdf-fixture', batch, 'revision-42')
+        return batch, state
 
     def ready(self, batch):
         load_sources.inspect_batch(batch)
@@ -156,6 +168,54 @@ class SourceBatchTest(unittest.TestCase):
             load_sources.inspect_batch(batch)
         self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
                                         'document_section': 0, 'src_source_passage': 0})
+
+    def test_pdf_batch_cannot_become_ready_before_window_content_exists(self):
+        batch, state = self.prepare_pdf()
+        self.assertEqual((state['status'], state['phase'], state['span_count']), ('awaiting-pdf', 'pdf', 0))
+        self.assertEqual(len(state['pdf_windows']), 1)
+        window = state['pdf_windows'][0]
+        self.assertTrue(window['window_file'].startswith(str(batch)))
+        self.assertTrue(Path(window['window_file']).is_file())
+        self.assertFalse(Path(window['output']).exists())
+        with self.assertRaisesRegex(ValueError, 'extraction must finish'):
+            load_sources.mark_batch_ready(batch)
+
+    def test_pdf_batch_uses_existing_window_assembly_and_imports_passage_content(self):
+        batch, state = self.prepare_pdf()
+        window = state['pdf_windows'][0]
+        item = test_extract.text_item('Fixture source statement.', 1)
+        test_extract.write_output(window, [item], {'page': 1, 'text': 'Fixture source statement.'},
+                                  sequence_end=True)
+        advanced = subprocess.run([sys.executable, str(ROOT / 'kb' / 'build.py'), 'advance-batch-pdf',
+                                   '--batch', str(batch)], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(advanced.returncode, 0, advanced.stderr)
+        completed = json.loads(advanced.stdout)
+        self.assertEqual((completed['status'], completed['phase']), ('prepared', 'prepared'))
+        self.assertGreater(completed['span_count'], 0)
+        self.assertEqual(completed['pdf_windows'], [])
+        out = batch / 'out'
+        extraction = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))['files'][0]
+        self.assertIsNotNone(extraction['docling'])
+        document = json.loads((out / extraction['docling']).read_text(encoding='utf-8'))
+        self.assertIn('Fixture source statement.', ' '.join(item.get('text', '') for item in document['texts']))
+        span_file = next((out / 'spans').glob('*.spans.json'))
+        span_data = json.loads(span_file.read_text(encoding='utf-8'))
+        span = span_data['spans'][0]
+        record = dict(triple=['ex:PDFFixture', 'ex:reportedText', 'Fixture source statement.'],
+                      object_kind='literal', language='en', passage_id=span['passage_id'])
+        (batch / 'records.json').write_text(json.dumps({'facts': [record]}), encoding='utf-8')
+        load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        db = ontology.open_db(self.db, 'read')
+        try:
+            fact = db.execute('SELECT object,passage_id FROM kb_fact WHERE subject=?',
+                              ('ex:PDFFixture',)).fetchone()
+            self.assertEqual(tuple(fact), ('Fixture source statement.', span['passage_id']))
+            passage = db.execute('SELECT locator,span_sha256 FROM src_source_passage WHERE passage_id=?',
+                                 (span['passage_id'],)).fetchone()
+            self.assertEqual(tuple(passage), (span['locator'], span['span_sha256']))
+        finally:
+            db.close()
 
     def test_normal_builder_cli_resolves_batch_paths_from_another_working_directory(self):
         batch = self.root / 'batches' / 'cli-alpha'

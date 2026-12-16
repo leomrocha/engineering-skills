@@ -104,9 +104,9 @@ def _batch_manifest(root):
     manifest = json.loads(path.read_text(encoding='utf-8'))
     if manifest.get('schema') != 'engineering-skills-source-batch/1':
         raise ValueError('unsupported source batch schema')
-    if manifest.get('status') not in ('preparing', 'prepared', 'ready', 'importing', 'complete'):
+    if manifest.get('status') not in ('preparing', 'awaiting-pdf', 'prepared', 'ready', 'importing', 'complete'):
         raise ValueError('batch manifest has an unsupported status')
-    if manifest.get('phase') not in ('preparing', 'prepared', 'source-loaded', 'records-loaded', 'complete'):
+    if manifest.get('phase') not in ('preparing', 'pdf', 'prepared', 'source-loaded', 'records-loaded', 'complete'):
         raise ValueError('batch manifest has an unsupported import phase')
     for key in ('source_list', 'source_register', 'out', 'records', 'media', 'review'):
         rel = Path(manifest[key])
@@ -141,6 +141,9 @@ def _batch_output_hashes(out, extracted):
     spans = out / 'spans'
     if spans.is_dir():
         candidates.extend(path for path in spans.rglob('*') if path.is_file())
+    pdf = out / 'pdf'
+    if pdf.is_dir():
+        candidates.extend(path for path in pdf.rglob('*') if path.is_file())
     for key in ('docling', 'rows'):
         if extracted.get(key):
             candidates.append(out / extracted[key])
@@ -219,6 +222,8 @@ def prepare_batch(source_list, source_id, out, kb_revision):
         media_path.write_text('', encoding='utf-8')
     if not review_path.exists():
         _batch_write(review_path, {'language_tags': {}, 'evidence_gaps': [], 'conflicts': []})
+    if manifest.get('phase') == 'pdf' and manifest.get('status') == 'awaiting-pdf':
+        return inspect_batch(root)
     if manifest.get('phase') != 'preparing' and manifest.get('status') in ('prepared', 'ready', 'importing', 'complete'):
         return inspect_batch(root)
     import extract
@@ -238,6 +243,16 @@ def prepare_batch(source_list, source_id, out, kb_revision):
                 file_record['pdf'] = {'path': rel_source}
             _batch_write(extraction_manifest, {'files': [file_record]})
     extract.main(one_source_list, out_dir)
+    # PDFs use the existing per-window agent handoff before a span map can be built.
+    extracted = next((item for item in extract.read_manifest(out_dir)['files'] if item['id'] == source_id), None)
+    if extracted and extracted.get('pdf') and not extracted.get('docling'):
+        extract.plan(out_dir)
+        windows = extract.open_windows(out_dir)
+        manifest['status'] = 'awaiting-pdf'
+        manifest['phase'] = 'pdf'
+        manifest['prepared_source_sha256'] = source_digest
+        _batch_write(manifest_path, manifest)
+        return inspect_batch(root) | {'pdf_windows': windows}
     # Structured sources produce rows and have no Docling spans. Text sources produce span files here.
     try:
         index = write_spans(out_dir)
@@ -291,15 +306,35 @@ def inspect_batch(batch):
         if not expected or acquire.sha256_file(artifact) != expected:
             raise ValueError(f'extraction {path_key} digest does not match the manifest')
     span_index = out / MAP_INDEX
-    if span_index.is_symlink() or not span_index.is_file():
+    if span_index.is_file():
+        if span_index.is_symlink():
+            raise ValueError('batch span index is unsafe')
+        if manifest.get('span_index_sha256') and acquire.sha256_file(span_index) != manifest['span_index_sha256']:
+            raise ValueError('batch span index changed after preparation')
+        index = json.loads(span_index.read_text(encoding='utf-8'))
+        span_count = sum(item.get('span_count', 0) for item in index.values())
+    elif manifest.get('phase') == 'pdf':
+        index, span_count = {}, 0
+    else:
         raise ValueError('batch span index is missing or unsafe')
-    if manifest.get('span_index_sha256') and acquire.sha256_file(span_index) != manifest['span_index_sha256']:
-        raise ValueError('batch span index changed after preparation')
-    index = json.loads(span_index.read_text(encoding='utf-8'))
-    span_count = sum(item.get('span_count', 0) for item in index.values())
     expected_output = manifest.get('output_sha256')
     if expected_output and _batch_output_hashes(out, extracted) != expected_output:
         raise ValueError('batch extraction or span files changed after coordinator review')
+    pdf_entry = extracted if extracted.get('pdf') else None
+    pdf_windows = []
+    pdf_progress = None
+    if pdf_entry:
+        import extract
+        pdf_windows = [{**window, 'output_exists': Path(window['output']).is_file()}
+                       for window in extract.next_windows(out)]
+        plan_path = extract.pdf_folder(out, manifest['source_id']) / 'plan.json'
+        if plan_path.is_file():
+            plan = extract.read_json(plan_path)
+            progress = extract.read_progress(plan_path.parent, plan)
+            pdf_progress = {'sequences': len(plan['sequences']),
+                            'ended_sequences': sum(state['ended'] for state in progress['sequences'].values()),
+                            'failed_pages': sum(len(state['failed_pages']) for state in progress['sequences'].values()),
+                            'recovery': progress.get('recovery')}
     return {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
             'source_id': manifest['source_id'], 'edition': manifest['edition'],
             'source_sha256': manifest['source_sha256'], 'kb_revision': manifest['kb_revision'],
@@ -307,9 +342,62 @@ def inspect_batch(batch):
             'extraction': {'class': extracted.get('class'), 'file': extracted.get('file'),
                            'source_sha256': extracted.get('source_sha256'),
                            'docling': extracted.get('docling'), 'docling_sha256': extracted.get('docling_sha256'),
-                           'rows': extracted.get('rows'), 'rows_sha256': extracted.get('rows_sha256')},
+                           'rows': extracted.get('rows'), 'rows_sha256': extracted.get('rows_sha256'),
+                           'pdf_gaps': extracted.get('pdf_gaps')},
             'span_count': span_count, 'records': manifest['records'], 'media_rows': len(media_rows),
-            'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', [])}
+            'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', []),
+            'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress}
+
+
+def advance_batch_pdf(batch):
+    """Advance the existing PDF window, recovery, assembly and span workflow for one worker batch."""
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    if manifest.get('phase') != 'pdf' or manifest.get('status') != 'awaiting-pdf':
+        raise ValueError('batch is not waiting for PDF window extraction')
+    _batch_source(root, manifest)
+    import extract
+    out = root / manifest['out']
+    source_id = manifest['source_id']
+    for window in extract.next_windows(out):
+        if Path(window['output']).is_file():
+            extract.record_result(window, extract.check_output(window))
+    windows = extract.open_windows(out)
+    if windows:
+        return inspect_batch(root) | {'pdf_windows': windows}
+    folder = extract.pdf_folder(out, source_id)
+    plan = extract.read_json(folder / 'plan.json')
+    progress = extract.read_progress(folder, plan)
+    if not all(state['ended'] for state in progress['sequences'].values()):
+        return inspect_batch(root)
+    extract.stitch(out, source_id)
+    recovery = extract.recovery_input(out, source_id)
+    recovered = extract.recovery_state(out, source_id)
+    if recovery and recovered is None:
+        if Path(recovery['output']).is_file():
+            extract.check_recovery(out, source_id)
+        else:
+            recovery = extract.open_recovery(out, source_id)
+            if recovery:
+                return inspect_batch(root) | {'pdf_recovery': recovery}
+    gaps = extract.assemble(out, source_id)
+    index = write_spans(out)
+    span_count = sum(item.get('span_count', 0) for item in index.values())
+    if span_count <= 0:
+        raise ValueError('PDF assembly produced no passage spans; batch remains resumable and cannot become ready')
+    if gaps:
+        review_path = root / manifest['review']
+        review = json.loads(review_path.read_text(encoding='utf-8'))
+        evidence_gaps = review.setdefault('evidence_gaps', [])
+        record = {'source_id': source_id, 'pdf_gaps': gaps}
+        if record not in evidence_gaps:
+            evidence_gaps.append(record)
+            _batch_write(review_path, review)
+    manifest['status'] = 'prepared'
+    manifest['phase'] = 'prepared'
+    manifest['span_index_sha256'] = acquire.sha256_file(out / MAP_INDEX)
+    _batch_write(root / 'batch.json', manifest)
+    return inspect_batch(root)
 
 
 def mark_batch_ready(batch):
@@ -329,13 +417,28 @@ def mark_batch_ready(batch):
         raise ValueError('review artifact needs language_tags, evidence_gaps and conflicts with matching JSON types')
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
-    manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
-                                   for key in ('records', 'media', 'review')}
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
     selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
     if len(selected) != 1:
         raise ValueError('batch extraction manifest must contain exactly the selected source ID')
+    if selected[0].get('pdf'):
+        docling = selected[0].get('docling')
+        if not docling or not (out / docling).is_file() or not (out / MAP_INDEX).is_file():
+            raise ValueError('PDF batch needs completed window extraction, assembly and a passage span map before readiness')
+        index = json.loads((out / MAP_INDEX).read_text(encoding='utf-8'))
+        if sum(item.get('span_count', 0) for item in index.values()) <= 0:
+            raise ValueError('PDF batch needs at least one source passage span before readiness')
+        pdf_gaps = selected[0].get('pdf_gaps')
+        if pdf_gaps:
+            gap_record = {'source_id': manifest['source_id'], 'pdf_gaps': pdf_gaps}
+            if gap_record not in review.get('evidence_gaps', []):
+                raise ValueError('PDF recovery gaps must stay in review.json before readiness')
+        import extract
+        if (extract.pdf_folder(out, manifest['source_id']) / extract.WINDOW_DIR).exists():
+            raise ValueError('PDF batch still contains unprocessed temporary window files')
+    manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
+                                   for key in ('records', 'media', 'review')}
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
     manifest['status'] = 'ready'
     _batch_write(root / 'batch.json', manifest)

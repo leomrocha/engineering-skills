@@ -1,8 +1,8 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
-Separate workers can prepare one-source batches with `prepare-batch`, inspect them read-only with `inspect-batch`,
-mark reviewed batches with `mark-batch-ready`, and import one batch at a time with `import-batch`. See
-`kb/SOURCE-BATCHES.md`.
+Separate workers can prepare one-source batches with `prepare-batch`, advance PDF windows and assembly with
+`advance-batch-pdf`, inspect them read-only with `inspect-batch`, mark reviewed batches with `mark-batch-ready`, and
+import one batch at a time with `import-batch`. See `kb/SOURCE-BATCHES.md`.
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
@@ -1798,7 +1798,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
 
 
 def main(argv=None):
-    batch_actions = {'prepare-batch', 'inspect-batch', 'mark-batch-ready', 'import-batch'}
+    batch_actions = {'prepare-batch', 'inspect-batch', 'advance-batch-pdf', 'mark-batch-ready', 'import-batch'}
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] in batch_actions:
         return source_batch_main(arguments)
@@ -1864,6 +1864,8 @@ def source_batch_main(argv):
     prepare.add_argument('--kb-revision', required=True, help='coordinator-supplied KB revision identifier')
     inspect = sub.add_parser('inspect-batch', help='read-only validation and review of one batch')
     inspect.add_argument('--batch', type=Path, required=True)
+    advance = sub.add_parser('advance-batch-pdf', help='check window outputs and advance PDF extraction or recovery')
+    advance.add_argument('--batch', type=Path, required=True)
     ready = sub.add_parser('mark-batch-ready', help='mark a reviewed batch ready for coordinator import')
     ready.add_argument('--batch', type=Path, required=True)
     load = sub.add_parser('import-batch', help='import one ready batch into an existing KB')
@@ -1877,6 +1879,8 @@ def source_batch_main(argv):
             result = load_sources.prepare_batch(args.source_list, args.source_id, args.out, args.kb_revision)
         elif args.action == 'inspect-batch':
             result = load_sources.inspect_batch(args.batch)
+        elif args.action == 'advance-batch-pdf':
+            result = load_sources.advance_batch_pdf(args.batch)
         elif args.action == 'mark-batch-ready':
             result = load_sources.mark_batch_ready(args.batch)
         else:

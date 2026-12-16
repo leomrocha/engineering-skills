@@ -4,6 +4,8 @@ assembly."""
 import contextlib
 import io
 import json
+import os
+import re
 import shutil
 import socket
 import subprocess
@@ -337,6 +339,25 @@ class ExtractTest(unittest.TestCase):
         scan = {e["id"]: e for e in manifest["files"]}["scan"]["pdf"]
         self.assertEqual((scan["pages"], scan["page_sizes"][0], scan["outline"]), (3, [425.0, 550.0], []))
         self.assertFalse((out / "ocr").exists())
+
+    def test_pdf_metadata_resolves_parent_components_before_window_paths(self):
+        source_dir = self.tmp / "inputs"
+        batch_dir = self.tmp / "worker"
+        source_dir.mkdir()
+        batch_dir.mkdir()
+        pdf = source_dir / "p.pdf"
+        make_pdf(pdf, [(612, 792, "Page text")])
+        listing = batch_dir / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id="p", path="../inputs/p.pdf")])
+        out = batch_dir / "out"
+        manifest = extract.main(listing, out)
+        record = manifest["files"][0]["pdf"]
+        self.assertEqual(record["path"], str(pdf.resolve()))
+        self.assertNotIn("..", Path(record["path"]).parts)
+        extract.plan(out)
+        windows = extract.open_windows(out)
+        self.assertEqual(len(windows), 1)
+        self.assertTrue(Path(windows[0]["window_file"]).is_file())
 
     def test_plan_of_short_and_long_pdfs(self):
         def record(pages, outline=()):
@@ -879,30 +900,33 @@ class ExtractTest(unittest.TestCase):
 
     def test_open_windows_resolves_tilde_in_serialized_pdf_path(self):
         import pypdfium2
-        with tempfile.TemporaryDirectory(prefix="kb-tilde-pdf-", dir=Path.home()) as source_folder:
-            pdf = Path(source_folder) / "source.pdf"
-            original = [(612, 792, f"Tilde path page {n}") for n in range(1, 8)]
-            make_pdf(pdf, original)
-            original_bytes = pdf.read_bytes()
-            out = self.tmp / "tilde-out"
-            write_pdf_state(out, pdf, 7, 7)
-            plan_path = out / "pdf" / "p" / "plan.json"
-            plan = json.loads(plan_path.read_text())
-            self.assertTrue(plan["pdf"].startswith("~/"), plan["pdf"])
-            with mock.patch.object(extract, "window_differences", return_value={}):
-                [window] = extract.open_windows(out, 7)
-            document = pypdfium2.PdfDocument(str(window["window_file"]))
-            try:
-                self.assertEqual(len(document), 7)
-                for number, (_, _, expected) in enumerate(original, 1):
-                    page = document.get_page(number - 1)
-                    text = page.get_textpage()
-                    self.assertIn(expected, text.get_text_range())
-                    text.close()
-                    page.close()
-            finally:
-                document.close()
-            self.assertEqual(pdf.read_bytes(), original_bytes)
+        with tempfile.TemporaryDirectory(prefix="kb-tilde-home-") as home, \
+                mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.object(extract.paths, "_HOME_TEXT", re.compile(re.escape(home) + r"(?=/|$)")):
+            with tempfile.TemporaryDirectory(prefix="kb-tilde-pdf-", dir=Path.home()) as source_folder:
+                pdf = Path(source_folder) / "source.pdf"
+                original = [(612, 792, f"Tilde path page {n}") for n in range(1, 8)]
+                make_pdf(pdf, original)
+                original_bytes = pdf.read_bytes()
+                out = self.tmp / "tilde-out"
+                write_pdf_state(out, pdf, 7, 7)
+                plan_path = out / "pdf" / "p" / "plan.json"
+                plan = json.loads(plan_path.read_text())
+                self.assertTrue(plan["pdf"].startswith("~/"), plan["pdf"])
+                with mock.patch.object(extract, "window_differences", return_value={}):
+                    [window] = extract.open_windows(out, 7)
+                document = pypdfium2.PdfDocument(str(window["window_file"]))
+                try:
+                    self.assertEqual(len(document), 7)
+                    for number, (_, _, expected) in enumerate(original, 1):
+                        page = document.get_page(number - 1)
+                        text = page.get_textpage()
+                        self.assertIn(expected, text.get_text_range())
+                        text.close()
+                        page.close()
+                finally:
+                    document.close()
+                self.assertEqual(pdf.read_bytes(), original_bytes)
 
     def test_page_conversion_of_an_agent_output(self):
         out = self.tmp / "out"
