@@ -423,6 +423,11 @@ def coordinator(config, resource_query, data_root=None):
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
+            if name in {'graph_neighbors', 'random_graph_start'}:
+                from catalog_search import graph_neighbors, random_graph_start
+                function = graph_neighbors if name == 'graph_neighbors' else random_graph_start
+                return function(connections, catalog, operation, records, args, observe) if name == 'graph_neighbors' else function(
+                    connections, catalog, operation, records, args)
             if name in ('browse','open_record'):
                 from catalog_ranking import browse, PROJECTIONS
                 from catalog_search import open_record, TOOLS
