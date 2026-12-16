@@ -115,6 +115,41 @@ class PackageTests(unittest.TestCase):
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_knowledge_search_curation_runtime_handoff_files(self):
+        required = {
+            'docs/kb-search-backend.md', 'kb/SOURCE-BATCHES.md',
+            'kb/build.py', 'kb/catalog_search.py', 'kb/catalog_ranking.py',
+            'kb/search_index.py', 'kb/mcp_catalog.py', 'kb/local_ui.py',
+            'kb/media_reference.py', 'kb/media_reference.sql', 'kb/media_access.py',
+            'skills/knowledge-search/SKILL.md', 'skills/knowledge-curation/SKILL.md',
+        }
+        self.assertTrue(required <= set(self.manifest['files']))
+        component_ids = {entry['id'] for entry in self.manifest['components']}
+        self.assertTrue({'knowledge-search', 'knowledge-curation'} <= component_ids)
+
+        search = (self.install/'skills/knowledge-search/SKILL.md').read_text()
+        for term in ('page_size', 'bounded-readonly-fallback', 'index_cause',
+                     'missing', 'stale', 'unavailable', 'source-backed',
+                     'kb/search_index.py build', 'random_graph_start', 'semantic'):
+            self.assertIn(term, search)
+        curation = (self.install/'skills/knowledge-curation/SKILL.md').read_text()
+        for term in ('prepare-batch', 'advance-batch-pdf', 'span_count', 'import-batch',
+                     'one coordinator', 'source-batch lock', 'journal mode'):
+            self.assertIn(term, curation)
+
+        project = self.work/'bound-project'
+        project.mkdir()
+        binder = self.install/'installers/multiclient/adapter/bind_runtime.py'
+        bound = subprocess.run([sys.executable, '-B', str(binder), '--project', str(project),
+                                '--runtime', str(self.install)], cwd=self.work,
+                               capture_output=True, text=True)
+        self.assertEqual(bound.returncode, 0, bound.stderr)
+        helper = project/'.engineering-skills/run.py'
+        help_result = subprocess.run([sys.executable, '-B', str(helper), 'kb/search_index.py', '--help'],
+                                     cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn('build', help_result.stdout)
+
     def test_installed_inactive_semantic_then_lexical_search_in_one_process(self):
         script = r'''import os, sqlite3, sys
 from pathlib import Path

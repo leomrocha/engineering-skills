@@ -37,11 +37,33 @@ MCP (Model Context Protocol) is the protocol between the agent and a tool server
 6. **Install without the MCP server.** When the client has no `engineering-knowledge` server, for example after a Skills CLI install, run the read-only commands `kb/ontology.py --db FILE query`, `kb/knowledge.py --db FILE search` and `kb/resources.py --db FILE get` through the project helper. Report that the MCP server is missing.
 7. **Missing passage.** When no passage answers the question, report the search term and the alias, and mark the claim as an assumption.
 
+## Prepare independent source batches
+
+Give each source worker a separate batch directory and a coordinator-supplied KB revision. From the project root, prepare the chosen source with:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/build.py prepare-batch \
+  --source-list "$SOURCE_LIST" --source-id SOURCE_ID --out "$BATCH_DIR" --kb-revision COORDINATOR_REVISION
+```
+
+For a PDF, send each returned `pdf_windows` task to the existing extraction agent at its reported `prompt`, `window_file` and `output` paths. After each output, run `advance-batch-pdf` against that worker's batch. Repeat while it returns `pdf_windows` or `pdf_recovery`. A PDF batch can proceed to review only when its manifest reports `status: prepared`, `phase: prepared`, a non-null assembled `docling` file and positive `span_count`. Keep every extraction gap in `review.json`.
+
+Run `inspect-batch` for the worker batch and review its source identity, edition and digest, extraction manifest, span map, records, media references, language tags, evidence gaps and conflicts. Keep canonical aliases and public annotations linked to source passages. Keep media registrations as metadata with their original edition and page or time locator. Registration never downloads or copies media bytes. Mark a reviewed batch ready with `mark-batch-ready`; an unassembled PDF or zero-span batch remains resumable and cannot become ready.
+
+Run one coordinator `import-batch` at a time against the existing KB, using the same coordinator revision. Do not run imports concurrently. The importer takes the source-batch lock, preserves exact prior rows on retry and rejects conflicting stable IDs. Set `--media-root DIR` only when a reviewed media record names a local relative path under that explicit root. See the packaged [source-batch procedure](../../kb/SOURCE-BATCHES.md) for complete command and manifest details.
+
+## Refresh bounded lexical search indexes
+
+The MCP and HTTP catalog servers serve read-only searches. They never create or refresh the FTS5 sidecar and never change source journal mode. `search_kbs` with `page_size` from 1 to 100 and `offset` from 0 to 400 uses indexed bounded search. Modes are `auto`, `exact`, `phrase`, `prefix`, `substring`, `wildcard` and `typo`. `semantic` and `hybrid` remain unavailable. Read every per-source `index`, `indexes`, `index_cause`, `reason` and `outcome`. A missing, stale or unavailable sidecar appears as `index: bounded-readonly-fallback`, with `index_cause` set to `missing`, `stale` or `unavailable` and `reason` naming the cause. An interrupted or timed-out source reports an incomplete outcome. Keep the returned status with any search handoff.
+
+When a user authorizes local index maintenance, run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/search_index.py build --db "$KB_PATH"`. This command opens the KB read-only and writes only the cache sidecar. Rebuild after the source writer commits; a sidecar marked stale does not authorize edits to the KB. Keep the default index under `$XDG_CACHE_HOME/engineering-skills/kb-search/` or `$HOME/.cache/engineering-skills/kb-search/`.
+
+For a source database that must accept edits during searches, use one writer and retain the server's read-only policy. Rollback-journal SQLite can delay a writer's commit while a read query is active. WAL permits the writer to commit while a reader finishes its snapshot, but does not permit multiple simultaneous writers. An authorized ontology write command can explicitly enable WAL with `kb/ontology.py --db "$KB_PATH" --wal load INPUT.json`; this changes the database journal mode persistently. Only the explicit writer may change journal mode. Do not set WAL from the MCP, HTTP or index-builder path. Do not enable it for an author's live KB without authorization. The full search, index freshness and rollback-journal limits appear in the packaged [search backend guide](../../docs/kb-search-backend.md).
+
 ## Python environment
 
-1. Run `uv sync` once in the package root. `uv sync` reads `pyproject.toml` and `uv.lock` and creates the one environment of the package. It installs `docling`, `rdflib` and `owlrl`.
-2. Run every script and every test with `uv run`, for example `uv run python -B kb/build.py`.
-3. Install no library and create no other environment. Report a missing library to the project owner.
+1. Run scripts and tests through the project's shared `uv` environment with `uv run --offline --no-sync python -B`. This selects existing dependencies and performs no package installation.
+2. Report a missing library to the project owner. Do not run `uv sync`, create another environment, or install a library during skill execution.
 
 ## Bind the project runtime after a Skills CLI install
 
