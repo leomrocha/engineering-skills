@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 from hashlib import sha256
+import os
 from pathlib import Path
 from threading import Lock
 from time import monotonic
@@ -18,7 +19,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from starlette.routing import Route
 import uvicorn
 
@@ -102,7 +103,7 @@ class LocalOnly:
         await self.app(scope, receive, protected)
 
 
-def application(port):
+def application(port,media_root=None):
     hosts = [f'127.0.0.1:{port}', f'localhost:{port}']
     origins = ['http://' + host for host in hosts]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=True,
@@ -114,6 +115,12 @@ def application(port):
                                             session_idle_timeout=1800)
     journal = Journal()
     pending = set()
+    media_root_path=None
+    if media_root is not None:
+        media_root_path=Path(media_root)
+        if media_root_path.is_symlink() or not media_root_path.is_dir():
+            raise ValueError('media root must be a direct existing directory')
+        media_root_path=media_root_path.resolve(strict=True)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -246,6 +253,43 @@ def application(port):
             return PlainTextResponse('Original reply unavailable', 404)
         return await asyncio.to_thread(JSONResponse, stored[0])
 
+    async def media_asset(request):
+        if media_root_path is None:
+            return PlainTextResponse('Local media preview is not configured',404)
+        from media_reference import safe_relative_path
+        from media_access import byte_range,open_scoped_media
+        alias=request.query_params.get('kb','');identifier=request.query_params.get('id','')
+        try:
+            value=await app.state.run(lambda:app.state.dispatch(None,'media_record',{'kb':alias,'id':identifier}))
+            record=value['result']
+            relative=safe_relative_path(record.get('local_path'),media_root_path)
+            if not relative: return PlainTextResponse('This record has no local media reference',404)
+            mime=record['mime_type'].split(';',1)[0].strip().lower()
+            if not (mime.startswith(('image/','audio/','video/')) or mime=='application/pdf'):
+                return PlainTextResponse('This media type cannot render in the local preview',415)
+            fd,size=open_scoped_media(media_root_path,relative)
+            requested=request.headers.get('range')
+            headers={'Accept-Ranges':'bytes','Content-Type':mime,'Content-Disposition':'inline',
+                     'X-Content-Type-Options':'nosniff'}
+            try:status,start,end,content_range=byte_range(size,requested)
+            except ValueError:
+                os.close(fd);return PlainTextResponse('Invalid byte range',416,headers={'Content-Range':f'bytes */{size}'})
+            if content_range:headers['Content-Range']=content_range
+            length=max(0,end-start+1);headers['Content-Length']=str(length)
+            os.lseek(fd,start,os.SEEK_SET)
+            async def stream():
+                try:
+                    remaining=length
+                    while remaining:
+                        chunk=os.read(fd,min(1024*256,remaining))
+                        if not chunk: break
+                        remaining-=len(chunk);yield chunk
+                finally:
+                    os.close(fd)
+            return StreamingResponse(stream(),status_code=status,headers=headers)
+        except (ValueError,KeyError,OSError) as exc:
+            return PlainTextResponse('Local media unavailable: '+str(exc),404)
+
     async def asset(request):
         return FileResponse(ASSETS / (request.url.path[1:] or 'index.html'))
 
@@ -254,6 +298,7 @@ def application(port):
         Route('/api/call', browser, methods=['POST']),
         Route('/api/activity', activity),
         Route('/api/replies/{key}', retained),
+        Route('/media',media_asset),
         *[Route(path, asset) for path in ('/', '/app.js', '/style.css')],
     ])
     return LocalOnly(app, hosts, origins)
@@ -262,6 +307,7 @@ def application(port):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--media-root',type=Path,help='Explicit directory for contained local media references')
     options = parser.parse_args()
-    uvicorn.run(application(options.port), host='127.0.0.1', port=options.port,
+    uvicorn.run(application(options.port,options.media_root), host='127.0.0.1', port=options.port,
                 proxy_headers=False, access_log=False)

@@ -1,6 +1,7 @@
 """Search selected local catalogs and follow exact stored links in one request."""
 from collections import deque
 from itertools import islice
+import json
 import sqlite3
 import time
 import re
@@ -11,7 +12,8 @@ from external_sources import PROVIDERS, query_edition
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
-ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id'}
+ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id',
+      'media':'media_reference_id'}
 # A search_kbs call with no source list gives the source search SEARCH_SECONDS in total. Each local source gets an
 # equal part of the time that remains. The link search then gets LINK_SECONDS. A call with a source list has no limit.
 SEARCH_SECONDS = 30
@@ -50,6 +52,11 @@ def targets(db, key, record):
         for predicate, target in db.execute(
                 'SELECT predicate,object_id FROM statement_relationship WHERE subject_id=? ORDER BY predicate,object_id',(identifier,)):
             yield predicate,(alias,'statement',target,None)
+    elif kind=='media':
+        if record.get('source_statement_id'):
+            yield 'media-source-statement',(alias,'statement',record['source_statement_id'],None)
+        if record.get('passage_id'):
+            yield 'media-source-passage',(alias,'passage',record['passage_id'],None)
 
 
 def private_targets(key, record, resource_sources, databases):
@@ -74,7 +81,7 @@ def resolve(key, databases, dispatch, records):
         return values[0]
     if kind=='private':
         return dispatch(databases,'private_record_exact',dict(kb=alias,id=ident,revision=revision))['result']
-    tool = {'statement':'statement_source','passage':'passage_source','resource':'get'}[kind]
+    tool = {'statement':'statement_source','passage':'passage_source','resource':'get','media':'media_record'}[kind]
     args = dict(kb=alias,id=ident)
     if revision is not None:
         args['rev'] = revision
@@ -94,17 +101,86 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         return deadline[0] is not None and time.monotonic() > deadline[0]
 
     if 'page_size' in args:
-        return search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        result=search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        return add_media_matches(result,databases,catalog,args)
     if args.get('sources'):
-        return search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
+        result=search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
+        return add_media_matches(result,databases,catalog,args)
     connections = list({id(db): db for db in databases.values()}.values())
     for db in connections:
         db.set_progress_handler(expired, 1000)
     try:
-        return search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
+        result=search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
     finally:
         for db in connections:
             db.set_progress_handler(None, 0)
+    return add_media_matches(result,databases,catalog,args)
+
+
+def add_media_matches(result,databases,catalog,args):
+    """Append indexed reference-only media metadata to ordinary local search results."""
+    selected=set(args.get('sources') or catalog)
+    requested=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
+    if requested is not None and 'media' not in requested:
+        return result
+    media_types=args.get('media_types')
+    for alias in selected:
+        if alias not in databases or 'media_record' not in catalog.get(alias,{}).get('tools',[]):
+            continue
+        for record in search_media(databases[alias],args.get('term',''),media_types,args.get('language'),
+                                   args.get('page_size',30),args.get('offset',0)):
+            shaped_row={'kb':alias,'kind':'media','id':record['media_reference_id'],'revision':None,'record':record}
+            result['matches'].append(shaped_row)
+    rank(result.get('matches',[]),args.get('term',''))
+    return result
+
+
+def search_media(db,term='',media_types=None,language=None,limit=30,offset=0):
+    if not isinstance(term,str) or len(term)>512:
+        raise ValueError('term must be a string of at most 512 characters')
+    if type(limit) is not int or not 1<=limit<=100:
+        raise ValueError('media result limit must be from 1 to 100')
+    if type(offset) is not int or not 0<=offset<=400:
+        raise ValueError('media result offset must be from 0 to 400')
+    if media_types is not None and (not isinstance(media_types,list) or any(t not in
+            {'image','audio','video','document','drawing','transcript','other'} for t in media_types)):
+        raise ValueError('unsupported media type filter')
+    if language is not None and (not isinstance(language,str) or len(language)>63 or
+            not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
+        raise ValueError('language must be a BCP 47 language tag')
+    filters=[];params=[]
+    if media_types:
+        filters.append('m.media_type IN ('+','.join('?' for _ in media_types)+')');params.extend(media_types)
+    if language:
+        filters.append('(m.language=? OR EXISTS (SELECT 1 FROM media_segment s WHERE s.media_reference_id=m.media_reference_id AND s.language=?))')
+        params.extend([language,language])
+    if term:
+        fields=('m.title','m.provider','m.record_id','m.revision','m.canonical_uri','m.media_uri',
+                'm.source_page_uri','m.mime_type','m.language','m.creator','m.license_name','m.license_uri',
+                'm.attribution','m.locator_json','m.metadata_json')
+        matches=' OR '.join('instr(lower('+field+'),lower(?))>0' for field in fields)
+        filters.append('('+matches+' OR EXISTS (SELECT 1 FROM media_segment s '
+          'WHERE s.media_reference_id=m.media_reference_id AND instr(lower(s.text),lower(?))>0))')
+        params.extend([term]*(len(fields)+1))
+    where=' WHERE '+' AND '.join(filters) if filters else ''
+    params.extend([limit,offset])
+    return [dict(row) for row in db.execute('SELECT m.* FROM media_reference m'+where+
+            ' ORDER BY m.title COLLATE NOCASE,m.provider,m.record_id,m.revision LIMIT ? OFFSET ?',params)]
+
+
+def media_record(db,identifier):
+    row=db.execute('SELECT * FROM media_reference WHERE media_reference_id=?',(identifier,)).fetchone()
+    if row is None:
+        raise ValueError('unknown media reference ID')
+    record=dict(row)
+    record['locator']=json.loads(record.pop('locator_json'))
+    record['metadata']=json.loads(record.pop('metadata_json'))
+    record['segments']=[dict(segment) for segment in db.execute(
+        'SELECT * FROM media_segment WHERE media_reference_id=? ORDER BY COALESCE(page_number,0),COALESCE(start_ms,0),segment_id',
+        (identifier,))]
+    for segment in record['segments']:
+        segment['region']=json.loads(segment.pop('region_json')) if segment['region_json'] else None
+    return record
 
 
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
@@ -123,7 +199,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
-    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private'} for kind in requested_kinds):
+    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media'} for kind in requested_kinds):
         raise ValueError('unsupported search kind')
     language=args.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
@@ -397,7 +473,7 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     alias, kind, ident = args['kb'], args['kind'], args['id']
     if alias not in catalog or alias not in databases:
         raise ValueError('unknown or unavailable KB alias')
-    if kind not in {'statement', 'passage', 'fact', 'resource', 'private'}:
+    if kind not in {'statement', 'passage', 'fact', 'resource', 'private','media'}:
         raise ValueError('unsupported graph node kind')
     direction = args.get('direction', 'both')
     if direction not in {'both', 'incoming', 'outgoing'}:
@@ -405,7 +481,10 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     limit = args.get('limit', 80)
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError('limit must be an integer from 1 to 200')
-    if kind not in {'private'} and kind not in {TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}:
+    available={TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}
+    if 'media_record' in catalog[alias]['tools']:
+        available.add('media')
+    if kind not in {'private'} and kind not in available:
         raise ValueError('record type unavailable in selected KB')
     key = alias, kind, ident, args.get('rev')
     root = resolve(key, databases, dispatch, records)
@@ -422,7 +501,12 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     if direction in {'both', 'incoming'}:
         tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
         incoming = []
-        if kind == 'statement':
+        if kind == 'media':
+            incoming.extend((r[0],'statement',None,'media-source-statement') for r in db.execute(
+                'SELECT source_statement_id FROM media_reference WHERE media_reference_id=?',(ident,)))
+            incoming.extend((r[0],'passage',None,'media-source-passage') for r in db.execute(
+                'SELECT passage_id FROM media_reference WHERE media_reference_id=? AND passage_id IS NOT NULL',(ident,)))
+        elif kind == 'statement':
             if 'statement_relationship' in tables:
                 incoming.extend((r[0], 'statement', None, r[1]) for r in db.execute(
                     'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? ORDER BY subject_id,predicate LIMIT ?',
@@ -435,6 +519,10 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
                 incoming.extend((r[0], 'resource', r[1], 'source-statement') for r in db.execute(
                     'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? '
                     'ORDER BY resource_id,revision DESC LIMIT ?', (ident, limit)))
+            if 'media_reference' in tables:
+                incoming.extend((r[0],'media',None,'media-source-statement') for r in db.execute(
+                    'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id LIMIT ?',
+                    (ident,limit)))
         elif kind == 'resource' and 'resource_link' in tables:
             incoming.extend((r[0], 'resource', r[1], r[2]) for r in db.execute(
                 'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
@@ -442,6 +530,10 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
         elif kind == 'passage' and 'kb_fact' in tables:
             incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in db.execute(
                 'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id LIMIT ?', (ident, limit)))
+        if kind == 'passage' and 'media_reference' in tables:
+            incoming.extend((r[0],'media',None,'media-source-passage') for r in db.execute(
+                'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id LIMIT ?',
+                (ident,limit)))
         elif kind == 'fact' and 'kb_fact_premise' in tables:
             incoming.extend((r[0], 'fact', None, 'proof-premise-' + str(r[1])) for r in db.execute(
                 'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position LIMIT ?',

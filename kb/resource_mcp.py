@@ -24,7 +24,7 @@ SCHEMAS={
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
-               'sources': ('array', list), 'kinds': ('array', list)}
+               'sources': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list)}
 TEXT = ('string', str)
 
 
@@ -32,7 +32,7 @@ def tools_list(schemas=SCHEMAS):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
-        for key in ('sources','kinds'):
+        for key in ('sources','kinds','media_types'):
             if key in props:
                 props[key]['items']={'type':'string'}
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
