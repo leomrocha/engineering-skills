@@ -48,15 +48,18 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(self.register, source_id, batch, 'revision-42')
         return batch
 
-    def prepare_pdf(self):
+    def prepare_pdf(self, selected_pages=None):
         path = self.sources / 'window.pdf'
-        test_extract.make_pdf(path, [(612, 792, 'Fixture source statement.')])
+        page_count = 5 if selected_pages else 1
+        test_extract.make_pdf(path, [(612, 792, f'Fixture source statement page {page}.')
+                                     for page in range(1, page_count + 1)])
         register = self.root / 'pdf-sources.jsonl'
         acquire.write_source_list(register, [dict(id='pdf-fixture', path='sources/window.pdf',
                                                    title='PDF window fixture', publisher='Fixture publisher',
                                                    edition='pdf-edition-1', language='en')])
+        self.pdf_register = register
         batch = self.root / 'batches' / 'pdf-fixture'
-        state = load_sources.prepare_batch(register, 'pdf-fixture', batch, 'revision-42')
+        state = load_sources.prepare_batch(register, 'pdf-fixture', batch, 'revision-42', selected_pages)
         return batch, state
 
     def ready(self, batch):
@@ -216,6 +219,87 @@ class SourceBatchTest(unittest.TestCase):
             self.assertEqual(tuple(passage), (span['locator'], span['span_sha256']))
         finally:
             db.close()
+
+    def test_selected_physical_pdf_pages_widen_without_changing_existing_passage_ids(self):
+        batch, state = self.prepare_pdf('3-4')
+        self.assertEqual(state['pdf_coverage'], {'status': 'PARTIAL', 'total_pages': 5, 'selected': [[3, 4]], 'inspected': [],
+                                                 'unreadable': [], 'deferred': [[1, 2], [5, 5]],
+                                                 'pending': [[3, 4]]})
+        [window] = state['pdf_windows']
+        self.assertEqual((window['start_page'], window['end_page'], window['sequence_end_page']), (3, 4, 2))
+        test_extract.write_output(window, [test_extract.text_item('Page 3 heading', 3, 'section_header'),
+                                           test_extract.text_item('Page 3 body.', 3),
+                                           test_extract.text_item('Page 4 heading', 4, 'section_header'),
+                                           test_extract.text_item('Page 4 body.', 4)],
+                                  {'page': 4, 'text': 'Page 4 body.'}, sequence_end=True)
+        state = load_sources.advance_batch_pdf(batch)
+        self.assertEqual((state['status'], state['pdf_coverage']['status'], state['pdf_coverage']['inspected'],
+                          state['pdf_coverage']['deferred']),
+                         ('prepared', 'PARTIAL', [[3, 4]], [[1, 2], [5, 5]]))
+        resumed = load_sources.prepare_batch(self.pdf_register, 'pdf-fixture', batch, 'revision-42', '3-4')
+        self.assertEqual(resumed['pdf_coverage'], state['pdf_coverage'])
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        initial = json.loads(span_path.read_text(encoding='utf-8'))
+        stable = {item['page']: (item['passage_id'], item['ordinal'], item['locator'], item['span_sha256'])
+                  for item in initial['spans']}
+        self.assertEqual(set(stable), {3, 4})
+        self.assertTrue(all(locator == f'PDF physical page {page}'
+                            for page, (_, _, locator, _) in stable.items()))
+
+        with self.assertRaisesRegex(ValueError, 'strictly contain'):
+            load_sources.extend_batch_pdf(batch, '1-3')
+        extended = subprocess.run([sys.executable, str(ROOT / 'kb' / 'build.py'), 'extend-batch-pdf',
+                                   '--batch', str(batch), '--pages', '1-5'], cwd=self.root,
+                                  capture_output=True, text=True)
+        self.assertEqual(extended.returncode, 0, extended.stderr)
+        state = json.loads(extended.stdout)
+        self.assertEqual((state['status'], state['pdf_coverage']['selected'],
+                          state['pdf_coverage']['inspected']), ('awaiting-pdf', [[1, 5]], [[3, 4]]))
+        self.assertEqual([(window['start_page'], window['end_page']) for window in state['pdf_windows']],
+                         [(1, 2), (5, 5)])
+        for window in state['pdf_windows']:
+            start = window['start_page']
+            texts = []
+            for page in range(start, window['end_page'] + 1):
+                texts.extend([test_extract.text_item(f'Page {page} heading', page, 'section_header'),
+                              test_extract.text_item(f'Page {page} body.', page)])
+            test_extract.write_output(window, texts,
+                                      {'page': window['end_page'], 'text': f'Page {window["end_page"]} body.'},
+                                      sequence_end=True)
+        state = load_sources.advance_batch_pdf(batch)
+        self.assertEqual((state['status'], state['pdf_coverage']['selected'], state['pdf_coverage']['inspected'],
+                          state['pdf_coverage']['deferred']),
+                         ('prepared', [[1, 5]], [[1, 5]], []))
+        expanded = json.loads(span_path.read_text(encoding='utf-8'))
+        after = {item['page']: (item['passage_id'], item['ordinal'], item['locator'], item['span_sha256'])
+                 for item in expanded['spans']}
+        for page in (3, 4):
+            self.assertEqual(after[page], stable[page])
+        self.assertEqual({item['page'] for item in expanded['spans']}, {1, 2, 3, 4, 5})
+
+    def test_selected_pdf_batch_can_be_ready_with_explicit_partial_coverage(self):
+        batch, state = self.prepare_pdf('3-4')
+        window = state['pdf_windows'][0]
+        test_extract.write_output(window, [test_extract.text_item('Page 3 heading', 3, 'section_header'),
+                                           test_extract.text_item('Page 3 body.', 3),
+                                           test_extract.text_item('Page 4 heading', 4, 'section_header'),
+                                           test_extract.text_item('Page 4 body.', 4)],
+                                  {'page': 4, 'text': 'Page 4 body.'}, sequence_end=True)
+        prepared = load_sources.advance_batch_pdf(batch)
+        self.assertEqual(prepared['pdf_coverage']['status'], 'PARTIAL')
+        ready = load_sources.mark_batch_ready(batch)
+        review = json.loads((batch / 'review.json').read_text(encoding='utf-8'))
+        self.assertEqual(ready['status'], 'ready')
+        self.assertEqual(review['pdf_coverage']['deferred'], [[1, 2], [5, 5]])
+
+    def test_pdf_page_selector_rejects_ranges_outside_source(self):
+        with self.assertRaisesRegex(ValueError, 'inclusive physical page range'):
+            load_sources.parse_pdf_pages('94')
+        with self.assertRaisesRegex(ValueError, 'page range'):
+            load_sources.parse_pdf_pages('4-3')
+        with self.assertRaisesRegex(ValueError, 'outside 1-5'):
+            extract = __import__('extract')
+            extract.sequences({'pages': 5, 'outline': []}, 4, [(2, 6)])
 
     def test_normal_builder_cli_resolves_batch_paths_from_another_working_directory(self):
         batch = self.root / 'batches' / 'cli-alpha'

@@ -12,6 +12,8 @@
      --out path/to/batches/SOURCE_ID --kb-revision COORDINATOR_REVISION
    ```
 
+   For a large PDF, add `--pdf-pages 94-96` to select an inclusive range of physical PDF pages. The plan cuts only the selected pages, retains original physical page numbers in passage citations, and reports `selected`, `inspected`, `unreadable`, `deferred`, and `pending` page ranges. Selected-range PDFs use page-scoped passage IDs and `PDF physical page N` locators, so widening the range keeps prior page passages stable. Pages outside the selected range remain `deferred`.
+
    Preparation extracts only the selected source into `out/`. For a PDF, it also runs the normal page plan and cuts the initial page windows under that batch's `out/pdf/SOURCE_ID/windows/`. It returns each window's input path, output path, page range, and existing PDF agent prompt. The source PDF stays at its registered path. The code creates only the temporary page-window PDFs needed by the existing extraction workflow.
 
    Preparation creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
@@ -23,6 +25,17 @@
    ```
 
    The command applies the existing output checks, retries a failed window, advances each sequence, creates the next temporary windows, runs stitch and recovery, assembles the DoclingDocument, and writes passage spans. Repeat the handoff for returned `pdf_windows` or `pdf_recovery` until the batch reports `status: prepared` and `phase: prepared`. Output files and progress remain inside the worker batch directory, so workers use separate window, recovery, and extraction paths. Re-running `advance-batch-pdf` resumes from recorded PDF progress. The command writes no database.
+
+   Review `pdf_coverage` before readiness. `status` is `PARTIAL` when the source has deferred, unreadable, or pending pages and `COMPLETE` when every source page has accepted inspection. `selected` gives the requested physical pages; `inspected` gives accepted window pages; `unreadable` gives pages with unresolved cut or extraction failures; `deferred` gives source pages outside the selection; `pending` gives selected pages without accepted output or a recorded failure. The batch stores the same coverage object in `review.json`.
+
+   After the current selection reaches `prepared`, widen it while retaining accepted windows and their passage IDs:
+
+   ```sh
+   uv run --offline --no-sync python kb/build.py extend-batch-pdf \
+     --batch path/to/batches/SOURCE_ID --pages 90-100
+   ```
+
+   The new range must strictly contain the previous selected range. The command adds worker sequences only for newly selected pages. Complete their windows with `advance-batch-pdf`; the next `review.json` records updated inspected and deferred page ranges.
 
 3. Inspect a batch without writing to it or opening a database:
 
@@ -36,7 +49,7 @@
    uv run --offline --no-sync python kb/build.py mark-batch-ready --batch path/to/batches/SOURCE_ID
    ```
 
-   The command validates batch identity and artifact shape. A PDF batch must contain an assembled DoclingDocument and at least one source passage span. A batch with no PDF content or an empty span map remains resumable and cannot become ready. PDF recovery gaps are copied into `review.json` for coordinator review.
+   The command validates batch identity and artifact shape. A PDF batch must contain an assembled DoclingDocument, at least one source passage span, no pending selected pages, and reviewed physical page coverage. A batch with no PDF content or an empty span map remains resumable and cannot become ready. PDF recovery gaps are copied into `review.json` for coordinator review.
 
 ## Coordinator import
 

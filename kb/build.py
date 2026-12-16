@@ -1798,7 +1798,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
 
 
 def main(argv=None):
-    batch_actions = {'prepare-batch', 'inspect-batch', 'advance-batch-pdf', 'mark-batch-ready', 'import-batch'}
+    batch_actions = {'prepare-batch', 'inspect-batch', 'advance-batch-pdf', 'extend-batch-pdf',
+                     'mark-batch-ready', 'import-batch'}
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] in batch_actions:
         return source_batch_main(arguments)
@@ -1862,10 +1863,15 @@ def source_batch_main(argv):
     prepare.add_argument('--source-id', required=True)
     prepare.add_argument('--out', type=Path, required=True, help='new or matching batch directory')
     prepare.add_argument('--kb-revision', required=True, help='coordinator-supplied KB revision identifier')
+    prepare.add_argument('--pdf-pages', metavar='START-END',
+                         help='optional inclusive physical PDF page range, for example 94-96')
     inspect = sub.add_parser('inspect-batch', help='read-only validation and review of one batch')
     inspect.add_argument('--batch', type=Path, required=True)
     advance = sub.add_parser('advance-batch-pdf', help='check window outputs and advance PDF extraction or recovery')
     advance.add_argument('--batch', type=Path, required=True)
+    extend = sub.add_parser('extend-batch-pdf', help='widen a completed selected PDF page range')
+    extend.add_argument('--batch', type=Path, required=True)
+    extend.add_argument('--pages', required=True, metavar='START-END')
     ready = sub.add_parser('mark-batch-ready', help='mark a reviewed batch ready for coordinator import')
     ready.add_argument('--batch', type=Path, required=True)
     load = sub.add_parser('import-batch', help='import one ready batch into an existing KB')
@@ -1876,11 +1882,14 @@ def source_batch_main(argv):
     args = parser.parse_args(argv)
     try:
         if args.action == 'prepare-batch':
-            result = load_sources.prepare_batch(args.source_list, args.source_id, args.out, args.kb_revision)
+            result = load_sources.prepare_batch(args.source_list, args.source_id, args.out, args.kb_revision,
+                                                args.pdf_pages)
         elif args.action == 'inspect-batch':
             result = load_sources.inspect_batch(args.batch)
         elif args.action == 'advance-batch-pdf':
             result = load_sources.advance_batch_pdf(args.batch)
+        elif args.action == 'extend-batch-pdf':
+            result = load_sources.extend_batch_pdf(args.batch, args.pages)
         elif args.action == 'mark-batch-ready':
             result = load_sources.mark_batch_ready(args.batch)
         else:
