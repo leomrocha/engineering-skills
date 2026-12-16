@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import time
 
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
@@ -53,7 +54,9 @@ SEARCH = {
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
-    'search_kbs': ('Search the selected sources and retrieve their stored links.', 'sources term access public_query dbpedia_resource', ''),
+    'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search.',
+                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject', ''),
+    'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
@@ -251,7 +254,6 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
                 db = opening.enter_context(closing(dbopen(path)))
                 db.execute('PRAGMA query_only=ON')
                 db.execute('PRAGMA trusted_schema=OFF')
-                db.execute('BEGIN')
                 if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
                     if access is None or not authorized_private(project,path):
                         raise ValueError('private database requires current project authorization')
@@ -265,6 +267,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
                         expected.add('resources')
                     if not expected.issubset(layers):
                         raise ValueError('expected ' + ' and '.join(sorted(expected)) + ' schema, found ' + ', '.join(layers))
+                db.commit()
                 stack.enter_context(opening.pop_all())
             connections[alias] = db
             identities[identity] = alias
@@ -306,6 +309,15 @@ def private_records(db, term):
     return results
 
 
+def private_candidates(db, term, limit):
+    """Return bounded private-record identities without hydrating stored references."""
+    rows = db.execute(
+        'SELECT record_id,revision,kind FROM private_record '
+        'WHERE instr(lower(record_id),lower(?))>0 OR instr(lower(content),lower(?))>0 '
+        'ORDER BY record_id,revision LIMIT ?', (term, term, limit))
+    return [dict(row) for row in rows]
+
+
 def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
     def dispatch(databases, name, args):
         if name == 'list_kbs':
@@ -315,13 +327,31 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             from catalog_search import search_kbs
             authorize(args)
             return search_kbs(databases, catalog, args, dispatch, records, providers, observe)
+        if name == 'search_autocomplete':
+            from search_index import autocomplete
+            names=args.get('sources') or [a for a in catalog if a in databases]
+            result=[];states=[]
+            deadline=time.monotonic()+2
+            for kb in names:
+                if kb not in databases:
+                    states.append(dict(kb=kb,outcome='unavailable',reason=catalog.get(kb,{}).get('error','unknown KB')))
+                    continue
+                try:
+                    response=autocomplete(databases[kb],kb,args['term'],args.get('limit',10),deadline)
+                    result.extend(response['suggestions'])
+                    states.append(dict(kb=kb,outcome='complete' if response['index']=='ready' else 'incomplete',
+                                       index=response['index']))
+                except (OSError,ValueError,sqlite3.Error) as exc:
+                    states.append(dict(kb=kb,outcome='incomplete',reason=str(exc)))
+            unique={r['term']:r for r in sorted(result,key=lambda r:(-r['documents'],r['term']))}
+            return dict(suggestions=list(unique.values())[:args.get('limit',10)],sources=states)
         alias = args['kb']
         if alias not in catalog:
             raise ValueError('unknown KB alias')
         info = catalog[alias]
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
-        if name not in info['tools']:
+        if name not in info['tools'] and not (name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']):
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}
         db = databases[alias]
@@ -336,6 +366,35 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError('private source access has changed')
             result = private_records(db, params.get('term',''))
             return {'kb':alias,'result':result}
+        if name == 'private_candidates':
+            project,path,identity = access[alias]
+            try:
+                current = path.stat()
+                permitted = identity == (current.st_dev,current.st_ino) and authorized_private(project,path)
+            except (OSError,ValueError):
+                permitted = False
+            if not permitted:
+                raise ValueError('private source access has changed')
+            return {'kb':alias,'result':private_candidates(db,params.get('term',''),params['limit'])}
+        if name == 'private_record_exact':
+            project,path,identity = access[alias]
+            try:
+                current = path.stat()
+                permitted = identity == (current.st_dev,current.st_ino) and authorized_private(project,path)
+            except (OSError,ValueError):
+                permitted = False
+            if not permitted:
+                raise ValueError('private source access has changed')
+            rows = db.execute('SELECT record_id,revision,access_scope,kind,content FROM private_record '
+                              'WHERE record_id=? AND revision=?', (params['id'],params['revision'])).fetchall()
+            if len(rows) != 1:
+                raise ValueError('exact private record identity unavailable or ambiguous')
+            record = dict(rows[0])
+            record['references'] = [dict(ref) for ref in db.execute(
+                'SELECT resource_id,resource_revision,snapshot FROM private_reference '
+                'WHERE record_id=? AND revision=? ORDER BY resource_id,resource_revision',
+                (record['record_id'],record['revision']))]
+            return {'kb':alias,'result':record}
         result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
         return {'kb': alias, 'result': result}
     return dispatch

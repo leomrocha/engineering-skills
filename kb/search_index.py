@@ -1,0 +1,485 @@
+"""Derived SQLite FTS5 indexes for bounded search over read-only catalog databases."""
+from __future__ import annotations
+
+import hashlib
+import argparse
+import difflib
+import os
+from pathlib import Path
+import re
+import sqlite3
+import time
+import unicodedata
+from fnmatch import fnmatchcase
+
+INDEX_VERSION = "3"
+MAX_PAGE = 500
+MAX_TYPO_CANDIDATES = 500
+KINDS = {"statement", "passage", "fact", "resource"}
+FIELDS = ("identifier", "title", "body", "alias", "subject")
+
+
+def _normalize(value: str) -> str:
+    value = unicodedata.normalize("NFKD", value or "").casefold()
+    return " ".join("".join(c for c in value if not unicodedata.combining(c)).split())
+
+
+def _cache_path(source: Path) -> Path:
+    root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "engineering-skills" / "kb-search"
+    digest = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:24]
+    return root / (digest + ".sqlite3")
+
+
+def _source_token(db: sqlite3.Connection) -> str:
+    filename = db.execute("PRAGMA database_list").fetchone()[2]
+    if not filename or filename == ":memory:":
+        return "memory"
+    path = Path(filename)
+    stat = path.stat()
+    wal=Path(str(path)+'-wal')
+    wal_stat=wal.stat() if wal.exists() else None
+    wal_token='' if wal_stat is None else f'{wal_stat.st_size}:{wal_stat.st_mtime_ns}'
+    return f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{wal_token}:{db.execute('PRAGMA schema_version').fetchone()[0]}"
+
+
+def _schema(db: sqlite3.Connection) -> None:
+    db.executescript("""
+      CREATE TABLE IF NOT EXISTS search_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS search_meta(
+        rowid INTEGER PRIMARY KEY,kind TEXT NOT NULL,ident TEXT NOT NULL,revision INTEGER,
+        language TEXT NOT NULL DEFAULT '',subject TEXT NOT NULL DEFAULT '');
+      CREATE INDEX IF NOT EXISTS search_meta_identity ON search_meta(kind,ident,revision);
+      CREATE INDEX IF NOT EXISTS search_meta_ident ON search_meta(ident,kind,revision);
+      CREATE INDEX IF NOT EXISTS search_meta_language ON search_meta(language,kind);
+      CREATE INDEX IF NOT EXISTS search_meta_subject ON search_meta(subject,kind);
+      CREATE TABLE IF NOT EXISTS search_refresh_seen(doc_key TEXT PRIMARY KEY);
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+        identifier,title,body,alias,subject,tokenize='unicode61 remove_diacritics 2');
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_tri USING fts5(
+        identifier,title,body,alias,subject,tokenize='trigram');
+      CREATE TABLE IF NOT EXISTS search_alias(alias TEXT NOT NULL,language TEXT NOT NULL,
+        kind TEXT NOT NULL,ident TEXT NOT NULL,revision INTEGER,normalized TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS search_alias_exact ON search_alias(normalized,language,kind,ident);
+      CREATE INDEX IF NOT EXISTS search_alias_target ON search_alias(kind,ident,revision,normalized);
+      CREATE VIRTUAL TABLE IF NOT EXISTS search_vocab USING fts5vocab(search_fts,'row');
+      CREATE TABLE IF NOT EXISTS search_term(term TEXT PRIMARY KEY,documents INTEGER NOT NULL);
+    """)
+
+
+def _documents(source: sqlite3.Connection):
+    tables = {r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    empty="SELECT NULL AS statement_id,'' AS labels,'' AS languages WHERE 0"
+    alias_rows=("SELECT statement_id,group_concat(label,char(31)) AS labels,"
+                "group_concat(language,',') AS languages FROM (SELECT statement_id,label,language "
+                "FROM term_alias ORDER BY statement_id,label,language) GROUP BY statement_id" if 'term_alias' in tables else empty)
+    if {'statement_subject','subject'} <= tables:
+        subject_sources="SELECT ss.statement_id,s.name AS label FROM statement_subject ss JOIN subject s USING(subject_id)"
+        if 'subject_alias' in tables:
+            subject_sources+=" UNION ALL SELECT ss.statement_id,a.label FROM statement_subject ss JOIN subject_alias a USING(subject_id)"
+        subject_rows=("SELECT statement_id,group_concat(label,char(31)) AS labels,'' AS languages FROM ("+
+                      subject_sources+") GROUP BY statement_id")
+    else:
+        subject_rows=empty
+    def unpack_labels(value, language=''):
+        return [(label,language) for label in (value or '').split(chr(31)) if label]
+    if "source_statement" in tables:
+        query=("SELECT t.statement_id,t.statement_text,t.statement_kind,t.scope,t.limits,"
+               "a.labels,a.languages,s.labels FROM source_statement t "
+               "LEFT JOIN ("+alias_rows+") a USING(statement_id) LEFT JOIN ("+subject_rows+") s USING(statement_id) "
+               "ORDER BY t.statement_id")
+        for ident, text, statement_kind, scope, limits, alias_labels, languages, subject_labels in source.execute(query):
+            labels=unpack_labels(alias_labels)
+            subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
+            yield ("statement", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
+                   ident, statement_kind or "", " ".join(str(v) for v in (text, scope, limits) if v),
+                   " ".join(label for label, _ in labels), subject_text, labels)
+    if "src_source_passage" in tables:
+        query=("SELECT p.passage_id,p.statement_id,p.locator,p.summary,a.labels,a.languages,s.labels "
+               "FROM src_source_passage p LEFT JOIN ("+alias_rows+") a ON a.statement_id=p.statement_id "
+               "LEFT JOIN ("+subject_rows+") s ON s.statement_id=p.statement_id ORDER BY p.passage_id")
+        for ident, statement_id, locator, summary, alias_labels, languages, subject_labels in source.execute(query):
+            labels=unpack_labels(alias_labels)
+            subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
+            yield ("passage", ident, None, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})), subject_text,
+                   ident, "", " ".join(str(v) for v in (summary,locator,statement_id) if v),
+                   " ".join(label for label,_ in labels), subject_text, labels)
+    if "kb_fact" in tables:
+        forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
+               "group_concat(lf.language,',') AS languages FROM kb_meaning m "
+               "JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) "
+               "GROUP BY m.entity_id" if {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables else empty.replace('statement_id','entity_id'))
+        query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages "
+               "FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject ORDER BY f.fact_id")
+        for ident, subject, predicate, obj, lang, form_labels, form_languages in source.execute(query):
+            labels=unpack_labels(form_labels,lang or '')
+            langs=",".join(sorted({x for x in (form_languages or '').split(',') if x} | ({lang} if lang else set())))
+            yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
+                str(v) for v in (subject,predicate,obj) if v), " ".join(x for x,_ in labels), subject or "", labels)
+    if "resource_revision" in tables:
+        details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM resource_detail "
+                 "GROUP BY resource_id,revision" if 'resource_detail' in tables else
+                 "SELECT NULL AS resource_id,NULL AS revision,'' AS detail WHERE 0")
+        query=("SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text,"
+               "a.labels,a.languages,subjects.labels,d.detail FROM resource_revision r "
+               "JOIN source_statement s USING(statement_id) LEFT JOIN ("+alias_rows+") a USING(statement_id) "
+               "LEFT JOIN ("+subject_rows+") subjects USING(statement_id) LEFT JOIN ("+details+") d "
+               "USING(resource_id,revision) ORDER BY r.resource_id,r.revision")
+        for ident, revision, title, goal, scope, kind, statement_id, statement, alias_labels, languages, subject_labels, detail in source.execute(query):
+            labels=unpack_labels(alias_labels)
+            subject_text=' '.join(label for label,_ in unpack_labels(subject_labels))
+            yield ("resource", ident, revision, ",".join(sorted({lang for lang in (languages or '').split(',') if lang})),
+                   subject_text, ident, title or "", " ".join(str(v) for v in (goal,scope,kind,statement,detail) if v),
+                   " ".join(label for label,_ in labels), subject_text, labels)
+
+
+def _index_rows(index: sqlite3.Connection, rows) -> int:
+    index.execute('DELETE FROM search_refresh_seen')
+    changed = 0
+    for kind, ident, revision, language, subject, identifier, title, body, alias, subject_text, labels in rows:
+        key=(kind,ident,revision)
+        doc_key=f'{kind}\x1f{ident}\x1f{revision or ""}'
+        index.execute('INSERT OR IGNORE INTO search_refresh_seen VALUES(?)',(doc_key,))
+        language_norm=','.join(sorted({_normalize(part) for part in language.split(',') if part}))
+        subject_norm=_normalize(subject)
+        fields=tuple(_normalize(str(value)) for value in (identifier,title,body,alias,subject_text))
+        values=(language_norm,subject_norm,*fields)
+        old=index.execute('SELECT m.language,m.subject,f.identifier,f.title,f.body,f.alias,f.subject '
+                          'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid '
+                          'WHERE m.kind=? AND m.ident=? AND m.revision IS ?',key).fetchone()
+        if old is not None and tuple(old)==values:
+            continue
+        prior=index.execute("SELECT rowid FROM search_meta WHERE kind=? AND ident=? AND revision IS ?",key).fetchone()
+        if prior:
+            index.execute("DELETE FROM search_fts WHERE rowid=?",(prior[0],))
+            index.execute("DELETE FROM search_tri WHERE rowid=?",(prior[0],))
+            index.execute("DELETE FROM search_meta WHERE rowid=?",(prior[0],))
+            index.execute("DELETE FROM search_alias WHERE kind=? AND ident=? AND revision IS ?",key)
+        rowid=index.execute("INSERT INTO search_meta(kind,ident,revision,language,subject) VALUES(?,?,?,?,?)",
+                            (kind,ident,revision,language_norm,subject_norm)).lastrowid
+        index.execute("INSERT INTO search_fts(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
+        index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
+        for label, lang in labels:
+            index.execute("INSERT INTO search_alias VALUES(?,?,?,?,?,?)",
+                          (label,lang,kind,ident,revision,_normalize(label)))
+        changed+=1
+    stale=index.execute('SELECT rowid,kind,ident,revision FROM search_meta m WHERE NOT EXISTS '
+                        '(SELECT 1 FROM search_refresh_seen s WHERE s.doc_key='
+                        '(m.kind||char(31)||m.ident||char(31)||coalesce(m.revision,\'\')))')
+    while batch:=stale.fetchmany(500):
+        for rowid,kind,ident,revision in batch:
+            index.execute('DELETE FROM search_fts WHERE rowid=?',(rowid,))
+            index.execute('DELETE FROM search_tri WHERE rowid=?',(rowid,))
+            index.execute('DELETE FROM search_meta WHERE rowid=?',(rowid,))
+            index.execute('DELETE FROM search_alias WHERE kind=? AND ident=? AND revision IS ?',(kind,ident,revision))
+            changed+=1
+    return changed
+
+
+def build_index(source_path: str | Path, index_path: str | Path | None = None) -> dict:
+    """Explicit offline writer for a disposable search-index sidecar."""
+    source_path=Path(source_path).resolve(strict=True)
+    target=Path(index_path).resolve() if index_path else _cache_path(source_path)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    source=sqlite3.connect(source_path.as_uri()+'?mode=ro',uri=True,timeout=5)
+    source.execute('PRAGMA query_only=ON')
+    token=_source_token(source)
+    index=sqlite3.connect(target,timeout=5)
+    try:
+        index.execute('PRAGMA journal_mode=WAL')
+        _schema(index)
+        index.execute('BEGIN IMMEDIATE')
+        state=dict(index.execute('SELECT key,value FROM search_state'))
+        if state.get('version')==INDEX_VERSION and state.get('source')==token:
+            index.rollback()
+            return dict(source=str(source_path),index=str(target),changed_documents=0,status='current')
+        changed=_index_rows(index,_documents(source))
+        index.execute('DELETE FROM search_term')
+        index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        after=_source_token(source)
+        index.execute("INSERT OR REPLACE INTO search_state VALUES('version',?)",(INDEX_VERSION,))
+        index.execute("INSERT OR REPLACE INTO search_state VALUES('source',?)",
+                      ((token if token==after else 'stale:'+token),))
+        index.commit()
+        return dict(source=str(source_path),index=str(target),changed_documents=changed,
+                    status='ready' if token==after else 'source_changed_during_build')
+    except Exception:
+        index.rollback()
+        raise
+    finally:
+        index.close();source.close()
+
+
+def _open_index(source: sqlite3.Connection):
+    filename=source.execute("PRAGMA database_list").fetchone()[2]
+    if not filename or filename==":memory:": return None,'missing'
+    target=_cache_path(Path(filename))
+    if not target.is_file(): return None,'missing'
+    try:
+        index=sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=1)
+        index.execute('PRAGMA query_only=ON')
+        state=dict(index.execute('SELECT key,value FROM search_state'))
+        if state.get('version')!=INDEX_VERSION or state.get('source')!=_source_token(source):
+            index.close();return None,'stale'
+        return index,'ready'
+    except (OSError,sqlite3.Error):
+        return None,'unavailable'
+
+
+def _fts_query(term: str, mode: str):
+    raw=term.strip()
+    if mode=='exact': return 'exact',_normalize(raw)
+    if mode=='phrase':
+        phrase=raw[1:-1] if len(raw)>=2 and raw[0]==raw[-1]=='"' else raw
+        return 'fts','"'+phrase.replace('"','""')+'"'
+    if mode=='prefix':
+        words=re.findall(r"[^\W_]+",raw,re.UNICODE)
+        return 'fts',' AND '.join('"'+w.replace('"','""')+'"*' for w in words)
+    if mode=='substring': return 'trigram','"'+_normalize(raw).replace('"','""')+'"'
+    if mode=='wildcard':
+        runs=[run.strip() for run in re.findall(r"[^*?%_]+",raw) if run.strip()]
+        longest=max(runs,key=len,default='')
+        return ('trigram','"'+_normalize(longest).replace('"','""')+'"') if len(longest)>=3 else ('none','')
+    words=re.findall(r"[^\W_]+",raw,re.UNICODE)
+    return 'fts',' AND '.join('"'+w.replace('"','""')+'"' for w in words)
+
+
+def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
+    """Return bounded, indexed candidates and an isolated source outcome."""
+    started=time.monotonic()
+    index,state=_open_index(source)
+    if index is None:
+        return [],dict(kb=alias,index=state,count=0,reason='search index is '+state)
+    index.set_progress_handler(lambda: int(deadline is not None and time.monotonic()>deadline),1000)
+    try:
+        mode=args.get('mode','auto');term=args.get('term','')
+        if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo'}:
+            raise ValueError('unsupported search mode')
+        if mode=='auto' and term.strip().startswith('"') and term.strip().endswith('"'):
+            mode='phrase'
+        if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
+        kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
+        if kinds and any(k not in KINDS for k in kinds): raise ValueError('unsupported search kind')
+        language=(args.get('language') or '').casefold();subject=args.get('subject') or ''
+        if language and not re.fullmatch(r'[a-z]{2,3}(?:-[a-z0-9]{2,8})*',language):
+            raise ValueError('language must be a BCP 47 language tag')
+        if len(subject)>256: raise ValueError('subject must be at most 256 characters')
+        limit=args.get('page_size',20);offset=args.get('offset',0)
+        if type(limit) is not int or not 1<=limit<=MAX_PAGE: raise ValueError(f'page_size must be 1..{MAX_PAGE}')
+        if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
+        channel,query=_fts_query(term,mode)
+        if mode=='typo':
+            grams=sorted({_normalize(term)[i:i+3] for i in range(max(0,len(_normalize(term))-2))})
+            channel='trigram';query=' OR '.join('"'+g+'"' for g in grams)
+        table='search_tri' if channel=='trigram' else 'search_fts'
+        filters=[]
+        params=[]
+        if kinds:
+            filters.append('m.kind IN ('+','.join('?' for _ in kinds)+')');params.extend(kinds)
+        if language: filters.append("(','||lower(m.language)||',') LIKE ?");params.append('%,'+language+',%')
+        if subject: filters.append('m.subject LIKE ? COLLATE NOCASE');params.append('%'+subject+'%')
+        if mode=='exact':
+            sql=('SELECT m.kind,m.ident,m.revision,1.0,f.identifier,f.title,f.body,f.alias,f.subject '
+                 'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid WHERE '
+                 '(m.ident=? OR EXISTS(SELECT 1 FROM search_alias a WHERE a.kind=m.kind AND a.ident=m.ident '
+                 'AND a.revision IS m.revision AND a.normalized=?))')
+            values=[term.strip(),query]
+            if filters: sql+=' AND '+' AND '.join(filters);values.extend(params)
+            sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?';values.extend((limit+1,offset))
+        else:
+            if channel=='none' or not query:
+                return [],dict(kb=alias,index='ready',count=0,has_more=False,elapsed_ms=(time.monotonic()-started)*1000)
+            values=[query,*params]
+            weights=f'bm25({table},8.0,5.0,1.0,6.0,4.0)'
+            sql=(f'WITH hits AS (SELECT rowid,{weights} AS score FROM {table} WHERE {table} MATCH ?) '
+                 'SELECT m.kind,m.ident,m.revision,hits.score,f.identifier,f.title,f.body,f.alias,f.subject '
+                 'FROM hits JOIN search_meta m ON m.rowid=hits.rowid JOIN search_fts f ON f.rowid=m.rowid')
+            clauses=list(filters)
+            if mode=='wildcard':
+                terms=[t for t in re.split(r'\s+',term.strip()) if t]
+                for token in terms:
+                    pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+                    pattern=pattern.replace('*','%').replace('?','_')
+                    pattern='%'+pattern+'%'
+                    clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
+                    values.extend([pattern]*len(FIELDS))
+            if clauses: sql+=' WHERE '+' AND '.join(clauses)
+            sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
+            values.extend((min(limit+1,MAX_TYPO_CANDIDATES) if mode=='typo' else limit+1,offset))
+        rows=index.execute(sql,values).fetchall()
+        has_more=len(rows)>limit;rows=rows[:limit]
+        output=[]
+        tokens=[t.casefold() for t in re.findall(r"[^\W_]+",term,re.UNICODE)]
+        for row in rows:
+            kind,ident,revision,score,identifier,title,body,alias_text,subject_text=row
+            matched=[]
+            for field,value in zip(FIELDS,(identifier,title,body,alias_text,subject_text)):
+                normalized_value=_normalize(value or '')
+                if value and (mode in {'substring','wildcard'} and _normalize(term.replace('*','').replace('?','')) in normalized_value
+                              or tokens and any(_normalize(token) in normalized_value for token in tokens)
+                              or mode=='typo'):
+                    matched.append(field)
+            output.append(dict(kind=kind,id=ident,revision=revision,score=float(score),matches=matched,
+                               fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
+        return output,dict(kb=alias,index='ready',count=len(output),has_more=has_more,
+                           elapsed_ms=(time.monotonic()-started)*1000)
+    except sqlite3.Error as exc:
+        return [],dict(kb=alias,index='unavailable',count=0,reason=str(exc),
+                       elapsed_ms=(time.monotonic()-started)*1000)
+    finally:
+        index.set_progress_handler(None,0)
+        index.close()
+
+
+def autocomplete(source: sqlite3.Connection, alias: str, term: str, limit: int=10, deadline: float | None=None):
+    if type(limit) is not int or not 1<=limit<=20: raise ValueError('limit must be 1..20')
+    if not isinstance(term,str) or len(term)>256: raise ValueError('term must be a string of at most 256 characters')
+    index,state=_open_index(source)
+    if index is None:
+        suggestions=[]
+        tables={r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        prefix=_normalize(term).split()[-1] if _normalize(term) else ''
+        if prefix and 'term_alias' in tables:
+            source.set_progress_handler(lambda:int(deadline is not None and time.monotonic()>deadline),1000)
+            try:
+                rows=source.execute('SELECT label,count(*) FROM term_alias WHERE lower(label) LIKE ? '
+                                    'GROUP BY label ORDER BY count(*) DESC,label LIMIT ?',
+                                    (prefix+'%',limit)).fetchall()
+                suggestions=[dict(term=r[0],documents=r[1]) for r in rows]
+            except sqlite3.Error:
+                pass
+            finally:source.set_progress_handler(None,0)
+        return dict(kb=alias,index='bounded-readonly-fallback' if suggestions else state,suggestions=suggestions)
+    try:
+        index.set_progress_handler(lambda: int(deadline is not None and time.monotonic()>deadline),1000)
+        prefix=_normalize(term).split()[-1] if _normalize(term) else ''
+        if len(prefix)<2:return dict(kb=alias,index='ready',suggestions=[])
+        rows=index.execute("SELECT term,documents FROM search_term WHERE term>=? AND term<? ORDER BY documents DESC,term LIMIT ?",
+                           (prefix,prefix+'\uffff',limit)).fetchall()
+        return dict(kb=alias,index='ready',suggestions=[dict(term=r[0],documents=r[1]) for r in rows])
+    finally:
+        index.set_progress_handler(None,0)
+        index.close()
+
+
+def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadline: float,
+                     cap: int=MAX_TYPO_CANDIDATES):
+    """Scan a capped result set under a SQLite deadline when the sidecar is missing or stale."""
+    tables={r[0] for r in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+    term=args.get('term','');mode=args.get('mode','auto')
+    if not isinstance(term,str) or len(term)>512: raise ValueError('term must be a string of at most 512 characters')
+    needle=_normalize(term.strip('"'))
+    kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
+    language=(args.get('language') or '').casefold();subject=_normalize(args.get('subject') or '')
+    output=[];started=time.monotonic();source.set_progress_handler(lambda:int(time.monotonic()>deadline),1000)
+    statement_subjects={}
+    if {'statement_subject','subject'} <= tables:
+        for statement_id,labels in source.execute(
+                'SELECT ss.statement_id,group_concat(s.name,\' \') FROM statement_subject ss '
+                'JOIN subject s USING(subject_id) GROUP BY ss.statement_id'):
+            statement_subjects[statement_id]=labels or ''
+    if {'statement_subject','subject_alias'} <= tables:
+        for statement_id,labels in source.execute(
+                'SELECT ss.statement_id,group_concat(a.label,\' \') FROM statement_subject ss '
+                'JOIN subject_alias a USING(subject_id) GROUP BY ss.statement_id'):
+            statement_subjects[statement_id]=(statement_subjects.get(statement_id,'')+' '+(labels or '')).strip()
+    def matches(values,ident,aliases=()):
+        text=[_normalize(v) for v in values if v]
+        if mode=='exact':return _normalize(ident)==needle or any(_normalize(a)==needle for a in aliases)
+        if mode=='phrase':return any(needle in v for v in text)
+        if mode=='prefix':return all(any(word.startswith(q) for word in re.findall(r"[^\W_]+",v))
+                                      for q in needle.split())
+        if mode=='substring':return any(needle in v for v in text)
+        if mode=='wildcard':
+            parts=term.split()
+            return all(any(fnmatchcase(' '+v+' ','*'+_normalize(p)+'*') for v in text) for p in parts)
+        if mode=='typo':
+            words=[word for value in text for word in re.findall(r"[^\W_]+",value)]
+            return any(difflib.SequenceMatcher(None,q,w).ratio()>=0.70
+                       for q in needle.split() for w in words)
+        return all(q in ' '.join(text) for q in needle.split())
+    try:
+        docs=[]
+        if 'source_statement' in tables:
+            if {'statement_subject','subject'} <= tables:
+                if 'subject_alias' in tables:
+                    subject_rows=("SELECT ss.statement_id,s.name AS label FROM statement_subject ss "
+                                  "JOIN subject s USING(subject_id) UNION ALL "
+                                  "SELECT ss.statement_id,a.label FROM statement_subject ss "
+                                  "JOIN subject_alias a USING(subject_id)")
+                else:
+                    subject_rows="SELECT ss.statement_id,s.name AS label FROM statement_subject ss JOIN subject s USING(subject_id)"
+                subject_join=("LEFT JOIN (SELECT statement_id,group_concat(label,' ') AS statement_subject FROM ("+
+                              subject_rows+") GROUP BY statement_id) ss USING(statement_id)")
+            else:
+                subject_join="LEFT JOIN (SELECT NULL AS statement_id,'' AS statement_subject) ss ON 0"
+            sql=("SELECT t.statement_id,t.statement_kind,t.statement_text,t.scope,t.limits,"
+                 "group_concat(a.label,' '),group_concat(a.language,','),ss.statement_subject,"
+                 "group_concat(a.label,char(31)) "
+                 "FROM source_statement t LEFT JOIN term_alias a USING(statement_id) "+subject_join+
+                 " GROUP BY t.statement_id ORDER BY t.statement_id")
+            for ident,title,text,scope,limits,alias_text,langs,subject_text,alias_terms in source.execute(sql):
+                if kinds and 'statement' not in kinds:continue
+                if language and language not in {part for part in (langs or '').casefold().split(',') if part}:continue
+                if subject and subject not in _normalize(subject_text or ''):continue
+                values=(ident,title,text,scope,limits,alias_text,subject_text)
+                if term and not matches(values,ident,(alias_terms or '').split(chr(31))):continue
+                docs.append(('statement',ident,None,title, ' '.join(str(v) for v in values if v),alias_text or '', subject_text or ''))
+                if len(docs)>=cap:break
+        if 'src_source_passage' in tables and len(docs)<cap:
+            for ident,statement,locator,summary in source.execute(
+                    'SELECT passage_id,statement_id,locator,summary FROM src_source_passage ORDER BY passage_id'):
+                if kinds and 'passage' not in kinds:continue
+                subject_text=statement_subjects.get(statement,'')
+                if subject and subject not in _normalize(subject_text):continue
+                values=(ident,statement,locator,summary,subject_text)
+                if term and not matches(values,ident):continue
+                docs.append(('passage',ident,None,'',' '.join(str(v) for v in values if v),'',subject_text))
+                if len(docs)>=cap:break
+        if 'kb_fact' in tables and len(docs)<cap:
+            for ident,subj,pred,obj,lang in source.execute(
+                    'SELECT fact_id,subject,predicate,object,language FROM kb_fact ORDER BY fact_id'):
+                if kinds and 'fact' not in kinds:continue
+                if language and language not in {part for part in (lang or '').casefold().split(',') if part}:continue
+                if subject and subject not in _normalize(subj or ''):continue
+                values=(ident,subj,pred,obj,lang)
+                if term and not matches(values,ident):continue
+                docs.append(('fact',ident,None,'',' '.join(str(v) for v in values if v),'',subj or ''))
+                if len(docs)>=cap:break
+        if 'resource_revision' in tables and len(docs)<cap:
+            for ident,rev,title,goal,scope,kind,statement_id,statement in source.execute(
+                    'SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text '
+                    'FROM resource_revision r JOIN source_statement s USING(statement_id) '
+                    'ORDER BY r.resource_id,r.revision'):
+                if kinds and 'resource' not in kinds:continue
+                subject_text=statement_subjects.get(statement_id,'')
+                if subject and subject not in _normalize(subject_text):continue
+                values=(ident,title,goal,scope,kind,statement)
+                if term and not matches(values,ident):continue
+                docs.append(('resource',ident,rev,title,' '.join(str(v) for v in values if v),'',subject_text))
+                if len(docs)>=cap:break
+        for kind,ident,revision,title,body,alias_text,subject_text in docs:
+            output.append(dict(kind=kind,id=ident,revision=revision,score=0.0,matches=['bounded-scan'],
+                               fields=dict(title=title,body=body,alias=alias_text,subject=subject_text)))
+        state='complete' if time.monotonic()<deadline else 'timed_out'
+        return output,dict(kb=alias,index='bounded-readonly-fallback',outcome=state,count=len(output),has_more=len(output)>=cap,
+                           elapsed_ms=(time.monotonic()-started)*1000,
+                           reason='index unavailable; bounded scan used')
+    except sqlite3.OperationalError as exc:
+        return output,dict(kb=alias,index='bounded-readonly-fallback',outcome='incomplete',count=len(output),
+                           elapsed_ms=(time.monotonic()-started)*1000,reason=str(exc))
+    finally:
+        source.set_progress_handler(None,0)
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description='Build or incrementally refresh a local SQLite FTS5 search sidecar.')
+    sub=parser.add_subparsers(dest='command',required=True)
+    build=sub.add_parser('build',help='write the disposable sidecar from a read-only source database')
+    build.add_argument('--db',required=True)
+    build.add_argument('--index')
+    args=parser.parse_args(argv)
+    print(build_index(args.db,args.index))
+
+
+if __name__=='__main__':
+    main()
