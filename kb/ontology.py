@@ -216,6 +216,8 @@ def open_db(path, mode='load', archive=None):
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection)
     db.execute('PRAGMA foreign_keys=ON')
+    if mode == 'read':
+        db.execute('PRAGMA query_only=ON')
     db.write_mode = None if mode == 'read' else mode
     return db
 
@@ -3001,6 +3003,8 @@ def gate(db_path, folder, inputs=None):
 def command_parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file (open_db)')
+    parser.add_argument('--wal', action='store_true',
+                        help='write commands: explicitly set SQLite journal mode to WAL before writing')
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
                                                      'of --db. The code reads kb/checks.json first')
     parser.add_argument('--rules', type=Path, help='triage rule file of the KB folder; default: triage_rules.json in '
@@ -3115,6 +3119,8 @@ def main():
         return
     writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage',
                           'retag-definitions', 'set-definition-languages')
+    if a.wal and not writes:
+        raise ValueError('--wal applies only to a write command')
     options = values = None
     if a.action in check_parsers:
         given = dict(as_of=a.as_of)
@@ -3155,6 +3161,10 @@ def main():
         data = a.source_list if a.source_list is not None else Path(a.db).parent / 'sources.jsonl'
     db = open_db(a.db, open_mode, a.archive)
     try:
+        if a.wal:
+            journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+            if journal_mode.casefold() != 'wal':
+                raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
         result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
     except BaseException as error:
         copy = db.archive_copy

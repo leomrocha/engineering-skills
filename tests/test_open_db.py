@@ -48,6 +48,28 @@ class OpenDbTests(unittest.TestCase):
         seed_passage(db)
         db.close()
 
+    def test_read_mode_sets_query_only(self):
+        self.make()
+        db = ontology.open_db(self.path, 'read')
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute('PRAGMA query_only').fetchone()[0], 1)
+        self.assertFalse(db.in_transaction)
+        with self.assertRaisesRegex(sqlite3.OperationalError, 'readonly'):
+            db.execute("UPDATE kb_domain SET label='changed' WHERE domain_id='general'")
+
+    def test_explicit_wal_option_applies_only_to_writer_commands(self):
+        command = [sys.executable, '-B', ONTOLOGY_PY, '--db', self.path, '--wal', 'init']
+        created = subprocess.run(list(map(str, command)), capture_output=True, text=True)
+        self.assertEqual(created.returncode, 0, created.stderr)
+        with sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0].casefold(), 'wal')
+        read = subprocess.run([sys.executable, '-B', ONTOLOGY_PY, '--db', self.path, '--wal', 'counts'],
+                              capture_output=True, text=True)
+        self.assertNotEqual(read.returncode, 0)
+        self.assertIn('--wal applies only to a write command', read.stderr)
+        with sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode').fetchone()[0].casefold(), 'wal')
+
     def rows(self):
         with sqlite3.connect(self.path) as db:
             return [db.execute(f'SELECT * FROM {t} ORDER BY 1').fetchall()
