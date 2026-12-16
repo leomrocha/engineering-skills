@@ -74,8 +74,8 @@ class Handler(BaseHTTPRequestHandler):
                   'mime_type':'application/pdf','media_type':'document','local_path':'drawing.pdf','locator':{'page_number':1}})]
             else:
                 matches=[row('statement','S-1','Bridge scan statement',{'statement_text':'A bridge scan identifies the support bearing.',
-                    'title':'Bridge scan statement'},bm25=1.5,rank_score=.016,semantic_score=.81,hybrid_score=.81234,
-                    match_explanation={'mode':args.get('mode'),'matched_fields':['statement_text'],'method':'fixture hybrid rank','source_rank':1}),
+                    'title':'Bridge scan statement'},bm25=1.5,rank_score=.016,
+                    match_explanation={'mode':args.get('mode'),'matched_fields':['statement_text'],'method':'fixture lexical rank','source_rank':1}),
                   row('media','m-image','Bridge scan image',{'title':'Bridge scan image','summary':'Bridge elevation image',
                     'mime_type':'image/png','media_type':'image','local_path':'bridge.png'})]
             data={'requested':['fixture'],'selected':['fixture'],'sources':[{'kb':'fixture','outcome':'complete_with_results',
@@ -106,11 +106,11 @@ await send('Page.enable');await send('Runtime.enable');await send('Network.enabl
 for(let i=0;i<200;i++){if(await ev("!!document.querySelector('#source option[value=fixture]')"))break;await wait(25)}
 await ev("(()=>{const t=document.querySelector('#term');t.value='br';t.dispatchEvent(new Event('input',{bubbles:true}));setTimeout(()=>{t.value='bridge sc';t.dispatchEvent(new Event('input',{bubbles:true}))},30)})()");
 for(let i=0;i<100;i++){if(await ev("document.querySelectorAll('#suggestions [role=option]').length===2"))break;await wait(30)}
-const autocomplete=await ev("({count:document.querySelectorAll('#suggestions [role=option]').length,expanded:document.querySelector('#term').getAttribute('aria-expanded'),label:document.querySelector('#suggestions [role=option]').textContent.trim(),modes:[...document.querySelector('#search-mode').options].map(x=>x.value),providerOptions:document.querySelectorAll('#access option').length})");
-await ev("(()=>{const t=document.querySelector('#term');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));document.querySelector('#source').value='fixture';document.querySelector('#search-mode').value='hybrid';document.querySelector('#kind').value='media';document.querySelector('#subject').value='Bridge';document.querySelector('#language').value='en';document.querySelector('#media-type').value='image';document.querySelector('#page-size').value='10';document.querySelector('#search').requestSubmit()})()");
+const autocomplete=await ev("({count:document.querySelectorAll('#suggestions [role=option]').length,expanded:document.querySelector('#term').getAttribute('aria-expanded'),label:document.querySelector('#suggestions [role=option]').textContent.trim(),modes:[...document.querySelector('#search-mode').options].map(x=>({value:x.value,disabled:x.disabled})),availability:document.querySelector('#semantic-availability').textContent,providerOptions:document.querySelectorAll('#access option').length})");
+await ev("(()=>{const t=document.querySelector('#term');t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));document.querySelector('#source').value='fixture';document.querySelector('#search-mode').value='auto';document.querySelector('#kind').value='media';document.querySelector('#subject').value='Bridge';document.querySelector('#language').value='en';document.querySelector('#media-type').value='image';document.querySelector('#page-size').value='10';document.querySelector('#search').requestSubmit()})()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='bridge scan'"))break;await wait(30)}
 for(let i=0;i<100;i++){if(await ev("document.querySelector('.result-image')?.naturalWidth===8"))break;await wait(30)}
-const first=await ev("({heading:document.querySelector('#context h2')?.textContent,highlight:document.querySelector('#results mark')?.textContent,source:document.querySelector('#source').value,preview:document.querySelector('.result-image')?.naturalWidth,explanation:document.querySelector('#results').textContent.includes('fixture hybrid rank'),hybridScore:document.querySelector('#results').textContent.includes('Hybrid score'),semanticState:document.querySelector('#context').textContent.includes('Semantic index'),graphButton:[...document.querySelectorAll('#results button')].some(b=>b.textContent==='Open graph'),recent:document.querySelectorAll('#query-history button').length})");
+const first=await ev("({heading:document.querySelector('#context h2')?.textContent,highlight:document.querySelector('#results mark')?.textContent,source:document.querySelector('#source').value,preview:document.querySelector('.result-image')?.naturalWidth,explanation:document.querySelector('#results').textContent.includes('fixture lexical rank'),hybridScore:document.querySelector('#results').textContent.includes('Hybrid score'),semanticState:document.querySelector('#context').textContent.includes('Semantic index'),graphButton:[...document.querySelectorAll('#results button')].some(b=>b.textContent==='Open graph'),recent:document.querySelectorAll('#query-history button').length})");
 const calls=await json(`http://127.0.0.1:${port}/calls`),autocompleteCalls=calls.filter(x=>x.name==='search_autocomplete').length,searchCall=calls.findLast(x=>x.name==='search_kbs');
 await ev("[...document.querySelectorAll('#results button')].find(b=>b.textContent==='Next results').click()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#results .result-document')!==null"))break;await wait(30)}
@@ -121,10 +121,11 @@ const restored=await ev("document.querySelector('#results .search-back-history')
 await ev("document.querySelector('#results .search-result .graph-launch')?.click()");
 for(let i=0;i<120;i++){if((await json(`http://127.0.0.1:${port}/calls`)).some(x=>x.name==='graph_neighbors'))break;await wait(25)}
 const graphCalls=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='graph_neighbors').length;
-await ev("(()=>{document.querySelector('#term').value='semantic topic';document.querySelector('#search-mode').value='semantic';document.querySelector('#search').requestSubmit()})()");
-for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='semantic topic'"))break;await wait(25)}
-const semanticCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs');
-await ev("(()=>{document.querySelector('#term').value='slow';document.querySelector('#search').requestSubmit();setTimeout(()=>{document.querySelector('#term').value='fast';document.querySelector('#search').requestSubmit()},20)})()");
+const beforeUnavailable=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='search_kbs').length;
+await ev("(()=>{for(const mode of ['semantic','hybrid']){document.querySelector('#term').value=mode+' topic';document.querySelector('#search-mode').value=mode;document.querySelector('#search').requestSubmit()}})()");
+const unavailable=await ev("({notice:document.querySelector('#notice').textContent,disabled:[...document.querySelector('#search-mode').options].filter(x=>['semantic','hybrid'].includes(x.value)).every(x=>x.disabled)})");
+const afterUnavailable=(await json(`http://127.0.0.1:${port}/calls`)).filter(x=>x.name==='search_kbs').length;
+await ev("(()=>{document.querySelector('#search-mode').value='auto';document.querySelector('#term').value='slow';document.querySelector('#search').requestSubmit();setTimeout(()=>{document.querySelector('#term').value='fast';document.querySelector('#search').requestSubmit()},20)})()");
 for(let i=0;i<200;i++){if(await ev("document.querySelector('#context h2')?.textContent==='fast'"))break;await wait(25)}
 await wait(450);const stale=await ev("document.querySelector('#context h2')?.textContent");
 await ev("(()=>{document.querySelector('#term').value='error';document.querySelector('#search').requestSubmit()})()");
@@ -132,7 +133,7 @@ for(let i=0;i<100;i++){if(await ev("document.querySelector('#notice button')?.te
 const recovery=await ev("({retry:document.querySelector('#notice button')?.textContent,oldResults:document.querySelectorAll('#results .search-result').length})");
 await send('Page.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(100);
 const mobile=await ev("({viewport:innerWidth,document:document.documentElement.scrollWidth,search:document.querySelector('#search').getBoundingClientRect().width,controls:[...document.querySelectorAll('#search input,#search select,#search button')].every(x=>x.getBoundingClientRect().width>0)})");
-console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,semanticCall,stale,recovery,mobile,external_requests:external.length}));ws.close();
+console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,mobile,external_requests:external.length}));ws.close();
 """
 
 
@@ -154,12 +155,13 @@ def main():
             if output.returncode:raise RuntimeError(output.stderr.strip() or output.stdout.strip() or 'Chromium CDP harness failed')
             result=json.loads(output.stdout.strip().splitlines()[-1])
             assert result['autocomplete']['count']==2 and result['autocomplete']['expanded']=='true',result
-            assert result['autocompleteCalls']==1 and {'exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}.issubset(result['autocomplete']['modes']) and result['autocomplete']['providerOptions']==3,result
+            assert result['autocompleteCalls']==1 and {'exact','phrase','prefix','substring','wildcard','typo'}.issubset({x['value'] for x in result['autocomplete']['modes']}) and result['autocomplete']['providerOptions']==3,result
+            assert all(x['disabled'] for x in result['autocomplete']['modes'] if x['value'] in {'semantic','hybrid'}) and 'no fixed local encoder' in result['autocomplete']['availability'],result
             args=result['searchCall']['args']
-            assert args['mode']=='hybrid' and args['page_size']==10 and args['kinds']==['media'] and args['subject']=='Bridge' and args['language']=='en' and args['media_types']==['image'] and args['sources']==['fixture'],args
-            assert result['first']['highlight'].casefold()=='bridge' and result['first']['preview']==8 and result['first']['explanation'] and result['first']['hybridScore'] and result['first']['semanticState'] and result['first']['graphButton'] and result['first']['recent']>0,result
+            assert args['mode']=='auto' and args['page_size']==10 and args['kinds']==['media'] and args['subject']=='Bridge' and args['language']=='en' and args['media_types']==['image'] and args['sources']==['fixture'],args
+            assert result['first']['highlight'].casefold()=='bridge' and result['first']['preview']==8 and result['first']['explanation'] and not result['first']['hybridScore'] and result['first']['semanticState'] and result['first']['graphButton'] and result['first']['recent']>0,result
             assert result['next']['pdf'] and result['next']['title']=='Drawing PDF',result
-            assert result['graphCalls']>0 and result['semanticCall']['args']['mode']=='semantic' and result['stale']=='fast',result
+            assert result['graphCalls']>0 and result['unavailable']['disabled'] and 'unavailable' in result['unavailable']['notice'] and result['beforeUnavailable']==result['afterUnavailable'] and result['stale']=='fast',result
             assert result['recovery']['retry']=='Retry search' and result['recovery']['oldResults']>0,result
             assert result['mobile']['document']<=result['mobile']['viewport'] and result['mobile']['controls'],result
             assert result['external_requests']==0,result

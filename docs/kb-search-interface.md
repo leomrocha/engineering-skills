@@ -15,8 +15,8 @@ The search modes map to `search_kbs.mode` as follows:
 | Substring | `substring` | Indexed substring matching. |
 | Wildcard | `wildcard` | Wildcard matching. |
 | Loose (typo tolerant) | `typo` | Bounded typo-tolerant matching. |
-| Semantic | `semantic` | Returns an unavailable status until a fixed local encoder is available. |
-| Hybrid | `hybrid` | Returns lexical fallback results and an unavailable semantic status. |
+| Semantic · unavailable | `semantic` | Disabled in this runtime because no fixed local encoder is available. |
+| Hybrid · unavailable | `hybrid` | Disabled in this runtime because no fixed local encoder is available. |
 
 The form submits `{term, mode, page_size, offset, sources?, kinds?, subject?, language?, media_types?}`. It sends `page_size` from 10 to 100 for local searches and omits pagination fields for external or live provider searches. `sources` combines the primary source selector and the comma-separated additional source field. `kind` becomes a one-element `kinds` array. The media type selector becomes a one-element `media_types` array. Semantic and hybrid modes remain local-only because the API reports semantic retrieval unavailable until a fixed local encoder is available.
 
@@ -30,7 +30,7 @@ The API response page object contains `offset`, `page_size`, `has_more` and `nex
 
 Large replies keep all graph records in graph state but defer linked-row DOM creation until the reader opens the Linked records group. Dense Canvas graph clicks use a 50-unit graph-coordinate hit radius. The synthetic 500-node regression checks the selected root's lazy neighbor request at the auto-fit zoom.
 
-The source summary displays source outcomes, lexical status and semantic availability returned by the API. Semantic mode reports an incomplete source status until a fixed local encoder is available. Hybrid mode returns lexical fallback results and reports semantic availability separately.
+The source summary displays source outcomes, lexical status and semantic availability returned by the API. The Semantic and Hybrid options stay visible and disabled while the fixed local encoder is unavailable. The form and query-history controller block either mode before sending a request. The API can still report semantic status for other callers.
 
 Search history stores up to eight local query/filter objects in the current browser tab's `sessionStorage`. A reader can rerun a recent query. External phrases are not added to browser history. Result page navigation keeps prior query offsets in the current result view. Failed requests retain the preceding result view and expose a Retry search control. Search and autocomplete request serials prevent stale replies from replacing current results.
 
@@ -42,4 +42,4 @@ Search controls use explicit labels. The suggestions list and query history use 
 
 ## Verification
 
-`tests/bench_search_ui_browser.py` runs the actual `kb/ui/app.js` in Chromium with a loopback mock API, a generated PNG, and a generated PDF. It checks autocomplete debounce, combobox state, keyboard selection, hybrid request arguments, source/kind/subject/language/media filters, highlighted text, score explanation, image and PDF result previews, result pagination and query navigation, direct graph launch, stale-response suppression, retry recovery, mobile layout, and zero external requests. It uses no package downloads or external media.
+`tests/bench_search_ui_browser.py` runs the actual `kb/ui/app.js` in Chromium with a loopback mock API, a generated PNG, and a generated PDF. It checks autocomplete debounce, combobox state, unavailable Semantic and Hybrid controls, request blocking for those modes, source/kind/subject/language/media filters, highlighted text, score explanation, image and PDF result previews, result pagination and query navigation, direct graph launch, stale-response suppression, retry recovery, mobile layout, and zero external requests. It uses no package downloads or external media.
