@@ -164,6 +164,63 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(previous, json.loads(self.binding.read_text()))
         self.assertEqual(previous_claude, claude_file.read_bytes())
 
+    def test_standalone_binding_upgrades_without_registry_and_rolls_back(self):
+        standalone=self.root/'standalone-project';standalone.mkdir()
+        instruction=standalone/'AGENTS.md'
+        instruction.write_bytes(b'# Standalone owner instructions\r\n')
+        old_source=self.root/'standalone-old-runtime'
+        shutil.copytree(RUNTIME,old_source)
+        with (old_source/'README.md').open('ab') as stream:
+            stream.write(b'\nStandalone baseline fixture.\n')
+        self.call(ROOT/'adapter/bind_runtime.py','--project',standalone,'--runtime',old_source,
+                  cwd=standalone)
+        binding_path=standalone/'.engineering-skills/binding.json'
+        data_path=standalone/'.engineering-skills/data.json'
+        private_path=standalone/'project-data.json'
+        data_path.write_bytes(b'{"catalog":"owner-catalog.json"}\n')
+        private_path.write_bytes(b'{"owner-record":"preserve-this-byte-sequence"}\n')
+        before_binding=binding_path.read_bytes()
+        before_instruction=instruction.read_bytes()
+        before_data=data_path.read_bytes()
+        before_private=private_path.read_bytes()
+        old_binding=json.loads(before_binding)
+        self.assertEqual(old_binding['clients'],[])
+        self.assertEqual(old_binding['selected_skills'],[])
+        self.assertFalse((standalone/'.engineering-skills/registry.json').exists())
+        old_runtime=standalone/old_binding['runtime_path']
+        project_setup,_=project_modules()
+        old_runtime_digest=project_setup.tree_hash(old_runtime)
+        stage=self.root/'standalone-update'
+        self.call(UPGRADE,'stage','--project',standalone,'--stage-dir',stage,'--runtime',RUNTIME,
+                  cwd=standalone)
+        plan=json.loads((stage/'plan.json').read_text())
+        paths={row['path'] for row in plan['paths']}
+        self.assertNotIn('.engineering-skills/data.json',paths)
+        self.assertNotIn('project-data.json',paths)
+        self.assertEqual(binding_path.read_bytes(),before_binding)
+        self.assertEqual(data_path.read_bytes(),before_data)
+        self.assertEqual(private_path.read_bytes(),before_private)
+        token=plan['plan_id']
+        self.call(UPGRADE,'apply','--stage-dir',stage,'--approval',token,cwd=standalone)
+        updated=json.loads(binding_path.read_text())
+        self.assertEqual(updated['clients'],[])
+        self.assertEqual(updated['selected_skills'],[])
+        self.assertNotEqual(updated['runtime_path'],old_binding['runtime_path'])
+        self.assertFalse((standalone/'.engineering-skills/registry.json').exists())
+        self.assertEqual(instruction.read_bytes(),before_instruction)
+        self.assertEqual(data_path.read_bytes(),before_data)
+        self.assertEqual(private_path.read_bytes(),before_private)
+        self.assertTrue(old_runtime.is_dir())
+        self.assertEqual(project_setup.tree_hash(old_runtime),old_runtime_digest)
+        self.call(UPGRADE,'rollback','--stage-dir',stage,'--approval',token,cwd=standalone)
+        self.assertEqual(binding_path.read_bytes(),before_binding)
+        self.assertEqual(instruction.read_bytes(),before_instruction)
+        self.assertEqual(data_path.read_bytes(),before_data)
+        self.assertEqual(private_path.read_bytes(),before_private)
+        self.assertTrue(old_runtime.is_dir())
+        self.assertEqual(project_setup.tree_hash(old_runtime),old_runtime_digest)
+        self.assertFalse((standalone/updated['runtime_path']).exists())
+
 
 SETUP = ROOT / 'adapter/project_setup.py'
 
