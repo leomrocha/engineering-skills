@@ -33,6 +33,24 @@ The tool retains result identities and citations in both its MCP text and struct
 
 For a media query, pass `kinds: ["media"]` or a `media_types` filter such as `["image", "video"]` to `search_kbs`. The result identifies the KB alias and media reference ID. Call `media_record` with that alias and ID to read its source provenance, local path, locator, and timed or page-based text segments. Media search matches indexed metadata and segment text. A media result does not provide the source bytes; use only the authorized file or source URI recorded by the KB.
 
+## Use bounded indexed search
+
+For interactive search, pass `page_size` from 1 to 100. Pass `offset` from 0 to 400 for later pages; the response `page.next_offset` supplies the next value. Select one or more aliases from `list_kbs` with `sources` when the task names its sources. Filter by `kind` or `kinds`, `language`, and `subject` as needed. `auto` is the default lexical mode; use `exact` for an identifier or authored alias, `phrase` for an ordered phrase, `prefix` for token prefixes, `substring` for literal substrings, `wildcard` for `*` and `?` patterns, or `typo` for bounded spelling correction. `semantic` and `hybrid` are unavailable in this runtime. Do not train or request an embedding model.
+
+Read `sources` in every reply. `index: ready` and `indexes: ["ready"]` mean the FTS5 sidecar matched its source fingerprint. If indexed lookup cannot run, `search_kbs` reports `index: bounded-readonly-fallback` and `index_cause: missing`, `stale` or `unavailable`; its `reason` names that cause. The fallback obeys the request deadline and result cap. An interrupted or timed-out operation reports an incomplete source outcome. Keep the returned status and reason with the result. Narrow to a selected alias or retry after authorized index maintenance when a fallback reaches its time or result bound. Never report an incomplete reply as a complete search.
+
+Search indexes source-backed `term_alias` labels, subject names and aliases, ontology lexical forms, media metadata and segment text. A returned fact can include `object_entity.canonical_forms` and `object_entity.aliases` with language, form type and passage or reference evidence. Public fact annotations can include literal printed values and uncertainty or punctuation fields. Preserve their exact strings and cited passage IDs; an alias or annotation does not replace the source record. Resolve the result through `passage_source`, `statement_source` or `media_record` with the same KB alias.
+
+Build or refresh a sidecar only as an explicit offline operation, never from MCP or HTTP server code:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/search_index.py build --db "$KB_PATH"
+```
+
+The command reads the source database in read-only mode and writes a disposable cache sidecar. It does not update the KB. Use `--index PATH` only when an operator selects a separate sidecar path. The default cache uses `$XDG_CACHE_HOME/engineering-skills/kb-search/` or `$HOME/.cache/engineering-skills/kb-search/`. See the [indexed search backend](../../docs/kb-search-backend.md) for mode, ranking, filtering and status details.
+
+For browser exploration, start the loopback interface with `uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/local_ui.py --port 8765` and open `http://127.0.0.1:8765/`. The search form exposes source, mode, kind, subject, language, media type and page size. Graph controls expose depth, relation and node-kind filters, random origins across available local sources or a selected source and subject, branch expansion, camera movement and Back history. `browse`, `graph_neighbors` and `random_graph_start` serve this browser UI; they are not tools in the stdio MCP tool list. Browser access remains local. Keep external or live provider access disabled unless the user separately authorizes that request.
+
 ## Follow an encoded procedure
 
 The project startup guidance uses the project-local helper `$PROJECT_ROOT/.engineering-skills/run.py`. This helper checks the project binding before running a command from the pinned runtime. When using the original source checkout instead of an installed project, retain the package-root `scripts/` and `kb/` commands. Never assume the installed skill directory is the package root. If the installed binding is missing or its package version does not match, report the missing dependency and keep text-only procedures available. A Skills CLI install copies only the skill directory. With owner authorization for the project write, create a missing binding with `uv run python -B SKILL_DIR/scripts/bind_runtime.py --project "$PROJECT_ROOT" --runtime PACKAGE_ROOT`. `PACKAGE_ROOT` is a local checkout, a cloned repository or an extracted package archive. The script has no clone option. `SKILL_DIR` is the installed directory of this skill. The script never replaces a different binding.
