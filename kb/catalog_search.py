@@ -1,8 +1,10 @@
 """Search selected local catalogs and follow exact stored links in one request."""
 from collections import deque
+from itertools import islice
 import sqlite3
 import time
 import re
+import secrets
 
 from catalog_ranking import candidates as partial_candidates, rank
 from external_sources import PROVIDERS, query_edition
@@ -388,3 +390,155 @@ def open_record(databases,dispatch,records,args,observe):
     return dict(requested=[alias],selected=[alias],matches=[shaped(key,row)],linked=expanded,links=links,
                 sources=[dict(kb=alias,match_count=1,outcome='complete_with_results')],
                 outcome='complete' if all(e['outcome']=='resolved' for e in links) else 'incomplete')
+
+
+def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
+    """Read one bounded, directed neighborhood without retaining a SQLite transaction."""
+    alias, kind, ident = args['kb'], args['kind'], args['id']
+    if alias not in catalog or alias not in databases:
+        raise ValueError('unknown or unavailable KB alias')
+    if kind not in {'statement', 'passage', 'fact', 'resource', 'private'}:
+        raise ValueError('unsupported graph node kind')
+    direction = args.get('direction', 'both')
+    if direction not in {'both', 'incoming', 'outgoing'}:
+        raise ValueError('direction must be both, incoming or outgoing')
+    limit = args.get('limit', 80)
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise ValueError('limit must be an integer from 1 to 200')
+    if kind not in {'private'} and kind not in {TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}:
+        raise ValueError('record type unavailable in selected KB')
+    key = alias, kind, ident, args.get('rev')
+    root = resolve(key, databases, dispatch, records)
+    db = databases[alias]
+    candidates = []
+    if direction in {'both', 'outgoing'}:
+        if kind == 'private':
+            resource_sources=[name for name,info in catalog.items() if name in databases and 'get' in info['tools']]
+            candidates.extend((relation,key,target,error) for relation,target,error in
+                              islice(private_targets(key,root,resource_sources,databases),limit))
+        else:
+            candidates.extend((relation,key,target,None) for relation,target in
+                              islice(targets(db,key,root),limit))
+    if direction in {'both', 'incoming'}:
+        tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
+        incoming = []
+        if kind == 'statement':
+            if 'statement_relationship' in tables:
+                incoming.extend((r[0], 'statement', None, r[1]) for r in db.execute(
+                    'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? ORDER BY subject_id,predicate LIMIT ?',
+                    (ident, limit)))
+            if 'src_source_passage' in tables:
+                incoming.extend((r[0], 'passage', None, 'source-statement') for r in db.execute(
+                    'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id LIMIT ?',
+                    (ident, limit)))
+            if 'resource_revision' in tables:
+                incoming.extend((r[0], 'resource', r[1], 'source-statement') for r in db.execute(
+                    'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? '
+                    'ORDER BY resource_id,revision DESC LIMIT ?', (ident, limit)))
+        elif kind == 'resource' and 'resource_link' in tables:
+            incoming.extend((r[0], 'resource', r[1], r[2]) for r in db.execute(
+                'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
+                'ORDER BY resource_id,revision LIMIT ?', (ident, key[3], limit)))
+        elif kind == 'passage' and 'kb_fact' in tables:
+            incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in db.execute(
+                'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id LIMIT ?', (ident, limit)))
+        elif kind == 'fact' and 'kb_fact_premise' in tables:
+            incoming.extend((r[0], 'fact', None, 'proof-premise-' + str(r[1])) for r in db.execute(
+                'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position LIMIT ?',
+                (ident, limit)))
+        candidates.extend((relation, (alias, source_kind, source_id, revision), key, None)
+                          for source_id, source_kind, revision, relation in incoming)
+    seen_edges, nodes, links = set(), [], []
+    for relation, source, target, error in candidates:
+        if len(links)>=limit:
+            break
+        edge_key = source, relation, target
+        if edge_key in seen_edges:
+            continue
+        seen_edges.add(edge_key)
+        if target == key:
+            neighbor = source
+        else:
+            neighbor = target
+        if neighbor == key:
+            continue
+        link = dict(source=source, relation=relation, target=target,
+                    outcome='unavailable' if error else 'resolved')
+        links.append(link)
+        if error:
+            link['reason']=error
+            continue
+        if any((n['kb'], n['kind'], n['id'], n.get('revision')) == neighbor for n in nodes):
+            continue
+        try:
+            row = resolve(neighbor, databases, dispatch, records)
+        except ERRORS as exc:
+            link.update(outcome='unavailable', reason=str(exc))
+            continue
+        nodes.append(shaped(neighbor, row))
+        if len(nodes) >= limit:
+            break
+    if observe:
+        observe('Read graph neighbors', kb=alias, kind=kind, direction=direction, nodes=len(nodes), edges=len(links))
+    return dict(root=shaped(key, root), neighbors=nodes, links=links,
+                outcome='complete' if all(edge['outcome'] == 'resolved' for edge in links) else 'incomplete')
+
+
+def random_graph_start(databases, catalog, dispatch, records, args):
+    """Select one random catalog record with optional source, type and subject filters."""
+    sources = args.get('sources') or [alias for alias in catalog if alias in databases]
+    kinds = args.get('kinds') or ['statement', 'passage', 'fact', 'resource']
+    if not sources or any(alias not in catalog or alias not in databases for alias in sources):
+        raise ValueError('sources must name available local catalogs')
+    if any(kind not in {'statement', 'passage', 'fact', 'resource'} for kind in kinds):
+        raise ValueError('unsupported random graph node kind')
+    subject = args.get('subject')
+    if subject is not None and (not subject.strip() or len(subject) > 256):
+        raise ValueError('subject must contain 1 to 256 characters')
+    candidates = []
+    for alias in sources:
+        db = databases[alias]
+        tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
+        for kind in kinds:
+            if kind == 'statement' and 'statements' in catalog[alias]['tools']:
+                sql = 'SELECT t.statement_id,NULL FROM source_statement t'
+                where = ''
+                params = []
+                if subject is not None:
+                    if 'statement_subject' not in tables:
+                        continue
+                    where = ' WHERE EXISTS (SELECT 1 FROM statement_subject ss WHERE ss.statement_id=t.statement_id AND ss.subject_id=?)'
+                    params.append(subject)
+                row = db.execute(sql + where + ' ORDER BY random() LIMIT 1', params).fetchone()
+            elif kind == 'passage' and 'passages' in catalog[alias]['tools']:
+                sql = 'SELECT p.passage_id,NULL FROM src_source_passage p'
+                where = ''
+                params = []
+                if subject is not None:
+                    if 'statement_subject' not in tables:
+                        continue
+                    where = ' JOIN statement_subject ss ON ss.statement_id=p.statement_id WHERE ss.subject_id=?'
+                    params.append(subject)
+                row = db.execute(sql + where + ' ORDER BY random() LIMIT 1', params).fetchone()
+            elif kind == 'fact' and 'facts' in catalog[alias]['tools']:
+                row = db.execute('SELECT fact_id,NULL FROM kb_fact WHERE subject=? ORDER BY random() LIMIT 1', (subject,)).fetchone() if subject is not None else db.execute(
+                    'SELECT fact_id,NULL FROM kb_fact ORDER BY random() LIMIT 1').fetchone()
+            elif kind == 'resource' and 'get' in catalog[alias]['tools']:
+                sql = 'SELECT r.resource_id,r.revision FROM resource_revision r'
+                where = ''
+                params = []
+                if subject is not None:
+                    if 'statement_subject' not in tables:
+                        continue
+                    where = ' JOIN statement_subject ss ON ss.statement_id=r.statement_id WHERE ss.subject_id=?'
+                    params.append(subject)
+                row = db.execute(sql + where + ' ORDER BY random() LIMIT 1', params).fetchone()
+            else:
+                continue
+            if row is not None:
+                candidates.append((alias, kind, row[0], row[1]))
+    if not candidates:
+        return dict(outcome='complete_no_match', selected=None)
+    key = secrets.choice(candidates)
+    record = resolve(key, databases, dispatch, records)
+    return dict(outcome='complete_with_results', selected=shaped(key, record))

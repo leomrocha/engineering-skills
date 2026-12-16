@@ -149,6 +149,7 @@ main{width:100%;padding:23px 2%;min-width:0}
 #relationships .line{gap:4px}
 #graph{overflow:hidden;max-height:none;background-color:var(--wash);min-height:0}
 #graph svg{display:block;width:100%;touch-action:none;cursor:grab}
+#graph canvas{display:block;width:100%;height:auto;touch-action:none;cursor:grab}
 #graph [role=button]{cursor:pointer}
 #graph text{font:600 15px system-ui;fill:var(--navy);stroke:#f9fcff;stroke-width:4;paint-order:stroke}
 #graph .symbol{font:700 20px system-ui;fill:white;stroke:none}
@@ -199,6 +200,12 @@ main{padding:14px 12px}
 .edge-label.secondary{opacity:0;pointer-events:none}
 #graph .node:hover text:not(.symbol){fill:#075f85}
 #relationships .line button:not(.row){padding:.35rem .45rem;font-size:.82rem}
+.graph-filters fieldset{display:flex;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:6px}
+.graph-filters legend{font-size:.82rem;color:var(--soft)}
+.graph-filter{display:inline-flex;align-items:center;gap:4px;font-size:.82rem}
+.graph-node-list{max-height:300px;overflow:auto}
+.graph-node-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:4px;max-height:220px;overflow:auto;margin-top:6px}
+.dense-graph{max-height:min(65vh,720px);overflow:auto}
 #context>h2,#context .bar h2{max-width:65%;overflow-wrap:anywhere}
 #context .bar h2{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 @media(max-width:760px){#context .bar h2{max-width:100%}}

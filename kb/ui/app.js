@@ -281,18 +281,23 @@ function openResult(id,args,data,from = 0,options={}) {
   if (from || !purple && !view) route('records',from ? purple : false);
 }
 function initViewport(w) {
-  w.depth = 1;
+  w.depth = 2;
   w.proofOnly = (w.edges.get(w.root) || []).some(premise);
   w.camera = {x:0,y:0,z:1};
   w.expanded = new Set();
+  w.collapsed = new Set();
+  w.loaded = new Set();
+  w.filters = {kinds:null,relations:null};
   w.positions = new Map();
 }
 function choose(k,origin = false) {
   const w = work;
   if (!w.records.has(k)) return;
   if (w.focus && (w.focus !== k || origin)) {
-    const {root,focus,depth,proofOnly,camera,expanded,positions} = w;
+    const {root,focus,depth,proofOnly,camera,expanded,collapsed,loaded,filters,positions} = w;
     w.trail.push({root,focus,depth,proofOnly,camera:{...camera},expanded:new Set(expanded),positions:new Map(positions),
+      collapsed:new Set(collapsed),loaded:new Set(loaded),filters:{
+        kinds:filters.kinds&&new Set(filters.kinds),relations:filters.relations&&new Set(filters.relations)},
       listTop:$('results').scrollTop,readTop:$('reader').scrollTop,details:!!$('reader').querySelector(':scope > details[open]')});
   }
   if (origin) {w.root = k;initViewport(w);}
@@ -300,6 +305,7 @@ function choose(k,origin = false) {
   w.details = false;
   w.edge = null;
   render();
+  if (!origin) expandNode(w,k);
 }
 function sourceSummary(s) {
   const certain = s.outcome?.startsWith('complete');
@@ -311,6 +317,65 @@ function sourceSummary(s) {
   if (s.reason) section.append(sub(s.reason));
   for (const gap of s.gaps || []) section.append(sub(words(gap.record_type) + ' · ' + gap.reason));
   return section;
+}
+function selectNode(w,k) {
+  if (!w.records.has(k)) return;
+  if (work !== w) work = w;
+  choose(k);
+}
+async function randomOrigin(w,source,subject) {
+  const args={};
+  if(source) args.sources=[source];
+  if(subject.trim()) args.subject=subject.trim();
+  const action=w.randomButton;
+  action.disabled=true;
+  try {
+    const {data}=await call('random_graph_start',args);
+    if(!data.selected){w.loadError='No records match the selected source and subject.';graph();return;}
+    const row=data.selected;
+    const {id, data:opened}=await call('open_record',{kb:row.kb,kind:row.kind,id:row.id,
+      ...(row.revision!=null?{rev:row.revision}:{})});
+    for(const result of [...opened.matches,...opened.linked]) w.records.set(key(result),result);
+    for(const edge of opened.links){const sourceKey=JSON.stringify(edge.source),to=JSON.stringify(edge.target);
+      if(!w.edges.has(sourceKey)) w.edges.set(sourceKey,[]);
+      if(!w.edges.get(sourceKey).some(item=>item.relation===edge.relation&&item.to===to))
+        w.edges.get(sourceKey).push({...edge,to});}
+    w.loadError='';
+    w.name='Random graph origin · '+row.kb;
+    choose(key(row),true);
+    expandNode(w,key(row));
+  }catch(e){w.loadError=e.message;graph();}
+  finally{action.disabled=false;}
+}
+async function expandNode(w,k) {
+  w.loaded ||= new Set();
+  w.loading ||= new Set();
+  w.collapsed.delete(k);w.expanded.add(k);
+  if (w.loading.has(k)) return;
+  if (w.loaded.has(k)){if(work===w)graph();return;}
+  const row=w.records.get(k);
+  if (!row) return;
+  w.loading.add(k);
+  if (work===w) graph();
+  try {
+    const {data}=await call('graph_neighbors',{kb:row.kb,kind:row.kind,id:row.id,
+      ...(row.revision!=null?{rev:row.revision}:{}),direction:'both',limit:120});
+    for (const neighbor of data.neighbors||[]) w.records.set(key(neighbor),neighbor);
+    for (const edge of data.links||[]) {
+      const source=JSON.stringify(edge.source),to=JSON.stringify(edge.target);
+      if (!w.edges.has(source)) w.edges.set(source,[]);
+      const list=w.edges.get(source);
+      if (!list.some(old=>old.relation===edge.relation&&old.to===to))
+        list.push({...edge,to});
+    }
+    w.loaded.add(k);
+    if (work===w) graph();
+  } catch (e) {
+    w.loadError=e.message;
+    if (work===w) graph();
+  } finally {
+    w.loading.delete(k);
+  }
 }
 function render() {
   const w = work;
@@ -386,30 +451,55 @@ function render() {
 
 function graph() {
   const w = work, panel = $('relationships');
-  const out = k => (w.edges.get(k)||[]).filter(e => !w.proofOnly || premise(e));
+  const allOut = k => (w.edges.get(k)||[]).filter(e => !w.proofOnly || premise(e));
+  const kindOptions=[...new Set([...w.records.values()].map(row=>row.kind))].sort();
+  const relationOptions=[...new Set([...w.edges.values()].flat().map(edge=>edge.relation))].sort();
+  const included=(set,value)=>set===null||set.has(value);
+  const out = k => allOut(k).filter(e=>included(w.filters.relations,e.relation)
+    && included(w.filters.kinds,w.records.get(e.to)?.kind));
+  const adjacency=new Map();
+  const appendNeighbor=(node,item)=>{if(!adjacency.has(node))adjacency.set(node,[]);adjacency.get(node).push(item);};
+  for(const [source,edges] of w.edges) for(const edge of edges){
+    if(!included(w.filters.relations,edge.relation)||(w.proofOnly&&!premise(edge))
+        ||!included(w.filters.kinds,w.records.get(edge.to)?.kind)
+        ||!included(w.filters.kinds,w.records.get(source)?.kind))continue;
+    appendNeighbor(source,{edge,other:edge.to});appendNeighbor(edge.to,{edge,other:source});
+  }
+  const incident = k => adjacency.get(k)||[];
   const visible = new Map([[w.root,0]]);
   let deeper = false;
   for (const [key,d] of visible) {
-    const children = out(key).filter(e => e.to && !visible.has(e.to));
+    const children = incident(key).filter(item => item.other && !visible.has(item.other));
+    if (w.collapsed.has(key)) continue;
     if (d >= w.depth && !w.expanded.has(key)) {
       if (children.length) deeper = true;
       continue;
     }
-    for (const e of children) visible.set(e.to,d+1);
+    for (const item of children) visible.set(item.other,d+1);
   }
+  const visibleEdges=new Map();
+  for (const [source,edges] of w.edges) for (const edge of edges)
+    if (visible.has(source)&&visible.has(edge.to)&&included(w.filters.relations,edge.relation)
+        && (w.proofOnly ? premise(edge) : true))
+      visibleEdges.set(JSON.stringify([source,edge.relation,edge.to]),[source,edge]);
+  const dense=visible.size>120||visibleEdges.size>260;
   const svg = (tag,attrs={}) => {
     const n = document.createElementNS('http://www.w3.org/2000/svg',tag);
     for (const [k,v] of Object.entries(attrs)) n.setAttribute(k,v);
     return n;
   };
-  const map = svg('svg',{viewBox:'0 0 660 470','aria-label':'Record neighborhood'});
-  const scene = svg('g');
-  const defs = svg('defs'), arrow = svg('marker',{id:'direction',viewBox:'0 0 10 10',
-    refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'});
-  arrow.append(svg('path',{d:'M0 0 L10 5 L0 10Z',fill:'#64748b'}));
-  defs.append(arrow);map.append(defs,scene);
+  let map,scene,canvas,context;
+  if(dense){canvas=document.createElement('canvas');canvas.width=1320;canvas.height=940;
+    canvas.setAttribute('aria-label','Dense record graph. Use arrow keys to select nodes and Enter to expand.');canvas.tabIndex=0;
+    canvas.setAttribute('role','img');map=canvas;context=canvas.getContext('2d');}
+  else{map=svg('svg',{viewBox:'0 0 660 470','aria-label':'Record neighborhood'});scene=svg('g');
+    const defs=svg('defs'),arrow=svg('marker',{id:'direction',viewBox:'0 0 10 10',
+      refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'});
+    arrow.append(svg('path',{d:'M0 0 L10 5 L0 10Z',fill:'#64748b'}));
+    defs.append(arrow);map.append(defs,scene);}
   const viewport = el('div','',map);
   viewport.id = 'graph';
+  if(dense)viewport.classList.add('dense-graph');
   const points = w.positions;
   if (!points.has(w.root)) points.set(w.root,{x:0,y:0});
   // Persist positions across branch changes. A new ring never moves the previous one.
@@ -424,7 +514,7 @@ function graph() {
       const sectors = [[],[[-219,-126],[90,-162]],[[248,-16],[66,151]],[[-204,120]]];
       const slot = layer.length<=2 && sectors[d]?.[i];
       let p = slot ? {x:slot[0],y:slot[1]} : point();
-      while ([...points.values()].some(o=>Math.hypot(o.x-p.x,o.y-p.y)<130)) {
+      while (layer.length<120 && [...points.values()].some(o=>Math.hypot(o.x-p.x,o.y-p.y)<130)) {
         radius+=145;
         p=point();
       }
@@ -434,7 +524,8 @@ function graph() {
   function move(dx=0,dy=0,scale=1) {
     const c = w.camera;
     c.x+=dx;c.y+=dy;c.z=Math.max(.06,Math.min(4,c.z*scale));
-    scene.setAttribute('transform','translate('+(330+c.x)+' '+(220+c.y)+') scale('+c.z+')');
+    if(dense){drawCanvas();}
+    else scene.setAttribute('transform','translate('+(330+c.x)+' '+(220+c.y)+') scale('+c.z+')');
     map.dataset.camera = JSON.stringify(c);
   }
   function center() {
@@ -458,6 +549,47 @@ function graph() {
   };
   map.onpointerup = map.onpointercancel = map.onlostpointercapture = () => {drag=null;};
   map.onwheel = e => {e.preventDefault();move(0,0,e.deltaY<0?1.15:1/1.15);};
+  function drawCanvas(){
+    if(!context)return;
+    context.setTransform(2,0,0,2,0,0);context.clearRect(0,0,660,470);
+    context.save();context.translate(330+w.camera.x,220+w.camera.y);context.scale(w.camera.z,w.camera.z);
+    context.strokeStyle='#64748b';context.fillStyle='#182b43';context.lineWidth=2;
+    for(const [source,edge] of visibleEdges.values()){
+      const a=points.get(source),b=points.get(edge.to);if(!a||!b)continue;
+      const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,ux=dx/len,uy=dy/len;
+      context.beginPath();context.moveTo(a.x+ux*28,a.y+uy*28);context.lineTo(b.x-ux*31,b.y-uy*31);context.stroke();
+      context.beginPath();context.moveTo(b.x-ux*25,b.y-uy*31);context.lineTo(b.x-ux*39-uy*5,b.y-uy*39+ux*5);
+      context.lineTo(b.x-ux*39+uy*5,b.y-uy*39-ux*5);context.closePath();context.fill();
+    }
+    for(const k of visible.keys()){
+      const p=points.get(k),row=w.records.get(k);if(!p)continue;
+      context.beginPath();context.arc(p.x,p.y,25,0,2*Math.PI);
+      context.fillStyle=k===w.focus?'#bc521c':'#168c83';context.fill();
+      if(k===w.root){context.beginPath();context.arc(p.x,p.y,32,0,2*Math.PI);context.strokeStyle='#168c83';context.lineWidth=3;context.stroke();}
+      context.fillStyle='#fff';context.font='700 18px system-ui';context.textAlign='center';
+      context.fillText(row?words(row.kind)[0]:'?',p.x,p.y+6);
+      if(k===w.root||k===w.focus){context.fillStyle='#182b43';context.font='600 12px system-ui';
+        context.fillText((row?title(row):'Unavailable target').slice(0,36),p.x,p.y+45);}
+    }
+    context.restore();
+  }
+  if(dense){
+    map.onclick=e=>{const rect=map.getBoundingClientRect();const x=(e.clientX-rect.left)*660/rect.width;
+      const y=(e.clientY-rect.top)*470/rect.height;const world={x:(x-330-w.camera.x)/w.camera.z,y:(y-220-w.camera.y)/w.camera.z};
+      let nearest=null,distance=Infinity;for(const k of visible.keys()){const p=points.get(k),d=Math.hypot(p.x-world.x,p.y-world.y);if(d<distance){nearest=k;distance=d;}}
+      if(nearest&&distance<34)selectNode(w,nearest);else{
+        let edgeHit=null,best=10;for(const [source,edge] of visibleEdges.values()){
+          const a=points.get(source),b=points.get(edge.to);if(!a||!b)continue;
+          const dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy||1,t=Math.max(0,Math.min(1,((world.x-a.x)*dx+(world.y-a.y)*dy)/l2));
+          const d=Math.hypot(world.x-(a.x+t*dx),world.y-(a.y+t*dy));if(d<best){best=d;edgeHit=[source,edge];}}
+        if(edgeHit)inspect(...edgeHit);
+      }};
+    map.onkeydown=e=>{const keys=[...visible.keys()],index=keys.indexOf(w.focus);let next=index;
+      if(e.key==='ArrowRight'||e.key==='ArrowDown')next=(index+1)%keys.length;
+      else if(e.key==='ArrowLeft'||e.key==='ArrowUp')next=(index-1+keys.length)%keys.length;
+      else if(e.key==='Enter'){e.preventDefault();expandNode(w,w.focus);return;}else return;
+      e.preventDefault();selectNode(w,keys[next]);};
+  }
   function target(name,cls,fn) {
     const g = svg('g',{role:'button',tabindex:0,'aria-label':name,class:cls});
     g.onclick = fn;
@@ -500,32 +632,34 @@ function graph() {
     edgeInfo.append(technical({source:source.startsWith('[')?JSON.parse(source):source,target:e.target,relation:e.relation}));
     if (edgeInfo.isConnected) edgeInfo.scrollIntoView({block:'nearest'});
   }
-  for (const [key] of visible) {
-    const p = points.get(key);
-    for (const e of out(key)) {
-      if (!visible.has(e.to) || key===e.to) continue;
+  for (const [key,e] of visibleEdges.values()) {
+      const p=points.get(key);
+      if (!e.to || key===e.to) continue;
       const q=points.get(e.to), dx=q.x-p.x, dy=q.y-p.y, len=Math.hypot(dx,dy);
+      if(dense) continue;
       const g = target(relation(e),'graph-edge',()=>inspect(key,e));
       g.append(svg('line',{x1:p.x+dx*33/len,y1:p.y+dy*33/len,
         x2:q.x-dx*34/len,y2:q.y-dy*34/len,'marker-end':'url(#direction)'}));
       scene.append(g);
-      const note=target(relation(e)+' · inspect endpoints','edge-label',()=>inspect(key,e));
-      const [x,y]=placeLabel(p,dx,dy);
-      const name = relation(e);
-      note.append(svg('rect',{x:x-55,y:y-13,width:110,height:26,rx:8}),
-        textAt(x,y+4,name.length>17?name.slice(0,16)+'…':name));
-      const prominent=key===w.focus || e.to===w.focus;
-      if (visible.size>7 && !prominent) {
-        note.classList.add('secondary');
-        const reveal=()=>note.classList.remove('secondary');
-        g.onmouseenter=g.onfocus=note.onfocus=reveal;
-        g.onmouseleave=g.onblur=note.onblur=()=>note.classList.add('secondary');
+      if (!dense) {
+        const note=target(relation(e)+' · inspect endpoints','edge-label',()=>inspect(key,e));
+        const [x,y]=placeLabel(p,dx,dy);
+        const name = relation(e);
+        note.append(svg('rect',{x:x-55,y:y-13,width:110,height:26,rx:8}),
+          textAt(x,y+4,name.length>17?name.slice(0,16)+'…':name));
+        const prominent=key===w.focus || e.to===w.focus;
+        if (visible.size>7 && !prominent) {
+          note.classList.add('secondary');
+          const reveal=()=>note.classList.remove('secondary');
+          g.onmouseenter=g.onfocus=note.onfocus=reveal;
+          g.onmouseleave=g.onblur=note.onblur=()=>note.classList.add('secondary');
+        }
+        edgeLabels.push(note);
       }
-      edgeLabels.push(note);
-    }
   }
-  scene.append(...edgeLabels);
+  if(!dense)scene.append(...edgeLabels);
   for (const [k] of visible) {
+    if(dense)break;
     const row=w.records.get(k), p=points.get(k);
     const name=row?title(row):'Unavailable target';
     const g=target(name,'node'+(k===w.focus?' selected':'')+(k===w.root?' origin':'')+(!row?' missing':''),
@@ -537,16 +671,17 @@ function graph() {
     const clean = caption.replace(/\s+/g,' ');
     const first = clean.slice(0,21).replace(/\s+\S*$/,'') || clean.slice(0,21);
     const rest = clean.slice(first.length).trim();
-    g.append(textAt(0,49,first),textAt(0,65,rest.length>20?rest.slice(0,19)+'…':rest));
+    if (!dense || k===w.focus || k===w.root) g.append(textAt(0,49,first),textAt(0,65,rest.length>20?rest.slice(0,19)+'…':rest));
     if(row) {
       g.onmouseenter=()=>{if(k!==w.focus){w.hoverTop=$('reader').scrollTop;reader(k);}};
       g.onmouseleave=()=>{if(k!==w.focus){reader();$('reader').scrollTop=w.hoverTop;}};
     }
     scene.append(g);
   }
-  const minus=button('−',()=>{w.depth--;w.expanded.clear();graph();});
+  if(dense)drawCanvas();
+  const minus=button('−',()=>{w.depth--;graph();});
   const plus=button('+',()=>{w.depth++;graph();});
-  minus.disabled=w.depth<=1;plus.disabled=!deeper;
+  minus.disabled=w.depth<=1;plus.disabled=w.depth>=3||!deeper;
   minus.setAttribute('aria-label','Decrease depth');plus.setAttribute('aria-label','Increase depth');
   const tools=line(button('Center viewport',center),button('Zoom in',()=>move(0,0,1.25)),button('Zoom out',()=>move(0,0,.8)));
   for(const [name,dx,dy] of [['←',-45,0],['→',45,0],['↑',0,-45],['↓',0,45]]) {
@@ -558,9 +693,41 @@ function graph() {
   });
   tools.prepend(wide);
   panel.parentElement.classList.toggle('wide',!!w.wide);
-  panel.replaceChildren(bar(h(w.proofOnly?'Stored premises':'Record relationships'),
-    el('div','controls',minus,el('strong','','Depth '+w.depth),plus)),
-    sub('Origin · '+title(w.records.get(w.root))),tools,viewport,
+  const filterBox=el('details','graph-filters',el('summary','','Filter node and edge types'));
+  const kindField=el('fieldset','',el('legend','','Node types'));
+  for(const kind of kindOptions){const labelNode=el('label','graph-filter');const input=el('input','');input.type='checkbox';
+    input.value=kind;input.checked=w.filters.kinds===null||w.filters.kinds.has(kind);input.onchange=()=>{
+      const checked=new Set([...kindField.querySelectorAll('input:checked')].map(control=>control.value));
+      w.filters.kinds=checked.size===kindOptions.length?null:checked;graph();};
+    labelNode.append(input,document.createTextNode(words(kind)));kindField.append(labelNode);}
+  const relationField=el('fieldset','',el('legend','','Relationships'));
+  for(const name of relationOptions){const labelNode=el('label','graph-filter');const input=el('input','');input.type='checkbox';input.value=name;
+    input.checked=w.filters.relations===null||w.filters.relations.has(name);input.onchange=()=>{
+      const checked=new Set([...relationField.querySelectorAll('input:checked')].map(control=>control.value));
+      w.filters.relations=checked.size===relationOptions.length?null:checked;graph();};
+    labelNode.append(input,document.createTextNode(relation(name)));relationField.append(labelNode);}
+  filterBox.append(kindField,relationField);
+  w.visibleNodes=[...visible.keys()];
+  if(dense){const nodeSearch=el('input','');nodeSearch.type='search';nodeSearch.placeholder='Find a graph node';
+    nodeSearch.setAttribute('aria-label','Find a graph node');nodeSearch.value=w.nodeSearch||'';
+    const nodeResults=el('div','graph-node-results');
+    const updateNodeResults=()=>{w.nodeSearch=nodeSearch.value;const term=w.nodeSearch.toLocaleLowerCase();
+      const matches=w.visibleNodes.filter(k=>title(w.records.get(k)||{record:{title:'Unavailable target'}}).toLocaleLowerCase().includes(term)).slice(0,40);
+      nodeResults.replaceChildren(...matches.map(k=>button(title(w.records.get(k)||{record:{title:'Unavailable target'}}),()=>choose(k),'row')));};
+    nodeSearch.oninput=updateNodeResults;updateNodeResults();
+    const nodeList=el('details','graph-node-list',el('summary','','Search visible graph nodes'),nodeSearch,nodeResults);
+    filterBox.append(nodeList);}
+  const panelHead=bar(h(w.proofOnly?'Stored premises':'Record relationships'),
+    el('div','controls',minus,el('strong','','Depth '+w.depth),plus),
+    sub('Origin · '+title(w.records.get(w.root))));
+  const sourceSelect=el('select','');sourceSelect.setAttribute('aria-label','Random origin source');
+  sourceSelect.add(new Option('All local sources',''));
+  for(const entry of available.filter(item=>item.layers?.length)) sourceSelect.add(new Option(words(entry.kb),entry.kb));
+  const subjectInput=el('input','');subjectInput.placeholder='Subject ID';subjectInput.setAttribute('aria-label','Random origin subject ID');
+  const randomButton=button('Random origin',()=>randomOrigin(w,sourceSelect.value,subjectInput.value));
+  w.randomButton=randomButton;
+  panel.replaceChildren(panelHead,sub('Arrow direction: source → target. Select any node to add its incoming and outgoing neighbors.'),
+    line(sourceSelect,subjectInput,randomButton),filterBox,tools,viewport,
     sub('◎ Origin   ● Selection   → '+(w.proofOnly?'Ordered premise':'Stored link')+' · Drag to pan'),edgeInfo);
   if (!w.camera.ready) {
     w.camera = {ready:true,x:0,y:0,z:.94};
@@ -573,9 +740,17 @@ function graph() {
     w.proofOnly=!w.proofOnly;w.positions.clear();w.camera.ready=false;graph();
   }));
   if(w.focus!==w.root) actions.append(button('Open as origin',()=>choose(w.focus,true)));
-  if(out(w.focus).some(e=>!visible.has(e.to))) actions.append(button('Expand branch',()=>{
-    w.expanded.add(w.focus);graph();
-  }));
+  const hasHidden=incident(w.focus).some(item=>!visible.has(item.other));
+  const hasVisibleChild=incident(w.focus).some(item=>visible.has(item.other)
+    && visible.get(item.other)===visible.get(w.focus)+1);
+  if(hasHidden||hasVisibleChild||w.collapsed.has(w.focus)) actions.append(button(
+    w.collapsed.has(w.focus)?'Expand branch':w.expanded.has(w.focus)||hasVisibleChild?'Collapse branch':'Expand branch',()=>{
+      if(w.collapsed.has(w.focus)){w.collapsed.delete(w.focus);w.expanded.add(w.focus);graph();}
+      else if(w.expanded.has(w.focus)||hasVisibleChild){w.collapsed.add(w.focus);w.expanded.delete(w.focus);graph();}
+      else expandNode(w,w.focus);
+    }));
+  if(w.loading?.has(w.focus)) actions.append(sub('Loading incoming and outgoing neighbors…'));
+  if(w.loadError) actions.append(warn(w.loadError));
   panel.append(actions,h('Selected record'),el('strong','',title(w.records.get(w.focus))));
   const edges = w.edges.get(w.focus)||[];
   if (!edges.length) panel.append(sub('No outgoing links in this reply.'));

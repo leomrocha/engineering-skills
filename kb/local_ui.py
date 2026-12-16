@@ -29,7 +29,12 @@ from resources import query
 ASSETS = Path(__file__).with_name('ui')
 BROWSER_TOOLS = {**CATALOG_TOOLS,
                  'browse': ('Browse a local catalog', 'kb kind offset', 'kb'),
-                 'open_record': ('Read a record and its links', 'kb kind id rev', 'kb kind id'), 'proof': ('Inspect stored proof', 'kb id', 'kb id')}
+                 'open_record': ('Read a record and its links', 'kb kind id rev', 'kb kind id'),
+                 'graph_neighbors': ('Read a bounded incoming and outgoing graph neighborhood',
+                                     'kb kind id rev direction limit', 'kb kind id'),
+                 'random_graph_start': ('Select a random local graph origin by source, node type or subject',
+                                        'sources kinds subject', ''),
+                 'proof': ('Inspect stored proof', 'kb id', 'kb id')}
 
 
 class Journal:
@@ -151,7 +156,7 @@ def application(port):
             if isinstance(value, Future):
                 value = await asyncio.wrap_future(value)
             reply = await asyncio.to_thread(tool_result, value)
-            outcome = value['outcome'] if name in ('search_kbs','open_record') else 'complete'
+            outcome = value['outcome'] if name in ('search_kbs','open_record','graph_neighbors','random_graph_start') else 'complete'
             final = event('Reply ready', outcome=outcome)
             if name == 'search_kbs':
                 final.update(matches=len(value['matches']), links=len(value['links']),
