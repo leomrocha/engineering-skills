@@ -225,6 +225,7 @@ for (const [type,name,description,id,kb] of examples) {
 $('search').onsubmit = e => {
   e.preventDefault();
   const args = {term:$('term').value.trim(),access:$('access').value};
+  if ($('media-type').value) args.media_types=[$('media-type').value];
   if (!args.term) return;
   const names = ($('sources').value || $('source').value).split(',').map(s => s.trim()).filter(Boolean);
   if (names.length) args.sources = names;
@@ -360,6 +361,7 @@ async function expandNode(w,k) {
   try {
     const {data}=await call('graph_neighbors',{kb:row.kb,kind:row.kind,id:row.id,
       ...(row.revision!=null?{rev:row.revision}:{}),direction:'both',limit:120});
+    if(data.root) w.records.set(k,data.root);
     for (const neighbor of data.neighbors||[]) w.records.set(key(neighbor),neighbor);
     for (const edge of data.links||[]) {
       const source=JSON.stringify(edge.source),to=JSON.stringify(edge.target);
@@ -369,7 +371,7 @@ async function expandNode(w,k) {
         list.push({...edge,to});
     }
     w.loaded.add(k);
-    if (work===w) graph();
+    if (work===w){graph();reader();}
   } catch (e) {
     w.loadError=e.message;
     if (work===w) graph();
@@ -627,7 +629,7 @@ function graph() {
       button(words(from.kb)+' · '+title(from),()=>choose(source),'row'),el('strong','',relation(e)+' →'),
       to ? button(words(to.kb)+' · '+title(to),()=>choose(e.to),'row') : warn(e.reason||'Target unavailable'));
     if (to && w.extra.has(e.to)) edgeInfo.append(sub('Later exact read'));
-    if (!to && e.target?.[0] && ['resource','statement','passage','fact'].includes(e.target[1]))
+    if (!to && e.target?.[0] && ['resource','statement','passage','fact','media'].includes(e.target[1]))
       edgeInfo.append(button('Read exact target',ev=>exact(w,e,ev.currentTarget)));
     edgeInfo.append(technical({source:source.startsWith('[')?JSON.parse(source):source,target:e.target,relation:e.relation}));
     if (edgeInfo.isConnected) edgeInfo.scrollIntoView({block:'nearest'});
@@ -752,8 +754,7 @@ function graph() {
   if(w.loading?.has(w.focus)) actions.append(sub('Loading incoming and outgoing neighbors…'));
   if(w.loadError) actions.append(warn(w.loadError));
   panel.append(actions,h('Selected record'),el('strong','',title(w.records.get(w.focus))));
-  const edges = w.edges.get(w.focus)||[];
-  if (!edges.length) panel.append(sub('No outgoing links in this reply.'));
+  const connected=[];
   for (const [source,links] of w.edges) for (const e of links) {
     if (source!==w.focus && e.to!==w.focus) continue;
     const outgoing=source===w.focus, key=outgoing?e.to:source, row=w.records.get(key);
@@ -761,11 +762,16 @@ function graph() {
     if (row) pair.append(button(title(row).slice(0,100),()=>choose(key),'row'));
     else {
       pair.append(warn(e.reason||'Target unavailable'));
-      if (e.target?.[0] && ['resource','statement','passage','fact'].includes(e.target[1]))
+      if (e.target?.[0] && ['resource','statement','passage','fact','media'].includes(e.target[1]))
         pair.append(button('Read exact target',ev=>exact(w,e,ev.currentTarget)));
     }
-    panel.append(pair);
+    connected.push({outgoing,pair});
   }
+  const incoming=connected.filter(item=>!item.outgoing).map(item=>item.pair);
+  const outgoing=connected.filter(item=>item.outgoing).map(item=>item.pair);
+  if(incoming.length)panel.append(h('Incoming records'),...incoming);
+  if(outgoing.length)panel.append(h('Outgoing records'),...outgoing);
+  if(!connected.length)panel.append(sub('No connected records in this reply.'));
 }
 
 async function exact(w,edge,b) {
@@ -786,6 +792,13 @@ async function exact(w,edge,b) {
         w.edges.get(source).push({...link,to:JSON.stringify(link.target)});
       }
       if (work===w) choose(edge.to);
+      return;
+    }
+    if (kind==='media') {
+      const response=await call('media_record',{kb,id});
+      w.records.set(edge.to,{kb,kind,id,revision:rev,record:response.data.result});
+      w.extra.set(edge.to,response.id);
+      if(work===w) choose(edge.to);
       return;
     }
     const response = await call({resource:'get',statement:'statement_source',passage:'passage_source'}[kind],
@@ -835,6 +848,74 @@ function proofTrace(data,later=false) {
   return result;
 }
 
+function safeMediaLink(value){
+  try{
+    const url=new URL(value);const host=url.hostname.toLowerCase();
+    if(url.protocol!=='https:'||url.username||url.password||host==='localhost'||host.endsWith('.local')||
+       host.endsWith('.localhost')||/^\[[0-9a-f:.]+\]$/i.test(host)||/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return null;
+    return url.href;
+  }catch{return null;}
+}
+function mediaPreview(row){
+  const r=row.record,box=el('section','media-preview');
+  const local=r.local_path?'/media?'+new URLSearchParams({kb:row.kb,id:row.id}):null;
+  const source=safeMediaLink(r.media_uri),canonical=safeMediaLink(r.canonical_uri),page=safeMediaLink(r.source_page_uri);
+  const segments=r.segments||[];
+  if(canonical){const link=el('a','','Open pinned source record ↗');link.href=canonical;link.target='_blank';link.rel='noopener noreferrer';box.append(link);}
+  if(page&&page!==canonical){const link=el('a','','Open source page ↗');link.href=page;link.target='_blank';link.rel='noopener noreferrer';box.append(link);}
+  if(source){const link=el('a','','Open source media ↗');link.href=source;link.target='_blank';link.rel='noopener noreferrer';box.append(link);}
+  if(!r.license_name&&!r.license_uri)box.append(warn('License metadata is not recorded.'));
+  if(!r.attribution)box.append(warn('Creator attribution is not recorded.'));
+  if(r.local_path&&!local){box.append(warn('Local preview unavailable because this record has no accessible media root.'));}
+  else if(local){
+    const mime=(r.mime_type||'').split(';',1)[0].toLowerCase();
+    if(mime.startsWith('image/')){
+      const frame=el('div','media-image-frame'),image=el('img','media-image');image.src=local;image.alt=r.title||'Referenced image';
+      image.onerror=()=>{if(!box.querySelector('.warning'))box.append(warn('Local media is missing or the configured media root cannot read it. Restore the named file under the media root.'));};
+      frame.append(image);
+      const region=segments.find(s=>s.region)?.region;
+      if(region){const overlay=el('span','media-region');overlay.style.left=(100*region.x/region.frame_width)+'%';
+        overlay.style.top=(100*region.y/region.frame_height)+'%';overlay.style.width=(100*region.width/region.frame_width)+'%';
+        overlay.style.height=(100*region.height/region.frame_height)+'%';frame.append(overlay);}
+      const zoom=button('Zoom image',()=>frame.classList.toggle('zoomed'));box.append(frame,zoom);
+      const figures=segments.filter(s=>s.segment_type==='figure'||s.segment_type==='page');
+      if(figures.length)box.append(h('Figure and page locators'),...figures.map(s=>el('div','media-metadata',
+        sub([s.page_number?'Page '+s.page_number:null,s.source_locator].filter(Boolean).join(' · ')),el('span','',s.text))));
+    }else if(mime==='application/pdf'){
+      const pages=[...new Set([...segments.map(s=>s.page_number),r.locator?.page_number].filter(Number.isInteger))].sort((a,b)=>a-b);
+      const initial=Number(r.locator?.page_number)||pages[0]||1,frame=el('iframe','media-pdf');
+      frame.title=r.title+' page preview';frame.src=local+'#page='+initial;box.append(frame);
+      if(pages.length)box.append(el('div','media-pages',...pages.map(page=>{
+        const refs=segments.filter(s=>s.page_number===page&&['figure','page'].includes(s.segment_type));
+        const caption=refs.map(s=>s.text).join(' · ');
+        const control=button('PDF page '+page+(caption?' · '+caption.slice(0,70):''),()=>{frame.src=local+'#page='+page;});
+        control.title=refs.map(s=>[s.source_locator,s.text,s.region?JSON.stringify(s.region):null].filter(Boolean).join(' · ')).join('\n');
+        return control;})));
+    }else if(mime.startsWith('audio/')||mime.startsWith('video/')){
+      const player=el(mime.startsWith('audio/')?'audio':'video','media-player');player.controls=true;player.preload='metadata';
+      player.onerror=()=>{if(!box.querySelector('.warning'))box.append(warn('Local media is missing or its codec is unavailable. Restore the named file or use the pinned source link.'));};
+      const file=el('source');file.src=local;file.type=mime;player.append(file);box.append(player);
+      for(const segment of segments.filter(s=>s.segment_type==='chapter'||s.segment_type==='transcript'||s.segment_type==='caption')){
+        const jump=button((segment.start_ms!=null?timecode(segment.start_ms)+' · ':'')+segment.text,()=>{
+          if(segment.start_ms!=null)player.currentTime=segment.start_ms/1000;
+          if(segment.segment_type==='chapter')player.play().catch(()=>{});
+        },'media-segment');
+        if(segment.language)jump.title='Language '+segment.language;
+        box.append(jump);
+      }
+    }else box.append(sub('This local media format has metadata and source links but no inline preview.'));
+  }else if(!source) box.append(warn('Media file is missing. Restore the named local file under the configured media root or open the pinned source record.'));
+  for(const [name,value] of [['Provider record',r.provider+' · '+r.record_id+' · '+r.revision],['Observed',r.observed_at],
+      ['Creator',r.creator],['Attribution',r.attribution],['License',r.license_name],['License URI',r.license_uri],['Language',r.language]]){
+    if(!value)continue;
+    if(name==='License URI'&&safeMediaLink(value)){const link=el('a','',value);link.href=safeMediaLink(value);link.target='_blank';link.rel='noopener noreferrer';box.append(label(name),link);}
+    else box.append(el('div','media-metadata',label(name),el('span','',value)));
+  }
+  return box;
+}
+function timecode(milliseconds){const total=Math.floor(milliseconds/1000),hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;
+  return hours?`${hours}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`:`${minutes}:${String(seconds).padStart(2,'0')}`;}
+
 function reader(preview=null) {
   const w = work, k = preview || w.focus;
   const row = w.records.get(k), r = row.record, p = $('reader');
@@ -848,11 +929,33 @@ function reader(preview=null) {
   if (r.missing_facts?.length) p.append(sub('Missing inputs · '+r.missing_facts.map(words).join(', ')));
   if (r.details?.equation) p.append(el('strong','',r.details.equation));
   if (r.scope) p.append(sub(r.scope));
+  if(row.kind==='media') p.append(mediaPreview(row));
   if (r.citation?.statement_text && ![r.goal,title(row)].includes(r.citation.statement_text))
     p.append(el('p','',r.citation.statement_text));
   if (r.citation || r.url || row.source_url || r.source_url)
     p.append(cite(r.citation || (row.source_url?row:r)));
   if (r.limits || r.citation?.limits) p.append(sub(r.limits || r.citation.limits));
+  for(const meaning of r.ontology_meanings||[]){
+    p.append(h('Definition'),el('p','',meaning.definition));
+    const forms=meaning.forms||[];
+    if(forms.length)p.append(h('Aliases and languages'),...forms.map(form=>el('div','media-metadata',
+      el('strong','',form.written_form),sub(form.language+' · '+words(form.form_type)))));
+    for(const example of JSON.parse(meaning.examples||'[]'))
+      p.append(h('Example'+(example['@language']?' · '+example['@language']:'')),el('p','',example['@value']||''));
+    const defs=JSON.parse(meaning.definitions||'[]');
+    for(const item of defs.slice(1))p.append(h('Definition · '+(item['@language']||'language unspecified')),el('p','',item['@value']||''));
+    if(meaning.passage_id)p.append(button('Open definition passage · '+meaning.passage_id,()=>openExact({id:meaning.passage_id,kb:row.kb,kind:'passage'},p),'source-link'));
+  }
+  const incomingRows=[],outgoingRows=[];
+  for(const [edgeSource,edges] of w.edges)for(const edge of edges){
+    const outgoing=edgeSource===k,incoming=edge.to===k;if(!outgoing&&!incoming)continue;
+    const neighborKey=outgoing?edge.to:edgeSource,neighbor=w.records.get(neighborKey),items=outgoing?outgoingRows:incomingRows;
+    const item=el('div','pair',button((outgoing?'→ ':'← ')+relation(edge)+' · '+(neighbor?title(neighbor):'Unavailable record'),
+      ()=>neighbor?choose(neighborKey):exact(w,{...edge,target:outgoing?edge.target:edge.source},p),'edge-action'));
+    item.append(sub('Record ID · '+(neighbor?neighbor.id:JSON.parse(neighborKey)[2])));items.push(item);
+  }
+  if(incomingRows.length)p.append(h('Incoming records'),...incomingRows);
+  if(outgoingRows.length)p.append(h('Outgoing records'),...outgoingRows);
   if (row.kind === 'fact') {
     const parts = (w.edges.get(k)||[]).filter(premise);
     p.append(h(words(r.origin)+' fact'));
