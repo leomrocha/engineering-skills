@@ -103,13 +103,61 @@ class PackageTests(unittest.TestCase):
         required = {
             'kb/catalog_ranking.py', 'kb/catalog_search.py', 'kb/search_index.py',
             'kb/media_reference.py', 'kb/media_reference.sql', 'kb/mcp_catalog.py',
+            'kb/media_access.py', 'kb/local_ui.py',
+            'kb/ui/app.js', 'kb/ui/index.html', 'kb/ui/style.css',
         }
         self.assertTrue(required <= set(self.manifest['files']))
+        self.assertNotIn('kb/semantic_index.py', self.manifest['files'])
         result = subprocess.run(
             [sys.executable, '-B', '-c',
-             'import catalog_search, media_reference, mcp_catalog, search_index'],
+             'import catalog_search, media_access, media_reference, mcp_catalog, search_index'],
             cwd=self.work, env=dict(os.environ, PYTHONPATH=str(self.install / 'kb')),
             capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_installed_inactive_semantic_then_lexical_search_in_one_process(self):
+        script = r'''import os, sqlite3, sys
+from pathlib import Path
+package = Path(sys.argv[1])
+work = Path(sys.argv[2])
+sys.path.insert(0, str(package / 'kb'))
+from catalog_search import search_kbs
+from mcp_catalog import catalog_dispatch, records
+from search_index import build_index
+source = work / 'installed-search.sqlite3'
+with sqlite3.connect(source) as db:
+    db.executescript((package / 'kb/schema.sql').read_text())
+    db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Test','Test document')")
+    db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+               "VALUES('edition','doc','1','test','urn:test')")
+    db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('section','edition','1')")
+    db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+               "VALUES('S-1','section','definition','Café bearing design','test','','active','fixture')")
+build_index(source)
+db = sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)
+db.row_factory = sqlite3.Row
+db.execute('PRAGMA query_only=ON')
+catalog = {'fixture': {'kb': 'fixture', 'tools': ['statements', 'statement_source']}}
+dispatch = catalog_dispatch(catalog, lambda db, name, args: {'result': []})
+def request(mode):
+    return dispatch({'fixture': db}, 'search_kbs',
+                    {'sources': ['fixture'], 'term': 'bearing', 'mode': mode, 'page_size': 5})
+inactive = request('semantic')
+assert inactive['sources'][0]['semantic']['index'] == 'semantic-unavailable', inactive
+assert inactive['matches'] == [], inactive
+assert 'semantic_index' not in sys.modules
+assert not (package / 'kb/semantic_index.py').exists()
+lexical = request('auto')
+assert lexical['matches'][0]['id'] == 'S-1', lexical
+assert lexical['sources'][0]['indexes'] == ['ready'], lexical
+assert 'semantic_index' not in sys.modules
+assert db.execute('PRAGMA query_only').fetchone()[0] == 1
+db.close()
+'''
+        env = dict(os.environ, XDG_CACHE_HOME=str(self.work / 'cache'))
+        result = subprocess.run([sys.executable, '-B', '-c', script,
+                                 str(self.install), str(self.work)],
+                                cwd=self.work, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_lookup_in_relocated_provider(self):
