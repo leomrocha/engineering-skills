@@ -177,6 +177,10 @@ def legacy_codex(project, binding, runtime, transition=False):
 def installed_clients(project, binding, runtime, transition=False):
     setup.ensure_no_symlink_ancestors(project, REGISTRY)
     if not (project / REGISTRY).exists():
+        if (binding.get('code_binding_version') == 1 and binding.get('scope') == 'project'
+                and binding.get('clients') == [] and binding.get('selected_skills') == []
+                and 'client' not in binding):
+            return {}
         if transition and binding.get('clients') == [] and binding.get('selected_skills') == []:
             return {}
         return legacy_codex(project, binding, runtime, transition)

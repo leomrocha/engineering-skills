@@ -40,7 +40,7 @@ Open a fresh client session and start with the engineering task. The installed g
 
 ## Update or roll back an installed project
 
-The project upgrade adapter stages code and managed instructions for the registered clients. The new package version must equal or exceed the installed version. The adapter accepts code-only bindings. For a binding from a data-bearing installer, use the legacy transition below. The project owner retains `.engineering-skills/data.json` and additional KB catalogs through code upgrades and rollback.
+The project upgrade adapter updates code-only bindings with or without registered clients. A standalone binding with `clients: []`, `selected_skills: []` and no client registry updates its runtime, binding and launcher without creating client instructions or a registry. Registered clients keep their managed instruction and skill updates. The new package version must equal or exceed the installed version. For a binding from a data-bearing installer, use the legacy transition below. The project owner retains `.engineering-skills/data.json` and additional KB catalogs through code upgrades and rollback.
 
 ```sh
 uv run python installers/multiclient/adapter/project_upgrade.py stage \
