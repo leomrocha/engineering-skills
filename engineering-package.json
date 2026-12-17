@@ -24,6 +24,7 @@
     "docs/controlled-language.md",
     "docs/external-catalog-sources.md",
     "docs/kb-discovery-index.md",
+    "docs/kb-ocr.md",
     "docs/kb-fact-annotations.md",
     "docs/kb-search-backend.md",
     "engineering-package.json",
@@ -81,6 +82,7 @@
     "kb/catalog_search.py",
     "kb/discovery.py",
     "kb/discovery.sql",
+    "kb/ocr.py",
     "kb/checks.json",
     "kb/compare.py",
     "kb/controlled_language.py",
@@ -2477,7 +2479,8 @@
     "tests/test_rule_resources.py",
     "tests/test_selection.py",
     "tests/test_search_index.py",
-    "tests/test_discovery.py"
+    "tests/test_discovery.py",
+    "tests/test_ocr.py"
   ],
   "components": [
     {
