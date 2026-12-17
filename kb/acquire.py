@@ -160,12 +160,14 @@ def language_tag(text):
     return text.lower()
 
 
-def entry_record(entry):
-    """The keys of ENTRY_FIELDS of entry, and the keys of MARK_FIELDS, ARCHIVE_FIELDS and LANGUAGE_FIELDS that hold
-    a value."""
+def entry_record(entry, *, preserve_unknown=False):
+    """The acquisition fields of an entry, and optional opaque fields for an identical upsert."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
     record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS
                    if entry.get(key) is not None})
+    if preserve_unknown:
+        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS)
+        record.update({key: value for key, value in entry.items() if key not in known})
     return record
 
 
@@ -180,12 +182,17 @@ def sha256_file(path):
 
 def read_source_list(list_file):
     """The entries of the JSON Lines source list list_file, in file order. A missing file holds no entry.
-    ValueError for a line that is no JSON object, an entry without id or path, or a repeated id."""
+    Preserve unknown metadata. ValueError for a line that is no JSON object, an entry without id or path, or a repeated id."""
     path = Path(list_file)
-    entries, seen = [], set()
-    if not path.is_file():
-        return entries
-    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+    raw_lines = path.read_bytes().splitlines() if path.is_file() else []
+    return _parse_source_lines(path, raw_lines, preserve_unknown=True)[0]
+
+
+def _parse_source_lines(path, raw_lines, *, preserve_unknown=False):
+    """Parse one source-list byte snapshot and return entries plus their physical line indexes."""
+    entries, seen, line_by_id = [], set(), {}
+    for number, raw_line in enumerate(raw_lines, 1):
+        line = raw_line.decode('utf-8')
         if not line.strip():
             continue
         try:
@@ -197,8 +204,9 @@ def read_source_list(list_file):
         if entry['id'] in seen:
             raise ValueError(f"{path} line {number}: id {entry['id']} occurs twice")
         seen.add(entry['id'])
-        entries.append(entry_record(entry))
-    return entries
+        entries.append(entry_record(entry, preserve_unknown=preserve_unknown))
+        line_by_id[entry['id']] = number - 1
+    return entries, line_by_id
 
 
 # The repository root. A file and a source list inside it get a relative path, also with '..', so that the source list
@@ -224,10 +232,15 @@ def entry_path(list_file, entry):
 def write_source_list(list_file, entries):
     """Write the entries as JSON Lines. The file is replaced after the full text is written to a temporary file."""
     path = Path(list_file).absolute()
-    text = ''.join(json.dumps(entry_record(entry), ensure_ascii=False) + '\n' for entry in entries)
-    with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=path.parent, prefix='.source-list-',
-                                     delete=False) as stream:
-        stream.write(text)
+    text = ''.join(json.dumps(entry_record(entry, preserve_unknown=True), ensure_ascii=False) + '\n'
+                   for entry in entries)
+    _atomic_write_source_bytes(path, text.encode('utf-8'))
+
+
+def _atomic_write_source_bytes(path, contents):
+    """Atomically replace a source list with complete UTF-8 bytes."""
+    with tempfile.NamedTemporaryFile('wb', dir=path.parent, prefix='.source-list-', delete=False) as stream:
+        stream.write(contents)
     os.replace(stream.name, path)
 
 
@@ -239,18 +252,53 @@ def upsert_entry(list_file, entry):
 def upsert_entries(list_file, new_entries):
     """Add each entry, or replace the entry with the same id, in one write of the source list.
     Returns one action per entry: 'added' or 'updated'."""
-    entries = read_source_list(list_file)
-    index = {entry['id']: number for number, entry in enumerate(entries)}
+    path = Path(list_file).absolute()
+    raw_lines = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
+    entries, line_by_id = _parse_source_lines(path, raw_lines, preserve_unknown=True)
+    by_id = {entry['id']: entry for entry in entries}
+    line_ending = next((b'\r\n' if line.endswith(b'\r\n') else b'\n' if line.endswith(b'\n')
+                        else b'\r' for line in raw_lines if line.endswith((b'\n', b'\r'))), b'\n')
     actions = []
-    for entry in new_entries:
-        if entry['id'] in index:
-            entries[index[entry['id']]] = entry
+    for submitted in new_entries:
+        entry = entry_record(submitted)
+        entry_id = entry['id']
+        if entry_id in by_id:
+            previous = by_id[entry_id]
+            identical_source = bool(previous.get('sha256')) \
+                and previous.get('sha256') == entry.get('sha256')
+            if not identical_source:
+                # Preserve the original replacement semantics when bytes differ or cannot be compared.
+                merged = entry
+            else:
+                merged = dict(previous)
+                for key, value in entry.items():
+                    if key in ENTRY_FIELDS and key not in ('id', 'path', 'download_url', 'sha256') \
+                            and value is None and merged.get(key) is not None:
+                        # A missing optional value means "leave the registered metadata alone".
+                        continue
+                    else:
+                        merged[key] = value
+                for key in MARK_FIELDS:
+                    if key in submitted and submitted[key] is None:
+                        merged.pop(key, None)
+            by_id[entry_id] = merged
+            row_number = line_by_id[entry_id]
+            original = raw_lines[row_number]
+            ending = '\r\n' if original.endswith(b'\r\n') else '\n' if original.endswith(b'\n') \
+                else '\r' if original.endswith(b'\r') else ''
+            raw_lines[row_number] = (json.dumps(entry_record(merged, preserve_unknown=identical_source),
+                                                ensure_ascii=False) + ending).encode('utf-8')
             actions.append('updated')
         else:
-            index[entry['id']] = len(entries)
-            entries.append(entry)
+            merged = entry
+            by_id[entry_id] = merged
+            if raw_lines and not raw_lines[-1].endswith((b'\n', b'\r')):
+                raw_lines[-1] += line_ending
+            raw_lines.append((json.dumps(merged, ensure_ascii=False) + line_ending.decode('ascii')).encode('utf-8'))
+            line_by_id[entry_id] = len(raw_lines) - 1
             actions.append('added')
-    write_source_list(list_file, entries)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_source_bytes(path, b''.join(raw_lines))
     return actions
 
 

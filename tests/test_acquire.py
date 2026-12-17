@@ -176,6 +176,21 @@ class Acquire(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'twice'):
             acquire.read_source_list(listing)
 
+    def test_source_list_read_write_roundtrip_preserves_unknown_metadata(self):
+        listing = self.work / 'sources.jsonl'
+        metadata = {
+            'pdf_coverage': {'selected': [47, 50]}, 'body_language': 'ja',
+            'reviewed_on': '2026-12-17', 'producer_private': {'opaque': ['retain', 7]},
+        }
+        row = {'id': 'existing-source', 'path': 'existing.txt', 'title': 'Existing source', **metadata}
+        listing.write_text(json.dumps(row, ensure_ascii=False) + '\n', encoding='utf-8')
+
+        entries = acquire.read_source_list(listing)
+        self.assertEqual({key: entries[0][key] for key in metadata}, metadata)
+        acquire.write_source_list(listing, entries)
+        written = json.loads(listing.read_text(encoding='utf-8').splitlines()[0])
+        self.assertEqual({key: written[key] for key in metadata}, metadata)
+
     def test_cli_requires_source_list_and_leaves_existing_file(self):
         path = self.work / 'copy.bin'
         path.write_bytes(b'owner bytes')
@@ -189,6 +204,100 @@ class Acquire(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(path.read_bytes(), b'owner bytes')
         self.assertEqual(json.loads(run.stdout)['downloaded'], False)
+
+    def test_local_existing_file_cli_is_idempotent_and_preserves_opaque_metadata(self):
+        fixture_dir = self.work
+        cli_kb = fixture_dir / 'kb'
+        cli_kb.mkdir()
+        cli_acquire = cli_kb / 'acquire.py'
+        shutil.copy2(ROOT / 'kb' / 'acquire.py', cli_acquire)
+        new_path = fixture_dir / 'new-existing.txt'
+        new_bytes = b'new retained source bytes'
+        new_path.write_bytes(new_bytes)
+        listing = fixture_dir / 'sources.jsonl'
+        prior = {
+            'id': 'prior-source', 'path': 'existing.txt', 'title': 'Existing title',
+            'publisher': 'Existing publisher', 'edition': '2024', 'url': 'https://publisher.example/page',
+            'download_url': 'https://publisher.example/old', 'licence': 'local test',
+            'sha256': hashlib.sha256(b'prior source bytes').hexdigest(), 'extraction': 'extract/old.json',
+            'language': 'ja', 'pdf_coverage': {'selected': [47, 50]}, 'body_language': 'ja',
+            'reviewed_on': '2026-12-17', 'producer_private': {'opaque': ['retain', 7]},
+        }
+        control_line = b'{  "id" : "independent-control", "path" : "control.txt", "title" : "Control", "pdf_coverage" : { "selected" : [1, 2] }, "opaque_metadata" : { "spacing" : "preserve bytes" } }\r\n'
+        listing.write_bytes((json.dumps(prior, ensure_ascii=False) + '\n').encode('utf-8') + control_line)
+
+        command = [sys.executable, '-B', cli_acquire, 'https://example.invalid/no-network',
+                   '--path', new_path, '--source-list', listing, '--id', 'new-existing-source', '--title', 'New source',
+                   '--publisher', 'Fixture publisher', '--language', 'en']
+        first = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertFalse(json.loads(first.stdout)['downloaded'])
+        after_first_lines = listing.read_bytes().splitlines(keepends=True)
+        self.assertEqual(after_first_lines[0], (json.dumps(prior, ensure_ascii=False) + '\n').encode('utf-8'))
+        self.assertEqual(after_first_lines[1], control_line)
+        self.assertEqual(json.loads(after_first_lines[2])['path'], 'new-existing.txt')
+        self.assertEqual(json.loads(after_first_lines[2])['sha256'], hashlib.sha256(new_bytes).hexdigest())
+        first_rows = {entry['id']: entry for entry in acquire.read_source_list(listing)}
+        self.assertEqual(first_rows['new-existing-source']['path'], 'new-existing.txt')
+        self.assertEqual(first_rows['new-existing-source']['sha256'], hashlib.sha256(new_bytes).hexdigest())
+        self.assertEqual(first_rows['independent-control']['path'], 'control.txt')
+
+        # Simulate another local workflow adding source-review metadata after acquisition.
+        new_row = json.loads(after_first_lines[2])
+        new_row.update(
+            pdf_coverage={'selected': [1]}, body_language='en', reviewed_on='2026-12-18',
+            producer_private={'opaque': ['retry', 9]})
+        listing.write_bytes(after_first_lines[0] + control_line
+                            + (json.dumps(new_row, ensure_ascii=False) + '\n').encode('utf-8'))
+        before_retry = listing.read_bytes()
+
+        second = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertFalse(json.loads(second.stdout)['downloaded'])
+        after_second_lines = listing.read_bytes().splitlines(keepends=True)
+        self.assertEqual(after_second_lines[0], (json.dumps(prior, ensure_ascii=False) + '\n').encode('utf-8'))
+        self.assertEqual(after_second_lines[1], control_line)
+        self.assertEqual(listing.read_bytes(), before_retry)
+        second_rows = acquire.read_source_list(listing)
+        self.assertEqual([entry['id'] for entry in second_rows],
+                         ['prior-source', 'independent-control', 'new-existing-source'])
+        updated = json.loads(after_second_lines[2])
+        self.assertEqual(updated['path'], 'new-existing.txt')
+        self.assertEqual(updated['sha256'], hashlib.sha256(new_bytes).hexdigest())
+        self.assertEqual(updated['language'], 'en')
+        self.assertEqual(updated['pdf_coverage'], {'selected': [1]})
+        self.assertEqual(updated['body_language'], 'en')
+        self.assertEqual(updated['reviewed_on'], '2026-12-18')
+        self.assertEqual(updated['producer_private'], {'opaque': ['retry', 9]})
+        self.assertEqual(len(after_second_lines), 3)
+        self.assertEqual(new_path.read_bytes(), new_bytes)
+
+    def test_changed_source_digest_keeps_existing_replacement_semantics(self):
+        old_path = self.work / 'old-existing.txt'
+        old_bytes = b'old source bytes'
+        old_path.write_bytes(old_bytes)
+        new_path = self.work / 'new-existing.txt'
+        new_bytes = b'new source bytes'
+        new_path.write_bytes(new_bytes)
+        listing = self.work / 'sources.jsonl'
+        prior = {
+            'id': 'same-source-id', 'path': 'old-existing.txt', 'title': 'Existing title',
+            'publisher': 'Existing publisher', 'edition': '2024', 'url': 'https://publisher.example/page',
+            'download_url': 'https://publisher.example/old', 'licence': 'local test',
+            'sha256': hashlib.sha256(old_bytes).hexdigest(), 'extraction': 'extract/old.json',
+            'pdf_coverage': {'selected': [47, 50]}, 'body_language': 'ja',
+            'reviewed_on': '2026-12-17', 'producer_private': {'opaque': 'retained'},
+        }
+        listing.write_text(json.dumps(prior) + '\n', encoding='utf-8')
+        command = [sys.executable, '-B', ROOT / 'kb' / 'acquire.py', 'https://example.invalid/no-network',
+                   '--path', new_path, '--source-list', listing, '--id', 'same-source-id']
+        run = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(json.loads(run.stdout)['downloaded'])
+        updated = json.loads(listing.read_text(encoding='utf-8').splitlines()[0])
+        self.assertEqual(updated['path'], 'new-existing.txt')
+        self.assertEqual(updated['sha256'], hashlib.sha256(new_bytes).hexdigest())
+        self.assertEqual(updated, json.loads(run.stdout)['entry'])
 
 
 # Repository files as archive members: small files that exist in every checkout.
@@ -251,6 +360,8 @@ class Unpack(unittest.TestCase):
                     self.assertEqual((entry['archive'], entry['member']), ('A1', name))
                     self.assertEqual((entry['title'], entry['publisher'], entry['edition'], entry['licence']),
                                      ('Bundle', 'Publisher', '1', 'not stated'))
+                    self.assertNotIn('written', entry)
+                    self.assertNotIn('differs', entry)
                     self.assertNotIn('unpacked', entry)
                 self.assertNotIn('archive', entries['A1'])
                 shutil.rmtree(self.work / 'bundle')
