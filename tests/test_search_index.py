@@ -361,6 +361,88 @@ class SearchIndexTests(unittest.TestCase):
             self.assertEqual(state['index'],'ready',state)
             self.assertIn(expected,[row['id'] for row in rows],kind)
 
+    def test_annotation_filter_media_status_tracks_requested_kinds(self):
+        annotations=json.dumps({'schema_version':1,
+            'quantities':[{'name':'width','value':30,'unit':'mm','status':'measured'}],
+            'unit':'mm'})
+        with sqlite3.connect(self.db_path) as writer:
+            for name,definition in (('object_kind','TEXT'),('datatype','TEXT'),('origin','TEXT'),
+                                    ('passage_id','TEXT'),('run_id','TEXT'),('valid_from','TEXT'),
+                                    ('valid_until','TEXT'),('annotations','TEXT')):
+                writer.execute(f'ALTER TABLE kb_fact ADD COLUMN {name} {definition}')
+            writer.execute("UPDATE kb_fact SET object_kind='literal',origin='asserted',annotations=? WHERE fact_id='F-1'",
+                           (annotations,))
+            writer.executemany("INSERT INTO kb_fact(fact_id,subject,predicate,object,language,object_kind,origin,annotations) "
+                               "VALUES(?,?,'urn:hasWidth','30 mm','en','literal','asserted',?)",
+                               [('F-2','urn:part:beam',annotations),('F-3','urn:part:post',annotations)])
+        build_index(self.db_path)
+        self.db.close()
+        self.db=sqlite3.connect(self.db_path.as_uri()+'?mode=ro',uri=True)
+        self.db.row_factory=sqlite3.Row
+        self.db.execute('PRAGMA query_only=ON')
+
+        tools=['statements','statement_source','facts','passages','passage_source','discover','get',
+               'media_record','discovery_record','private_records']
+        catalog={'fixture':{'kb':'fixture','tools':tools}}
+        dispatch=catalog_dispatch(catalog,lambda *args,**kwargs:{'result':[]})
+        filters={'unit':'mm','minimum':30,'maximum':30}
+
+        exact=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'F-1','mode':'exact',
+            'page_size':10,'kinds':['fact'],'annotation_filters':filters},dispatch,records)
+        source=exact['sources'][0]
+        self.assertEqual([row['id'] for row in exact['matches']],['F-1'])
+        self.assertEqual(source['indexes'],['ready'])
+        self.assertEqual(source['outcome'],'complete_with_results')
+        self.assertEqual(exact['outcome'],'complete')
+
+        page_results=[]
+        for offset in range(3):
+            result=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':1,
+                'offset':offset,'kinds':['fact'],'annotation_filters':filters},dispatch,records)
+            page_results.append(result)
+            self.assertEqual(len(result['matches']),1)
+            self.assertEqual(result['page']['offset'],offset)
+            self.assertEqual(result['page']['page_size'],1)
+            self.assertEqual(result['sources'][0]['indexes'],['ready'])
+            self.assertEqual(result['sources'][0]['outcome'],'complete_with_results')
+            self.assertEqual(result['outcome'],'complete')
+            self.assertEqual(result['page']['next_offset'],offset+1 if offset<2 else None)
+            self.assertEqual(result['page']['has_more'],offset<2)
+        page_ids=[result['matches'][0]['id'] for result in page_results]
+        self.assertEqual(page_ids,['F-1','F-2','F-3'])
+        self.assertEqual(len(set(page_ids)),3)
+        self.assertGreater(page_results[0]['sources'][0]['match_count'],
+                           len(page_results[0]['matches']))
+
+        negative=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':10,
+            'kinds':['fact'],'annotation_filters':{'unit':'mm','quantity_name':'absent'}},dispatch,records)
+        self.assertEqual(negative['matches'],[])
+        self.assertEqual(negative['sources'][0]['indexes'],['ready'])
+        self.assertEqual(negative['sources'][0]['outcome'],'complete_no_match')
+        self.assertEqual(negative['outcome'],'complete')
+
+        other_kinds=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':10,
+            'kinds':['fact','passage','statement'],'annotation_filters':filters},dispatch,records)
+        self.assertEqual(other_kinds['sources'][0]['indexes'],['ready'])
+        self.assertEqual(other_kinds['outcome'],'complete')
+        self.assertEqual({row['kind'] for row in other_kinds['matches']},{'fact'})
+
+        with_media=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':10,
+            'kinds':['fact','media'],'annotation_filters':filters},dispatch,records)
+        self.assertIn('media-annotation-filter-unsupported',with_media['sources'][0]['indexes'])
+        self.assertEqual(with_media['sources'][0]['outcome'],'incomplete')
+        self.assertEqual(with_media['outcome'],'incomplete')
+        self.assertEqual({row['id'] for row in with_media['matches']},{'F-1','F-2','F-3'})
+
+        without_kinds=search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':10,
+            'annotation_filters':filters},dispatch,records)
+        self.assertIn('media-annotation-filter-unsupported',without_kinds['sources'][0]['indexes'])
+        self.assertEqual(without_kinds['sources'][0]['outcome'],'incomplete')
+
+        with self.assertRaisesRegex(ValueError,'require fact records'):
+            search_kbs({'fixture':self.db},catalog,{'sources':['fixture'],'term':'','page_size':10,
+                'kinds':['media'],'annotation_filters':filters},dispatch,records)
+
     def test_public_annotation_filters_use_same_quantity_and_support_filter_only(self):
         tool_schema=next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name']=='search_kbs')
         self.assertEqual(tool_schema['inputSchema']['properties']['annotation_filters']['type'],'object')
