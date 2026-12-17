@@ -1025,6 +1025,8 @@ def _match_query(query):
     query = str(query or '').strip()
     if not query:
         return ''
+    if re.fullmatch(r'disc:[0-9a-f]{64}', query):
+        return '"' + query + '"'
     # Treat ordinary input as a phrase, and allow only an explicit final * for prefix queries.
     prefix = query.endswith('*') and not query.endswith('**')
     body = query[:-1].strip() if prefix else query
@@ -1078,7 +1080,7 @@ def search_discoveries(db, args, deadline=None):
         fts_params = [match, *params]
         sql = f'''WITH candidates AS (
             SELECT r.rowid, bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0) AS rank
-              FROM discovery_fts JOIN discovery_record r ON r.rowid=discovery_fts.rowid
+              FROM discovery_fts CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid
              WHERE discovery_fts MATCH ? AND {where}
             UNION ALL
             SELECT r.rowid,-100.0 AS rank FROM discovery_record r
@@ -1090,7 +1092,7 @@ def search_discoveries(db, args, deadline=None):
         has_more = len(rows) > page_size
         rows = rows[:page_size]
         count_sql = f'''SELECT count(*) FROM (SELECT r.rowid FROM discovery_fts
-            JOIN discovery_record r ON r.rowid=discovery_fts.rowid WHERE discovery_fts MATCH ? AND {where}
+            CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid WHERE discovery_fts MATCH ? AND {where}
             UNION SELECT r.rowid FROM discovery_record r WHERE
             (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where})'''
         count = db.execute(count_sql, (*fts_params, query, query, *params)).fetchone()[0]

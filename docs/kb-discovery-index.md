@@ -61,7 +61,7 @@ search_discoveries(db, args, deadline=None) -> (rows, state)
 get_discovery(db, source_id, edition_id=None, page=None, limit=100) -> record
 ```
 
-`search_discoveries` accepts `query` or `term`, `page_size` or `limit`, `offset`, and source, edition, kind, language and status filters. It returns bounded rows with stable discovery ID, source and edition identity, source digest, physical page or row locator, status provenance, score, match explanation and bounded excerpt. The state reports index status, count, `has_more`, offset and outcome. `get_discovery` requires an edition when a source ID has multiple editions and returns bounded JSON-safe evidence. Both helpers use the caller's connection and perform no writes.
+`search_discoveries` accepts `query` or `term`, `page_size` or `limit`, `offset`, and source, edition, kind, language and status filters. Its ranked and count queries start from FTS5 matches, then join record rows by row ID before applying metadata filters. It also resolves an exact `disc:` plus 64-character lowercase hexadecimal discovery ID. It returns bounded rows with stable discovery ID, source and edition identity, source digest, physical page or row locator, status provenance, score, match explanation and bounded excerpt. The state reports index status, count, `has_more`, offset and outcome. `get_discovery` requires an edition when a source ID has multiple editions and returns bounded JSON-safe evidence. Both helpers use the caller's connection and perform no writes.
 
 The index stores extracted search text and acquisition metadata in the canonical SQLite database. It never writes the original source files, duplicates canonical facts or runs OCR. Operators refresh it only through the explicit offline import command.
 
