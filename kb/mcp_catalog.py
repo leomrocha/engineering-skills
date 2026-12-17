@@ -71,7 +71,7 @@ SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
     'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search.',
-                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types source_id edition_id source_kind discovery_status text_status', ''),
+                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},

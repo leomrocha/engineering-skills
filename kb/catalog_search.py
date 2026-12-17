@@ -102,6 +102,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
 
     if 'page_size' in args:
         return search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+    if args.get('annotation_filters'):
+        raise ValueError('structured annotation filters require page_size')
     if args.get('mode') in {'semantic','hybrid'}:
         raise ValueError('semantic and hybrid modes require page_size')
     if args.get('sources'):
@@ -120,6 +122,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
 
 def add_media_matches(result,databases,catalog,args):
     """Append indexed reference-only media metadata to ordinary local search results."""
+    if args.get('annotation_filters'):
+        return result
     selected=set(args.get('sources') or catalog)
     requested=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     if requested is not None and 'media' not in requested:
@@ -186,7 +190,7 @@ def media_record(db,identifier):
 
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Search with a bounded page, then hydrate and expand only that page."""
-    from search_index import MAX_PAGE, bounded_fallback, search as indexed_search
+    from search_index import MAX_PAGE, bounded_fallback, search as indexed_search, validate_annotation_filters
 
     page_size=args['page_size'];offset=args.get('offset',0)
     if type(page_size) is not int or not 1<=page_size<=100:
@@ -202,6 +206,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
     if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media','discovery'} for kind in requested_kinds):
         raise ValueError('unsupported search kind')
+    annotation_filters=validate_annotation_filters(args.get('annotation_filters',{}))
+    if annotation_filters and requested_kinds and 'fact' not in requested_kinds:
+        raise ValueError('structured annotation filters require fact records')
     language=args.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
             not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
@@ -221,6 +228,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         rows,index_state=indexed_search(db,alias,local_args,deadline)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
             cause=index_state.get('index','unavailable')
+            if local_args.get('annotation_filters'):
+                return [],dict(kb=alias,index=cause,outcome='incomplete',count=0,has_more=False,
+                               reason='structured annotation filters require a ready search index')
             rows,fallback_state=bounded_fallback(db,alias,local_args,deadline,cap=per_source)
             fallback_reason=fallback_state.get('reason')
             fallback_state['index_cause']=cause
@@ -256,6 +266,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
                                      reason='discovery records are unavailable for this source')
                 index_states.append('unavailable');more_flags.append(False);index_outcomes.append('incomplete')
+            elif discovery_requested and args.get('annotation_filters'):
+                discovery_state=dict(index='annotation-filter-unsupported',outcome='incomplete',count=0,has_more=False,
+                                     reason='structured annotation filters apply to fact records')
+                index_states.append('annotation-filter-unsupported');more_flags.append(False);index_outcomes.append('incomplete')
             elif discovery_requested and mode != 'semantic':
                 from discovery import search_discoveries
                 query_args={key:args[key] for key in ('source_id','edition_id','source_kind','language',
@@ -323,7 +337,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                      reason='discovery search uses lexical modes')
                 index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
             private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
-            if private_requested and mode=='semantic':
+            if private_requested and local_args.get('annotation_filters'):
+                index_states.append('private-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
+            elif private_requested and mode=='semantic':
                 index_states.append('private-semantic-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             elif private_requested and (args.get('language') or args.get('subject')):
                 index_states.append('private-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
@@ -339,6 +355,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                  matches=['bounded-private-scan'],fields={'title':'','body':'','alias':'','subject':''})
                             for r in found_private[:per_source])
                 index_states.append('bounded-private-scan');more_flags.append(private_more);index_outcomes.append('complete')
+            if args.get('annotation_filters') and 'media_record' in info.get('tools',[]):
+                index_states.append('media-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             if mode in {'semantic','hybrid'}:
                 semantic_state=dict(kb=alias,index='semantic-unavailable',count=0,has_more=False,
                                     reason='pretrained semantic encoder unavailable')
@@ -394,6 +412,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 state['reason']='private record content uses a bounded read-only scan'
             if 'private-filter-unsupported' in index_states:
                 state['reason']='language and subject filters are unavailable for private records'
+            if 'private-annotation-filter-unsupported' in index_states:
+                state['reason']='structured annotation filters are unavailable for private records'
+            if 'annotation-filter-unsupported' in index_states or 'media-annotation-filter-unsupported' in index_states:
+                state['reason']='structured annotation filters apply to fact records'
             if 'private-semantic-unsupported' in index_states:
                 state['reason']='private record content does not support semantic retrieval'
             if 'semantic-unavailable' in index_states:
