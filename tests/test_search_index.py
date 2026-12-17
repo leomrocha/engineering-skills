@@ -424,6 +424,8 @@ class SearchIndexTests(unittest.TestCase):
             search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'quantity_name':'width','minimum':25}})
         with self.assertRaisesRegex(ValueError,'unsupported annotation filter'):
             search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'private_note':'x'}})
+        with self.assertRaisesRegex(ValueError,'unsupported annotation status'):
+            search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'status':'invented'}})
         rows,_=search(self.db,'fixture',{'term':'*','mode':'wildcard','page_size':10,
             'annotation_filters':{'verification_status':'verified'}})
         self.assertEqual(rows,[])

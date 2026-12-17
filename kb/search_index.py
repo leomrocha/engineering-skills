@@ -19,6 +19,7 @@ MAX_PAGE = 500
 MAX_TYPO_CANDIDATES = 500
 KINDS = {"statement", "passage", "fact", "resource", "media"}
 FIELDS = ("identifier", "title", "body", "alias", "subject")
+ANNOTATION_STATUSES = {'source_reported','measured','calculated','assumed','verified','unresolved','unknown'}
 
 
 def _normalize(value: str) -> str:
@@ -401,6 +402,8 @@ def validate_annotation_filters(value):
     text_keys={'quantity_name','unit','status','verification_status','figure_role','figure_type','axis','source_scope','evidence_role'}
     if any(not isinstance(value.get(key),str) or not value[key].strip() for key in text_keys if key in value):
         raise ValueError('annotation text filters must be nonempty strings')
+    if any(value[key] not in ANNOTATION_STATUSES for key in ('status','verification_status') if key in value):
+        raise ValueError('unsupported annotation status')
     import math
     for key in ('minimum','maximum'):
         bound=value.get(key)
