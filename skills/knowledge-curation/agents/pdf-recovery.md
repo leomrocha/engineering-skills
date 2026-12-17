@@ -15,8 +15,12 @@ Terms:
 
 The coordinator gives you one JSON object with these keys:
 
+Read the recovery PDF pages directly or use an OCR reader that is already available as an aid. Direct transcription and OCR-assisted reading use the same output format and recovery validation. Check OCR text and locations against the page image before submitting. OCR is optional.
+
 - `source_id`: identifier of the source.
-- `outputs`: one entry per gap, with the keys `failed_page` (a failed page) or `overlap_pages` (the pages of an overlap), `window_file` (path of the recovery window file, or `null` after a failed cut, with `cut_defects`), `start_page` and `end_page` (pages of the source PDF), `window_pages` (the gap pages, counted in the window file), `page_sizes` (`[width, height]` in PDF points of each page of the window file, page 1 first), `before` and `after` (path of a copy, or `null`).
+- `outputs`: one entry per gap, with the keys `failed_page` (a failed page) or `overlap_pages` (the pages of an overlap), `window_file` (path of the recovery window file, or `null` after a failed cut, with `cut_defects`), `start_page` and `end_page` (pages of the source PDF), `window_pages` (the gap pages, counted in the window file), `page_sizes` (`[width, height]` in PDF points of each page of the window file, page 1 first), `page_boxes` (original page `CropBox` and `MediaBox`, each `[left, bottom, right, top]` in PDF user-space points, page 1 first), `before` and `after` (path of a copy, or `null`).
+
+Use the visible CropBox top-left as `(0, 0)` for every `TOPLEFT` bounding box. Coordinates increase rightward for `x` and downward for `y`; `page_sizes` gives the visible CropBox width and height. When measuring in original PDF user-space coordinates, convert `x` to `x - crop_left` and `y` to `crop_top - y`.
 - `dropped`: `{copy path: {"texts" | "tables" | "pictures": [index in the copy]}}`: the copy items that the code stitch removed from the document.
 - `overlaps`: `[{window_file, before, after, pages, dropped, resolved}]`: each overlap of the code stitch on the pages of a window file; `pages` count in the window file.
 - `failed_pages`: `[{sequence, page, defects, text}]`: `page` counts in the source PDF; `text` holds the page text that pypdfium2 read.

@@ -28,7 +28,7 @@ TURTLE = ('@prefix owl: <http://www.w3.org/2002/07/owl#> .\n@prefix dcterms: <ht
           '  owl:versionInfo "3.0" .\n')
 
 
-def make_pdf(path, pages, outline=(), title="Test PDF"):
+def make_pdf(path, pages, outline=(), title="Test PDF", crop_boxes=None):
     """Write a PDF file without a PDF library. pages: [(width, height, text)]. outline: [(title, page, children)];
     children has the same form."""
     objects = []
@@ -44,12 +44,13 @@ def make_pdf(path, pages, outline=(), title="Test PDF"):
     put(font, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     put(info, f"<< /Title ({title}) /Author (Org P) >>")
     page_refs = []
-    for width, height, text in pages:
+    for page_index, (width, height, text) in enumerate(pages):
         stream = f"BT /F1 12 Tf 72 {height - 72} Td ({text}) Tj ET".encode("latin-1")
         content = new()
         put(content, b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
         page = new()
-        put(page, f"<< /Type /Page /Parent {root} 0 R /MediaBox [0 0 {width} {height}] "
+        crop = f"/CropBox [{' '.join(str(value) for value in crop_boxes[page_index])}] " if crop_boxes else ""
+        put(page, f"<< /Type /Page /Parent {root} 0 R /MediaBox [0 0 {width} {height}] {crop}"
                   f"/Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>")
         page_refs.append(page)
     put(root, f"<< /Type /Pages /Kids [{' '.join(f'{n} 0 R' for n in page_refs)}] /Count {len(page_refs)} >>")
@@ -326,6 +327,8 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(record["bytes"], pdf.stat().st_size)
         self.assertEqual(record["pages"], 3)
         self.assertEqual(record["page_sizes"], [[612.0, 792.0], [612.0, 792.0], [400.0, 600.0]])
+        self.assertEqual(record["page_boxes"][0], {"crop_box": [0.0, 0.0, 612.0, 792.0],
+                                                    "media_box": [0.0, 0.0, 612.0, 792.0]})
         self.assertEqual(record["outline"], [{"title": "Chapter 1", "level": 1, "page": 1},
                                              {"title": "Part 1.1", "level": 2, "page": 2},
                                              {"title": "Chapter 2", "level": 1, "page": 3}])
@@ -339,6 +342,26 @@ class ExtractTest(unittest.TestCase):
         scan = {e["id"]: e for e in manifest["files"]}["scan"]["pdf"]
         self.assertEqual((scan["pages"], scan["page_sizes"][0], scan["outline"]), (3, [425.0, 550.0], []))
         self.assertFalse((out / "ocr").exists())
+
+    def test_pdf_window_contract_carries_nonzero_inset_cropbox_frame(self):
+        listing, out = make_sources(self.tmp)
+        pdf = self.tmp / "src" / "inset.pdf"
+        make_pdf(pdf, [(612.283, 858.898, "Inset page")], crop_boxes=[[8.504, 8.504, 603.779, 850.394]])
+        acquire.write_source_list(listing, [dict(id="inset", path="src/inset.pdf")])
+        manifest = extract.main(listing, out)
+        page = manifest["files"][0]["pdf"]
+        self.assertEqual(page["page_boxes"][0]["crop_box"], [8.504, 8.504, 603.779, 850.394])
+        extract.plan(out)
+        window = extract.open_windows(out)[0]
+        self.assertEqual(window["page_boxes"], page["page_boxes"])
+        self.assertEqual(window["page_sizes"], [[595.275, 841.89]])
+        import pypdfium2
+        cropped = pypdfium2.PdfDocument(window["window_file"])
+        try:
+            self.assertEqual([round(float(value), 3) for value in cropped[0].get_cropbox()],
+                             [8.504, 8.504, 603.779, 850.394])
+        finally:
+            cropped.close()
 
     def test_pdf_metadata_resolves_parent_components_before_window_paths(self):
         source_dir = self.tmp / "inputs"
@@ -387,7 +410,8 @@ class ExtractTest(unittest.TestCase):
                                     "window_file": str(out / "pdf" / "p" / "windows" / "000001-000004_p.pdf"),
                                     "output": str(out / "pdf" / "p" / "1-1-1.json"),
                                     "prompt": "skills/knowledge-curation/agents/pdf.md",
-                                    "sequence_end_page": None, "page_sizes": [[612.0, 792.0]] * 4}])
+                                    "sequence_end_page": None, "page_sizes": [[612.0, 792.0]] * 4,
+                                    "page_boxes": [None] * 4}])
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4, [{"title": "A", "level": 1, "page": 1},
                                                           {"title": "B", "level": 1, "page": 8}])
         self.assertEqual([(w["sequence"], w["start_page"], w["end_page"]) for w in extract.next_windows(out, 4)],
@@ -612,7 +636,8 @@ class ExtractTest(unittest.TestCase):
         before = out / "pdf" / "p" / "windows" / "000001-000003_p.1.before.json"
         self.assertEqual(recovery["outputs"], [{"failed_page": 2, "before": str(before), "after": None,
                                                 "window_file": str(window_file), "start_page": 1, "end_page": 3,
-                                                "window_pages": [2], "page_sizes": [[612.0, 792.0]] * 3}])
+                                                "window_pages": [2], "page_sizes": [[612.0, 792.0]] * 3,
+                                                "page_boxes": [None] * 3}])
         self.assertNotIn("pdf", recovery)
         self.assertNotIn("stitch", recovery)
         self.assertNotIn(str(pdf), json.dumps(recovery))
@@ -707,7 +732,8 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(recovery["outputs"], [{"overlap_pages": [2], "before": before, "after": after,
                                                 "window_file": str(window_file),
                                                 "start_page": 1, "end_page": 3, "window_pages": [2],
-                                                "page_sizes": [[612.0, 792.0]] * 3}])
+                                                "page_sizes": [[612.0, 792.0]] * 3,
+                                                "page_boxes": [None] * 3}])
         self.assertEqual(recovery["overlaps"], [{"window_file": str(window_file), "before": before, "after": after,
                                                  "pages": [2], "dropped": 0, "resolved": False}])
         self.assertEqual(recovery["dropped"], {})
@@ -750,7 +776,7 @@ class ExtractTest(unittest.TestCase):
         [side] = recovery["outputs"]
         self.assertEqual(side, {"failed_page": 7, "before": str(before_copy), "after": str(after_copy),
                                 "window_file": str(window_file), "start_page": 6, "end_page": 8,
-                                "window_pages": [2], "page_sizes": sizes[5:8]})
+                                "window_pages": [2], "page_sizes": sizes[5:8], "page_boxes": [None] * 3})
         # the input holds no path of the original PDF and no path of stitch.json
         for text in (json.dumps(recovery), before_copy.read_text(), after_copy.read_text()):
             self.assertNotIn(str(pdf), text)

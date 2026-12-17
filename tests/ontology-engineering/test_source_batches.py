@@ -90,8 +90,9 @@ class SourceBatchTest(unittest.TestCase):
 
     def complete_pdf(self, batch, state):
         for window in state['pdf_windows']:
-            items = [test_extract.text_item(f'Page {page} body.', page)
-                     for page in range(window['start_page'], window['end_page'] + 1)]
+            items = [item for page in range(window['start_page'], window['end_page'] + 1)
+                     for item in (test_extract.text_item(f'Page {page} heading', page, 'section_header'),
+                                  test_extract.text_item(f'Page {page} body.', page))]
             test_extract.write_output(window, items,
                                       {'page': window['end_page'], 'text': f'Page {window["end_page"]} body.'},
                                       sequence_end=True)
@@ -299,6 +300,34 @@ class SourceBatchTest(unittest.TestCase):
         finally:
             db.close()
 
+    def test_same_page_pdf_continuation_keeps_each_accepted_output_immutable(self):
+        batch, state = self.prepare_pdf('1-2')
+        first = state['pdf_windows'][0]
+        test_extract.write_output(first, [test_extract.text_item('Fixture title', 1, 'title'),
+                                          test_extract.text_item('First abstract sentence.', 1)],
+                                  {'page': 1, 'text': 'First abstract sentence.'})
+        next_state = load_sources.advance_batch_pdf(batch)
+        self.assertEqual(len(next_state['pdf_windows']), 1)
+        continuation = next_state['pdf_windows'][0]
+        self.assertIsNotNone(continuation['start'])
+        self.assertNotEqual(Path(first['output']).resolve(), Path(continuation['output']).resolve())
+        self.assertTrue(Path(first['output']).is_file())
+        first_bytes = Path(first['output']).read_bytes()
+        test_extract.write_output(continuation,
+                                  [test_extract.text_item('Continuation sentence.', 1),
+                                   test_extract.text_item('Page two body.', 2)],
+                                  {'page': 2, 'text': 'Page two body.'}, sequence_end=True)
+        prepared = load_sources.advance_batch_pdf(batch)
+        self.assertEqual(prepared['status'], 'prepared', json.dumps(prepared, ensure_ascii=False))
+        self.assertGreater(prepared['span_count'], 0)
+        self.assertEqual(Path(first['output']).read_bytes(), first_bytes)
+        manifest = json.loads((batch / 'out' / 'manifest.json').read_text(encoding='utf-8'))
+        docling = json.loads((batch / 'out' / manifest['files'][0]['docling']).read_text(encoding='utf-8'))
+        text = ' '.join(item.get('text', '') for item in docling['texts'])
+        self.assertIn('Fixture title', text)
+        self.assertIn('First abstract sentence.', text)
+        self.assertIn('Continuation sentence.', text)
+
     def test_manual_page_passage_imports_with_selected_source_and_rejects_bad_retries(self):
         batch, state = self.prepare_pdf('33-36', page_count=36)
         prepared = self.complete_pdf(batch, state)
@@ -398,6 +427,150 @@ class SourceBatchTest(unittest.TestCase):
         for page in (3, 4):
             self.assertEqual(after[page], stable[page])
         self.assertEqual({item['page'] for item in expanded['spans']}, {1, 2, 3, 4, 5})
+
+    def test_selected_pdf_span_change_appends_a_new_identity_and_retains_prior_evidence(self):
+        batch, state = self.prepare_pdf('2-3')
+        self.complete_pdf(batch, state)
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        initial = json.loads(span_path.read_text(encoding='utf-8'))
+        prior = next((item for item in initial['spans'] if item.get('page') == 2), None)
+        self.assertIsNotNone(prior, json.dumps(initial['spans'], ensure_ascii=False))
+        manifest_path = batch / 'out' / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        docling_path = batch / 'out' / manifest['files'][0]['docling']
+        document = json.loads(docling_path.read_text(encoding='utf-8'))
+        page_two = next(item for item in document['texts'] if item['text'] == 'Page 2 body.')
+        page_two['text'] = 'Page 2 body with continuation.'
+        docling_path.write_text(json.dumps(document), encoding='utf-8')
+        manifest['files'][0]['docling_sha256'] = acquire.sha256_file(docling_path)
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+
+        load_sources.write_spans(batch / 'out')
+        updated = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        self.assertIn(prior, updated)
+        revised = [item for item in updated if item['page'] == 2 and item['span_sha256'] != prior['span_sha256']]
+        self.assertEqual(len(revised), 1)
+        self.assertNotEqual(revised[0]['passage_id'], prior['passage_id'])
+        span_map = json.loads((batch / 'out' / 'spans' / 'maps' / 'pdf-fixture.json').read_text(encoding='utf-8'))
+        self.assertEqual(span_map[revised[0]['key']], revised[0]['passage_id'])
+        self.assertEqual(prior['document_sha256'], initial['text_sha256'])
+        self.assertEqual(revised[0]['document_sha256'], manifest['files'][0]['docling_sha256'])
+        self.assertGreater(len(updated), len(initial['spans']))
+
+    def test_selected_pdf_repeated_equal_spans_keep_distinct_page_local_ids(self):
+        batch, state = self.prepare_pdf('1-1')
+        window = state['pdf_windows'][0]
+        repeated = [test_extract.text_item('Repeated heading', 1, 'section_header', top=30),
+                    test_extract.text_item('Same body.', 1, top=50),
+                    test_extract.text_item('Repeated heading', 1, 'section_header', top=90),
+                    test_extract.text_item('Same body.', 1, top=110)]
+        test_extract.write_output(window, repeated, {'page': 1, 'text': 'Same body.'}, sequence_end=True)
+        self.assertEqual(load_sources.advance_batch_pdf(batch)['status'], 'prepared')
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        initial = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        duplicates = [item for item in initial if item['page'] == 1 and item['span_sha256'] ==
+                      next(span['span_sha256'] for span in initial if span['page'] == 1)]
+        self.assertEqual(len(duplicates), 2)
+        self.assertNotEqual(duplicates[0]['passage_id'], duplicates[1]['passage_id'])
+
+        load_sources.write_spans(batch / 'out')
+        refreshed = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        refreshed_ids = [item['passage_id'] for item in refreshed if item['span_sha256'] == duplicates[0]['span_sha256']]
+        self.assertEqual(refreshed_ids, [item['passage_id'] for item in duplicates])
+
+    def test_selected_pdf_span_offsets_refresh_when_earlier_pages_are_added(self):
+        batch, state = self.prepare_pdf('2-3')
+        self.complete_pdf(batch, state)
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        initial = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        old_page_two = next((item for item in initial if item.get('page') == 2), None)
+        self.assertIsNotNone(old_page_two, json.dumps(initial, ensure_ascii=False))
+        extended = load_sources.extend_batch_pdf(batch, '1-3')
+        self.complete_pdf(batch, extended)
+        updated = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        current_page_two = next(item for item in updated if item['passage_id'] == old_page_two['passage_id'])
+        self.assertEqual(current_page_two['span_sha256'], old_page_two['span_sha256'])
+        self.assertGreater(current_page_two['norm_first_line'], old_page_two['norm_first_line'])
+
+    def test_selected_pdf_front_matter_refresh_preserves_identity_and_source_binding(self):
+        batch, state = self.prepare_pdf('1-1')
+        window = state['pdf_windows'][0]
+        texts = [test_extract.text_item('Opening body.', 1),
+                 test_extract.text_item('Section heading', 1, 'section_header', top=80),
+                 test_extract.text_item('Section body.', 1, top=110)]
+        test_extract.write_output(window, texts, {'page': 1, 'text': 'Section body.'}, sequence_end=True)
+        self.assertEqual(load_sources.advance_batch_pdf(batch)['status'], 'prepared')
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        initial = json.loads(span_path.read_text(encoding='utf-8'))
+        front = next(item for item in initial['spans'] if item.get('page') is None)
+        load_sources.write_spans(batch / 'out')
+        repeated = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        self.assertEqual(len([item for item in repeated if item['passage_id'] == front['passage_id']]), 1)
+
+        manifest_path = batch / 'out' / 'manifest.json'
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        docling_path = batch / 'out' / manifest['files'][0]['docling']
+        document = json.loads(docling_path.read_text(encoding='utf-8'))
+        opening = next(item for item in document['texts'] if item['text'] == 'Opening body.')
+        opening['text'] = 'Opening body revised.'
+        docling_path.write_text(json.dumps(document), encoding='utf-8')
+        manifest['files'][0]['docling_sha256'] = acquire.sha256_file(docling_path)
+        manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+        load_sources.write_spans(batch / 'out')
+        updated_record = json.loads(span_path.read_text(encoding='utf-8'))
+        updated = updated_record['spans']
+        self.assertIn(front, updated)
+        current_front = next(item for item in updated if item.get('page') is None and
+                             item['span_sha256'] != front['span_sha256'])
+        self.assertNotEqual(current_front['passage_id'], front['passage_id'])
+        current_map = json.loads((batch / 'out' / 'spans' / 'maps' / 'pdf-fixture.json').read_text(encoding='utf-8'))
+        self.assertEqual(current_map[current_front['key']], current_front['passage_id'])
+        self.assertEqual(updated_record['source_sha256'], manifest['files'][0]['source_sha256'])
+        changed = json.loads(span_path.read_text(encoding='utf-8'))
+        changed['source_sha256'] = '0' * 64
+        span_path.write_text(json.dumps(changed), encoding='utf-8')
+        corrupt_bytes = span_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'different source digest'):
+            load_sources.write_spans(batch / 'out')
+        self.assertEqual(span_path.read_bytes(), corrupt_bytes)
+
+    def test_page_boundary_passage_history_imports_and_retries_without_duplicates(self):
+        batch, state = self.prepare_pdf('2-2')
+        first = state['pdf_windows'][0]
+        test_extract.write_output(first, [test_extract.text_item('Page two heading', 2, 'section_header'),
+                                          test_extract.text_item('Page two body.', 2)],
+                                  {'page': 2, 'text': 'Page two body.'}, sequence_end=True)
+        prepared = load_sources.advance_batch_pdf(batch)
+        span_path = next((batch / 'out' / 'spans').glob('*.spans.json'))
+        first_spans = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        prior = next(item for item in first_spans if item.get('page') == 2)
+
+        extended = load_sources.extend_batch_pdf(batch, '2-3')
+        [third] = extended['pdf_windows']
+        third_texts = [test_extract.text_item('Continued section text.', 3),
+                       test_extract.text_item('Page three heading', 3, 'section_header', top=80),
+                       test_extract.text_item('Page three body.', 3, top=110)]
+        test_extract.write_output(third, third_texts, {'page': 3, 'text': 'Page three body.'}, sequence_end=True)
+        prepared = load_sources.advance_batch_pdf(batch)
+        self.assertEqual(prepared['status'], 'prepared')
+        all_spans = json.loads(span_path.read_text(encoding='utf-8'))['spans']
+        self.assertTrue(any(item['passage_id'] == prior['passage_id'] and
+                            item['span_sha256'] == prior['span_sha256'] for item in all_spans))
+        revised = [item for item in all_spans if item.get('page') == 2 and item['passage_id'] != prior['passage_id']]
+        self.assertTrue(revised)
+        old_fact = dict(triple=['ex:Boundary', 'ex:reportedValue', 'retained citation'], object_kind='literal',
+                        language='en', passage_id=prior['passage_id'])
+        (batch / 'records.json').write_text(json.dumps({'facts': [old_fact]}), encoding='utf-8')
+        load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        first_snapshot = self.snapshot()
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        self.assertEqual(self.snapshot(), first_snapshot)
+        with sqlite3.connect(self.db) as db:
+            self.assertTrue(db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
+                                       (prior['passage_id'],)).fetchone())
+            self.assertTrue(db.execute('SELECT 1 FROM kb_fact WHERE subject=? AND passage_id=?',
+                                       ('ex:Boundary', prior['passage_id'])).fetchone())
 
     def test_selected_pdf_batch_can_be_ready_with_explicit_partial_coverage(self):
         batch, state = self.prepare_pdf('3-4')
