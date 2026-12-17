@@ -88,10 +88,12 @@ List of points `{"page": P, "description": "..."}`. One point per region that yo
 11. **Common item fields**
 
 - `label` (always present): see item 13 of this list.
-- `prov` (always present, at least one entry): `{"page_no": P, "bbox": {"l": L, "t": T, "r": R, "b": B, "coord_origin": "TOPLEFT"}, "charspan": [S, E]}`. One entry per page of the item, in page order.
-- `page_no`: window page number.
-- `bbox`: PDF points of the page `page_no`. `l` and `r` count from the left edge, `t` and `b` from the top edge. `0 <= l < r <= width`, `0 <= t < b <= height`, with `[width, height]` = `page_sizes[page_no - 1]`. When you measure on a page image, multiply the pixel values by `width / image width`.
-- `charspan`: `[0, len(text)]` for a text item on one page; the character range of `text` on each page for a text item on two pages; `[0, 0]` for a table or a picture.
+- `prov` (always present, at least one entry): a list with one entry per page of the item, in page order. Put these three fields inside each entry:
+  - `page_no`: window page number.
+  - `bbox`: `{"l": L, "t": T, "r": R, "b": B, "coord_origin": "TOPLEFT"}` in PDF points for `page_no`. `l` and `r` count from the left edge, `t` and `b` count from the top edge. `0 <= l < r <= width`, `0 <= t < b <= height`, with `[width, height]` = `page_sizes[page_no - 1]`. When you measure on a page image, multiply the pixel values by `width / image width`.
+  - `charspan`: `[0, len(text)]` for a text item on one page; the character range of `text` on each page for a text item on two pages; `[0, 0]` for a table or a picture.
+- Put `page_no`, `bbox`, and `charspan` inside each `prov[]` entry. Do not put these keys at item root; strict `DoclingDocument` validation rejects them as extra item fields.
+- Example: `{"prov": [{"page_no": 1, "bbox": {"l": 60, "t": 70, "r": 300, "b": 90, "coord_origin": "TOPLEFT"}, "charspan": [0, 12]}]}`.
 - `content_layer`: `"furniture"` for a page header or a page footer (running title, page number). Omit the key for a body item.
 - `captions` (tables, pictures, `code`): `[{"$ref": "#/texts/N"}]`, `N` the index in `texts` of a `caption` item.
 - Keys to omit: `self_ref`, `parent`, `children` (the code sets them), and each key outside the model of the item. A `meta` key outside the model has the form `namespace__name`.

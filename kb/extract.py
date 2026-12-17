@@ -2223,7 +2223,18 @@ def check_items(data):
             try:
                 parsed = model.model_validate(dict(item, self_ref=f"#/{kind}/{index}"))
             except ValidationError as error:
-                defects.append(f"{where}: no valid {model.__name__}: {' '.join(str(error).split())[:300]}")
+                details = []
+                for detail in error.errors():
+                    path = where
+                    for part in detail.get("loc", ()):
+                        path += f"[{part}]" if isinstance(part, int) else f".{part}"
+                    message = detail.get("msg", "invalid value")
+                    location = detail.get("loc", ())
+                    if detail.get("type") == "extra_forbidden" and len(location) == 1 \
+                            and location[0] in {"page_no", "bbox", "charspan"}:
+                        message += f" (put at {where}.prov[].{location[0]})"
+                    details.append(f"{path}: {message}")
+                defects.append(f"{where}: no valid {model.__name__}: {'; '.join(details)}"[:500])
                 continue
             if not parsed.prov:
                 defects.append(f"{where}: no prov")

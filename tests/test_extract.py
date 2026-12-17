@@ -452,6 +452,38 @@ class ExtractTest(unittest.TestCase):
         write_output(window, texts, end, empty_pages=[2])
         self.assertEqual(extract.check_output(window), [])
 
+    def test_pdf_handoff_prompt_and_docling_provenance_fields(self):
+        out = self.tmp / "out"
+        pdf = self.tmp / "p.pdf"
+        make_pdf(pdf, [(612, 792, "A.")])
+        write_pdf_state(out, pdf, 1, 1)
+        window = extract.next_windows(out)[0]
+
+        prompt = Path(window["prompt"])
+        if not prompt.is_absolute():
+            prompt = ROOT / prompt
+        content = prompt.read_text()
+        common_fields = content.split("11. **Common item fields**", 1)[1].split(
+            "12. **Text item fields**", 1)[0]
+        self.assertIn("Put these three fields inside each entry", common_fields)
+        for field in ("page_no", "bbox", "charspan"):
+            self.assertRegex(common_fields, rf"(?m)^  - `{field}`:")
+        self.assertIn("Do not put these keys at item root", common_fields)
+        self.assertIn("strict `DoclingDocument` validation rejects them as extra item fields", common_fields)
+
+        write_output(window, [text_item("A.", 1)], {"page": 1, "text": "A."}, sequence_end=True)
+        self.assertEqual(extract.check_output(window), [])
+
+        for field, value in (("page_no", 1), ("bbox", prov(1)[0]["bbox"]), ("charspan", [0, 2])):
+            with self.subTest(root_field=field):
+                data = write_output(window, [text_item("A.", 1)], {"page": 1, "text": "A."}, sequence_end=True)
+                data["texts"][0][field] = value
+                Path(window["output"]).write_text(json.dumps(data))
+                diagnostics = extract.check_output(window)
+                self.assertEqual(len(diagnostics), 1)
+                self.assertIn(f"texts[0].{field}: Extra inputs are not permitted", diagnostics[0])
+                self.assertIn(f"put at texts[0].prov[].{field}", diagnostics[0])
+
     def test_record_result_retry_and_failed_start_page(self):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4)
