@@ -46,6 +46,16 @@ For interactive search, pass `page_size` from 1 to 100. Pass `offset` from 0 to 
 
 Read `sources` in every reply. `index: ready` and `indexes: ["ready"]` mean the FTS5 sidecar matched its source fingerprint. If indexed lookup cannot run, `search_kbs` reports `index: bounded-readonly-fallback` and `index_cause: missing`, `stale` or `unavailable`; its `reason` names that cause. The fallback obeys the request deadline and result cap. An interrupted or timed-out operation reports an incomplete source outcome. Keep the returned status and reason with the result. Narrow to a selected alias or retry after authorized index maintenance when a fallback reaches its time or result bound. Never report an incomplete reply as a complete search.
 
+For source-backed fact filters, pass `annotation_filters` with `page_size` to `search_kbs`. Supported keys are `quantity_name`, `unit`, `minimum`, `maximum`, quantity `status`, fact `verification_status`, `figure_role`, `figure_type`, `axis`, `source_scope`, `evidence_role` and `unresolved`. Both status fields accept `source_reported`, `measured`, `calculated`, `assumed`, `verified`, `unresolved` and `unknown`. A numeric bound requires an explicit case-sensitive `unit` and applies to one stored quantity; quantity status does not set fact verification status. A legacy numeric value remains unnamed and enters the index only with an explicit fact unit. Use an empty `term` for filter-only searches. The API requires a fact result kind when `kinds` is specified and rejects unknown filter keys. The browser search form exposes quantity name, unit, bounds, both status fields, figure role/type and unresolved controls; direct bounded API calls also support axis, source scope and evidence role.
+
+Annotation filters require sidecar version 6. A missing, stale or unavailable sidecar returns no structured-filter matches and an incomplete source status. After the source writer commits, run the offline sidecar refresh:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/search_index.py build --db "$KB_PATH"
+```
+
+The builder opens the KB read-only and writes only the cache sidecar under `$XDG_CACHE_HOME/engineering-skills/kb-search/` or `$HOME/.cache/engineering-skills/kb-search/`. Re-run the query and retain its per-source index status and overall outcome. MCP and HTTP readers never build or refresh the sidecar.
+
 Search indexes source-backed `term_alias` labels, subject names and aliases, ontology lexical forms, media metadata and segment text. A returned fact can include `object_entity.canonical_forms` and `object_entity.aliases` with language, form type and passage or reference evidence. Public fact annotations can include literal printed values and uncertainty or punctuation fields. Preserve their exact strings and cited passage IDs; an alias or annotation does not replace the source record. Resolve the result through `passage_source`, `statement_source` or `media_record` with the same KB alias.
 
 Build or refresh a sidecar only as an explicit offline operation, never from MCP or HTTP server code:
