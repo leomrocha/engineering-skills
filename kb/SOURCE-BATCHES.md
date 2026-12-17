@@ -26,6 +26,15 @@
 
    The command applies the existing output checks, retries a failed window, advances each sequence, creates the next temporary windows, runs stitch and recovery, assembles the DoclingDocument, and writes passage spans. Repeat the handoff for returned `pdf_windows` or `pdf_recovery` until the batch reports `status: prepared` and `phase: prepared`. Output files and progress remain inside the worker batch directory, so workers use separate window, recovery, and extraction paths. Re-running `advance-batch-pdf` resumes from recorded PDF progress. The command writes no database.
 
+   If `advance-batch-pdf` returns `pdf_recovery_errors`, the command leaves a readable `prepared` batch with its partial coverage and returns `pdf_recovery_retry: retry-batch-pdf-recovery`. Keep the recovery JSON and correct its window references using the current `pdf_recovery` handoff. Then run:
+
+   ```sh
+   uv run --offline --no-sync python kb/build.py retry-batch-pdf-recovery \
+     --batch path/to/batches/SOURCE_ID
+   ```
+
+   The retry accepts a waiting batch or a `prepared` batch that has not been marked ready, when its recovery check recorded defects. It rebuilds recovery windows and before/after context copies from accepted extraction outputs, checks the corrected JSON against current window names, and reruns assembly and spans when validation passes. It reads the same `recovery.json` path and preserves `records.json` and `media.jsonl`. A failed recheck returns `pdf_recovery_errors` and preserves the existing batch phase, status, spans and review entries. A successful recheck removes the prior automatic PDF-gap review entry only when its value matches the previous extraction manifest, then records current gaps and coverage while preserving unrelated review entries.
+
    Review `pdf_coverage` before readiness. `status` is `PARTIAL` when the source has deferred, unreadable, or pending pages and `COMPLETE` when every source page has accepted inspection. `selected` gives the requested physical pages; `inspected` gives accepted window pages; `unreadable` gives pages with unresolved cut or extraction failures; `deferred` gives source pages outside the selection; `pending` gives selected pages without accepted output or a recorded failure. The batch stores the same coverage object in `review.json`.
 
    After the current selection reaches `prepared`, widen it while retaining accepted windows and their passage IDs:

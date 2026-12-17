@@ -1,8 +1,9 @@
 """Build an ontology knowledge base from a source list: run the code steps and stop before each agent step.
 
 Separate workers can prepare one-source batches with `prepare-batch`, advance PDF windows and assembly with
-`advance-batch-pdf`, inspect them read-only with `inspect-batch`, mark reviewed batches with `mark-batch-ready`, and
-import one batch at a time with `import-batch`. See `kb/SOURCE-BATCHES.md`.
+`advance-batch-pdf`, retry corrected PDF recovery with `retry-batch-pdf-recovery`, inspect them read-only with
+`inspect-batch`, mark reviewed batches with `mark-batch-ready`, and import one batch at a time with `import-batch`.
+See `kb/SOURCE-BATCHES.md`.
 
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
@@ -1798,7 +1799,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
 
 
 def main(argv=None):
-    batch_actions = {'prepare-batch', 'inspect-batch', 'advance-batch-pdf', 'extend-batch-pdf',
+    batch_actions = {'prepare-batch', 'inspect-batch', 'advance-batch-pdf', 'retry-batch-pdf-recovery',
+                     'extend-batch-pdf',
                      'mark-batch-ready', 'import-batch'}
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] in batch_actions:
@@ -1869,6 +1871,9 @@ def source_batch_main(argv):
     inspect.add_argument('--batch', type=Path, required=True)
     advance = sub.add_parser('advance-batch-pdf', help='check window outputs and advance PDF extraction or recovery')
     advance.add_argument('--batch', type=Path, required=True)
+    retry_recovery = sub.add_parser('retry-batch-pdf-recovery',
+                                    help='recheck a corrected rejected PDF recovery artifact and resume assembly')
+    retry_recovery.add_argument('--batch', type=Path, required=True)
     extend = sub.add_parser('extend-batch-pdf', help='widen a completed selected PDF page range')
     extend.add_argument('--batch', type=Path, required=True)
     extend.add_argument('--pages', required=True, metavar='START-END')
@@ -1889,6 +1894,8 @@ def source_batch_main(argv):
             result = load_sources.inspect_batch(args.batch)
         elif args.action == 'advance-batch-pdf':
             result = load_sources.advance_batch_pdf(args.batch)
+        elif args.action == 'retry-batch-pdf-recovery':
+            result = load_sources.retry_batch_pdf_recovery(args.batch)
         elif args.action == 'extend-batch-pdf':
             result = load_sources.extend_batch_pdf(args.batch, args.pages)
         elif args.action == 'mark-batch-ready':

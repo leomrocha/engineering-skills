@@ -429,7 +429,14 @@ def inspect_batch(batch):
     _ensure_projection_passages(records, projection_passages)
     annotation_warnings = _annotation_warnings(records)
     coverage = pdf_coverage(out, manifest['source_id']) if pdf_entry and (extract.pdf_folder(out, manifest['source_id']) / 'plan.json').is_file() else None
-    return {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
+    has_catalog_preflight = 'catalog_preflight' in manifest
+    catalog_checks = manifest.get('catalog_preflight', {'passage_ids': [], 'source_statement_ids': []})
+    catalog_required = bool(catalog_checks.get('passage_ids') or catalog_checks.get('source_statement_ids'))
+    catalog_verified = manifest.get('phase') in ('source-loaded', 'records-loaded', 'complete')
+    catalog_status = ('verified' if catalog_verified else
+                      'required_before_import' if catalog_required else
+                      'not_required' if has_catalog_preflight else 'not_recorded')
+    result = {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
             'source_id': manifest['source_id'], 'edition': manifest['edition'],
             'source_sha256': manifest['source_sha256'], 'kb_revision': manifest['kb_revision'],
             'source_register_sha256': manifest['source_register_sha256'],
@@ -440,8 +447,16 @@ def inspect_batch(batch):
                            'pdf_gaps': extracted.get('pdf_gaps')},
             'span_count': span_count, 'records': manifest['records'], 'media_rows': len(media_rows),
             'annotation_warnings': annotation_warnings,
+            'catalog_preflight': {'status': catalog_status, **catalog_checks},
             'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', []),
             'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress, 'pdf_coverage': coverage}
+    rejected_recovery = (pdf_progress or {}).get('recovery') or {}
+    retry_state = manifest.get('pdf_recovery_retry') or {}
+    if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
+            (rejected_recovery.get('defects') or retry_state.get('status') == 'pending')):
+        result['pdf_recovery_errors'] = rejected_recovery['defects']
+        result['pdf_recovery_retry'] = 'retry-batch-pdf-recovery'
+    return result
 
 
 def advance_batch_pdf(batch):
@@ -465,23 +480,31 @@ def advance_batch_pdf(batch):
     progress = extract.read_progress(folder, plan)
     if not all(state['ended'] for state in progress['sequences'].values()):
         return inspect_batch(root)
+    prior_manifest = extract.read_manifest(out)
+    prior_entry = next((entry for entry in prior_manifest['files'] if entry['id'] == source_id), {})
+    prior_gaps = prior_entry.get('pdf_gaps')
     extract.stitch(out, source_id)
     recovery = extract.recovery_input(out, source_id)
     recovered = extract.recovery_state(out, source_id)
     if recovery and recovered is None:
         if Path(recovery['output']).is_file():
             extract.check_recovery(out, source_id)
+            recovered = extract.recovery_state(out, source_id)
         else:
             recovery = extract.open_recovery(out, source_id)
             if recovery:
                 return inspect_batch(root) | {'pdf_recovery': recovery}
+    recovery_defects = recovered.get('defects') if recovery and recovered else None
     gaps = extract.assemble(out, source_id)
-    index = write_spans(out)
+    index = write_spans(out, preserve_pdf_spans=bool(recovery and recovered and not recovery_defects))
     span_count = sum(item.get('span_count', 0) for item in index.values())
     if span_count <= 0:
         raise ValueError('PDF assembly produced no passage spans; batch remains resumable and cannot become ready')
     review_path = root / manifest['review']
     review = json.loads(review_path.read_text(encoding='utf-8'))
+    if recovery and recovered and not recovery_defects and prior_gaps:
+        prior_record = {'source_id': source_id, 'pdf_gaps': prior_gaps}
+        review['evidence_gaps'] = [item for item in review.get('evidence_gaps', []) if item != prior_record]
     if gaps:
         evidence_gaps = review.setdefault('evidence_gaps', [])
         record = {'source_id': source_id, 'pdf_gaps': gaps}
@@ -491,9 +514,58 @@ def advance_batch_pdf(batch):
     _batch_write(review_path, review)
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
+    manifest.pop('pdf_recovery_retry', None)
     manifest['span_index_sha256'] = acquire.sha256_file(out / MAP_INDEX)
     _batch_write(root / 'batch.json', manifest)
-    return inspect_batch(root)
+    result = inspect_batch(root)
+    if recovery_defects:
+        result['pdf_recovery_errors'] = recovery_defects
+        result['pdf_recovery_retry'] = 'retry-batch-pdf-recovery'
+    return result
+
+
+def retry_batch_pdf_recovery(batch):
+    """Rebuild the recovery context and recheck a corrected artifact before a PDF batch becomes ready."""
+    root = _batch_root(batch)
+    manifest = _batch_manifest(root)
+    phase, status = manifest.get('phase'), manifest.get('status')
+    if not ((phase == 'pdf' and status == 'awaiting-pdf') or
+            (phase == 'prepared' and status == 'prepared')):
+        raise ValueError('PDF recovery retry requires a waiting or prepared batch that is not ready')
+    _batch_source(root, manifest)
+    import extract
+    out = root / manifest['out']
+    source_id = manifest['source_id']
+    previous = extract.recovery_state(out, source_id)
+    retry_state = manifest.get('pdf_recovery_retry') or {}
+    if not ((previous and previous.get('defects')) or retry_state.get('status') == 'pending'):
+        raise ValueError('PDF recovery retry requires a rejected recovery artifact')
+    recovery = extract.recovery_input(out, source_id)
+    if recovery is None or not Path(recovery['output']).is_file():
+        raise ValueError('rejected PDF recovery artifact is unavailable')
+    folder = extract.pdf_folder(out, source_id)
+    progress = extract.read_progress(folder, extract.read_json(folder / 'plan.json'))
+    if previous:
+        history = progress.setdefault('recovery_attempts', [])
+        if previous not in history:
+            history.append(previous)
+    progress.pop('recovery_cuts', None)
+    extract.write_json(folder / 'progress.json', progress)
+    manifest['pdf_recovery_retry'] = {'status': 'pending', 'from_phase': phase}
+    _batch_write(root / 'batch.json', manifest)
+    refreshed = extract.open_recovery(out, source_id)
+    if refreshed is None:
+        raise ValueError('PDF recovery input is no longer available')
+    defects = extract.check_recovery(out, source_id)
+    if defects:
+        manifest['pdf_recovery_retry'] = {'status': 'rejected', 'from_phase': phase}
+        _batch_write(root / 'batch.json', manifest)
+        return inspect_batch(root) | {'pdf_recovery_errors': defects}
+    if phase == 'prepared':
+        manifest['status'] = 'awaiting-pdf'
+        manifest['phase'] = 'pdf'
+        _batch_write(root / 'batch.json', manifest)
+    return advance_batch_pdf(root)
 
 
 def extend_batch_pdf(batch, pages):
@@ -759,6 +831,7 @@ def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=Non
     allowed_passages = allowed_passages or set()
     references = {}
     segments = {}
+    catalog_checks = {'passage_ids': set(), 'source_statement_ids': set()}
     tables = ({row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
               if db is not None else set())
     for row in rows:
@@ -779,12 +852,17 @@ def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=Non
         if passage_id is not None:
             if not passage_id.startswith(f'psg:{source_id}:'):
                 raise ValueError('media passage_id must use the selected source prefix')
-            if db is not None and passage_id not in allowed_passages and not db.execute(
-                    'SELECT 1 FROM src_source_passage WHERE passage_id=?', (passage_id,)).fetchone():
-                raise ValueError('media passage_id must identify a stored or prepared source passage')
-        if normalized['source_statement_id'] is not None and db is not None and not db.execute(
-                'SELECT 1 FROM source_statement WHERE statement_id=?', (normalized['source_statement_id'],)).fetchone():
-            raise ValueError('media source_statement_id must identify a stored source statement')
+            if passage_id not in allowed_passages:
+                if db is None:
+                    catalog_checks['passage_ids'].add(passage_id)
+                elif not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (passage_id,)).fetchone():
+                    raise ValueError('media passage_id must identify a stored or prepared source passage')
+        statement_id = normalized['source_statement_id']
+        if statement_id is not None:
+            if db is None:
+                catalog_checks['source_statement_ids'].add(statement_id)
+            elif not db.execute('SELECT 1 FROM source_statement WHERE statement_id=?', (statement_id,)).fetchone():
+                raise ValueError('media source_statement_id must identify a stored source statement')
         for segment in normalized['segments']:
             old_segment = segments.get(segment['segment_id'])
             if old_segment is not None and old_segment != segment:
@@ -797,6 +875,14 @@ def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=Non
                                      (segment['segment_id'],)).fetchone()
                 if current is not None and dict(zip(columns, current)) != values:
                     raise ValueError('media segment ID conflicts with a stored media segment')
+    return {key: sorted(values) for key, values in catalog_checks.items()}
+
+
+def _validate_batch_relation_kinds(records):
+    """Reject explicit relation kinds outside the ontology's stored entity/literal values."""
+    for index, fact in enumerate(records.get('facts', [])):
+        if 'object_kind' in fact and fact['object_kind'] not in ('entity', 'literal'):
+            raise ValueError(f"facts[{index}].object_kind must be 'entity' or 'literal'")
 
 
 def mark_batch_ready(batch, media_root=None):
@@ -817,6 +903,7 @@ def mark_batch_ready(batch, media_root=None):
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
     _validate_record_shape(records)
+    _validate_batch_relation_kinds(records)
     projected = _validate_source_projection(records, root, manifest)
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
@@ -861,8 +948,9 @@ def mark_batch_ready(batch, media_root=None):
                 # coordinator checks their existence before the first source commit.
                 continue
     media_rows = _read_media_rows(root / manifest['media'])
-    _validate_batch_media(media_rows, manifest['source_id'],
-                          allowed_passages=available_passages, media_root=media_root)
+    catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
+                                           allowed_passages=available_passages, media_root=media_root)
+    manifest['catalog_preflight'] = catalog_checks
     manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
                                    for key in ('records', 'media', 'review')}
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
@@ -992,6 +1080,7 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
 
 def _validate_batch_records(data, db, source_id, planned_passage_ids=()):
     _validate_record_shape(data)
+    _validate_batch_relation_kinds(data)
     lower = 'psg:' + source_id + ':'
     upper = lower[:-1] + ';'
     passage_ids = {row[0] for row in db.execute(
@@ -1043,7 +1132,7 @@ def cut_text(path):
     return acquire.sha256_file(path), 'docling', None, out, text
 
 
-def write_spans(out):
+def write_spans(out, preserve_pdf_spans=False):
     """Step spans. Returns the map index (source ID -> summary), which the step writes to OUT/spans/maps/_index.json
     (MAP_INDEX) in the format of kb/ontology.py gate."""
     out = Path(out)
@@ -1056,16 +1145,19 @@ def write_spans(out):
             raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
         source = next((candidate for candidate in read_manifest(out)['files']
                        if candidate['id'] == entry['source']), {})
+        pdf_source = bool(source.get('pdf'))
         page_scoped = bool(source.get('pdf_page_selection'))
+        preserve_previous = page_scoped or (pdf_source and preserve_pdf_spans)
         span_path = spans_dir / f"{entry['text']}.spans.json"
-        prior_record = json.loads(span_path.read_text(encoding='utf-8')) if page_scoped and span_path.is_file() else None
+        prior_record = json.loads(span_path.read_text(encoding='utf-8')) \
+            if preserve_previous and span_path.is_file() else None
         prior = prior_record.get('spans', []) if prior_record else []
         if prior_record and (prior_record.get('source') != entry['source'] or prior_record.get('text') != entry['text']
                              or prior_record.get('format') != fmt or not isinstance(prior, list)):
             raise ValueError(f'{span_path}: prior PDF spans identify another source or extraction')
         if prior_record and prior_record.get('source_sha256') not in (None, source.get('source_sha256')):
             raise ValueError(f'{span_path}: prior PDF spans belong to a different source digest')
-        if page_scoped:
+        if pdf_source:
             prior_ids, page_ordinals_seen = set(), set()
             for old in prior:
                 if not isinstance(old, dict):
@@ -1079,7 +1171,7 @@ def write_spans(out):
                 if type(old.get('ordinal')) is not int or old['ordinal'] < 0:
                     raise ValueError(f'{span_path}: prior PDF span has an invalid ordinal')
                 page = old.get('page')
-                if page is not None:
+                if page is not None and page_scoped:
                     match = re.fullmatch(r'psg:' + re.escape(entry['source']) +
                                          r':pdf-page-([0-9]{4,}):([0-9]{4,})', passage_id_value)
                     if (type(page) is not int or page < 1 or old.get('locator') != f'PDF physical page {page}' or
@@ -1109,9 +1201,9 @@ def write_spans(out):
         current_mapping = {}
         matched_prior_ids = set()
         for item in cut:
-            if page_scoped:
+            if preserve_previous:
                 page = item.get('page')
-                if type(page) is int:
+                if page_scoped and type(page) is int:
                     item['locator'] = f"PDF physical page {page}"
                 matches = prior_by_content.get((page, item['span_sha256']), [])
                 old = next((candidate for candidate in matches if candidate.get('key') == item.get('key')), None)
@@ -1125,17 +1217,18 @@ def write_spans(out):
                     item['ordinal'] = old['ordinal']
                     matched_prior_ids.add(old['passage_id'])
                 else:
-                    if type(page) is int:
+                    if page_scoped and type(page) is int:
                         page_ordinals[page] = page_ordinals.get(page, 0) + 1
                         within_page = page_ordinals[page]
                         item['ordinal'] = page * 1_000_000 + within_page
                         item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
                     else:
                         item_ordinal = item['ordinal']
-                        item_id = passage_id(entry['source'], item['key'], item_ordinal)
+                        id_key = item['key'] if page_scoped else entry['key']
+                        item_id = passage_id(entry['source'], id_key, item_ordinal)
                         while item_id in known_ids:
                             item_ordinal += 1
-                            item_id = passage_id(entry['source'], item['key'], item_ordinal)
+                            item_id = passage_id(entry['source'], id_key, item_ordinal)
                         item['ordinal'], item['passage_id'] = item_ordinal, item_id
                     if item['passage_id'] in known_ids:
                         raise ValueError(f'{span_path}: new PDF span collides with an existing passage ID')
@@ -1147,13 +1240,13 @@ def write_spans(out):
                 merged.append(item)
                 current_mapping[item['key']] = item['passage_id']
             item['document_sha256'] = digest
-        if page_scoped:
+        if preserve_previous:
             merged.extend(item for item in prior if item.get('passage_id') not in matched_prior_ids)
             cut = merged
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
                       source_sha256=source.get('source_sha256'), text_sha256=digest, span_count=len(cut), spans=cut)
         span_path.write_text(paths.dumps(record, indent=1, ensure_ascii=False) + '\n')
-        mapping = current_mapping if page_scoped else {item['key']: item['passage_id'] for item in cut}
+        mapping = current_mapping if preserve_previous else {item['key']: item['passage_id'] for item in cut}
         (maps_dir / f"{entry['source']}.json").write_text(paths.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
         index[entry['source']] = dict(root=MAP_ROOT, file=f"docling/{entry['text']}", format=fmt, heading=heading,
                                       text=entry['text'], text_sha256=digest, span_count=len(cut))

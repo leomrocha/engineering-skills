@@ -207,6 +207,10 @@ class SourceBatchTest(unittest.TestCase):
     def import_batch(self, batch):
         return load_sources.import_batch(batch, self.db, 'revision-42')
 
+    def run_batch_cli(self, *arguments):
+        return subprocess.run([sys.executable, str(ROOT / 'kb' / 'build.py'), *map(str, arguments)],
+                              capture_output=True, text=True, check=False)
+
     def add_fixture_media(self, batch, passage_id, segment_type='figure', page_number=1):
         reference = dict(provider='url', record_id='fixture-image', revision='1',
                          canonical_uri='https://example.test/fixture-image', media_type='image',
@@ -347,6 +351,120 @@ class SourceBatchTest(unittest.TestCase):
             segment = db.execute('SELECT segment_type,text FROM media_segment').fetchone()
         self.assertEqual(tuple(row), ('psg:alpha:0001',))
         self.assertEqual(tuple(segment), ('figure', 'Table image region'))
+
+    def test_readiness_rejects_unsupported_explicit_relation_kinds(self):
+        for value in ('entity', 'literal', None):
+            batch = self.root / 'batches' / f'relation-{value or "default"}'
+            load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
+            fact = dict(triple=['ex:RelationFixture', 'ex:value', 'source value'],
+                        language='en', passage_id='psg:alpha:0001')
+            if value is not None:
+                fact['object_kind'] = value
+            (batch / 'records.json').write_text(json.dumps({'facts': [fact]}), encoding='utf-8')
+            self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
+
+        invalid = self.root / 'batches' / 'relation-invalid-iri'
+        load_sources.prepare_batch(self.register, 'beta', invalid, 'revision-42')
+        fact = dict(triple=['ex:UnsupportedRelation', 'ex:value', 'source value'], object_kind='iri',
+                    language='en', passage_id='psg:beta:0001')
+        (invalid / 'records.json').write_text(json.dumps({'facts': [fact]}), encoding='utf-8')
+        rejected = self.run_batch_cli('mark-batch-ready', '--batch', invalid)
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected.stderr)
+        manifest = json.loads((invalid / 'batch.json').read_text(encoding='utf-8'))
+        self.assertEqual((manifest['status'], manifest['phase']), ('prepared', 'prepared'))
+        self.assertNotIn('artifact_sha256', manifest)
+
+        legacy_ready = self.root / 'batches' / 'relation-legacy-ready-iri'
+        load_sources.prepare_batch(self.register, 'beta', legacy_ready, 'revision-42')
+        self.ready(legacy_ready)
+        (legacy_ready / 'records.json').write_text(json.dumps({'facts': [fact]}), encoding='utf-8')
+        legacy_manifest = json.loads((legacy_ready / 'batch.json').read_text(encoding='utf-8'))
+        legacy_manifest['artifact_sha256']['records'] = hashlib.sha256(
+            (legacy_ready / 'records.json').read_bytes()).hexdigest()
+        (legacy_ready / 'batch.json').write_text(json.dumps(legacy_manifest), encoding='utf-8')
+        rejected_import = self.run_batch_cli('import-batch', '--batch', legacy_ready, '--db', self.db,
+                                             '--kb-revision', 'revision-42')
+        self.assertEqual(rejected_import.returncode, 2, rejected_import.stdout + rejected_import.stderr)
+        self.assertIn("facts[0].object_kind must be 'entity' or 'literal'", rejected_import.stderr)
+        after = json.loads((legacy_ready / 'batch.json').read_text(encoding='utf-8'))
+        self.assertEqual((after['status'], after['phase']), ('ready', 'prepared'))
+        self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
+                                         'document_section': 0, 'src_source_passage': 0})
+
+    def test_media_canonical_passage_dependencies_allow_extension_and_block_missing_ids(self):
+        original = self.prepare('alpha')
+        self.ready(original)
+        self.import_batch(original)
+
+        declared = self.root / 'batches' / 'alpha-declared-media-target'
+        load_sources.prepare_batch(self.register, 'alpha', declared, 'revision-42')
+        declared_id = 'psg:alpha:manual-new-passage'
+        passage = dict(passage_id=declared_id, section_id='sec:alpha', ordinal=900000,
+                       locator='fixture declared passage', summary='New source-backed page region.')
+        (declared / 'records.json').write_text(json.dumps({'passages': [passage]}), encoding='utf-8')
+        self.add_fixture_media(declared, declared_id)
+        declared_media = json.loads((declared / 'media.jsonl').read_text(encoding='utf-8'))
+        declared_media['record_id'] = 'fixture-image-declared'
+        (declared / 'media.jsonl').write_text(json.dumps(declared_media) + '\n', encoding='utf-8')
+        declared_ready = self.run_batch_cli('mark-batch-ready', '--batch', declared)
+        self.assertEqual(declared_ready.returncode, 0, declared_ready.stdout + declared_ready.stderr)
+        self.assertEqual(json.loads(declared_ready.stdout)['catalog_preflight'], {
+            'status': 'not_required', 'passage_ids': [], 'source_statement_ids': []})
+        declared_import = self.run_batch_cli('import-batch', '--batch', declared, '--db', self.db,
+                                             '--kb-revision', 'revision-42')
+        self.assertEqual(declared_import.returncode, 0, declared_import.stdout + declared_import.stderr)
+        with sqlite3.connect(self.db) as db:
+            declared_link = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
+                                       ('fixture-image-declared',)).fetchone()
+        self.assertEqual(declared_link[0], declared_id)
+
+        canonical_only = 'psg:alpha:canonical-extension-page'
+        with sqlite3.connect(self.db) as db:
+            db.execute('INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) '
+                       'VALUES(?,?,?,?,?)', (canonical_only, 'sec:alpha', 900001,
+                                            'fixture canonical extension page', 'Previously imported page.'))
+
+        extension = self.root / 'batches' / 'alpha-extension'
+        load_sources.prepare_batch(self.register, 'alpha', extension, 'revision-42')
+        self.add_fixture_media(extension, canonical_only)
+        ready_cli = self.run_batch_cli('mark-batch-ready', '--batch', extension)
+        self.assertEqual(ready_cli.returncode, 0, ready_cli.stdout + ready_cli.stderr)
+        ready = json.loads(ready_cli.stdout)
+        self.assertEqual(ready['catalog_preflight'], {
+            'status': 'required_before_import', 'passage_ids': [canonical_only], 'source_statement_ids': []})
+        imported = self.run_batch_cli('import-batch', '--batch', extension, '--db', self.db,
+                                      '--kb-revision', 'revision-42')
+        self.assertEqual(imported.returncode, 0, imported.stdout + imported.stderr)
+        self.assertEqual(json.loads(imported.stdout)['status'], 'complete')
+        self.assertEqual(load_sources.inspect_batch(extension)['catalog_preflight'], {
+            'status': 'verified', 'passage_ids': [canonical_only], 'source_statement_ids': []})
+        with sqlite3.connect(self.db) as db:
+            linked = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
+                                ('fixture-image',)).fetchone()
+        self.assertEqual(linked[0], canonical_only)
+
+        missing = self.root / 'batches' / 'alpha-missing-media-target'
+        load_sources.prepare_batch(self.register, 'alpha', missing, 'revision-42')
+        missing_id = 'psg:alpha:not-in-batch-or-catalog'
+        self.add_fixture_media(missing, missing_id)
+        missing_media = json.loads((missing / 'media.jsonl').read_text(encoding='utf-8'))
+        missing_media['record_id'] = 'fixture-image-missing'
+        (missing / 'media.jsonl').write_text(json.dumps(missing_media) + '\n', encoding='utf-8')
+        missing_ready = load_sources.mark_batch_ready(missing)
+        self.assertEqual(missing_ready['catalog_preflight'], {
+            'status': 'required_before_import', 'passage_ids': [missing_id], 'source_statement_ids': []})
+        before = self.counts()
+        rejected = self.run_batch_cli('import-batch', '--batch', missing, '--db', self.db,
+                                      '--kb-revision', 'revision-42')
+        self.assertEqual(rejected.returncode, 2, rejected.stdout + rejected.stderr)
+        self.assertIn('media passage_id must identify a stored or prepared source passage', rejected.stderr)
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(load_sources.inspect_batch(missing)['catalog_preflight']['status'],
+                         'required_before_import')
+        with sqlite3.connect(self.db) as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM media_reference WHERE record_id=?',
+                                         ('fixture-image-missing',)).fetchone())
 
     def test_media_phase_retry_uses_the_same_reviewed_batch_after_interruption(self):
         batch = self.prepare('alpha')
