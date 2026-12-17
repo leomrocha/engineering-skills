@@ -75,7 +75,15 @@ class Handler(BaseHTTPRequestHandler):
         elif name=='search_kbs':
             if args.get('term')=='slow':sleep(.35)
             if args.get('term')=='error':return self.send_json({'error':'fixture search failure'},503)
-            if args.get('kinds')==['discovery']:
+            if args.get('annotation_filters'):
+                fact={'fact_id':'fact-ui-01','title':'Beam width','subject':'beam:17','predicate':'has:width','object':'30',
+                  'object_kind':'literal','origin':'asserted','passage_id':'passage:ui-01',
+                  'annotations':{'schema_version':1,'quantities':[{'name':'width','value':30,'unit':'mm','status':'measured'}],
+                    'verification_status':'verified','source':{'source_id':'src-ui-01','page':12},
+                    'figure_role':'dimensioned_view'}}
+                matches=[row('fact','fact-ui-01','Beam width',fact,rank_score=.016,
+                  match_explanation={'mode':'auto','matched_fields':['annotations'],'method':'indexed annotation filter','source_rank':1})]
+            elif args.get('kinds')==['discovery']:
                 discovery={'discovery_id':'disc:ui-01','source_id':'src-ui-01','edition_id':'ed:ui-01',
                   'source_sha256':'a'*64,'kind':'discovery','source_kind':'pdf','locator':'PDF physical page 12',
                   'page_number':12,'row_locator':None,'language':'ja','title':'Matsushiro guide',
@@ -128,7 +136,7 @@ NODE_RUNNER=r"""
 const debug=process.argv[1],port=process.argv[2],wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function json(url){let error;for(let i=0;i<80;i++){try{return await(await fetch(url)).json()}catch(e){error=e;await wait(50)}}throw error}
 const pages=await json(`http://127.0.0.1:${debug}/json`),page=pages.find(x=>x.type==='page'),ws=new WebSocket(page.webSocketDebuggerUrl),pending=new Map();let seq=0,external=[];
-await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no});ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Network.requestWillBeSent'&&!m.params.request.url.startsWith(`http://127.0.0.1:${port}/`))external.push(m.params.request.url);
+await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no});ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==='Network.requestWillBeSent'&&/^https?:/.test(m.params.request.url)&&!m.params.request.url.startsWith(`http://127.0.0.1:${port}/`))external.push(m.params.request.url);
  if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(m.error):p.resolve(m.result)}};
 const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}))});
 const ev=async expression=>{const r=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value};
@@ -170,9 +178,13 @@ for(let i=0;i<200;i++){if((await json(`http://127.0.0.1:${port}/calls`)).some(x=
 for(let i=0;i<100;i++){if(await ev("document.querySelector('#reader').textContent.includes('fixture page text')"))break;await wait(25)}
 const discoveryCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='discovery_record');
 const discoveryRead=await ev("({page:document.querySelector('#reader').textContent.includes('PDF physical page 12'),text:document.querySelector('#reader').textContent.includes('床下の礎石や束石には安山岩を使用する。'),language:document.querySelector('#reader').textContent.includes('language statusreviewed'),candidate:document.querySelector('#reader').textContent.includes('language candidatede'),inventory:document.querySelector('#reader').textContent.includes('page inventory statusnative_text_candidate')})");
+await ev("(()=>{document.querySelector('#kind').value='';document.querySelector('#term').value='';document.querySelector('#search-mode').value='auto';document.querySelector('#source').value='';document.querySelector('#sources').value='';document.querySelector('#subject').value='';document.querySelector('#language').value='';document.querySelector('#media-type').value='';document.querySelector('#annotation-name').value='width';document.querySelector('#annotation-unit').value='mm';document.querySelector('#annotation-min').value='25';document.querySelector('#annotation-max').value='40';document.querySelector('#verification-status').value='verified';document.querySelector('#search').requestSubmit()})()");
+for(let i=0;i<200;i++){if(await ev("document.querySelector('#results .search-result-open strong')?.textContent==='beam:17 width 30'"))break;await wait(25)}
+const annotationSearch=await ev("({card:document.querySelector('#results .search-result-open strong')?.textContent,reader:document.querySelector('#reader').textContent.includes('Quantities and dimensions')&&document.querySelector('#reader').textContent.includes('30')&&document.querySelector('#reader').textContent.includes('dimensioned_view')})");
+const annotationCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='search_kbs'&&x.args.annotation_filters);
 await send('Page.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(100);
 const mobile=await ev("({viewport:innerWidth,document:document.documentElement.scrollWidth,search:document.querySelector('#search').getBoundingClientRect().width,controls:[...document.querySelectorAll('#search input,#search select,#search button')].every(x=>x.getBoundingClientRect().width>0)})");
-console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,discoverySearch,discoveryCall,discoveryRead,mobile,external_requests:external.length}));ws.close();
+console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,discoverySearch,discoveryCall,discoveryRead,annotationSearch,annotationCall,mobile,external_requests:external.length}));ws.close();
 """
 
 
@@ -207,6 +219,8 @@ def main():
             assert result['discoveryCall']['args']=={'kb':'fixture','source_id':'src-ui-01','limit':1000,
               'edition_id':'ed:ui-01','page':12},result
             assert result['discoveryRead']=={'page':True,'text':True,'language':True,'candidate':True,'inventory':True},result
+            assert result['annotationSearch']['card']=='beam:17 width 30' and result['annotationSearch']['reader'],result
+            assert result['annotationCall']['args']['term']=='' and result['annotationCall']['args']['annotation_filters']=={'quantity_name':'width','unit':'mm','minimum':25,'maximum':40,'verification_status':'verified'},result
             assert result['mobile']['document']<=result['mobile']['viewport'] and result['mobile']['controls'],result
             assert result['external_requests']==0,result
             print(json.dumps(result))

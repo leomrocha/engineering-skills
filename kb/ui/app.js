@@ -22,6 +22,32 @@ const words = s => ({browse:'Browse records',open_record:'Open record',search_kb
   statement_source:'Read statement',passage_source:'Read passage',proof:'Read stored proof'})[s] || String(s || '').replaceAll(/[-_]/g, ' ').replace(/^./, a => a.toUpperCase());
 const raw = value => el('pre','',JSON.stringify(value, null, 2));
 const technical = value => el('details','', el('summary','','Technical details'),raw(value));
+function renderFactAnnotations(container,record){
+  const data=record?.annotations;if(!data||typeof data!=='object')return;
+  const groups=[
+    ['Quantities and dimensions',['quantities','dimensions','numbers','unit','ratio']],
+    ['Geometry and reference',['coordinates','reference_frame','orientation','datum']],
+    ['Source and figure',['source','source__locator','edition','page','figure','figure_role','table','passage','source_scope','axis','axis_scope','source__language','evidence_role']],
+    ['Media and conditions',['media','operating_conditions']],
+    ['Verification and applicability',['confidence','verification_status','unresolved','applicability','exceptions','validity_period']],
+    ['Compatibility fields',['mapping_date','mapping_justification','source_id','printed_values','printed_scale','unit_status','view','span_language','punctuation_review']]
+  ];
+  for(const [heading,keys] of groups){
+    const present=keys.filter(key=>Object.hasOwn(data,key));if(!present.length)continue;
+    const section=el('section','annotation-group',h(heading));
+    for(const key of present){
+      const row=el('div','annotation-row',el('strong','',words(key)),el('span','',
+        typeof data[key]==='string'?data[key]:JSON.stringify(data[key])));
+      section.append(row);
+    }
+    container.append(section);
+  }
+}
+function annotationPreview(record){
+  const quantities=[...(record?.annotations?.quantities||[]),...(record?.annotations?.dimensions||[])];
+  if(!quantities.length)return null;
+  return sub(quantities.slice(0,2).map(item=>`${item.name}: ${item.value??JSON.stringify(item.range??'')} ${item.unit||''}${item.status?' · '+item.status:''}`).join(' · '));
+}
 const pill = state => el('span','pill ' + (state === 'running' ? state :
   state.startsWith('complete') || state === 'resolved' ? '' : 'bad'), words(state));
 const examples = [
@@ -270,8 +296,20 @@ $('search').onsubmit = e => {
   closeSuggestions();
   const args = {term:$('term').value.trim(),access:$('access').value,mode:$('search-mode').value,
     page_size:Number($('page-size').value),offset:0};
+  const annotationFilters={};
+  for(const [id,key] of [['annotation-name','quantity_name'],['annotation-unit','unit'],
+    ['annotation-status','status'],['verification-status','verification_status'],['figure-role','figure_role'],['figure-type','figure_type']]){
+    const value=$(id).value.trim();if(value)annotationFilters[key]=value;
+  }
+  for(const [id,key] of [['annotation-min','minimum'],['annotation-max','maximum']])
+    if($(id).value!=='')annotationFilters[key]=Number($(id).value);
+  if($('unresolved-filter').value)annotationFilters.unresolved=$('unresolved-filter').value==='true';
+  if(Object.keys(annotationFilters).length)args.annotation_filters=annotationFilters;
   if ($('media-type').value) args.media_types=[$('media-type').value];
-  if (!args.term) return;
+  if (!args.term&&!args.annotation_filters) return;
+  if(args.annotation_filters&&args.access!=='local'){
+    $('notice').textContent='Fact annotation filters require local indexed search.';return;
+  }
   if (['semantic','hybrid'].includes(args.mode)) {
     $('notice').textContent='Semantic and hybrid search are unavailable in this runtime. Choose a lexical search mode.';
     return;
@@ -320,6 +358,12 @@ function showQueryHistory(){
     $('sources').value=item.sources?.length>1?item.sources.join(', '):'';
     $('kind').value=item.kinds?.[0]||'';$('subject').value=item.subject||'';$('language').value=item.language||'';
     $('media-type').value=item.media_types?.[0]||'';$('access').value=item.access||'local';
+    const af=item.annotation_filters||{};
+    $('annotation-name').value=af.quantity_name||'';$('annotation-unit').value=af.unit||'';
+    $('annotation-min').value=af.minimum??'';$('annotation-max').value=af.maximum??'';
+    $('annotation-status').value=af.status||'';$('verification-status').value=af.verification_status||'';
+    $('figure-role').value=af.figure_role||'';$('figure-type').value=af.figure_type||'';
+    $('unresolved-filter').value=af.unresolved==null?'':String(af.unresolved);
     search({...item,offset:0},{trail:[]});
   },'history-chip')));
 }
@@ -659,6 +703,7 @@ function render() {
       if(row.kind==='passage'&&row.record.locator)b.append(sub(row.record.locator.replace(/^#\/texts\/\d+ /,'')));
       if(row.kind==='discovery'&&row.record.locator)b.append(sub(row.record.locator));
       if(row.revision!=null)b.append(sub('Revision '+row.revision));
+      const annotationLine=annotationPreview(row.record);if(annotationLine)b.append(annotationLine);
       const previewText=[row.record.summary,row.record.goal,row.record.statement_text,row.record.citation?.statement_text,
         row.record.content,row.record.excerpt,row.record.wikitext,row.record.title,row.record.caption].find(s=>typeof s==='string'&&s.trim());
       if(previewText)b.append(highlightedSnippet(previewText,w.args.term));
@@ -1203,6 +1248,7 @@ function reader(preview=null) {
   if (r.missing_facts?.length) p.append(sub('Missing inputs · '+r.missing_facts.map(words).join(', ')));
   if (r.details?.equation) p.append(el('strong','',r.details.equation));
   if (r.scope) p.append(sub(r.scope));
+  if(row.kind==='fact')renderFactAnnotations(p,r);
   if(row.kind==='media') p.append(mediaPreview(row));
   if(row.kind==='discovery') {
     for(const name of ['source_id','edition_id','source_sha256','source_kind','discovery_status','text_status','ocr_status','locator'])
