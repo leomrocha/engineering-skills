@@ -121,6 +121,27 @@ class DiscoveryIndexTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'review evidence'):
             discovery.prepare_batch(self.source_list, 'src-one', self.root / 'bad-batch', page_records=pages)
 
+    def test_prepare_many_initializes_fresh_structured_source_directory(self):
+        source = self.root / 'catalog.json'
+        source.write_text(json.dumps({'items': [{'name': 'mortise', 'use': 'post connection'},
+                                                 {'name': 'tenon', 'use': 'member end'}]}),
+                          encoding='utf-8')
+        source_list = self.root / 'structured-sources.jsonl'
+        source_list.write_text(json.dumps({'id': 'src-structured', 'path': source.name,
+                                           'title': 'Joinery catalog',
+                                           'sha256': discovery._digest(source)}) + '\n', encoding='utf-8')
+        output = self.root / 'fresh-output'
+        result = discovery.prepare_many(source_list, output, limit=1, source_kinds=['structured'])
+        item, = result['items']
+        self.assertEqual(item['selection_status'], 'prepared')
+        batch = Path(item['batch'])
+        manifest = json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+        rows = [json.loads(line) for line in (batch / 'discovery-records.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(manifest['source_kind'], 'structured')
+        self.assertEqual(manifest['source_sha256'], discovery._digest(source))
+        self.assertEqual(sum(bool(row['content']) for row in rows), 2)
+        self.assertTrue(all(row['row_locator'] for row in rows if row['locator'] != 'source metadata'))
+
     def test_invalid_pattern_reports_incomplete_and_cancelled_query_stays_cancelled(self):
         batch = self._batch()
         discovery.import_batch(self.db_path, batch)
