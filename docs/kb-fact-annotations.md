@@ -57,3 +57,19 @@ invalid = validate_annotation_fields(annotation_object)
 The function returns the names of malformed declared common or legacy fields. Curators correct or leave unresolved source evidence before importing. It does not reject or remove private producer fields. Unknown keys remain in the canonical annotation JSON and stay out of public responses.
 
 The public `facts` response omits `annotations` when the source has no valid public key. An older knowledge base without the `kb_fact.annotations` column keeps the earlier response shape. MCP and HTTP readers use read-only SQLite connections.
+
+## Structured annotation search
+
+`search_kbs` accepts an optional `annotation_filters` object on the paginated path. The filter keys are `quantity_name`, `unit`, `minimum`, `maximum`, `status`, `verification_status`, `figure_role`, `figure_type`, `axis`, `source_scope`, `evidence_role` and `unresolved`. A numeric bound requires an explicit unit. `minimum` and `maximum` constrain one stored quantity row, so a value from one quantity cannot combine with another quantity's unit or status. Unit symbols compare case-sensitively (`mW` and `MW` remain distinct). Quantity status filters the selected quantity; top-level `verification_status` filters the fact review state independently.
+
+The legacy `numbers` list enters the numeric index only when the annotation also supplies `unit`; those values keep an empty quantity name. The index never assigns them a name. The filter can search them by unit and range without `quantity_name`. Version 1 `quantities` and `dimensions` use their stored quantity name, value, unit and status.
+
+SQLite stores quantity values and common categorical facets in the disposable FTS5 sidecar. Sidecar schema version 6 adds indexed quantity and facet tables. It stores only the fixed public annotation projection; alias extensions and unknown producer keys remain out. If a sidecar is missing, stale or unavailable, structured filters return an explicit incomplete source status and no fallback matches. Run the existing index builder after the source writer commits.
+
+The HTTP and MCP request shape is:
+
+```json
+{"term":"","page_size":25,"offset":0,"annotation_filters":{"quantity_name":"width","unit":"mm","minimum":25,"maximum":40,"status":"measured"}}
+```
+
+The catalog hydrates matching fact records with citations and the public annotation projection. A request that also selects discovery, media or private records reports those paths as unsupported for structured fact filters. Use an empty `term` for filter-only searches. Nonempty lexical terms continue to constrain results alongside the annotations.

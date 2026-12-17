@@ -79,6 +79,14 @@ When a user authorizes local index maintenance, run `uv run --offline --no-sync 
 
 For a source database that must accept edits during searches, use one writer and retain the server's read-only policy. Rollback-journal SQLite can delay a writer's commit while a read query is active. WAL permits the writer to commit while a reader finishes its snapshot, but does not permit multiple simultaneous writers. An authorized ontology write command can explicitly enable WAL with `kb/ontology.py --db "$KB_PATH" --wal load INPUT.json`; this changes the database journal mode persistently. Only the explicit writer may change journal mode. Do not set WAL from the MCP, HTTP or index-builder path. Do not enable it for an author's live KB without authorization. The full search, index freshness and rollback-journal limits appear in the packaged [search backend guide](../../docs/kb-search-backend.md).
 
+## Search and curate typed engineering fact annotations
+
+Call `search_kbs` with `page_size` and an `annotation_filters` object to find source-backed quantities, verification states, figure roles or unresolved evidence. Use an empty `term` for filter-only searches. A numeric range always includes the recorded unit and constrains one stored quantity row. Unit symbols are case-sensitive. An unnamed legacy `numbers` value remains unnamed; search it by its explicit unit and range. The filter does not infer a role, coordinate, datum or quantity name.
+
+Open the returned fact to inspect its citation and grouped public annotation fields. The MCP and HTTP APIs return the same versioned common fields for every alias. The catalog omits private producer keys and alias extensions unless the exact alias grants explicit visibility. If a structured query reports a missing, stale or unavailable sidecar, retain its incomplete source status and ask the index owner to run the documented sidecar builder after the source writer commits.
+
+Before an authorized curation import, call `validate_annotation_fields()` from `annotation_schema.py` on each changed annotation object. Keep source-supported complete fields and valid siblings when another declared field fails validation. Preserve malformed and private source data in the canonical annotation JSON for review; do not make a malformed field public or discard its evidence. See [public annotation fields and filters](../../docs/kb-fact-annotations.md).
+
 ## Python environment
 
 1. Run scripts and tests through the project's shared `uv` environment with `uv run --offline --no-sync python -B`. This selects existing dependencies and performs no package installation.

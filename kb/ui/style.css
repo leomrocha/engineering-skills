@@ -28,6 +28,11 @@ main{max-width:1900px;margin:auto;padding:22px 3% 50px}
 .suggestion{width:100%;display:flex;justify-content:space-between;gap:12px;text-align:left;border:0;border-radius:0;padding:10px 12px}
 .suggestion[aria-selected=true],.suggestion:hover{background:#e8f4fa}
 .search-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+.annotation-filters{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0 0;padding:10px;border:1px solid var(--line);border-radius:8px}
+.annotation-filters legend{font-weight:650;padding:0 6px}
+.annotation-group{border-top:1px solid var(--line);padding:10px 0}
+.annotation-group h3{margin:0 0 5px}
+.annotation-row{display:grid;grid-template-columns:minmax(115px,.3fr) minmax(0,1fr);gap:10px;padding:4px 0;overflow-wrap:anywhere}
 #query-history{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
 .history-chip{font-size:.8rem;padding:.35rem .65rem}
 .search-result{padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:9px;background:#fff}

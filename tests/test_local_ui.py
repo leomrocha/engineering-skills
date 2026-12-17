@@ -115,6 +115,19 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(http['outcome'],'complete')
             self.assertEqual([e['relation'] for e in http['links']].count('source-statement'),3)
             self.assertEqual([e['relation'] for e in http['links'] if e['relation']!='source-statement'],['depends_on','uses'])
+            filtered_args={'term':'','page_size':5,'sources':['engineering'],
+                           'annotation_filters':{'verification_status':'verified'}}
+            filtered_mcp=await mcp.call_tool('search_kbs',filtered_args)
+            self.assertFalse(filtered_mcp.isError,filtered_mcp.content)
+            self.assertIn('page',filtered_mcp.structuredContent['result'])
+            filtered_http=(await client.post('/api/call',json={'name':'search_kbs','arguments':filtered_args})).json()
+            self.assertFalse(filtered_http['reply']['isError'],filtered_http)
+            self.assertIn('page',filtered_http['reply']['structuredContent']['result'])
+            invalid_args={**filtered_args,'annotation_filters':{'private_note':'hidden'}}
+            invalid_mcp=await mcp.call_tool('search_kbs',invalid_args)
+            self.assertTrue(invalid_mcp.isError)
+            invalid_http=(await client.post('/api/call',json={'name':'search_kbs','arguments':invalid_args})).json()
+            self.assertTrue(invalid_http['reply']['isError'])
             await page.locator('#source').select_option('engineering')
             await page.locator('#term').fill(NASA['term'])
             async with page.expect_response('**/api/call') as event:

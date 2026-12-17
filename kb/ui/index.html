@@ -22,7 +22,7 @@
 <div id="route-title"></div>
 <form id="search">
 <div class="search-main">
-<div class="search-query"><input id="term" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" aria-label="Search records" placeholder="Search by title, phrase, subject or record ID" required>
+<div class="search-query"><input id="term" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" aria-label="Search records" placeholder="Search by title, phrase, subject or record ID">
 <div id="suggestions" role="listbox" aria-label="Search suggestions" hidden></div></div>
 <select id="source" aria-label="Knowledge base"><option value="">All local sources</option></select>
 <label>Search mode <select id="search-mode" aria-label="Search mode"><option value="auto">Automatic</option><option value="exact">Exact ID or alias</option><option value="phrase">Phrase</option><option value="prefix">Prefix</option><option value="substring">Substring</option><option value="wildcard">Wildcard</option><option value="typo">Loose (typo tolerant)</option><option value="semantic" disabled>Semantic · unavailable</option><option value="hybrid" disabled>Hybrid · unavailable</option></select></label>
@@ -33,6 +33,17 @@
 <label>Subject <input id="subject" autocomplete="off" placeholder="Optional subject or entity ID"></label>
 <label>Language <input id="language" autocomplete="off" placeholder="e.g. en or fr"></label>
 <label>Media type <select id="media-type"><option value="">All media types</option><option>image</option><option>audio</option><option>video</option><option>document</option><option>drawing</option><option>transcript</option><option>other</option></select></label>
+<fieldset class="annotation-filters"><legend>Fact annotation filters</legend>
+<label>Quantity name <input id="annotation-name" placeholder="e.g. width"></label>
+<label>Unit <input id="annotation-unit" placeholder="Case-sensitive symbol, e.g. mm"></label>
+<label>Minimum <input id="annotation-min" type="number" step="any"></label>
+<label>Maximum <input id="annotation-max" type="number" step="any"></label>
+<label>Quantity status <select id="annotation-status"><option value="">Any</option><option>source_reported</option><option>measured</option><option>calculated</option><option>assumed</option><option>verified</option><option>unresolved</option><option>unknown</option></select></label>
+<label>Verification status <select id="verification-status"><option value="">Any</option><option>source_reported</option><option>measured</option><option>calculated</option><option>assumed</option><option>verified</option><option>unresolved</option><option>unknown</option></select></label>
+<label>Figure role <input id="figure-role" placeholder="e.g. test_result"></label>
+<label>Figure type <input id="figure-type" placeholder="e.g. dimensioned drawing"></label>
+<label>Unresolved evidence <select id="unresolved-filter"><option value="">Any</option><option value="true">Has unresolved items</option><option value="false">No unresolved items</option></select></label>
+</fieldset>
 <label>Results per page <select id="page-size"><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label>
 </div></details>
 <details id="request-options"><summary>Provider and source options</summary>

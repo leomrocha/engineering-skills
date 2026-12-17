@@ -2,7 +2,7 @@
 
 ## Search controls
 
-The search form sends local requests through the read-only `/api/call` endpoint. The primary row contains the query, one source selector, search mode and Search button. The filter panel contains record kind, subject, language, media type and page size. The provider panel retains the source list, access level, public phrase and explicit DBpedia resource fields.
+The search form sends local requests through the read-only `/api/call` endpoint. The primary row contains the query, one source selector, search mode and Search button. The filter panel contains record kind, subject, language, media type, page size and common fact annotation filters. The provider panel retains the source list, access level, public phrase and explicit DBpedia resource fields.
 
 The search modes map to `search_kbs.mode` as follows:
 
@@ -18,7 +18,9 @@ The search modes map to `search_kbs.mode` as follows:
 | Semantic · unavailable | `semantic` | Disabled in this runtime because no fixed local encoder is available. |
 | Hybrid · unavailable | `hybrid` | Disabled in this runtime because no fixed local encoder is available. |
 
-The form submits `{term, mode, page_size, offset, sources?, kinds?, subject?, language?, media_types?}`. It sends `page_size` from 10 to 100 for local searches and omits pagination fields for external or live provider searches. `sources` combines the primary source selector and the comma-separated additional source field. `kind` becomes a one-element `kinds` array. The media type selector becomes a one-element `media_types` array. Semantic and hybrid modes remain local-only because the API reports semantic retrieval unavailable until a fixed local encoder is available.
+The form submits `{term, mode, page_size, offset, sources?, kinds?, subject?, language?, media_types?, annotation_filters?}`. It sends `page_size` from 10 to 100 for local searches and omits pagination fields for external or live provider searches. `sources` combines the primary source selector and the comma-separated additional source field. `kind` becomes a one-element `kinds` array. The media type selector becomes a one-element `media_types` array. Semantic and hybrid modes remain local-only because the API reports semantic retrieval unavailable until a fixed local encoder is available.
+
+Fact annotation filters include quantity name, case-sensitive unit, numeric minimum and maximum, quantity status, fact verification status, figure role, figure type and unresolved state. Numeric bounds require an explicit unit and apply to the same stored quantity row. An empty text term permits filter-only queries. The fact inspector shows grouped public quantity, geometry, source, figure, media, condition, verification and compatibility fields. The API omits private annotations and alias extensions from these groups. Stale or missing sidecars return an incomplete source status for annotation filters and do not provide fallback matches.
 
 The indexed autocomplete field waits 250 ms after a keystroke and calls `search_autocomplete({term, limit: 8, sources?})` for terms of at least two characters. `AbortController` cancels the previous request when the query changes. A request serial check prevents an older response from replacing newer suggestions. The combobox exposes `aria-autocomplete`, `aria-expanded`, `aria-controls`, `aria-activedescendant` and a listbox. Arrow keys select a suggestion; Enter copies it into the query; Escape closes the list.
 
@@ -42,4 +44,4 @@ Search controls use explicit labels. The suggestions list and query history use 
 
 ## Verification
 
-`tests/bench_search_ui_browser.py` runs the actual `kb/ui/app.js` in Chromium with a loopback mock API, a generated PNG, and a generated PDF. It checks autocomplete debounce, combobox state, unavailable Semantic and Hybrid controls, request blocking for those modes, source/kind/subject/language/media filters, highlighted text, score explanation, image and PDF result previews, result pagination and query navigation, direct graph launch, stale-response suppression, retry recovery, mobile layout, and zero external requests. It uses no package downloads or external media.
+`tests/bench_search_ui_browser.py` runs the actual `kb/ui/app.js` in Chromium with a loopback mock API, a generated PNG, and a generated PDF. It checks autocomplete debounce, combobox state, unavailable Semantic and Hybrid controls, request blocking for those modes, source/kind/subject/language/media and annotation filters, filter-only search, grouped fact annotations, highlighted text, score explanation, image and PDF result previews, result pagination and query navigation, direct graph launch, stale-response suppression, retry recovery, mobile layout, and zero external network requests. It uses no package downloads or external media.
