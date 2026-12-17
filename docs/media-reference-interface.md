@@ -39,7 +39,7 @@ Catalog capability discovery advertises `media_record` only when both media tabl
 | `search_kbs` | Existing search fields, optional `media_types` array and `language` | Ordinary record matches plus media metadata and matching transcript/caption segments. |
 | `media_record` | `kb`, `id` | One complete media record and its ordered segments. |
 | `open_record` | `kb`, `kind: "media"`, `id` | One media graph node with source-statement and passage edges. |
-| `graph_neighbors` | Existing graph fields with `kind: "media"` | Bounded incoming or outgoing source-evidence links. |
+| `graph_neighbors` | `kb`, `kind`, `id`, optional `rev`, `direction`, `limit` (1–200) and `offset` (0–10,000) | One bounded neighbor page, directed links, and `page.has_more` / `page.next_offset`. Combined pages interleave incoming and outgoing links. An exhausted continuation bound returns `outcome: "incomplete"` with a reason and no next offset. |
 
 Every MCP and HTTP read call leaves the SQLite connection query-only. The explicit `media_reference.py add` command owns writes.
 
@@ -57,7 +57,7 @@ The UI renders only local media bytes through its same-origin `/media?kb=ALIAS&i
 
 The media inspector shows record identity, revision, observation time, creator, license, attribution, source links, page and figure locators, transcript language, chapters and timecodes. Local images include zoom and saved region overlays. Audio and video players expose native controls and transcript/chapter time links. PDF previews open the referenced page and provide page buttons with figure captions and source locators. A missing local file shows recovery instructions while the record and provenance remain searchable.
 
-The node inspector displays stored incoming and outgoing graph records, source evidence links, statement definitions, aliases and languages, examples, passage navigation, and raw record IDs. Hover previews use the same local-only media route; graph positions and Back history remain in the graph state.
+The node inspector displays stored incoming and outgoing graph records, source evidence links, statement definitions, aliases and languages, examples, passage navigation, raw record IDs, and a load-more action for a following neighbor page. Random origins can filter by source, node type and subject. Back history retains neighbor-page state. Ordinary records expose explicit provider URI or permalink fields as links for supported Wikimedia, Wikidata and DBpedia hosts. The inspector constructs a Wikipedia page permalink only when a live result includes the known Wikipedia API endpoint and numeric page identity; it builds a DBpedia link only from an explicit DBpedia resource URI. It performs no automatic remote fetch. Hover previews use the same local-only media route.
 
 ## Verification commands
 

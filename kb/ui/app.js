@@ -60,6 +60,47 @@ function cite(r) {
   if (r.error) c.append(warn(r.error));
   return c;
 }
+function safeRecordUri(value){
+  if(typeof value!=='string'||value.length>4096)return null;
+  try{
+    let url=new URL(value);const host=url.hostname.toLowerCase();
+    const allowed=new Set(['dbpedia.org','www.dbpedia.org','wikidata.org','www.wikidata.org',
+      'commons.wikimedia.org','upload.wikimedia.org']);
+    const trustedHost=allowed.has(host)||host==='wikipedia.org'||host.endsWith('.wikipedia.org');
+    if(url.protocol==='http:'&&trustedHost)url.protocol='https:';
+    if(url.protocol!=='https:'||url.username||url.password||host==='localhost'||host.endsWith('.local')||
+       host.endsWith('.localhost')||/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)||
+       !trustedHost)return null;
+    return url.href;
+  }catch{return null;}
+}
+function recordExternalUrl(row){
+  if(row.kind==='media'||row.kind==='discovery')return null;
+  const r=row.record||{};
+  for(const field of ['external_record_uri','permalink','canonical_uri','uri','iri','reference_uri']){
+    const href=safeRecordUri(r[field]);if(href)return href;
+  }
+  if(r.object_kind==='entity'){
+    const href=safeRecordUri(r.object_uri||r.object);if(href)return href;
+  }
+  if(row.kind==='provider_record'&&row.kb==='wikipedia'&&
+     safeRecordUri(row.source_url)==='https://en.wikipedia.org/w/api.php'){
+    const page=String(r.page_id??r.pageid??'');
+    const revision=String(r.revision_id??r.revid??'');
+    if(/^\d+$/.test(page)){
+      const url=new URL('https://en.wikipedia.org/w/index.php');url.searchParams.set('curid',page);
+      if(/^\d+$/.test(revision))url.searchParams.set('oldid',revision);
+      return url.href;
+    }
+  }
+  if(row.kind==='provider_record'&&row.kb==='dbpedia'){
+    const value=r.entity?.value||r.iri||r.subject;
+    const match=typeof value==='string'&&value.match(/^<([^<>]+)>$/);
+    const href=safeRecordUri(match?match[1]:value);
+    if(href&&new URL(href).hostname.endsWith('dbpedia.org')&&new URL(href).pathname.startsWith('/resource/'))return href;
+  }
+  return null;
+}
 async function read(path, options) {
   const response = await fetch(path, options);
   if (!response.ok) throw Error(await response.text());
@@ -421,6 +462,8 @@ function initViewport(w) {
   w.expanded = new Set();
   w.collapsed = new Set();
   w.loaded = new Set();
+  w.moreNeighbors = new Map();
+  w.neighborWarning = '';
   w.filters = {kinds:null,relations:null};
   w.positions = new Map();
 }
@@ -430,7 +473,8 @@ function choose(k,origin = false) {
   if (w.focus && (w.focus !== k || origin)) {
     const {root,focus,depth,proofOnly,camera,expanded,collapsed,loaded,filters,positions} = w;
     w.trail.push({root,focus,depth,proofOnly,camera:{...camera},expanded:new Set(expanded),positions:new Map(positions),
-      collapsed:new Set(collapsed),loaded:new Set(loaded),filters:{
+      collapsed:new Set(collapsed),loaded:new Set(loaded),moreNeighbors:new Map(w.moreNeighbors||[]),
+      neighborWarning:w.neighborWarning||'',filters:{
         kinds:filters.kinds&&new Set(filters.kinds),relations:filters.relations&&new Set(filters.relations)},
       listTop:$('results').scrollTop,readTop:$('reader').scrollTop,details:!!$('reader').querySelector(':scope > details[open]')});
   }
@@ -438,8 +482,9 @@ function choose(k,origin = false) {
   w.focus = k;
   w.details = false;
   w.edge = null;
+  w.neighborWarning='';
   render();
-  if (!origin && w.records.get(k)?.kind!=='discovery') expandNode(w,k);
+  if (!origin && !['discovery','provider_record'].includes(w.records.get(k)?.kind)) expandNode(w,k);
 }
 function sourceSummary(s) {
   const certain = s.outcome?.startsWith('complete');
@@ -462,15 +507,16 @@ function selectNode(w,k) {
   if (work !== w) work = w;
   choose(k);
 }
-async function randomOrigin(w,source,subject) {
+async function randomOrigin(w,source,subject,kind) {
   const args={};
   if(source) args.sources=[source];
   if(subject.trim()) args.subject=subject.trim();
+  if(kind) args.kinds=[kind];
   const action=w.randomButton;
   action.disabled=true;
   try {
     const {data}=await call('random_graph_start',args);
-    if(!data.selected){w.loadError='No records match the selected source and subject.';graph();return;}
+    if(!data.selected){w.loadError='No records match the selected source, node type and subject.';graph();return;}
     const row=data.selected;
     const {id, data:opened}=await call('open_record',{kb:row.kb,kind:row.kind,id:row.id,
       ...(row.revision!=null?{rev:row.revision}:{})});
@@ -482,7 +528,7 @@ async function randomOrigin(w,source,subject) {
     w.loadError='';
     w.name='Random graph origin · '+row.kb;
     choose(key(row),true);
-    expandNode(w,key(row));
+    if(!['discovery','provider_record'].includes(row.kind))expandNode(w,key(row));
   }catch(e){w.loadError=e.message;graph();}
   finally{action.disabled=false;}
 }
@@ -509,6 +555,10 @@ async function expandNode(w,k) {
         list.push({...edge,to});
     }
     w.loaded.add(k);
+    w.moreNeighbors ||= new Map();
+    if(data.page?.has_more)w.moreNeighbors.set(k,data.page.next_offset);
+    else w.moreNeighbors.delete(k);
+    w.neighborWarning=data.outcome==='incomplete'&&!data.page?.has_more?(data.reason||'Neighbor results are incomplete.'):'';
     if (work===w){graph();reader();}
   } catch (e) {
     w.loadError=e.message;
@@ -516,6 +566,24 @@ async function expandNode(w,k) {
   } finally {
     w.loading.delete(k);
   }
+}
+async function loadMoreNeighbors(w,k,action){
+  const offset=w.moreNeighbors?.get(k);if(offset==null)return;
+  action.disabled=true;
+  const row=w.records.get(k);
+  try{
+    const {data}=await call('graph_neighbors',{kb:row.kb,kind:row.kind,id:row.id,
+      ...(row.revision!=null?{rev:row.revision}:{}),direction:'both',limit:120,offset});
+    for(const neighbor of data.neighbors||[])w.records.set(key(neighbor),neighbor);
+    for(const edge of data.links||[]){const source=JSON.stringify(edge.source),to=JSON.stringify(edge.target);
+      if(!w.edges.has(source))w.edges.set(source,[]);
+      const list=w.edges.get(source);
+      if(!list.some(old=>old.relation===edge.relation&&old.to===to))list.push({...edge,to});}
+    if(data.page?.has_more)w.moreNeighbors.set(k,data.page.next_offset);else w.moreNeighbors.delete(k);
+    w.neighborWarning=data.outcome==='incomplete'&&!data.page?.has_more?(data.reason||'Neighbor results are incomplete.'):'';
+    if(work===w){graph();reader();}
+  }catch(error){w.neighborWarning=error.message;if(work===w){graph();reader();}}
+  finally{action.disabled=false;}
 }
 function highlightedSnippet(text,term){
   const snippet=String(text).replace(/\s+/g,' ').slice(0,320),container=el('span','result-snippet');
@@ -909,11 +977,15 @@ function graph() {
   const sourceSelect=el('select','');sourceSelect.setAttribute('aria-label','Random origin source');
   sourceSelect.add(new Option('All local sources',''));
   for(const entry of available.filter(item=>item.layers?.length)) sourceSelect.add(new Option(words(entry.kb),entry.kb));
+  const kindSelect=el('select','');kindSelect.setAttribute('aria-label','Random origin node type');
+  kindSelect.add(new Option('All node types',''));
+  for(const [kind,name] of [['statement','Statements'],['passage','Passages'],['fact','Facts'],['resource','Resources']])
+    kindSelect.add(new Option(name,kind));
   const subjectInput=el('input','');subjectInput.placeholder='Subject ID';subjectInput.setAttribute('aria-label','Random origin subject ID');
-  const randomButton=button('Random origin',()=>randomOrigin(w,sourceSelect.value,subjectInput.value));
+  const randomButton=button('Random origin',()=>randomOrigin(w,sourceSelect.value,subjectInput.value,kindSelect.value));
   w.randomButton=randomButton;
   panel.replaceChildren(panelHead,sub('Arrow direction: source → target. Select any node to add its incoming and outgoing neighbors.'),
-    line(sourceSelect,subjectInput,randomButton),filterBox,tools,viewport,
+    line(sourceSelect,kindSelect,subjectInput,randomButton),filterBox,tools,viewport,
     sub('◎ Origin   ● Selection   → '+(w.proofOnly?'Ordered premise':'Stored link')+' · Drag to pan'),edgeInfo);
   if (!w.camera.ready) {
     w.camera = {ready:true,x:0,y:0,z:.94};
@@ -1151,12 +1223,27 @@ function reader(preview=null) {
     p.append(el('p','',r.citation.statement_text));
   if (r.citation || r.url || row.source_url || r.source_url)
     p.append(cite(r.citation || (row.source_url?row:r)));
+  const externalRecordUrl=recordExternalUrl(row);
+  if(externalRecordUrl){
+    const label=row.kind==='provider_record'?(row.kb==='wikipedia'?'Open Wikipedia record ↗':
+      row.kb==='dbpedia'?'Open DBpedia record ↗':'Open external record ↗'):'Open linked external record ↗';
+    const link=el('a','source-link',label);link.href=externalRecordUrl;link.target='_blank';
+    link.rel='noopener noreferrer';p.append(link);
+  }
+  if(w.neighborWarning)p.append(warn(w.neighborWarning));
+  if(w.moreNeighbors?.has(k))p.append(button('Load more incoming and outgoing neighbors',event=>
+    loadMoreNeighbors(w,k,event.currentTarget),'source-link'));
   if (r.limits || r.citation?.limits) p.append(sub(r.limits || r.citation.limits));
   for(const meaning of r.ontology_meanings||[]){
     p.append(h('Definition'),el('p','',meaning.definition));
     const forms=meaning.forms||[];
-    if(forms.length)p.append(h('Aliases and languages'),...forms.map(form=>el('div','media-metadata',
-      el('strong','',form.written_form),sub(form.language+' · '+words(form.form_type)))));
+    if(forms.length)p.append(h('Aliases and languages'),...forms.map(form=>{
+      const item=el('div','media-metadata',el('strong','',form.written_form),sub(form.language+' · '+words(form.form_type)));
+      const href=safeRecordUri(form.evidence?.url);
+      if(href){const link=el('a','','Open reference record ↗');link.href=href;link.target='_blank';
+        link.rel='noopener noreferrer';item.append(link);}
+      return item;
+    }));
     for(const example of JSON.parse(meaning.examples||'[]'))
       p.append(h('Example'+(example['@language']?' · '+example['@language']:'')),el('p','',example['@value']||''));
     const defs=JSON.parse(meaning.definitions||'[]');
@@ -1495,3 +1582,4 @@ route('home',false);
 refresh();
 catalogs();
 showQueryHistory();
+export {recordExternalUrl};
