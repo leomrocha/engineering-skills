@@ -659,16 +659,18 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
         if {'media_reference','media_segment'} <= tables and len(docs)<cap and (not kinds or 'media' in kinds):
             requested_media=args.get('media_types') or []
             sql=('SELECT m.media_reference_id,m.revision,m.title,m.media_type,m.language,m.provider,m.record_id,'
-                 'm.creator,m.license_name,m.attribution,m.metadata_json,group_concat(s.text,\' \'),'
+                 'm.canonical_uri,m.media_uri,m.source_page_uri,m.creator,m.license_name,m.attribution,'
+                 'm.metadata_json,group_concat(s.text,\' \'),'
                  'group_concat(s.language,\',\') FROM media_reference m LEFT JOIN media_segment s '
                  'USING(media_reference_id) GROUP BY m.media_reference_id ORDER BY m.media_reference_id')
             with closing(source.execute(sql)) as cursor:
-                for ident,rev,title,media_type,lang,provider,record_id,creator,license_name,attribution,metadata,segments,segment_languages in cursor:
+                for ident,rev,title,media_type,lang,provider,record_id,canonical_uri,media_uri,source_page_uri,creator,license_name,attribution,metadata,segments,segment_languages in cursor:
                     if kinds and 'media' not in kinds:continue
                     if requested_media and media_type not in requested_media:continue
                     available_languages={part.casefold() for value in (lang,segment_languages or '') for part in (value or '').split(',') if part}
                     if language and language not in available_languages:continue
-                    values=(ident,title,provider,record_id,creator,license_name,attribution,metadata,segments)
+                    values=(ident,title,provider,record_id,canonical_uri,media_uri,source_page_uri,
+                            creator,license_name,attribution,metadata,segments)
                     if term and not matches(values,ident):continue
                     docs.append(('media',ident,rev,title or '', ' '.join(str(v) for v in values if v),'',''))
                     if len(docs)>=cap:break

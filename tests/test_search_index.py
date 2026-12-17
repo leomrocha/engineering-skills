@@ -51,8 +51,17 @@ def make_source(path):
     db.executescript((ROOT/'kb/media_reference.sql').read_text())
     db.execute("INSERT INTO media_reference(media_reference_id,provider,record_id,canonical_uri,media_type,mime_type,title,language,observed_at,passage_id) "
                "VALUES('M-1','fixture','FIG-1','urn:media:1','document','application/pdf','Japanese figure','en','2026-12-16','P-1')")
+    db.execute("INSERT INTO media_reference(media_reference_id,provider,record_id,canonical_uri,media_uri,source_page_uri,"
+               "media_type,mime_type,title,language,observed_at,passage_id) VALUES("
+               "'M-URI','fixture','URI-RECORD',"
+               "'https://publisher.test/kadai783-canonicalfield.pdf',"
+               "'https://publisher.test/kadai783-mediafield.pdf',"
+               "'https://publisher.test/kadai783-sourcepagefield.html',"
+               "'document','application/pdf','URI matching fixture','en','2026-12-17','P-1')")
     db.execute("INSERT INTO media_segment(segment_id,media_reference_id,segment_type,language,text) "
                "VALUES('MS-1','M-1','caption','ja','渡りあご工法 試験体')")
+    db.execute("INSERT INTO media_segment(segment_id,media_reference_id,segment_type,language,text) "
+               "VALUES('MS-URI','M-URI','caption','en','Figure URI caption')")
     db.commit();db.close()
 
 
@@ -128,6 +137,25 @@ class SearchIndexTests(unittest.TestCase):
         fallback,state=bounded_fallback(self.db,'fixture',args,time.monotonic()+2)
         self.assertEqual(state['index'],'bounded-readonly-fallback',state)
         self.assertIn('M-1',[row['id'] for row in fallback])
+
+    def test_publisher_uri_fields_match_in_index_and_fallback(self):
+        from search_index import bounded_fallback,_cache_path
+        probes=('kadai783','canonicalfield','mediafield','sourcepagefield',
+                'URI matching fixture','M-URI','Figure URI caption')
+        indexed_ids={}
+        for term in probes:
+            rows,state=search(self.db,'fixture',dict(term=term,mode='substring',kind='media',page_size=10))
+            self.assertEqual(state['index'],'ready',state)
+            indexed_ids[term]={row['id'] for row in rows}
+            self.assertIn('M-URI',indexed_ids[term],term)
+        _cache_path(self.db_path).unlink()
+        for term in probes:
+            rows,state=bounded_fallback(self.db,'fixture',dict(term=term,mode='substring',kind='media',page_size=10),
+                                        time.monotonic()+2)
+            self.assertEqual(state['index'],'bounded-readonly-fallback',state)
+            fallback_ids={row['id'] for row in rows}
+            self.assertIn('M-URI',fallback_ids,term)
+            self.assertEqual(fallback_ids,indexed_ids[term],term)
 
     def test_fallback_kind_filter_skips_subject_map_prepass(self):
         from search_index import bounded_fallback,_cache_path
