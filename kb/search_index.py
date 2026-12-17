@@ -276,12 +276,28 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
     token=_source_token(source)
     index=sqlite3.connect(target,timeout=5)
     try:
-        index.execute('PRAGMA journal_mode=WAL')
+        # A completed cache must open with mode=ro from a read-only directory.
+        # WAL readers may need to create or update -shm beside the database, so
+        # keep the cache in SQLite's single-file rollback-journal mode.
+        mode=index.execute('PRAGMA journal_mode').fetchone()[0].casefold()
+        if mode=='wal':
+            checkpoint=index.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+            if checkpoint and checkpoint[0]:
+                raise sqlite3.OperationalError('search cache WAL checkpoint is busy')
+            mode=index.execute('PRAGMA journal_mode=DELETE').fetchone()[0].casefold()
+        elif mode!='delete':
+            mode=index.execute('PRAGMA journal_mode=DELETE').fetchone()[0].casefold()
+        if mode!='delete':
+            raise sqlite3.OperationalError('search cache could not enter DELETE journal mode')
         _schema(index)
         index.execute('BEGIN IMMEDIATE')
         state=dict(index.execute('SELECT key,value FROM search_state'))
         if state.get('version')==INDEX_VERSION and state.get('source')==token:
             index.rollback()
+            index.close()
+            index=None
+            if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
+                raise sqlite3.OperationalError('search cache retained a WAL sidecar')
             return dict(source=str(source_path),index=str(target),changed_documents=0,status='current')
         changed=_index_rows(index,_documents(source))
         index.execute('DELETE FROM search_term')
@@ -291,13 +307,24 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         index.execute("INSERT OR REPLACE INTO search_state VALUES('source',?)",
                       ((token if token==after else 'stale:'+token),))
         index.commit()
+        index.close()
+        index=None
+        # SQLite removes these after a successful WAL checkpoint and journal
+        # mode transition. Never unlink them manually: another reader may own
+        # an open descriptor if migration could not acquire the required lock.
+        for suffix in ('-wal','-shm'):
+            if Path(str(target)+suffix).exists():
+                raise sqlite3.OperationalError('search cache retained a WAL sidecar')
         return dict(source=str(source_path),index=str(target),changed_documents=changed,
                     status='ready' if token==after else 'source_changed_during_build')
     except Exception:
-        index.rollback()
+        if index is not None:
+            index.rollback()
         raise
     finally:
-        index.close();source.close()
+        if index is not None:
+            index.close()
+        source.close()
 
 
 def _open_index(source: sqlite3.Connection):
@@ -308,6 +335,9 @@ def _open_index(source: sqlite3.Connection):
     try:
         index=sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=1)
         index.execute('PRAGMA query_only=ON')
+        journal_mode=index.execute('PRAGMA journal_mode').fetchone()[0].casefold()
+        if journal_mode!='delete' or any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
+            index.close();return None,'unavailable'
         state=dict(index.execute('SELECT key,value FROM search_state'))
         if state.get('version')!=INDEX_VERSION or state.get('source')!=_source_token(source):
             index.close();return None,'stale'
