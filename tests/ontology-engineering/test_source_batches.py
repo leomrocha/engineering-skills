@@ -1,5 +1,6 @@
 """Disposable integration tests for independent source batches and serialized imports."""
 import json
+import hashlib
 import os
 import re
 import sqlite3
@@ -17,6 +18,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 
 import acquire  # noqa: E402
 import load_sources  # noqa: E402
+import media_reference  # noqa: E402
 import mcp_catalog  # noqa: E402
 import ontology  # noqa: E402
 import test_extract  # noqa: E402
@@ -50,9 +52,9 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(self.register, source_id, batch, 'revision-42')
         return batch
 
-    def prepare_pdf(self, selected_pages=None):
+    def prepare_pdf(self, selected_pages=None, page_count=None, batch_name='pdf-fixture'):
         path = self.sources / 'window.pdf'
-        page_count = 5 if selected_pages else 1
+        page_count = page_count or (5 if selected_pages else 1)
         test_extract.make_pdf(path, [(612, 792, f'Fixture source statement page {page}.')
                                      for page in range(1, page_count + 1)])
         register = self.root / 'pdf-sources.jsonl'
@@ -60,7 +62,7 @@ class SourceBatchTest(unittest.TestCase):
                                                    title='PDF window fixture', publisher='Fixture publisher',
                                                    edition='pdf-edition-1', language='en')])
         self.pdf_register = register
-        batch = self.root / 'batches' / 'pdf-fixture'
+        batch = self.root / 'batches' / batch_name
         state = load_sources.prepare_batch(register, 'pdf-fixture', batch, 'revision-42', selected_pages)
         return batch, state
 
@@ -76,6 +78,24 @@ class SourceBatchTest(unittest.TestCase):
 
     def import_batch(self, batch):
         return load_sources.import_batch(batch, self.db, 'revision-42')
+
+    def add_fixture_media(self, batch, passage_id, segment_type='figure', page_number=1):
+        reference = dict(provider='url', record_id='fixture-image', revision='1',
+                         canonical_uri='https://example.test/fixture-image', media_type='image',
+                         mime_type='image/png', title='Fixture page image', observed_at='2026-12-17T00:00:00Z',
+                         passage_id=passage_id,
+                         segments=[dict(segment_type=segment_type, page_number=page_number, text='Table image region')])
+        (batch / 'media.jsonl').write_text(json.dumps(reference) + '\n', encoding='utf-8')
+        return reference
+
+    def complete_pdf(self, batch, state):
+        for window in state['pdf_windows']:
+            items = [test_extract.text_item(f'Page {page} body.', page)
+                     for page in range(window['start_page'], window['end_page'] + 1)]
+            test_extract.write_output(window, items,
+                                      {'page': window['end_page'], 'text': f'Page {window["end_page"]} body.'},
+                                      sequence_end=True)
+        return load_sources.advance_batch_pdf(batch)
 
     def test_independent_batches_import_once_and_retry_without_duplicate_rows(self):
         with ThreadPoolExecutor(max_workers=2) as workers:
@@ -174,6 +194,63 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
                                         'document_section': 0, 'src_source_passage': 0})
 
+    def test_media_type_fails_before_batch_readiness_and_accepts_figure_region(self):
+        invalid = self.prepare('alpha')
+        self.add_fixture_media(invalid, 'psg:alpha:0001', 'table')
+        with self.assertRaisesRegex(ValueError, 'unsupported media segment type'):
+            load_sources.mark_batch_ready(invalid)
+        invalid_manifest = json.loads((invalid / 'batch.json').read_text(encoding='utf-8'))
+        self.assertEqual((invalid_manifest['status'], invalid_manifest['phase']), ('prepared', 'prepared'))
+        self.assertNotIn('artifact_sha256', invalid_manifest)
+        self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
+                                        'document_section': 0, 'src_source_passage': 0})
+
+        batch = self.root / 'batches' / 'alpha-valid-media'
+        load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        self.add_fixture_media(batch, 'psg:alpha:0001', 'figure')
+        self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
+        self.assertEqual(self.counts()['source_document'], 0)
+        self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
+        with sqlite3.connect(self.db) as db:
+            row = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
+                             ('fixture-image',)).fetchone()
+            segment = db.execute('SELECT segment_type,text FROM media_segment').fetchone()
+        self.assertEqual(tuple(row), ('psg:alpha:0001',))
+        self.assertEqual(tuple(segment), ('figure', 'Table image region'))
+
+    def test_media_phase_retry_uses_the_same_reviewed_batch_after_interruption(self):
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        self.add_fixture_media(batch, 'psg:alpha:0001')
+        self.ready(batch)
+        original = media_reference.add_reference
+        with mock.patch.object(media_reference, 'add_reference', side_effect=OSError('simulated media writer stop')):
+            with self.assertRaisesRegex(OSError, 'simulated media writer stop'):
+                self.import_batch(batch)
+        after_failure = json.loads((batch / 'batch.json').read_text(encoding='utf-8'))
+        self.assertEqual((after_failure['status'], after_failure['phase']), ('importing', 'records-loaded'))
+        before_retry = self.counts()
+        self.assertEqual(before_retry['source_document'], 1)
+        self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
+        self.assertEqual(self.counts(), before_retry)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM media_reference').fetchone()[0], 1)
+            self.assertEqual(db.execute('SELECT count(*) FROM media_segment').fetchone()[0], 1)
+        self.assertEqual(media_reference.add_reference, original)
+
+    def test_import_hashes_all_ready_artifacts_before_first_source_commit(self):
+        batch = self.prepare('alpha')
+        self.add_fixture_media(batch, 'psg:alpha:0001')
+        self.ready(batch)
+        (batch / 'media.jsonl').write_text('', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'batch artifact media changed after coordinator review'):
+            self.import_batch(batch)
+        manifest = json.loads((batch / 'batch.json').read_text(encoding='utf-8'))
+        self.assertEqual((manifest['status'], manifest['phase']), ('ready', 'prepared'))
+        self.assertEqual(self.counts(), {'source_document': 0, 'document_edition': 0,
+                                        'document_section': 0, 'src_source_passage': 0})
+
     def test_pdf_batch_cannot_become_ready_before_window_content_exists(self):
         batch, state = self.prepare_pdf()
         self.assertEqual((state['status'], state['phase'], state['span_count']), ('awaiting-pdf', 'pdf', 0))
@@ -221,6 +298,49 @@ class SourceBatchTest(unittest.TestCase):
             self.assertEqual(tuple(passage), (span['locator'], span['span_sha256']))
         finally:
             db.close()
+
+    def test_manual_page_passage_imports_with_selected_source_and_rejects_bad_retries(self):
+        batch, state = self.prepare_pdf('33-36', page_count=36)
+        prepared = self.complete_pdf(batch, state)
+        self.assertEqual(prepared['status'], 'prepared')
+        manual_id = 'psg:pdf-fixture:manual-page-36-figure'
+        summary = 'Manually reviewed Table 1 figure region on physical page 36.'
+        passage = dict(passage_id=manual_id, section_id='sec:pdf-fixture', ordinal=9_000_036,
+                       locator='PDF physical page 36', summary=summary,
+                       span_sha256=hashlib.sha256(summary.encode('utf-8')).hexdigest())
+        records = {'passages': [passage], 'facts': [dict(
+            triple=['ex:ManualFigure', 'ex:reportedValue', 'page 36'], object_kind='literal', language='en',
+            passage_id=manual_id)]}
+        (batch / 'records.json').write_text(json.dumps(records), encoding='utf-8')
+        self.add_fixture_media(batch, manual_id, page_number=36)
+        self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
+        self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
+        with sqlite3.connect(self.db) as db:
+            saved = db.execute('SELECT section_id,locator,summary,span_sha256 FROM src_source_passage '
+                               'WHERE passage_id=?', (manual_id,)).fetchone()
+            fact = db.execute('SELECT passage_id FROM kb_fact WHERE subject=?', ('ex:ManualFigure',)).fetchone()
+            media = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
+                               ('fixture-image',)).fetchone()
+        self.assertEqual(tuple(saved), ('sec:pdf-fixture', 'PDF physical page 36', summary,
+                                        passage['span_sha256']))
+        self.assertEqual(tuple(fact), (manual_id,))
+        self.assertEqual(tuple(media), (manual_id,))
+
+        retry, state = self.prepare_pdf('33-36', page_count=36, batch_name='pdf-fixture-conflict')
+        self.complete_pdf(retry, state)
+        conflicting = {**passage, 'locator': 'PDF physical page 32'}
+        (retry / 'records.json').write_text(json.dumps({'passages': [conflicting]}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'selected physical page'):
+            load_sources.mark_batch_ready(retry)
+        self.assertEqual(json.loads((retry / 'batch.json').read_text())['status'], 'prepared')
+        conflicting['locator'] = 'PDF physical page 35'
+        (retry / 'records.json').write_text(json.dumps({'passages': [conflicting]}), encoding='utf-8')
+        # Page 35 is selected, so readiness accepts the reviewed shape; import compares its stable ID to storage.
+        self.assertEqual(load_sources.mark_batch_ready(retry)['status'], 'ready')
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, 'conflicts with its stored identity'):
+            load_sources.import_batch(retry, self.db, 'revision-42')
+        self.assertEqual(self.snapshot(), before)
 
     def test_selected_physical_pdf_pages_widen_without_changing_existing_passage_ids(self):
         batch, state = self.prepare_pdf('3-4')

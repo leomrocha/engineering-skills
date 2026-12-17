@@ -514,7 +514,157 @@ def extend_batch_pdf(batch, pages):
     return inspect_batch(root) | {'pdf_windows': windows}
 
 
-def mark_batch_ready(batch):
+def _batch_span_rows(out, source_id):
+    """The accepted local spans of one source, keyed by stable passage ID."""
+    rows = {}
+    for text in source_texts(out):
+        if text['source'] != source_id:
+            continue
+        path = Path(out) / 'spans' / f"{text['text']}.spans.json"
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(Path(out).resolve()):
+            raise ValueError('source span file is missing or unsafe')
+        record = json.loads(path.read_text(encoding='utf-8'))
+        if record.get('source') != source_id or record.get('text_sha256') != text['text_sha256']:
+            raise ValueError('source span file identity differs from the extraction manifest')
+        for span in record.get('spans', []):
+            passage_id = span.get('passage_id')
+            if not isinstance(passage_id, str) or not passage_id or passage_id in rows:
+                raise ValueError('source span map has a missing or duplicate passage ID')
+            rows[passage_id] = span
+    return rows
+
+
+def _selected_pdf_pages(coverage):
+    if not coverage:
+        return None
+    return {page for first, last in coverage['selected'] for page in range(first, last + 1)}
+
+
+def _validate_manual_passages(records, source_id, span_rows, coverage=None, db=None):
+    """Validate additive passage identities against this source and its selected page range."""
+    manual = records.get('passages', [])
+    if not isinstance(manual, list):
+        raise ValueError('records.passages must be a list')
+    prefix = f'psg:{source_id}:'
+    selected_pages = _selected_pdf_pages(coverage)
+    seen = set()
+    composite = set()
+    expected = {}
+    for row in manual:
+        allowed = {'passage_id', 'section_id', 'statement_id', 'ordinal', 'locator', 'summary', 'span_sha256'}
+        if not isinstance(row, dict) or row.keys() - allowed:
+            raise ValueError('manual passage has unknown fields or is not an object')
+        passage_id, section_id, locator = row.get('passage_id'), row.get('section_id'), row.get('locator')
+        if not isinstance(passage_id, str) or not passage_id.startswith(prefix) or passage_id in span_rows:
+            raise ValueError('manual passage ID must be new and use the selected source prefix')
+        if passage_id in seen:
+            raise ValueError(f'manual passage ID is duplicated: {passage_id}')
+        seen.add(passage_id)
+        if section_id != 'sec:' + source_id:
+            raise ValueError('manual passage must cite the selected source section')
+        if not isinstance(locator, str) or not locator.strip() or len(locator) > 1024:
+            raise ValueError('manual passage needs a bounded nonempty locator')
+        ordinal = row.get('ordinal', 0)
+        if type(ordinal) is not int or ordinal < 0:
+            raise ValueError('manual passage ordinal must be a nonnegative integer')
+        identity = (section_id, ordinal, locator)
+        if identity in composite:
+            raise ValueError('manual passages repeat a section, ordinal and locator identity')
+        composite.add(identity)
+        digest = row.get('span_sha256')
+        if digest is not None and (not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest)):
+            raise ValueError('manual passage span_sha256 must contain 64 lowercase hexadecimal characters')
+        summary = row.get('summary')
+        if summary is not None and (not isinstance(summary, str) or len(summary) > 200000 or '\x00' in summary):
+            raise ValueError('manual passage summary must be bounded text')
+        page_match = re.fullmatch(r'PDF physical page ([1-9][0-9]*)', locator)
+        if coverage is not None:
+            if page_match is None or int(page_match.group(1)) not in selected_pages:
+                raise ValueError('manual PDF passage locator must name a selected physical page')
+        wanted = (section_id, row.get('statement_id'), ordinal, locator, summary, digest)
+        expected[passage_id] = wanted
+        if db is not None:
+            old = db.execute('SELECT section_id,statement_id,ordinal,locator,summary,span_sha256 '
+                             'FROM src_source_passage WHERE passage_id=?', (passage_id,)).fetchone()
+            if old:
+                stable = (old[0], old[1], old[2], old[3])
+                if stable != wanted[:4] or any(old[index] is not None and wanted[index] is not None
+                                               and old[index] != wanted[index] for index in (4, 5)):
+                    raise ValueError(f'manual passage {passage_id} conflicts with its stored identity')
+            old_identity = db.execute('SELECT passage_id FROM src_source_passage '
+                                      'WHERE section_id=? AND ordinal=? AND locator=?', identity).fetchone()
+            if old_identity and old_identity[0] != passage_id:
+                raise ValueError('manual passage section, ordinal and locator conflict with a stored passage')
+    return expected
+
+
+def _read_media_rows(path):
+    try:
+        return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f'media artifact is invalid JSON Lines: {error}') from error
+
+
+def _validate_record_shape(data):
+    allowed = {'namespaces','passages','domains','entities','meanings','forms','occurrences','facts','rules',
+               'extractions','decisions','decision_reviews','edition_watch','candidates'}
+    if not isinstance(data, dict) or data.keys() - allowed:
+        raise ValueError('records artifact must use the ontology.load fields')
+    if not isinstance(data.get('namespaces', {}), dict):
+        raise ValueError('records.namespaces must be an object')
+    for field in allowed - {'namespaces'}:
+        rows = data.get(field, [])
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError(f'records.{field} must be a list of objects')
+
+
+def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=None, db=None):
+    """Apply the media writer's normalizer before source or ontology rows can commit."""
+    import media_reference
+    allowed_passages = allowed_passages or set()
+    references = {}
+    segments = {}
+    tables = ({row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+              if db is not None else set())
+    for row in rows:
+        normalized = media_reference.normalize(row, media_root)
+        reference_key = (normalized['provider'], normalized['record_id'], normalized['revision'])
+        base = {key: value for key, value in normalized.items() if key != 'segments'}
+        previous = references.get(reference_key)
+        if previous is not None and previous != base:
+            raise ValueError('media batch repeats an identity with different metadata')
+        references[reference_key] = base
+        if 'media_reference' in tables:
+            columns = tuple(base)
+            current = db.execute('SELECT ' + ','.join(columns) + ' FROM media_reference '
+                                 'WHERE provider=? AND record_id=? AND revision=?', reference_key).fetchone()
+            if current is not None and dict(zip(columns, current)) != base:
+                raise ValueError('media identity conflicts with a stored media reference')
+        passage_id = normalized['passage_id']
+        if passage_id is not None:
+            if not passage_id.startswith(f'psg:{source_id}:'):
+                raise ValueError('media passage_id must use the selected source prefix')
+            if db is not None and passage_id not in allowed_passages and not db.execute(
+                    'SELECT 1 FROM src_source_passage WHERE passage_id=?', (passage_id,)).fetchone():
+                raise ValueError('media passage_id must identify a stored or prepared source passage')
+        if normalized['source_statement_id'] is not None and db is not None and not db.execute(
+                'SELECT 1 FROM source_statement WHERE statement_id=?', (normalized['source_statement_id'],)).fetchone():
+            raise ValueError('media source_statement_id must identify a stored source statement')
+        for segment in normalized['segments']:
+            old_segment = segments.get(segment['segment_id'])
+            if old_segment is not None and old_segment != segment:
+                raise ValueError('media batch repeats a segment ID with different metadata')
+            segments[segment['segment_id']] = segment
+            if 'media_segment' in tables:
+                columns = tuple(segment) + ('media_reference_id',)
+                values = {**segment, 'media_reference_id': base['media_reference_id']}
+                current = db.execute('SELECT ' + ','.join(columns) + ' FROM media_segment WHERE segment_id=?',
+                                     (segment['segment_id'],)).fetchone()
+                if current is not None and dict(zip(columns, current)) != values:
+                    raise ValueError('media segment ID conflicts with a stored media segment')
+
+
+def mark_batch_ready(batch, media_root=None):
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
     _batch_source(root, manifest)
@@ -531,11 +681,14 @@ def mark_batch_ready(batch):
         raise ValueError('review artifact needs language_tags, evidence_gaps and conflicts with matching JSON types')
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
+    _validate_record_shape(records)
+    inspect_batch(root)
     out = root / manifest['out']
     extraction_manifest = json.loads((out / 'manifest.json').read_text(encoding='utf-8'))
     selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
     if len(selected) != 1:
         raise ValueError('batch extraction manifest must contain exactly the selected source ID')
+    coverage = None
     if selected[0].get('pdf'):
         docling = selected[0].get('docling')
         if not docling or not (out / docling).is_file() or not (out / MAP_INDEX).is_file():
@@ -554,6 +707,21 @@ def mark_batch_ready(batch):
         import extract
         if (extract.pdf_folder(out, manifest['source_id']) / extract.WINDOW_DIR).exists():
             raise ValueError('PDF batch still contains unprocessed temporary window files')
+    span_rows = _batch_span_rows(out, manifest['source_id'])
+    manual_passages = _validate_manual_passages(records, manifest['source_id'], span_rows, coverage)
+    available_passages = set(span_rows) | set(manual_passages)
+    for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
+        for row in records.get(field, []):
+            passage_id = row.get('passage_id')
+            if passage_id is not None and not passage_id.startswith(f"psg:{manifest['source_id']}:"):
+                raise ValueError(f'{field} record references passage outside source batch: {passage_id}')
+            if passage_id is not None and passage_id not in available_passages:
+                # Previously imported selected-source pages remain valid citations for a widened retry. The
+                # coordinator checks their existence before the first source commit.
+                continue
+    media_rows = _read_media_rows(root / manifest['media'])
+    _validate_batch_media(media_rows, manifest['source_id'],
+                          allowed_passages=available_passages, media_root=media_root)
     manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
                                    for key in ('records', 'media', 'review')}
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
@@ -607,20 +775,34 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
         raise ValueError('batch must pass read-only review and be marked ready before import')
     if kb_revision != manifest.get('kb_revision'):
         raise ValueError('coordinator KB revision does not match the batch provenance')
-    source_list, entries, digest = _batch_source(root, manifest)
-    out = root / manifest['out']
-    records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
-    if not isinstance(records, dict):
-        raise ValueError('records artifact must contain an ontology.load JSON object')
     db_path = Path(db_path).absolute()
     lock_path = Path(str(db_path) + '.source-batch.lock')
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        manifest = _batch_manifest(root)
+        if manifest.get('status') not in ('ready', 'importing', 'complete') or manifest.get('kb_revision') != kb_revision:
+            raise ValueError('batch state or coordinator revision changed before import')
+        source_list, entries, digest = _batch_source(root, manifest)
+        out = root / manifest['out']
+        records = json.loads((root / manifest['records']).read_text(encoding='utf-8'))
+        if not isinstance(records, dict):
+            raise ValueError('records artifact must contain an ontology.load JSON object')
+        # Verify every worker and curator artifact immediately before opening the canonical writer. This check also
+        # runs on retries after a committed phase, so the accepted batch cannot change between phases.
+        inspect_batch(root)
         db = ontology.open_db(db_path, 'load')
         try:
             with db:
                 db.execute('BEGIN IMMEDIATE')
+                extracted = next(item for item in read_manifest(out)['files'] if item['id'] == entries[0]['id'])
+                coverage = pdf_coverage(out, entries[0]['id']) if extracted.get('pdf') else None
+                span_rows = _batch_span_rows(out, entries[0]['id'])
+                manual_passages = _validate_manual_passages(records, entries[0]['id'], span_rows, coverage, db)
+                planned_passages = set(span_rows) | set(manual_passages)
+                _validate_batch_records(records, db, entries[0]['id'], planned_passages)
+                media_rows = _read_media_rows(root / manifest['media'])
+                _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 load(db, out, entries)
                 if db.execute('PRAGMA foreign_key_check').fetchall():
@@ -630,7 +812,6 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
                 manifest['status'] = 'importing'
                 _batch_write(root / 'batch.json', manifest)
             if manifest['phase'] == 'source-loaded':
-                _validate_batch_records(records, db, entries[0]['id'])
                 db.write_mode = None
                 review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
                 source_language = entries[0].get('language') or review.get('language_tags', {}).get(entries[0]['id']) or 'und'
@@ -662,15 +843,13 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
         os.close(lock_fd)
 
 
-def _validate_batch_records(data, db, source_id):
-    allowed = {'namespaces','passages','domains','entities','meanings','forms','occurrences','facts','rules',
-               'extractions','decisions','decision_reviews','edition_watch','candidates'}
-    if set(data) - allowed:
-        raise ValueError(f"records artifact has unsupported keys: {', '.join(sorted(set(data)-allowed))}")
+def _validate_batch_records(data, db, source_id, planned_passage_ids=()):
+    _validate_record_shape(data)
     lower = 'psg:' + source_id + ':'
     upper = lower[:-1] + ';'
     passage_ids = {row[0] for row in db.execute(
         'SELECT passage_id FROM src_source_passage WHERE passage_id>=? AND passage_id<?', (lower, upper))}
+    passage_ids.update(planned_passage_ids)
     for field in ('passages', 'meanings', 'forms', 'occurrences', 'facts'):
         for row in data.get(field, []):
             pid = row.get('passage_id')
