@@ -32,7 +32,7 @@ BROWSER_TOOLS = {**CATALOG_TOOLS,
                  'browse': ('Browse a local catalog', 'kb kind offset', 'kb'),
                  'open_record': ('Read a record and its links', 'kb kind id rev', 'kb kind id'),
                  'graph_neighbors': ('Read a bounded incoming and outgoing graph neighborhood',
-                                     'kb kind id rev direction limit', 'kb kind id'),
+                                     'kb kind id rev direction limit offset', 'kb kind id'),
                  'random_graph_start': ('Select a random local graph origin by source, node type or subject',
                                         'sources kinds subject', ''),
                  'proof': ('Inspect stored proof', 'kb id', 'kb id')}

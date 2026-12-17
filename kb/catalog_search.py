@@ -650,6 +650,9 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     limit = args.get('limit', 80)
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError('limit must be an integer from 1 to 200')
+    offset = args.get('offset', 0)
+    if type(offset) is not int or not 0 <= offset <= 10000:
+        raise ValueError('offset must be an integer from 0 to 10000')
     available={TOOLS[tool] for tool in catalog[alias]['tools'] if tool in TOOLS}
     if 'media_record' in catalog[alias]['tools']:
         available.add('media')
@@ -658,62 +661,78 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     key = alias, kind, ident, args.get('rev')
     root = resolve(key, databases, dispatch, records)
     db = databases[alias]
-    candidates = []
+    outgoing, incoming_candidates = [], []
+    fetch_limit = offset + limit + 1
     if direction in {'both', 'outgoing'}:
         if kind == 'private':
             resource_sources=[name for name,info in catalog.items() if name in databases and 'get' in info['tools']]
-            candidates.extend((relation,key,target,error) for relation,target,error in
-                              islice(private_targets(key,root,resource_sources,databases),limit))
+            outgoing.extend((relation,key,target,error) for relation,target,error in
+                            islice(private_targets(key,root,resource_sources,databases),fetch_limit))
         else:
-            candidates.extend((relation,key,target,None) for relation,target in
-                              islice(targets(db,key,root),limit))
+            outgoing.extend((relation,key,target,None) for relation,target in
+                            islice(targets(db,key,root),fetch_limit))
     if direction in {'both', 'incoming'}:
         tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
         incoming = []
         if kind == 'media':
             incoming.extend((r[0],'statement',None,'media-source-statement') for r in db.execute(
                 'SELECT source_statement_id FROM media_reference WHERE media_reference_id=? '
-                'AND source_statement_id IS NOT NULL',(ident,)))
+                'AND source_statement_id IS NOT NULL ORDER BY source_statement_id LIMIT ?', (ident,fetch_limit)))
             incoming.extend((r[0],'passage',None,'media-source-passage') for r in db.execute(
-                'SELECT passage_id FROM media_reference WHERE media_reference_id=? AND passage_id IS NOT NULL',(ident,)))
+                'SELECT passage_id FROM media_reference WHERE media_reference_id=? AND passage_id IS NOT NULL '
+                'ORDER BY passage_id LIMIT ?', (ident,fetch_limit)))
         elif kind == 'statement':
             if 'statement_relationship' in tables:
                 incoming.extend((r[0], 'statement', None, r[1]) for r in db.execute(
                     'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? ORDER BY subject_id,predicate LIMIT ?',
-                    (ident, limit)))
+                    (ident, fetch_limit)))
             if 'src_source_passage' in tables:
                 incoming.extend((r[0], 'passage', None, 'source-statement') for r in db.execute(
                     'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id LIMIT ?',
-                    (ident, limit)))
+                    (ident, fetch_limit)))
             if 'resource_revision' in tables:
                 incoming.extend((r[0], 'resource', r[1], 'source-statement') for r in db.execute(
                     'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? '
-                    'ORDER BY resource_id,revision DESC LIMIT ?', (ident, limit)))
+                    'ORDER BY resource_id,revision DESC LIMIT ?', (ident, fetch_limit)))
             if 'media_reference' in tables:
                 incoming.extend((r[0],'media',None,'media-source-statement') for r in db.execute(
                     'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id LIMIT ?',
-                    (ident,limit)))
+                    (ident,fetch_limit)))
         elif kind == 'resource' and 'resource_link' in tables:
             incoming.extend((r[0], 'resource', r[1], r[2]) for r in db.execute(
                 'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
-                'ORDER BY resource_id,revision LIMIT ?', (ident, key[3], limit)))
+                    'ORDER BY resource_id,revision LIMIT ?', (ident, key[3], fetch_limit)))
         elif kind == 'passage' and 'kb_fact' in tables:
             incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in db.execute(
-                'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id LIMIT ?', (ident, limit)))
+                    'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id LIMIT ?', (ident, fetch_limit)))
         if kind == 'passage' and 'media_reference' in tables:
             incoming.extend((r[0],'media',None,'media-source-passage') for r in db.execute(
                 'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id LIMIT ?',
-                (ident,limit)))
+                (ident,fetch_limit)))
         elif kind == 'fact' and 'kb_fact_premise' in tables:
             incoming.extend((r[0], 'fact', None, 'proof-premise-' + str(r[1])) for r in db.execute(
                 'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position LIMIT ?',
-                (ident, limit)))
-        candidates.extend((relation, (alias, source_kind, source_id, revision), key, None)
-                          for source_id, source_kind, revision, relation in incoming)
+                (ident, fetch_limit)))
+        incoming_candidates.extend((relation, (alias, source_kind, source_id, revision), key, None)
+                                   for source_id, source_kind, revision, relation in incoming)
+    incoming_candidates.sort(key=lambda item: (item[1], item[0]))
+    # Interleave directions so a high-degree outgoing branch cannot starve
+    # incoming neighbors from the first page.
+    candidates=[]
+    for index in range(max(len(outgoing),len(incoming_candidates))):
+        if index < len(outgoing): candidates.append(outgoing[index])
+        if index < len(incoming_candidates): candidates.append(incoming_candidates[index])
+    unique=[];seen_candidates=set()
+    for item in candidates:
+        edge_key=item[1],item[0],item[2]
+        if edge_key not in seen_candidates:
+            seen_candidates.add(edge_key);unique.append(item)
+    page_candidates=unique[offset:offset+limit]
+    has_more=len(unique)>offset+limit
+    next_offset=offset+len(page_candidates)
+    continuation_available=has_more and next_offset<=10000
     seen_edges, nodes, links = set(), [], []
-    for relation, source, target, error in candidates:
-        if len(links)>=limit:
-            break
+    for relation, source, target, error in page_candidates:
         edge_key = source, relation, target
         if edge_key in seen_edges:
             continue
@@ -738,12 +757,19 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
             link.update(outcome='unavailable', reason=str(exc))
             continue
         nodes.append(shaped(neighbor, row))
-        if len(nodes) >= limit:
-            break
     if observe:
         observe('Read graph neighbors', kb=alias, kind=kind, direction=direction, nodes=len(nodes), edges=len(links))
+    complete=all(edge['outcome'] == 'resolved' for edge in links) and not has_more
+    if has_more and not continuation_available:
+        reason='neighbor offset limit reached; remaining records cannot be requested'
+    elif has_more:
+        reason='more neighbors remain; request the next offset'
+    else:
+        reason=None
     return dict(root=shaped(key, root), neighbors=nodes, links=links,
-                outcome='complete' if all(edge['outcome'] == 'resolved' for edge in links) else 'incomplete')
+                page=dict(offset=offset,limit=limit,next_offset=next_offset if continuation_available else None,
+                          has_more=continuation_available),
+                outcome='complete' if complete else 'incomplete', **({'reason':reason} if reason else {}))
 
 
 def random_graph_start(databases, catalog, dispatch, records, args):

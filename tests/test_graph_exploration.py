@@ -57,6 +57,60 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertLessEqual(len(result['links']),1)
         self.assertLessEqual(len(result['neighbors']),1)
 
+    def test_graph_neighbor_pages_interleave_and_continue_both_directions(self):
+        self.db.execute('PRAGMA query_only=OFF')
+        out_ids=['OUT-00','out-01','OUT-02','OUT-03','OUT-04']
+        in_ids=['IN-00','in-01','IN-02','IN-03','IN-04']
+        statements=[(ident,f'Outgoing {index}') for index,ident in enumerate(out_ids)] + \
+                   [(ident,f'Incoming {index}') for index,ident in enumerate(in_ids)]
+        self.db.executemany(
+            "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+            "VALUES(?,'S','definition',?,'fixture','','active','fixture')",statements)
+        self.db.executemany("INSERT INTO statement_relationship VALUES('A','outgoing',?,'fixture',NULL,NULL)",
+                            [(ident,) for ident in out_ids])
+        self.db.executemany("INSERT INTO statement_relationship VALUES(?,'incoming','A','fixture',NULL,NULL)",
+                            [(ident,) for ident in in_ids])
+        self.db.commit()
+        self.db.execute('PRAGMA query_only=ON')
+        pages=[];offset=0
+        while True:
+            page=graph_neighbors(self.databases,self.catalog,self.dispatch,records,
+                                 {'kb':'fixture','kind':'statement','id':'A','direction':'both','limit':2,'offset':offset})
+            pages.append(page)
+            if not page['page']['has_more']:
+                break
+            self.assertEqual(page['outcome'],'incomplete')
+            offset=page['page']['next_offset']
+        first=[edge for edge in pages[0]['links']]
+        self.assertEqual({edge['source'][2]=='A' for edge in first},{True,False})
+        flattened=[(edge['source'][2],edge['relation'],edge['target'][2])
+                   for page in pages for edge in page['links']]
+        expected={('A','outgoing',ident) for ident in out_ids} | \
+                 {(ident,'incoming','A') for ident in in_ids} | \
+                 {('A','depends_on','B'),('A','uses','C')}
+        self.assertEqual(set(flattened),expected)
+        self.assertEqual(len(flattened),len(expected))
+        self.assertEqual(pages[-1]['outcome'],'complete')
+        self.assertFalse(self.db.in_transaction)
+
+    def test_graph_neighbor_offset_ceiling_reports_unavailable_continuation(self):
+        self.db.execute('PRAGMA query_only=OFF')
+        ids=[f'EDGE-{index:05d}' for index in range(10205)]
+        self.db.executemany(
+            "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+            "VALUES(?,'S','definition','Edge fixture','fixture','','active','fixture')",((ident,) for ident in ids))
+        self.db.executemany("INSERT INTO statement_relationship VALUES('A','edge',?,'fixture',NULL,NULL)",
+                            ((ident,) for ident in ids))
+        self.db.commit()
+        self.db.execute('PRAGMA query_only=ON')
+        page=graph_neighbors(self.databases,self.catalog,self.dispatch,records,
+                             {'kb':'fixture','kind':'statement','id':'A','direction':'outgoing','limit':200,'offset':10000})
+        self.assertEqual(page['page']['has_more'],False)
+        self.assertIsNone(page['page']['next_offset'])
+        self.assertEqual(page['outcome'],'incomplete')
+        self.assertIn('offset limit reached',page['reason'])
+        self.assertFalse(self.db.in_transaction)
+
     def test_random_start_filters_source_kind_and_subject(self):
         result = random_graph_start(self.databases, self.catalog, self.dispatch, records,
                                     {'sources':['fixture'],'kinds':['statement'],'subject':'SUBJECT'})
@@ -69,7 +123,8 @@ class GraphExplorationTests(unittest.TestCase):
         self.assertFalse(self.db.in_transaction)
 
     def test_graph_neighbor_limits_and_direction_are_validated(self):
-        for args, message in [({'direction':'sideways'},'direction must'),({'limit':201},'limit must')]:
+        for args, message in [({'direction':'sideways'},'direction must'),({'limit':201},'limit must'),
+                              ({'offset':10001},'offset must')]:
             with self.subTest(args=args), self.assertRaisesRegex(ValueError,message):
                 graph_neighbors(self.databases,self.catalog,self.dispatch,records,
                                 {'kb':'fixture','kind':'statement','id':'A',**args})

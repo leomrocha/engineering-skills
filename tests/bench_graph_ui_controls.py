@@ -76,6 +76,7 @@ for(let i=0;i<100;i++){if(await ev("document.querySelector('#browse h2')?.textCo
 await ev("document.querySelector('.browse-list .row').click()");
 for(let i=0;i<300;i++){if(await ev("!!document.querySelector('#graph .node')"))break;await wait(30)}
 const initial=await ev("({nodes:document.querySelectorAll('#graph .node').length,depth:document.querySelector('#relationships').textContent.includes('Depth 2'),media:document.querySelector('#reader').textContent.includes('Bridge drawing collection item'),sourceLink:[...document.querySelectorAll('#reader a')].some(a=>a.href==='https://example.invalid/media/drawing-1')})");
+const providerLinks=await ev("import('/app.js').then(({recordExternalUrl:f})=>({wiki:f({kind:'provider_record',kb:'wikipedia',source_url:'https://en.wikipedia.org/w/api.php',record:{pageid:123,revision_id:456}}),localWiki:f({kind:'provider_record',kb:'wikipedia',edition:'unidentified wiki edition',record:{page_id:'123',revision_id:'456'}}),dbpedia:f({kind:'provider_record',kb:'dbpedia',record:{subject:'<http://dbpedia.org/resource/Beam>'}}),wikidata:f({kind:'fact',record:{iri:'https://www.wikidata.org/entity/Q42'}}),unsafe:f({kind:'resource',record:{canonical_uri:'https://evil.example/record'}}),unsafeDbpedia:f({kind:'resource',record:{canonical_uri:'https://evil.dbpedia.org/resource/Beam'}})}))");
 const depth2=await ev("document.querySelectorAll('#graph .node').length");
 await ev("document.querySelector('[aria-label=\"Increase depth\"]')?.click()");await wait(80);
 const depth3=await ev("document.querySelectorAll('#graph .node').length");
@@ -99,6 +100,7 @@ await wait(100);
 await ev("(()=>{const s=document.querySelector('[aria-label=\"Random origin source\"]');s.value=arguments[0];document.querySelector('[aria-label=\"Random origin subject ID\"]').value='SUBJECT-ALPHA';[...document.querySelectorAll('#relationships button')].find(b=>b.textContent==='Random origin')?.click()})()".replace('arguments[0]',JSON.stringify(alias)));
 await wait(100);
 const random=await ev("({root:document.querySelector('#relationships .origin')?.textContent||'',nodes:document.querySelectorAll('#graph .node').length})");
+await ev("(()=>{const s=document.querySelector('[aria-label=\"Random origin source\"]');s.value=arguments[0];document.querySelector('[aria-label=\"Random origin node type\"]').value='statement';document.querySelector('[aria-label=\"Random origin subject ID\"]').value='SUBJECT-ALPHA';[...document.querySelectorAll('#relationships button')].find(b=>b.textContent==='Random origin')?.click()})()".replace('arguments[0]',JSON.stringify(alias)));await wait(100);
 await ev("[...document.querySelectorAll('#relationships button')].find(b=>b.textContent==='Zoom in')?.click()");const camera1=await ev("document.querySelector('#graph svg')?.dataset.camera||''");
 await ev("(()=>{const n=[...document.querySelectorAll('#graph .node[role=button]')].find(x=>!x.classList.contains('origin'));n?.focus();n?.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})()");await wait(100);
 const selected=await ev("document.querySelector('#reader h2')?.textContent||''");
@@ -106,14 +108,19 @@ await ev("document.querySelector('#graph .node[role=button]')?.dispatchEvent(new
 const back=await ev("[...document.querySelectorAll('#context button')].some(b=>b.textContent==='← Back'&&!b.disabled)");
 if(back)await ev("[...document.querySelectorAll('#context button')].find(b=>b.textContent==='← Back'&&!b.disabled)?.click()");await wait(80);
 const cameraRestored=await ev("document.querySelector('#graph svg')?.dataset.camera||''");
+const moreVisible=await ev("[...document.querySelectorAll('#reader button')].some(b=>b.textContent==='Load more incoming and outgoing neighbors')");
+if(!moreVisible)throw Error('bounded graph response did not expose a continuation action');
+await ev("[...document.querySelectorAll('#reader button')].find(b=>b.textContent==='Load more incoming and outgoing neighbors')?.click()");
+for(let i=0;i<100;i++){if(!(await ev("[...document.querySelectorAll('#reader button')].some(b=>b.textContent==='Load more incoming and outgoing neighbors')")))break;await wait(30)}
+const moreRemoved=!(await ev("[...document.querySelectorAll('#reader button')].some(b=>b.textContent==='Load more incoming and outgoing neighbors')"));
 const externalRequests=requests.filter(u=>/^https?:/.test(u)&&!u.startsWith('http://127.0.0.1:'));
-if(!initial.media||!initial.sourceLink||depth3<=depth2||collapsed>=expanded||expanded<=collapsed||edgesBefore<=filtered||kindFiltered.includes('PDF p. 1')||!origin.controls.includes('Random origin source')||!random.root||!selected||!camera1||!back||cameraRestored!==camera1||externalRequests.length)throw Error(JSON.stringify({initial,depth2,depth3,collapsed,expanded,edgesBefore,filtered,filters,kindFiltered,origin,random,selected,camera1,cameraRestored,back,externalRequests}));
-console.log(JSON.stringify({alias,initial,depth2,depth3,collapsed,expanded,edgesBefore,filtered,filters,kindFiltered,random,selected,camera:camera1,cameraRestored,back,externalRequests}));ws.close();
+if(!initial.media||!initial.sourceLink||depth3<=depth2||collapsed>=expanded||expanded<=collapsed||edgesBefore<=filtered||kindFiltered.includes('PDF p. 1')||!origin.controls.includes('Random origin source')||!origin.controls.includes('Random origin node type')||!random.root||!selected||!camera1||!back||cameraRestored!==camera1||!moreVisible||!moreRemoved||providerLinks.wiki!=='https://en.wikipedia.org/w/index.php?curid=123&oldid=456'||providerLinks.localWiki!==null||providerLinks.dbpedia!=='https://dbpedia.org/resource/Beam'||providerLinks.wikidata!=='https://www.wikidata.org/entity/Q42'||providerLinks.unsafe!==null||providerLinks.unsafeDbpedia!==null||externalRequests.length)throw Error(JSON.stringify({initial,depth2,depth3,collapsed,expanded,edgesBefore,filtered,filters,kindFiltered,origin,random,selected,providerLinks,camera1,cameraRestored,back,moreVisible,moreRemoved,externalRequests}));
+console.log(JSON.stringify({alias,initial,depth2,depth3,collapsed,expanded,edgesBefore,filtered,filters,kindFiltered,random,providerLinks,selected,camera:camera1,cameraRestored,back,moreVisible,moreRemoved,externalRequests}));ws.close();
 """
 
 
 class Harness:
-    def __init__(self):self.calls=[];self.server=None;self.thread=None;self.ready=None;self.failure=[]
+    def __init__(self):self.calls=[];self.server=None;self.thread=None;self.ready=None;self.failure=[];self.graph_page_test=True
     def serve(self):
         owner=self
         class Handler(BaseHTTPRequestHandler):
@@ -131,6 +138,13 @@ class Harness:
                 request=json.loads(self.rfile.read(int(self.headers['Content-Length'])));name=request['name'];args=request.get('arguments',{});owner.calls.append((name,args))
                 try:
                     result=owner.dispatch(None,name,args)
+                    if name=='graph_neighbors' and args.get('kind')=='media' and owner.graph_page_test:
+                        offset=args.get('offset',0)
+                        result['page']=dict(offset=offset,limit=120,next_offset=120 if offset==0 else None,
+                                            has_more=offset==0)
+                        result['outcome']='incomplete' if offset==0 else 'complete'
+                        if offset==0:result['reason']='fixture continuation page'
+                        else:result.pop('reason',None)
                     self.send({'id':'fixture','reply':{'structuredContent':{'result':result}}},'application/json')
                 except Exception as exc:self.send({'id':'fixture','reply':{'isError':True,'content':[{'type':'text','text':str(exc)}]}},'application/json')
         self.server=HTTPServer(('127.0.0.1',0),Handler)
@@ -169,12 +183,15 @@ def main():
                 run=subprocess.run([node,'-e',node_runner(),str(debug),str(port)],text=True,capture_output=True,timeout=60)
                 if run.returncode:raise RuntimeError(run.stderr.strip() or run.stdout.strip())
                 random_args=[args for name,args in harness.calls if name=='random_graph_start']
-                if {} not in random_args or {'sources':[alias],'subject':'SUBJECT-ALPHA'} not in random_args:
+                if {} not in random_args or {'sources':[alias],'subject':'SUBJECT-ALPHA'} not in random_args or \
+                   {'sources':[alias],'kinds':['statement'],'subject':'SUBJECT-ALPHA'} not in random_args:
                     raise AssertionError('Random origin dispatch did not preserve all-local and source/subject arguments: '+repr(random_args))
                 if not any(name=='browse' and args.get('kind')=='media' for name,args in harness.calls):
                     raise AssertionError('Media collection browse did not dispatch to the coordinator')
                 if not any(name=='open_record' and args.get('kind')=='media' for name,args in harness.calls):
                     raise AssertionError('Media collection navigation did not open a media record')
+                if not any(name=='graph_neighbors' and args.get('offset')==120 for name,args in harness.calls):
+                    raise AssertionError('Graph continuation control did not request offset 120')
                 print(run.stdout.strip());print('coordinator_calls',json.dumps([{'name':n,'args':a} for n,a in harness.calls if n in ('random_graph_start','graph_neighbors','browse','open_record')]))
             finally:browser.terminate();browser.wait(timeout=10);server.shutdown();harness.thread.join(timeout=10)
         finally:
