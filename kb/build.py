@@ -1874,6 +1874,7 @@ def source_batch_main(argv):
     extend.add_argument('--pages', required=True, metavar='START-END')
     ready = sub.add_parser('mark-batch-ready', help='mark a reviewed batch ready for coordinator import')
     ready.add_argument('--batch', type=Path, required=True)
+    ready.add_argument('--media-root', type=Path, help='explicit root for local relative media references')
     load = sub.add_parser('import-batch', help='import one ready batch into an existing KB')
     load.add_argument('--batch', type=Path, required=True)
     load.add_argument('--db', type=Path, required=True)
@@ -1891,7 +1892,7 @@ def source_batch_main(argv):
         elif args.action == 'extend-batch-pdf':
             result = load_sources.extend_batch_pdf(args.batch, args.pages)
         elif args.action == 'mark-batch-ready':
-            result = load_sources.mark_batch_ready(args.batch)
+            result = load_sources.mark_batch_ready(args.batch, args.media_root)
         else:
             result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:

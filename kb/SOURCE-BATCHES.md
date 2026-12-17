@@ -49,7 +49,16 @@
    uv run --offline --no-sync python kb/build.py mark-batch-ready --batch path/to/batches/SOURCE_ID
    ```
 
-   The command validates batch identity and artifact shape. A PDF batch must contain an assembled DoclingDocument, at least one source passage span, no pending selected pages, and reviewed physical page coverage. A batch with no PDF content or an empty span map remains resumable and cannot become ready. PDF recovery gaps are copied into `review.json` for coordinator review.
+   A media reference with `local_path` needs its explicit root during readiness:
+
+   ```sh
+   uv run --offline --no-sync python kb/build.py mark-batch-ready \
+     --batch path/to/batches/SOURCE_ID --media-root path/to/media
+   ```
+
+   The command applies `media_reference.normalize()` to each media row before it pins a ready revision. The existing segment types include `figure`; table image regions use `figure` because `table` is not a media segment type. Invalid metadata or segment types leave the batch in its prior state and leave the canonical database unchanged. Curated records may add page-local rows under `records.json` key `passages`. Each manual passage must use `psg:SOURCE_ID:` and section `sec:SOURCE_ID`; a PDF locator must name a selected physical page. Facts and media references may cite those manual IDs in the same batch. The coordinator checks stored passage identity conflicts before the source transaction.
+
+   Readiness pins `records.json`, `media.jsonl`, `review.json`, the extraction manifest, Docling output, span files and span maps. `import-batch` checks the pinned hashes and source identity after taking the source-batch writer lock and before opening the canonical writer. A changed artifact fails before the first source commit. The importer repeats these checks on retries.
 
 ## Coordinator import
 
@@ -61,6 +70,6 @@ uv run --offline --no-sync python kb/build.py import-batch \
   --kb-revision COORDINATOR_REVISION
 ```
 
-The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A crash after a database phase but before the manifest update can resume because each phase accepts its exact prior rows. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
+The coordinator may add `--media-root DIR` when a media reference uses a local relative path. The importer takes an exclusive `<database>.source-batch.lock` lock, checks source and stable-record identity, and commits the source rows, ontology records, and media references in resumable phases. A retry skips exact existing source rows, preserves the existing source edition and passage locators, and rejects a conflicting stable ID. A transient failure in the media transaction leaves the manifest at `status: importing`, `phase: records-loaded`; rerun `import-batch` with the same reviewed files and revision. The retry skips the committed source and ontology phases and retries the media transaction. Do not edit a ready artifact in place. A changed media file fails its pinned digest check before the next write phase. The importer compares the supplied revision identifier with the batch manifest; it does not inspect or hash the KB database to establish a revision.
 
 The coordinator should run `inspect-batch` for every worker directory before import, record unresolved evidence and conflicting claims in the batch review, and call `import-batch` serially. Facts and occurrences must cite a passage owned by the selected source. Media references may cite a stored passage or source statement through the existing media-reference writer. The importer never downloads or copies media bytes.
