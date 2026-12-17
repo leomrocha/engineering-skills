@@ -22,6 +22,7 @@ import sqlite3
 import sys
 
 TIME_COLUMNS = ('_created_at', '_last_updated_at')
+TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record'})
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
 TIME_DEFINITION = '_created_at TEXT,_last_updated_at TEXT'
 
@@ -120,6 +121,10 @@ def add_time_columns(db, schema='main'):
     null in both columns. Return the names of the changed tables."""
     changed = []
     for table in time_tables(db, schema):
+        # Discovery tables have a strict schema contract checked by resource_store.public_only(). Keep them in
+        # time_tables() for schema-copy and merge callers, but never upgrade them with generic row time columns.
+        if table in TIME_COLUMN_EXCLUDED_TABLES:
+            continue
         present = all_columns(db, f'{schema}.{table}')
         missing = [c for c in TIME_COLUMNS if c not in present]
         for column in missing:
