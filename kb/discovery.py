@@ -30,7 +30,8 @@ import acquire  # noqa: E402
 SCHEMA = Path(__file__).with_name('discovery.sql')
 SCHEMA_VERSION = 1
 TEXT_STATES = {'metadata_only', 'extracted_text', 'native_text_candidate', 'native_text_verified', 'short_text_review',
-               'decode_review', 'damaged', 'no_native_text', 'ocr_pending', 'ocr_complete', 'ocr_failed'}
+               'decode_review', 'damaged', 'no_native_text', 'ocr_pending', 'ocr_candidate', 'ocr_complete',
+               'ocr_failed'}
 OCR_STATES = {'not_applicable', 'pending', 'complete', 'failed'}
 DISCOVERY_STATES = {'ready', 'partial', 'failed', 'excluded'}
 SEARCH_LIMIT = 100
@@ -898,6 +899,199 @@ def _validated_batch(root):
     return manifest, rows
 
 
+def _validated_ocr_completion(root):
+    """Validate an OCR or reviewer-transcription completion folder without opening the KB database."""
+    from docling_core.types.doc import DoclingDocument
+
+    root = Path(root).resolve(strict=True)
+    path = root / 'ocr-completion.json'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('OCR completion folder needs a regular ocr-completion.json')
+    try:
+        result = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f'OCR completion JSON is invalid: {error}') from error
+    required = {'schema', 'status', 'source_id', 'edition_id', 'source_sha256', 'discovery_id', 'locator',
+                'page_number', 'expected_record_sha256', 'method', 'language_candidate', 'text_status',
+                'ocr_status', 'content', 'content_sha256', 'page_payload_sha256', 'image_sha256', 'model',
+                'image_file', 'docling_file', 'docling_sha256', 'raw_file', 'raw_sha256',
+                'completion_payload_sha256'}
+    if not isinstance(result, dict) or result.get('schema') != 'engineering-skills-discovery-ocr-completion/1':
+        raise ValueError('unsupported OCR completion schema')
+    missing = required - set(result)
+    if missing:
+        raise ValueError('OCR completion misses keys: ' + ', '.join(sorted(missing)))
+    expected_hash = hashlib.sha256(_json({key: value for key, value in result.items()
+                                          if key != 'completion_payload_sha256'}).encode('utf-8')).hexdigest()
+    if result['completion_payload_sha256'] != expected_hash:
+        raise ValueError('OCR completion payload digest differs')
+    if result['method'] not in {'offline_ocr', 'agent_transcription'}:
+        raise ValueError('unsupported OCR completion method')
+    if result['status'] not in {'candidate', 'pending'}:
+        raise ValueError('unsupported OCR completion state')
+    if result['text_status'] not in TEXT_STATES or result['ocr_status'] not in OCR_STATES:
+        raise ValueError('unsupported OCR completion text or OCR status')
+    if (type(result['page_number']) is not int or result['page_number'] < 1 or
+            result['locator'] != f"PDF physical page {result['page_number']}"):
+        raise ValueError('OCR completion physical page locator is invalid')
+    for key in ('source_sha256', 'expected_record_sha256', 'content_sha256', 'page_payload_sha256',
+                'docling_sha256', 'raw_sha256'):
+        value = result[key]
+        if not isinstance(value, str) or len(value) != 64 or any(char not in '0123456789abcdef' for char in value):
+            raise ValueError(f'OCR completion {key} is not a lowercase SHA-256 digest')
+    if not isinstance(result['content'], str):
+        raise ValueError('OCR completion content must be text')
+    if result['content_sha256'] != hashlib.sha256(result['content'].encode('utf-8')).hexdigest():
+        raise ValueError('OCR completion text digest differs')
+    if result['status'] == 'candidate':
+        if not result['content'].strip() or result['text_status'] != 'ocr_candidate' or result['ocr_status'] != 'complete':
+            raise ValueError('candidate OCR completion needs nonempty text and candidate/complete states')
+        if result['language_candidate'] not in {'ja', 'fr', 'en'}:
+            raise ValueError('candidate OCR completion language is unsupported')
+    elif result['content'] or result['ocr_status'] != 'pending':
+        raise ValueError('blank OCR completion must retain an empty pending page')
+    if not isinstance(result['model'], dict):
+        raise ValueError('OCR model provenance must be an object')
+    if result['method'] == 'offline_ocr':
+        if not result['image_sha256'] or result['image_sha256'] != result['page_payload_sha256']:
+            raise ValueError('offline OCR completion needs the rendered page digest')
+        if result['status'] == 'candidate' and not all(
+                result['model'].get(key) for key in ('id', 'detector_sha256', 'recognizer_sha256')):
+            raise ValueError('offline OCR candidate needs model and weight digests')
+    elif result['image_sha256'] is not None or result['model']:
+        raise ValueError('agent transcription cannot claim an OCR image or model')
+
+    def batch_file(name, digest, label):
+        if not isinstance(name, str) or not name:
+            raise ValueError(f'OCR {label} file locator is invalid')
+        original_path = root / name
+        file_path = original_path.resolve(strict=True)
+        if original_path.is_symlink() or not file_path.is_relative_to(root) or not file_path.is_file():
+            raise ValueError(f'OCR {label} file must stay inside the completion folder')
+        if hashlib.sha256(file_path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f'OCR {label} file digest differs')
+        return file_path
+
+    raw_path = batch_file(result['raw_file'], result['raw_sha256'], 'raw evidence')
+    docling_path = batch_file(result['docling_file'], result['docling_sha256'], 'DoclingDocument')
+    if result['method'] == 'offline_ocr':
+        batch_file(result['image_file'], result['image_sha256'], 'rendered page image')
+    elif result['image_file'] is not None:
+        raise ValueError('agent transcription cannot name an OCR image file')
+    try:
+        document = DoclingDocument.model_validate_json(docling_path.read_text(encoding='utf-8'))
+    except Exception as error:
+        raise ValueError(f'OCR DoclingDocument validation failed: {error}') from error
+    if document.name != result['source_id']:
+        raise ValueError('OCR DoclingDocument source ID differs')
+    if document.origin.binary_hash != int(result['source_sha256'][:16], 16):
+        raise ValueError('OCR DoclingDocument source digest differs')
+    if result['page_number'] not in document.pages:
+        raise ValueError('OCR DoclingDocument omits the physical source page')
+    text_items = []
+    for item in document.texts:
+        if not item.prov or item.prov[0].page_no != result['page_number']:
+            raise ValueError('OCR DoclingDocument text provenance has another physical page')
+        meta = item.meta.model_dump(mode='json', exclude_none=True) if item.meta else {}
+        if meta.get('pdf__method') != result['method']:
+            raise ValueError('OCR DoclingDocument method provenance differs')
+        if meta.get('pdf__source_sha256') != result['source_sha256']:
+            raise ValueError('OCR DoclingDocument source provenance differs')
+        text_items.append(item.text)
+    document_text = '\n'.join(text_items)
+    if document_text != result['content']:
+        raise ValueError('OCR completion text differs from DoclingDocument text items')
+    if result['status'] == 'pending' and document.texts:
+        raise ValueError('blank OCR completion DoclingDocument contains text')
+    return result
+
+
+def _record_snapshot(row):
+    fields = ('discovery_id', 'source_id', 'edition_id', 'source_sha256', 'locator', 'page_number', 'content',
+              'text_status', 'ocr_status', 'evidence_json', 'language', 'language_candidate', 'language_reviewed',
+              'language_declared', 'language_status')
+    values = {field: row[field] for field in fields}
+    return hashlib.sha256(_json(values).encode('utf-8')).hexdigest()
+
+
+def _import_ocr_completion(db, result):
+    """Apply one exact pending-to-candidate transition; discovery FTS triggers update in this transaction."""
+    db.row_factory = sqlite3.Row
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        prior = db.execute('SELECT * FROM discovery_record WHERE discovery_id=?',
+                           (result['discovery_id'],)).fetchone()
+        if prior is None:
+            raise ValueError('OCR completion discovery page does not exist')
+        if (prior['source_id'], prior['edition_id'], prior['source_sha256'], prior['locator'], prior['page_number']) != (
+                result['source_id'], result['edition_id'], result['source_sha256'], result['locator'],
+                result['page_number']):
+            raise ValueError('OCR completion source or physical page identity differs')
+        prior_evidence = json.loads(prior['evidence_json'])
+        old_completion = prior_evidence.get('ocr_completion', {})
+        if (result['status'] == 'candidate' and
+                old_completion.get('completion_payload_sha256') == result['completion_payload_sha256'] and
+                prior['content'] == result['content'] and prior['text_status'] == 'ocr_candidate' and
+                prior['ocr_status'] == 'complete' and
+                prior['language_candidate'] == result['language_candidate']):
+            db.commit()
+            return {'discovery_id': result['discovery_id'], 'index': 'ready', 'outcome': 'complete',
+                    'text_status': 'ocr_candidate', 'ocr_status': 'complete', 'retry': True}
+        if result['status'] == 'pending':
+            if _record_snapshot(prior) != result['expected_record_sha256']:
+                raise ValueError('blank OCR result is stale against the current discovery page evidence')
+            if prior['ocr_status'] != 'pending' or prior['content'].strip():
+                raise ValueError('blank OCR result requires an empty pending discovery page')
+            db.commit()
+            return {'discovery_id': result['discovery_id'], 'index': 'pending', 'outcome': 'pending',
+                    'text_status': prior['text_status'], 'ocr_status': prior['ocr_status'], 'retry': False}
+        if _record_snapshot(prior) != result['expected_record_sha256']:
+            raise ValueError('OCR completion is stale against the current discovery page evidence')
+        if prior['ocr_status'] != 'pending' or prior['content'].strip() or prior['text_status'] not in {
+                'metadata_only', 'no_native_text', 'ocr_pending', 'ocr_failed'}:
+            raise ValueError('OCR completion requires an empty pending discovery page')
+        prior_evidence['ocr_completion'] = {
+            'method': result['method'], 'language_candidate': result['language_candidate'],
+            'page_payload_sha256': result['page_payload_sha256'],
+            'image_sha256': result['image_sha256'], 'raw_sha256': result['raw_sha256'],
+            'docling_sha256': result['docling_sha256'],
+            'completion_payload_sha256': result['completion_payload_sha256'],
+            'model': result['model']}
+        language_status = prior['language_status']
+        if language_status in {'undetermined', 'candidate'}:
+            language_status = 'candidate'
+        db.execute('''UPDATE discovery_record SET content=?,ngram_text=?,text_status='ocr_candidate',
+                      ocr_status='complete',language_candidate=?,language_status=?,evidence_json=?
+                      WHERE discovery_id=?''', (result['content'], _ngram_text(result['content']),
+                      result['language_candidate'], language_status, _json(prior_evidence), result['discovery_id']))
+        page_states = dict(db.execute('''SELECT ocr_status,count(*) FROM discovery_record
+                                         WHERE source_id=? AND edition_id=? AND page_number IS NOT NULL
+                                         GROUP BY ocr_status''', (result['source_id'], result['edition_id'])).fetchall())
+        source_ocr_status = ('pending' if page_states.get('pending', 0) else
+                             'failed' if page_states.get('failed', 0) else 'complete')
+        source_text_status = db.execute('''SELECT text_status FROM discovery_source
+                                           WHERE source_id=? AND edition_id=? AND source_sha256=?''',
+                                        (result['source_id'], result['edition_id'],
+                                         result['source_sha256'])).fetchone()
+        if source_text_status is None:
+            raise ValueError('OCR completion source row does not match the page identity')
+        source_text_status = source_text_status[0]
+        if source_text_status in {'metadata_only', 'no_native_text', 'ocr_pending', 'ocr_failed'}:
+            source_text_status = 'ocr_candidate'
+        db.execute('''UPDATE discovery_source SET text_status=?,ocr_status=?,updated_at=?
+                      WHERE source_id=? AND edition_id=? AND source_sha256=?''',
+                   (source_text_status, source_ocr_status, datetime.now(timezone.utc).isoformat(),
+                    result['source_id'], result['edition_id'], result['source_sha256']))
+        if db.execute('SELECT changes()').fetchone()[0] != 1:
+            raise ValueError('OCR completion source row does not match the page identity')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {'discovery_id': result['discovery_id'], 'index': 'ready', 'outcome': 'complete',
+            'text_status': 'ocr_candidate', 'ocr_status': 'complete', 'retry': False}
+
+
 def _import_validated_batch(db, manifest, rows):
     db.execute('BEGIN IMMEDIATE')
     try:
@@ -969,13 +1163,17 @@ def _import_validated_batch(db, manifest, rows):
 def import_batch(db_path, batch):
     """Explicit offline, single-writer, atomic import into the canonical database file."""
     db_path = Path(db_path).resolve(strict=True)
-    manifest, rows = _validated_batch(batch)
+    batch = Path(batch).resolve(strict=True)
+    completion = _validated_ocr_completion(batch) if (batch / 'ocr-completion.json').is_file() else None
+    manifest, rows = (None, None) if completion else _validated_batch(batch)
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         with closing(sqlite3.connect(db_path, timeout=30)) as db:
             db.execute('PRAGMA foreign_keys=ON')
             _install_schema(db)
+            if completion:
+                return _import_ocr_completion(db, completion)
             return _import_validated_batch(db, manifest, rows)
 
 

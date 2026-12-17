@@ -104,6 +104,7 @@ class PackageTests(unittest.TestCase):
             'kb/catalog_ranking.py', 'kb/catalog_search.py', 'kb/search_index.py',
             'kb/annotation_schema.py',
             'kb/discovery.py', 'kb/discovery.sql',
+            'kb/ocr.py',
             'kb/media_reference.py', 'kb/media_reference.sql', 'kb/mcp_catalog.py',
             'kb/media_access.py', 'kb/local_ui.py',
             'kb/ui/app.js', 'kb/ui/index.html', 'kb/ui/style.css',
@@ -112,7 +113,7 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn('kb/semantic_index.py', self.manifest['files'])
         result = subprocess.run(
             [sys.executable, '-B', '-c',
-             'import annotation_schema, catalog_search, discovery, media_access, media_reference, mcp_catalog, search_index'],
+             'import annotation_schema, catalog_search, discovery, media_access, media_reference, mcp_catalog, ocr, search_index'],
             cwd=self.work, env=dict(os.environ, PYTHONPATH=str(self.install / 'kb')),
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -126,7 +127,7 @@ class PackageTests(unittest.TestCase):
         self.assertIn('agents/docling-items.json', prompt)
         required = {
             'docs/kb-search-backend.md', 'docs/kb-fact-annotations.md', 'kb/SOURCE-BATCHES.md',
-            'docs/kb-discovery-index.md',
+            'docs/kb-discovery-index.md', 'docs/kb-ocr.md', 'tests/test_ocr.py',
             'kb/build.py', 'kb/catalog_search.py', 'kb/catalog_ranking.py',
             'kb/search_index.py', 'kb/mcp_catalog.py', 'kb/local_ui.py',
             'kb/discovery.py', 'kb/discovery.sql',
@@ -134,6 +135,10 @@ class PackageTests(unittest.TestCase):
             'skills/knowledge-search/SKILL.md', 'skills/knowledge-curation/SKILL.md',
         }
         self.assertTrue(required <= set(self.manifest['files']))
+        ocr_guide = (self.install / 'docs/kb-ocr.md').read_text(encoding='utf-8')
+        for term in ('agent_transcription', 'offline_ocr', 'ocr_candidate', 'import-batch',
+                     'DoclingDocument', 'CropBox', 'pending'):
+            self.assertIn(term, ocr_guide)
         annotation_doc = self.install / 'docs/kb-fact-annotations.md'
         self.assertEqual(annotation_doc.read_bytes(), (ROOT / 'docs/kb-fact-annotations.md').read_bytes())
         component_ids = {entry['id'] for entry in self.manifest['components']}
@@ -177,6 +182,11 @@ class PackageTests(unittest.TestCase):
                                         cwd=self.work, capture_output=True, text=True)
         self.assertEqual(discovery_help.returncode, 0, discovery_help.stderr)
         self.assertIn('prepare', discovery_help.stdout)
+        ocr_help = subprocess.run([sys.executable, '-B', str(self.install / 'kb/ocr.py'), '--help'],
+                                  cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(ocr_help.returncode, 0, ocr_help.stderr)
+        self.assertIn('run', ocr_help.stdout)
+        self.assertIn('transcribe', ocr_help.stdout)
 
     def test_installed_inactive_semantic_then_lexical_search_in_one_process(self):
         script = r'''import os, sqlite3, sys
