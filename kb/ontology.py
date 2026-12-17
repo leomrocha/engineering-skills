@@ -5,6 +5,7 @@ Commands (JSON output):
                              and migrate the statement layer; --overwrite --archive DIR archives an existing
                              file first. An existing file without --overwrite is an error
   load FILE                  import ontology records from a JSON file
+  correct-literal FILE       correct one exact asserted literal, preserving its fact ID and passage citation
   load-owl2rl [--valid-from DATE]  import the OWL 2 RL rules (needs the passages of kb/owl2rl.py)
   reason [--as-of DATE]      recompute the derived facts to a fixed point at the as-of date
   explain FACT_ID            derivation trace of one fact
@@ -1337,6 +1338,26 @@ def load_rules(db, rules):
                                           e.get('passage_id')))
 
 
+def _literal_correction_index(db):
+    """Index every before and after typed triple of correction events once for a source load."""
+    by_tuple = {}
+    rows = db.execute("SELECT record FROM hist_record_withdrawal WHERE table_name='kb_fact_correction'").fetchall()
+    columns = ('subject', 'predicate', 'object', 'object_kind', 'datatype', 'language')
+    for (text,) in rows:
+        try:
+            event = json.loads(text)
+            old = event['fact_before']
+            correction = event['correction']
+            fact_id = old['fact_id']
+            old_key = tuple(old[key] for key in columns)
+            after_key = tuple(old[key] if key != 'object' else correction['after'] for key in columns)
+        except (TypeError, KeyError, json.JSONDecodeError) as error:
+            raise ValueError(f'kb_fact_correction history is invalid: {error}') from error
+        by_tuple.setdefault(old_key, set()).add(fact_id)
+        by_tuple.setdefault(after_key, set()).add(fact_id)
+    return by_tuple
+
+
 def load(db, data, sources=None):
     """Import ontology records. A plain connection skips an identical row, fills a null fillable column
     (insert_or_fill) and refuses another change of a row with an existing key. A connection of open_db in mode load
@@ -1368,6 +1389,7 @@ def load(db, data, sources=None):
     with db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
+        correction_index = _literal_correction_index(db) if data.get('facts') else {}
         for prefix, iri in data.get('namespaces', {}).items():
             insert(db, 'kb_namespace', (prefix, iri))
         for p in data.get('passages', []):
@@ -1407,7 +1429,18 @@ def load(db, data, sources=None):
         for f in data.get('facts', []):
             s, p, o = f['triple']
             kind = f.get('object_kind', 'entity')
-            insert_or_fill(db, 'kb_fact', (reasoning.fact_id(s, p, o, kind, f.get('datatype'), f.get('language')), s, p, o, kind,
+            terms = (s, p, o, kind, f.get('datatype'), f.get('language'))
+            corrected_ids = correction_index.get(terms, set())
+            if len(corrected_ids) > 1:
+                raise ValueError('fact input matches correction history of multiple fact IDs')
+            if corrected_ids:
+                fact_id = next(iter(corrected_ids))
+                stored_id = reasoning.stored_fact_id(db, terms)
+                if stored_id != fact_id:
+                    raise ValueError(f'fact {fact_id}: load input matches a corrected historical triple, not the current typed triple')
+            else:
+                fact_id = reasoning.fact_id(*terms)
+            insert_or_fill(db, 'kb_fact', (fact_id, s, p, o, kind,
                                 f.get('datatype'), f.get('language'),
                                 'asserted', f['passage_id'], None, f.get('valid_from'), f.get('valid_until'),
                                 fact_annotations(f)))
@@ -1457,6 +1490,121 @@ def load(db, data, sources=None):
     if isinstance(db, OntologyConnection) and db.write_mode is not None:
         result['skipped'] = dict(db.skipped)
     return result
+
+
+CORRECT_LITERAL_KEYS = {'fact_id', 'before', 'after', 'passage_id', 'reason', 'source_evidence'}
+
+
+def _literal_correction_data(data):
+    if not isinstance(data, dict):
+        raise ValueError('correct-literal input must be a JSON object')
+    missing = CORRECT_LITERAL_KEYS.difference(data)
+    extra = set(data).difference(CORRECT_LITERAL_KEYS)
+    if missing or extra:
+        raise ValueError(f'correct-literal input fields: missing {sorted(missing)}, unexpected {sorted(extra)}')
+    for key in sorted(CORRECT_LITERAL_KEYS):
+        if not isinstance(data[key], str) or not data[key].strip():
+            raise ValueError(f'correct-literal {key} must be nonempty text')
+    if data['before'] == data['after']:
+        raise ValueError('correct-literal before and after values must differ')
+    return data
+
+
+def correct_asserted_literal(db, record):
+    """Correct one cited asserted literal in place, retaining its fact ID and full before-state history."""
+    record = _literal_correction_data(record)
+    if isinstance(db, OntologyConnection) and db.write_mode is None:
+        raise ValueError('correct-literal requires a writable database connection')
+    if db.execute('PRAGMA query_only').fetchone()[0]:
+        raise ValueError('correct-literal requires a writable database connection')
+    as_of = as_of_of(db)
+    if db.in_transaction:
+        raise ValueError('correct-literal requires a connection without an open transaction')
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        result = _correct_asserted_literal_in_transaction(db, record, as_of)
+    except BaseException:
+        db.rollback()
+        raise
+    db.commit()
+    return result
+
+
+def _correct_asserted_literal_in_transaction(db, record, as_of):
+    fact_columns = _columns(db, 'kb_fact')
+    row = db.execute(f"SELECT {','.join(fact_columns)} FROM kb_fact WHERE fact_id=?", (record['fact_id'],)).fetchone()
+    if row is None:
+        raise ValueError(f"fact {record['fact_id']}: no such fact")
+    before = dict(zip(fact_columns, row))
+    if not db.execute('SELECT 1 FROM current_fact WHERE fact_id=?', (record['fact_id'],)).fetchone():
+        raise ValueError(f"fact {record['fact_id']}: fact is not current at {as_of}")
+    if before['origin'] != 'asserted' or before['object_kind'] != 'literal':
+        raise ValueError(f"fact {record['fact_id']}: correction requires a current asserted literal")
+    if before['passage_id'] is None or before['passage_id'] != record['passage_id']:
+        raise ValueError(f"fact {record['fact_id']}: passage_id differs from the fact's citation")
+    if not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?', (record['passage_id'],)).fetchone():
+        raise ValueError(f"passage {record['passage_id']}: no source passage")
+
+    history_id = identity('wd', 'kb_fact_correction', record['fact_id'], record['before'], record['after'],
+                          record['passage_id'], record['reason'], record['source_evidence'])
+    history = db.execute('SELECT table_name,record,reason FROM hist_record_withdrawal WHERE withdrawal_id=?',
+                         (history_id,)).fetchone()
+    if before['object'] == record['after']:
+        if history is None or history[0] != 'kb_fact_correction' or history[2] != record['reason']:
+            raise ValueError(f"fact {record['fact_id']}: current after-value has no matching correction history")
+        try:
+            payload = json.loads(history[1])
+        except (TypeError, json.JSONDecodeError):
+            raise ValueError(f"fact {record['fact_id']}: correction history is invalid") from None
+        if not isinstance(payload, dict) or not isinstance(payload.get('fact_before'), dict):
+            raise ValueError(f"fact {record['fact_id']}: correction history is invalid")
+        fact_before = payload['fact_before']
+        if payload.get('correction') != record or fact_before.get('fact_id') != record['fact_id'] \
+                or fact_before.get('object') != record['before'] or fact_before.get('passage_id') != record['passage_id']:
+            raise ValueError(f"fact {record['fact_id']}: correction history does not match the requested retry")
+        for column in fact_columns:
+            if column not in ('object', '_last_updated_at') and before[column] != fact_before.get(column):
+                raise ValueError(f"fact {record['fact_id']}: current row differs from the correction history")
+        return dict(status='already_corrected', fact_id=record['fact_id'], passage_id=record['passage_id'],
+                    before=record['before'], after=record['after'], correction_id=history_id, as_of=as_of)
+    if before['object'] != record['before']:
+        raise ValueError(f"fact {record['fact_id']}: stale before-value; current value differs")
+    if history is not None:
+        raise ValueError(f"fact {record['fact_id']}: matching correction history exists but the before-value is current")
+
+    columns = ('subject', 'predicate', 'object', 'object_kind', 'datatype', 'language')
+    target = tuple(record['after'] if key == 'object' else before[key] for key in columns)
+    historical_ids = _literal_correction_index(db).get(target, set())
+    if len(historical_ids) > 1 or (historical_ids and historical_ids != {record['fact_id']}):
+        raise ValueError(f"fact {record['fact_id']}: corrected typed literal conflicts with historical fact identity")
+
+    dependent = db.execute("""WITH RECURSIVE dependent(fact_id) AS (
+          SELECT fact_id FROM kb_fact_premise WHERE premise_fact_id=?
+          UNION
+          SELECT p.fact_id FROM kb_fact_premise p JOIN dependent d ON p.premise_fact_id=d.fact_id)
+        SELECT 1 FROM kb_fact_trace WHERE fact_id=? UNION SELECT 1 FROM dependent LIMIT 1""",
+                           (record['fact_id'], record['fact_id'])).fetchone()
+    if dependent:
+        raise ValueError(f"fact {record['fact_id']}: derived facts depend on this assertion; correction cannot proceed")
+
+    conflict = db.execute("""SELECT fact_id FROM kb_fact WHERE subject=? AND predicate=? AND object=?
+          AND object_kind='literal' AND datatype IS ? AND language IS ? AND fact_id<>? LIMIT 1""",
+                          (before['subject'], before['predicate'], record['after'], before['datatype'],
+                           before['language'], record['fact_id'])).fetchone()
+    if conflict:
+        raise ValueError(f"fact {record['fact_id']}: corrected typed literal conflicts with fact {conflict[0]}")
+
+    event = {'fact_before': before, 'correction': record}
+    insert(db, 'hist_record_withdrawal', (history_id, 'kb_fact_correction',
+          json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(',', ':')), record['reason'],
+          date.today().isoformat()))
+    cursor = write(db, 'kb_fact', changes={'object': record['after']},
+                   where='fact_id=? AND object=? AND passage_id=? AND origin=\'asserted\' AND object_kind=\'literal\'',
+                   params=(record['fact_id'], record['before'], record['passage_id']))
+    if cursor.rowcount != 1:
+        raise ValueError(f"fact {record['fact_id']}: correction did not update exactly one row")
+    return dict(status='corrected', fact_id=record['fact_id'], passage_id=record['passage_id'],
+                before=record['before'], after=record['after'], correction_id=history_id, as_of=as_of)
 
 
 def _withdraw_row(db, table, where, params, reason, today):
@@ -3019,6 +3167,8 @@ def command_parser():
     sub = parser.add_subparsers(dest='action', required=True)
     sub.add_parser('init')
     sub.add_parser('load').add_argument('file', type=Path)
+    sub.add_parser('correct-literal').add_argument('file', type=Path,
+                                                   help='JSON object with fact_id, before, after, passage_id, reason and source_evidence')
     sub.add_parser('load-owl2rl').add_argument('--valid-from', help='start date of a changed rule version')
     sub.add_parser('withdraw').add_argument('file', type=Path)
     r = sub.add_parser('reason')
@@ -3117,7 +3267,7 @@ def main():
     if a.action == 'check-owl':
         print(json.dumps(check_owl(a.file), indent=2, sort_keys=True))
         return
-    writes = a.action in ('init', 'load', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage',
+    writes = a.action in ('init', 'load', 'correct-literal', 'load-owl2rl', 'reason', 'withdraw', 'verify-extraction', 'triage',
                           'retag-definitions', 'set-definition-languages')
     if a.wal and not writes:
         raise ValueError('--wal applies only to a write command')
@@ -3131,10 +3281,13 @@ def main():
     else:
         as_of = a.as_of or checks_as_of()
     if as_of is None and a.action in ('reason', 'closure', 'structure', 'sql-checks', 'cq', 'definition-coverage',
+                                      'correct-literal',
                                       'export-owl'):
         raise ValueError(NO_AS_OF)
     if a.overwrite and a.action not in ('init', 'load'):
         raise ValueError('--overwrite applies to init and load only')
+    if a.action == 'correct-literal' and a.update:
+        raise ValueError('correct-literal does not take --update')
     if a.update and not writes:
         raise ValueError(f'{a.action} writes nothing: --update applies to a write command')
     if a.action == 'init' and a.update:
@@ -3149,7 +3302,7 @@ def main():
         open_mode = 'update' if a.update else 'load' if writes else 'read'
     # A command reads and parses its input file before open_db: --overwrite empties the database file.
     data = None
-    if a.action in ('load', 'withdraw'):
+    if a.action in ('load', 'withdraw', 'correct-literal'):
         data = json.loads(a.file.read_text())
         if not isinstance(data, dict):
             raise ValueError(f'{a.file}: not a JSON object')
@@ -3216,6 +3369,8 @@ def _run(a, db, data, as_of, writes, values):
             result = load_owl2rl(db, a.valid_from)
         elif a.action == 'withdraw':
             result = withdraw(db, data)
+        elif a.action == 'correct-literal':
+            result = correct_asserted_literal(db, data)
         elif a.action == 'reason':
             result = reasoning.reason(db, as_of)
         elif a.action == 'explain':
