@@ -256,6 +256,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if 'media_record' in info.get('tools',[]):supported.add('media')
         if 'discovery_record' in info.get('tools',[]):supported.add('discovery')
         discovery_requested = 'discovery' in supported and (requested_kinds is None or 'discovery' in requested_kinds)
+        media_requested = 'media' in supported and (requested_kinds is None or 'media' in requested_kinds)
         local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported-{'discovery'})}
         if requested_kinds is not None:
             local_args['kinds']=sorted((supported-{'discovery'}).intersection(requested_kinds))
@@ -355,7 +356,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                  matches=['bounded-private-scan'],fields={'title':'','body':'','alias':'','subject':''})
                             for r in found_private[:per_source])
                 index_states.append('bounded-private-scan');more_flags.append(private_more);index_outcomes.append('complete')
-            if args.get('annotation_filters') and 'media_record' in info.get('tools',[]):
+            if args.get('annotation_filters') and media_requested:
                 index_states.append('media-annotation-filter-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
             if mode in {'semantic','hybrid'}:
                 semantic_state=dict(kb=alias,index='semantic-unavailable',count=0,has_more=False,
