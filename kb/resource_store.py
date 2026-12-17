@@ -49,6 +49,18 @@ BASE_TABLES=('source_document','document_edition','document_section','source_sta
              'statement_relationship','term_alias','rule_version','rule_premise','subject','subject_alias',
              'statement_subject','edition_timing','edition_successor','statement_discipline')
 MEDIA_TABLES=('media_reference','media_segment')
+DISCOVERY_TABLES=('discovery_source','discovery_record','discovery_fts')
+DISCOVERY_COLUMNS={
+    'discovery_source':('source_id','edition_id','source_sha256','source_kind','title','metadata_json',
+                        'discovery_status','text_status','ocr_status','evidence_json','updated_at'),
+    'discovery_record':('discovery_id','source_id','edition_id','source_sha256','kind','source_kind','locator',
+                        'page_number','row_locator','language','language_candidate','language_reviewed',
+                        'language_declared','language_status','title','source_title','metadata_text','content',
+                        'ngram_text','discovery_status','text_status','ocr_status','evidence_json','created_at'),
+    'discovery_fts':('title','metadata_text','content','ngram_text','source_id','edition_id'),
+}
+DISCOVERY_FTS_SHADOWS={f'discovery_fts_{suffix}' for suffix in ('data','idx','docsize','config')}
+DISCOVERY_TRIGGERS={'discovery_record_ai','discovery_record_ad','discovery_record_au'}
 
 
 # Ontology layer (ontology.sql). The resource seal does not cover it.
@@ -80,12 +92,37 @@ def public_only(db):
     from ingestion import EXTRACTION_TABLES, RESOURCE_TABLES, validate_layout
 
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-    derived={name+suffix for name in ('resource_fts','statement_fts') for suffix in
+    derived={name+suffix for name in ('resource_fts','statement_fts','discovery_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES)-derived
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES)-derived
             -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
     validate_layout(db, names)
+    validate_discovery_layout(db, names)
+
+
+def validate_discovery_layout(db, names):
+    """Accept only the documented public discovery tables, columns, FTS5 index and its own triggers."""
+    present={name for name in DISCOVERY_TABLES if name in names}
+    if not present:
+        return
+    require(present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
+    for table,expected in DISCOVERY_COLUMNS.items():
+        actual=tuple(row[1] for row in db.execute(f'PRAGMA table_info({table})'))
+        require(actual==expected,'unexpected discovery table columns: '+table)
+    sql=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
+    expected_fts=("CREATE VIRTUAL TABLE discovery_fts USING fts5( title, metadata_text, content, ngram_text, "
+                  "source_id UNINDEXED, edition_id UNINDEXED, content='discovery_record', "
+                  "content_rowid='rowid', tokenize='unicode61 remove_diacritics 2' )")
+    normalized_fts=' '.join(sql[0].split()) if sql else ''
+    require(normalized_fts==expected_fts,
+            'unexpected discovery FTS5 definition')
+    actual_shadows={name for name in names if name.startswith('discovery_fts_')}
+    require(actual_shadows<=DISCOVERY_FTS_SHADOWS,'unexpected discovery FTS shadow table')
+    triggers={row[0]:row[1] for row in db.execute(
+        "SELECT name,tbl_name FROM sqlite_schema WHERE type='trigger' AND name LIKE 'discovery_%'")}
+    require(triggers=={name:'discovery_record' for name in DISCOVERY_TRIGGERS},
+            'unexpected discovery synchronization triggers')
 
 
 def has_representations(db):

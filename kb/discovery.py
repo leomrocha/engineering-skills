@@ -1,0 +1,1209 @@
+"""Prepare acquisition evidence and search it from an in-file SQLite FTS5 index.
+
+Preparation writes a resumable batch outside the knowledge base. ``import-batch`` is an explicit offline writer;
+catalog servers use only :func:`search_discoveries` and :func:`get_discovery` on their existing read-only connection.
+Discovery rows preserve source evidence and never create ontology facts.
+"""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+import fcntl
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import unicodedata
+from datetime import datetime, timezone
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import acquire  # noqa: E402
+
+SCHEMA = Path(__file__).with_name('discovery.sql')
+SCHEMA_VERSION = 1
+TEXT_STATES = {'metadata_only', 'extracted_text', 'native_text_candidate', 'native_text_verified', 'short_text_review',
+               'decode_review', 'damaged', 'no_native_text', 'ocr_pending', 'ocr_complete', 'ocr_failed'}
+OCR_STATES = {'not_applicable', 'pending', 'complete', 'failed'}
+DISCOVERY_STATES = {'ready', 'partial', 'failed', 'excluded'}
+SEARCH_LIMIT = 100
+EXCERPT_LIMIT = 600
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def _digest(path):
+    return acquire.sha256_file(path)
+
+
+def _stable_id(source_id, edition_id, locator):
+    value = '\0'.join((source_id, edition_id, locator)).encode('utf-8')
+    return 'disc:' + hashlib.sha256(value).hexdigest()
+
+
+def _metadata_text(metadata):
+    return ' '.join(str(metadata.get(key, '')).strip() for key in
+                    ('title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'language') if metadata.get(key))
+
+
+def _ngram_text(value):
+    """Return searchable Unicode bigrams for substring matches, including two-character CJK terms."""
+    normalized = unicodedata.normalize('NFKC', str(value)).casefold()
+    runs, current = [], []
+    for char in normalized:
+        if char.isalnum():
+            current.append(char)
+        elif current:
+            runs.append(''.join(current))
+            current = []
+    if current:
+        runs.append(''.join(current))
+    return ' '.join(run[i:i + 2] for run in runs for i in range(len(run) - 1))
+
+
+def _bounded_json(value, limit=EXCERPT_LIMIT, depth=0):
+    if depth > 8:
+        return '[depth limit]'
+    if isinstance(value, str):
+        return value[:limit]
+    if isinstance(value, list):
+        return [_bounded_json(item, limit, depth + 1) for item in value[:100]]
+    if isinstance(value, dict):
+        return {str(key)[:120]: _bounded_json(item, limit, depth + 1)
+                for key, item in list(value.items())[:100]}
+    return value
+
+
+def _verified_evidence(evidence):
+    return isinstance(evidence, dict) and bool(evidence) and (bool(evidence.get('review')) or
+                               evidence.get('verified_against_rendered_page') is True or
+                               evidence.get('review_scope') == 'native_text_verified')
+
+
+def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=None, source_kind=None,
+                  text_status=None, ocr_status=None, evidence=None, discovery_status=None,
+                  _entry=None, _entry_sha256=None, _source_sha256=None):
+    """Write one source's metadata and optional page/row evidence without touching a database or source bytes.
+
+    ``page_records`` is JSON Lines. Each item requires ``locator`` and may contain ``page_number``,
+    ``row_locator``, ``content``, ``language``, ``text_status``, ``ocr_status`` and an ``evidence`` object.
+    ``native_text_verified`` requires a nonempty evidence object; a character count never changes the status.
+    """
+    source_list = Path(source_list).resolve(strict=True)
+    if _entry is None:
+        entries = [entry for entry in acquire.read_source_list(source_list) if entry['id'] == source_id]
+        if len(entries) != 1:
+            raise ValueError(f'source ID {source_id!r} must occur exactly once in the source list')
+        entry = entries[0]
+    else:
+        entry = _entry
+        if entry.get('id') != source_id:
+            raise ValueError('selected source entry does not match source_id')
+    entry_sha256 = _entry_sha256 or hashlib.sha256(_json(entry).encode('utf-8')).hexdigest()
+    discovery_status = discovery_status or ('failed' if entry.get('status') == acquire.INVALID_SOURCE else 'ready')
+    if discovery_status not in DISCOVERY_STATES:
+        raise ValueError('unsupported discovery status')
+    source_path = acquire.entry_path(source_list, entry).resolve(strict=False)
+    if discovery_status == 'failed':
+        digest = None
+    else:
+        source_path = source_path.resolve(strict=True)
+        digest = _source_sha256 or _digest(source_path)
+        if entry.get('sha256') and entry['sha256'] != digest:
+            raise ValueError('registered source SHA-256 differs from source bytes')
+    edition = str(edition_id if edition_id is not None else 'ed:' + source_id)
+    if not edition.strip():
+        raise ValueError('edition_id must not be empty')
+    metadata = {k: entry[k] for k in ('title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'language')
+                if entry.get(k) is not None}
+    kind = source_kind or _source_kind(source_path)
+    if text_status is None:
+        text_status = 'metadata_only'
+    if ocr_status is None:
+        ocr_status = 'pending' if kind in {'image', 'pdf'} else 'not_applicable'
+    if text_status not in TEXT_STATES or ocr_status not in OCR_STATES:
+        raise ValueError('unsupported text or OCR status')
+    if text_status == 'native_text_verified' and not _verified_evidence(evidence or {}):
+        raise ValueError('verified source text needs explicit review evidence')
+    if evidence is not None and not isinstance(evidence, dict):
+        raise ValueError('source evidence must be a JSON object')
+    if discovery_status == 'failed' and page_records:
+        raise ValueError('failed source records cannot include searchable page content')
+    batch = Path(out).absolute()
+    if batch.is_symlink():
+        raise ValueError('batch output cannot be a symbolic link')
+    batch.mkdir(parents=True, exist_ok=True)
+    manifest_path = batch / 'discovery-batch.json'
+    identity = {'schema': 'engineering-skills-discovery-batch/1', 'source_id': source_id,
+                'edition_id': edition, 'source_sha256': digest, 'source_kind': kind,
+                'metadata': metadata, 'discovery_status': discovery_status, 'text_status': text_status,
+                'ocr_status': ocr_status,
+                'evidence': ({'acquisition_status': entry.get('status'),
+                              'reason': entry.get('reason'),
+                              'partial_sha256': entry.get('sha256'),
+                              'partial_bytes': entry.get('bytes')}
+                             if discovery_status == 'failed' else {}) | (evidence or {}),
+                'source_entry_sha256': entry_sha256}
+    if manifest_path.exists():
+        old = json.loads(manifest_path.read_text(encoding='utf-8'))
+        for key in ('schema', 'source_id', 'edition_id', 'source_sha256', 'source_kind', 'source_entry_sha256'):
+            if old.get(key) != identity.get(key):
+                raise ValueError(f'existing discovery batch differs at {key}')
+        # Preserve stable identity and merge newly measured page coverage into earlier evidence.
+        identity = {**old, **identity,
+                    'metadata': {**old.get('metadata', {}), **identity.get('metadata', {})},
+                    'evidence': {**old.get('evidence', {}), **identity.get('evidence', {})}}
+    rows_path = batch / 'discovery-records.jsonl'
+    rows = {}
+    if rows_path.exists():
+        for row in _read_jsonl(rows_path):
+            rows[row['locator']] = row
+    page_rows = _read_jsonl(page_records) if page_records else []
+    # Keep one searchable metadata row even when no text extraction is available.
+    meta_locator = 'source metadata'
+    if discovery_status != 'failed' and meta_locator not in rows:
+        declared_language = str(metadata.get('language') or '')
+        rows[meta_locator] = {'discovery_id': _stable_id(source_id, edition, meta_locator), 'source_id': source_id,
+                              'edition_id': edition, 'source_sha256': digest, 'kind': 'discovery',
+                              'source_kind': kind, 'locator': meta_locator, 'page_number': None,
+                              'row_locator': None, 'language': declared_language,
+                              'language_candidate': '', 'language_reviewed': '',
+                              'language_declared': declared_language,
+                              'language_status': 'declared' if declared_language else 'undetermined',
+                              'title': metadata.get('title', ''), 'source_title': metadata.get('title', ''),
+                              'metadata_text': _metadata_text(metadata),
+                              'content': '', 'ngram_text': _ngram_text(_metadata_text(metadata)),
+                              'discovery_status': discovery_status,
+                              'text_status': 'metadata_only', 'ocr_status': ocr_status,
+                              'evidence': {'edition_label_missing': not bool(metadata.get('edition'))}}
+    for row in page_rows:
+        locator = row.get('locator')
+        if not isinstance(locator, str) or not locator.strip():
+            raise ValueError('each discovery record needs a nonempty locator')
+        status = row.get('text_status', text_status)
+        row_ocr = row.get('ocr_status', ocr_status)
+        if status not in TEXT_STATES or row_ocr not in OCR_STATES:
+            raise ValueError(f'{locator}: unsupported text or OCR status')
+        row_evidence = row.get('evidence', {})
+        if not isinstance(row_evidence, dict):
+            raise ValueError(f'{locator}: evidence must be a JSON object')
+        if status == 'native_text_verified' and not _verified_evidence(row_evidence):
+            raise ValueError(f'{locator}: verified native text needs explicit review evidence')
+        content = row.get('content', '')
+        if not isinstance(content, str):
+            raise ValueError(f'{locator}: content must be text')
+        number = row.get('page_number')
+        if number is not None and (type(number) is not int or number < 1):
+            raise ValueError(f'{locator}: page_number must be a positive physical page number')
+        declared_language = str(row.get('language_declared') or metadata.get('language') or '')
+        candidate_language = str(row.get('language_candidate') or row.get('language') or '')
+        reviewed_language = str(row.get('language_reviewed') or '')
+        language_status = row.get('language_status') or ('reviewed' if reviewed_language else
+                                                           'declared' if declared_language else
+                                                           'candidate' if candidate_language else 'undetermined')
+        if language_status not in {'reviewed', 'declared', 'candidate', 'undetermined'}:
+            raise ValueError(f'{locator}: unsupported language provenance status')
+        language = str(row.get('language') or '')
+        if language_status == 'candidate':
+            language = ''
+        elif language_status == 'declared':
+            language = declared_language
+        elif language_status == 'reviewed':
+            language = reviewed_language
+        record = {'discovery_id': _stable_id(source_id, edition, locator), 'source_id': source_id,
+                  'edition_id': edition, 'source_sha256': digest, 'kind': 'discovery', 'source_kind': kind,
+                  'locator': locator, 'page_number': number, 'row_locator': row.get('row_locator'),
+                  'language': language, 'language_candidate': candidate_language,
+                  'language_reviewed': reviewed_language, 'language_declared': declared_language,
+                  'language_status': language_status, 'title': '',
+                  'source_title': metadata.get('title', ''), 'metadata_text': '', 'content': content,
+                  'ngram_text': _ngram_text(content),
+                  'discovery_status': row.get('discovery_status', 'ready'), 'text_status': status,
+                  'ocr_status': row_ocr, 'evidence': row_evidence}
+        if record['discovery_status'] not in DISCOVERY_STATES:
+            raise ValueError(f'{locator}: unsupported discovery status')
+        previous = rows.get(locator)
+        if previous is not None and (previous.get('source_sha256') != record['source_sha256'] or
+                                     previous.get('content') != record['content']):
+            # Widening may append pages. Existing locator content remains stable for citations.
+            raise ValueError(f'{locator}: retry conflicts with previously prepared evidence')
+        rows[locator] = record
+    identity['record_count'] = len(rows)
+    row_text = ''.join(_json(rows[k]) + '\n' for k in sorted(rows))
+    _atomic_write(rows_path, row_text)
+    identity['records_sha256'] = hashlib.sha256(row_text.encode('utf-8')).hexdigest()
+    identity['record_count'] = len(rows)
+    _atomic_write(manifest_path, _json(identity) + '\n')
+    return {'batch': str(batch), 'source_id': source_id, 'edition_id': edition,
+            'source_sha256': digest, 'records': len(rows), 'status': 'prepared'}
+
+
+def _read_register(source_list):
+    """Read source-list rows once, preserving duplicate rows for conflict review."""
+    source_list = Path(source_list).resolve(strict=True)
+    rows = []
+    with source_list.open(encoding='utf-8') as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise ValueError(f'{source_list} line {number}: {error}') from error
+            if not isinstance(entry, dict):
+                raise ValueError(f'{source_list} line {number}: each source row must be an object')
+            inventory_status = None
+            if 'id' not in entry and {'source_id', 'registered', 'absolute_source_path'} <= set(entry):
+                original = entry
+                registered = entry['registered']
+                if not isinstance(registered, dict):
+                    raise ValueError(f'{source_list} line {number}: registered metadata must be an object')
+                entry = dict(registered)
+                entry['id'] = original['source_id']
+                entry['path'] = original['absolute_source_path']
+                inventory_status = original.get('status')
+                entry['inventory_status'] = inventory_status
+                entry['inventory_register_rows'] = original.get('register_rows')
+                if inventory_status == 'excluded_response':
+                    entry['status'] = acquire.INVALID_SOURCE
+                    entry['reason'] = registered.get('transfer_error') or registered.get('status') or 'excluded response'
+                elif inventory_status == 'catalogue_reference_only':
+                    entry['status'] = 'verified-source'
+                elif inventory_status == 'existing_curated_source':
+                    entry['status'] = 'existing-curated-source'
+            if not entry.get('id') or not entry.get('path'):
+                raise ValueError(f'{source_list} line {number}: each source needs id and path')
+            canonical = _json(entry)
+            rows.append({'entry': entry, 'line': number, 'inventory_status': inventory_status,
+                         'entry_sha256': hashlib.sha256(canonical.encode('utf-8')).hexdigest()})
+    return rows
+
+
+def _edition_id(entry, repeated=False):
+    source_id = str(entry['id'])
+    if not repeated:
+        return 'ed:' + source_id
+    label = str(entry.get('edition') or '').strip()
+    digest = str(entry.get('sha256') or 'no-digest')
+    label_hash = hashlib.sha256(label.encode('utf-8')).hexdigest()[:12] if label else 'label-missing'
+    digest_hash = digest[:16] if len(digest) == 64 else 'no-digest'
+    return f'ed:{source_id}:{label_hash}:{digest_hash}'
+
+
+def _register_selection(rows, offset, limit, source_kinds=None):
+    groups = {}
+    for row in rows:
+        entry = row['entry']
+        groups.setdefault(str(entry['id']), []).append(row)
+    candidates, conflicts = [], []
+    for source_id, group in groups.items():
+        by_semantic_row = {}
+        for row in group:
+            entry = row['entry']
+            key = (str(entry.get('edition') or ''), str(entry.get('path')), str(entry.get('sha256') or ''))
+            prior = by_semantic_row.get(key)
+            if prior is not None:
+                if prior['entry'] != entry:
+                    conflicts.append({'source_id': source_id, 'status': 'conflict',
+                                      'reason': 'duplicate source identity has conflicting metadata',
+                                      'entry_sha256': [prior['entry_sha256'], row['entry_sha256']]})
+                continue
+            by_semantic_row[key] = row
+        distinct = list(by_semantic_row.values())
+        if any(c['source_id'] == source_id for c in conflicts):
+            continue
+        editions = {}
+        for row in distinct:
+            key = (str(row['entry'].get('edition') or ''), str(row['entry'].get('sha256') or ''))
+            if key in editions and editions[key]['entry'] != row['entry']:
+                conflicts.append({'source_id': source_id, 'status': 'conflict',
+                                  'reason': 'same edition and digest have conflicting acquisition metadata',
+                                  'entry_sha256': [editions[key]['entry_sha256'], row['entry_sha256']]})
+                break
+            editions[key] = row
+        if any(c['source_id'] == source_id for c in conflicts):
+            continue
+        # Two rows without edition labels and with identical bytes cannot prove distinct editions.
+        if len(distinct) > 1 and any(not str(r['entry'].get('edition') or '').strip() for r in distinct):
+            conflicts.append({'source_id': source_id, 'status': 'conflict',
+                              'reason': 'repeated source ID has an edition with no label'})
+            continue
+        for row in distinct:
+            kind = _source_kind(row['entry']['path'], row['entry'].get('media_type'),
+                                row.get('inventory_status'))
+            if row.get('inventory_status') == 'existing_curated_source':
+                conflicts.append({'source_id': source_id, 'status': 'skipped',
+                                  'reason': 'source already has a curated source identity'})
+                continue
+            if source_kinds and kind not in source_kinds:
+                continue
+            row = dict(row, source_kind=kind, edition_id=_edition_id(row['entry'], repeated=len(distinct) > 1))
+            candidates.append(row)
+    candidates.sort(key=lambda row: (row['line'], row['entry']['id'], row['edition_id']))
+    return candidates[offset:offset + limit], conflicts
+
+
+def _verify_resume_rows(source_list, selection):
+    expected = {item['entry_sha256'] for item in selection.get('items', [])}
+    found = set()
+    for row in _read_register(source_list):
+        if row['entry_sha256'] in expected:
+            found.add(row['entry_sha256'])
+    missing = expected - found
+    if missing:
+        raise ValueError(f'{len(missing)} selected source-list rows changed or disappeared; unrelated appended rows remain allowed')
+
+
+def _read_page_statuses(path):
+    if not path:
+        return {}
+    states = {}
+    for row in _read_jsonl(path):
+        source_id = row.get('source_id')
+        values = row.get('page_states')
+        if not source_id or not isinstance(values, list):
+            raise ValueError(f'{path}: each page-status row needs source_id and page_states')
+        if len(values) != row.get('expected_physical_pages'):
+            raise ValueError(f'{source_id}: page-state count differs from expected physical pages')
+        if source_id in states:
+            raise ValueError(f'{source_id}: duplicate page-status row')
+        states[source_id] = row
+    return states
+
+
+def _read_language_overrides(path):
+    if not path:
+        return {}
+    rows = {}
+    for row in _read_jsonl(path):
+        required = ('source_id', 'source_sha256', 'page_number', 'native_extraction_sha256', 'observed_page_language')
+        if any(row.get(key) is None for key in required):
+            raise ValueError(f'{path}: each reviewed language override needs {", ".join(required)}')
+        if (len(str(row['source_sha256'])) != 64 or len(str(row['native_extraction_sha256'])) != 64 or
+                type(row['page_number']) is not int or row['page_number'] < 1):
+            raise ValueError(f'{path}: language override needs SHA-256 values and a positive physical page')
+        key = (row['source_id'], row['source_sha256'], row['page_number'], row['native_extraction_sha256'])
+        if key in rows:
+            raise ValueError(f'{path}: duplicate exact language override for {key[0]} page {key[2]}')
+        rows[key] = row
+    return rows
+
+
+def _apply_page_language(row, source_id, source_sha256, declared_language, overrides):
+    candidate = str(row.get('language_candidate') or '')
+    evidence = row.setdefault('evidence', {})
+    extraction_sha256 = evidence.get('native_extraction_sha256')
+    key = (source_id, source_sha256, row.get('page_number'), extraction_sha256)
+    override = overrides.get(key) if extraction_sha256 else None
+    declared = str(declared_language or '')
+    if override:
+        reviewed = str(override['observed_page_language'])
+        row.update(language=reviewed, language_candidate=candidate, language_reviewed=reviewed,
+                   language_declared=declared, language_status='reviewed')
+        evidence['language_review'] = {'observed_page_language': reviewed,
+                                       'registry_language': override.get('registry_language'),
+                                       'heuristic_candidate': override.get('heuristic_candidate'),
+                                       'notes': override.get('notes'),
+                                       'override_entry_sha256': hashlib.sha256(_json(override).encode()).hexdigest()}
+    elif declared:
+        row.update(language=declared, language_candidate=candidate, language_reviewed='',
+                   language_declared=declared, language_status='declared')
+    else:
+        row.update(language='', language_candidate=candidate, language_reviewed='',
+                   language_declared='', language_status='candidate' if candidate else 'undetermined')
+    nearby = [item for override_key, item in overrides.items()
+              if override_key[0] == source_id and override_key[2] == row.get('page_number')]
+    if nearby and not override:
+        evidence['language_review'] = {'status': 'not_applied',
+                                       'reason': 'source digest or extraction digest did not match the page'}
+
+
+def _read_native_payload(path, source_id, source_sha256, page_range, expected_payload_sha256=None,
+                         page_status=None):
+    if not path or not Path(path).is_file():
+        return {}
+    first, last = page_range
+    rows = {}
+    raw_payload = Path(path).read_bytes()
+    actual_payload_sha256 = hashlib.sha256(raw_payload).hexdigest()
+    if expected_payload_sha256 and actual_payload_sha256 != expected_payload_sha256:
+        raise ValueError(f'{source_id}: native payload SHA-256 differs from its receipt')
+    with io.StringIO(raw_payload.decode('utf-8')) as stream:
+        for line_number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            page = row.get('page_number')
+            evidence = row.get('evidence') or {}
+            if type(page) is not int or page < 1:
+                raise ValueError(f'{path} line {line_number}: page_number must be a positive physical page')
+            if evidence.get('source_sha256') != source_sha256:
+                raise ValueError(f'{source_id} physical page {page}: payload source SHA-256 differs')
+            if first <= page <= last:
+                if page in rows:
+                    raise ValueError(f'{source_id} physical page {page}: duplicate native payload row')
+                content = row.get('content', row.get('text', ''))
+                if not isinstance(content, str):
+                    raise ValueError(f'{source_id} physical page {page}: payload content must be text')
+                content_sha256 = hashlib.sha256(content.encode('utf-8')).hexdigest()
+                status = row.get('text_status', 'native_text_candidate')
+                if status not in TEXT_STATES:
+                    raise ValueError(f'{source_id} physical page {page}: unsupported payload status {status!r}')
+                raw_extraction_sha256 = evidence.get('native_extraction_sha256')
+                if raw_extraction_sha256 != content_sha256:
+                    supplied_state = page_status[page - 1] if page_status else None
+                    intentionally_unindexed = (not content and status == supplied_state and
+                                               status in {'short_text_review', 'no_native_text', 'decode_review'} and
+                                               bool(expected_payload_sha256) and
+                                               isinstance(raw_extraction_sha256, str) and
+                                               len(raw_extraction_sha256) == 64)
+                    if not intentionally_unindexed:
+                        raise ValueError(f'{source_id} physical page {page}: native extraction digest differs from UTF-8 content')
+                    evidence = {**evidence, 'payload_content_sha256': content_sha256,
+                                'payload_content_omitted': True,
+                                'native_extraction_sha256': raw_extraction_sha256}
+                rows[page] = {'locator': f'PDF physical page {page}', 'page_number': page,
+                              'content': content, 'language': row.get('language', ''),
+                              'language_candidate': row.get('language_candidate') or row.get('language', ''),
+                              'text_status': status, 'ocr_status': row.get('ocr_status', 'pending'),
+                              'evidence': {**evidence, 'payload_locator': row.get('locator'),
+                                           'payload_status': status,
+                                           'payload_sha256': actual_payload_sha256}}
+    return rows
+
+
+def _range_page_text(source_path, first, last, pdftotext):
+    output = subprocess.run([pdftotext, '-layout', '-f', str(first), '-l', str(last), str(source_path), '-'],
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
+    if output.returncode:
+        raise RuntimeError(output.stderr.strip()[:300] or 'pdftotext returned an error for the selected range')
+    pages = output.stdout.split('\f')
+    if len(pages) == last - first + 2 and not pages[-1].strip():
+        pages.pop()
+    if len(pages) != last - first + 1:
+        raise RuntimeError(f'pdftotext returned {len(pages)} page segments for {last - first + 1} selected pages')
+    return {page: pages[page - first].strip() for page in range(first, last + 1)}
+
+
+def _single_page_text(source_path, page, pdftotext):
+    output = subprocess.run([pdftotext, '-layout', '-f', str(page), '-l', str(page), str(source_path), '-'],
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+    if output.returncode:
+        raise RuntimeError(output.stderr.strip()[:300] or f'pdftotext failed on physical page {page}')
+    return output.stdout.strip()
+
+
+def _pdf_records(source_path, page_range, language='', page_status=None, payload_path=None,
+                 source_id=None, source_sha256=None, language_overrides=None,
+                 expected_payload_sha256=None):
+    pdfinfo = shutil.which('pdfinfo')
+    pdftotext = shutil.which('pdftotext')
+    if not pdfinfo or not pdftotext:
+        raise RuntimeError('PDF text extraction requires existing pdfinfo and pdftotext commands')
+    info = subprocess.run([pdfinfo, str(source_path)], capture_output=True, text=True, timeout=30)
+    match = re.search(r'^Pages:\s+(\d+)\s*$', info.stdout, re.MULTILINE)
+    if info.returncode or not match:
+        raise RuntimeError('pdfinfo could not read the PDF page count')
+    first, last = page_range
+    total = int(match.group(1))
+    if last > total:
+        raise ValueError(f'PDF page range ends at {last}, after physical page count {total}')
+    page_status = page_status or []
+    payloads = _read_native_payload(payload_path, source_id, source_sha256, (first, last),
+                                    expected_payload_sha256, page_status)
+    missing = [page for page in range(first, last + 1) if page not in payloads]
+    texts, range_error = {}, None
+    if missing:
+        # One range invocation supplies all missing pages; per-page calls recover a failed range only.
+        try:
+            first_missing, last_missing = min(missing), max(missing)
+            texts.update(_range_page_text(source_path, first_missing, last_missing, pdftotext))
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
+            range_error = f'{type(error).__name__}: {error}'
+            for page in missing:
+                try:
+                    texts[page] = _single_page_text(source_path, page, pdftotext)
+                except (OSError, subprocess.TimeoutExpired, RuntimeError) as page_error:
+                    texts[page] = None
+                    texts[f'{page}:error'] = f'{type(page_error).__name__}: {page_error}'
+    rows = []
+    for page in range(first, last + 1):
+        supplied_state = page_status[page - 1] if page_status else None
+        if supplied_state is not None and supplied_state not in TEXT_STATES:
+            raise ValueError(f'page {page}: unsupported supplied text status {supplied_state!r}')
+        if page in payloads:
+            row = payloads[page]
+            if supplied_state is not None:
+                row['text_status'] = supplied_state
+                row['evidence']['page_inventory_status'] = supplied_state
+            row['language_candidate'] = row.get('language_candidate') or row.get('language', '')
+            row['language'] = row.get('language') or language
+            if row['text_status'] == 'native_text_verified' and not _verified_evidence(row['evidence']):
+                raise ValueError(f'page {page}: verified payload status has no review evidence')
+            _apply_page_language(row, source_id, source_sha256, language, language_overrides or {})
+            rows.append(row)
+            continue
+        text = texts.get(page)
+        if text is None:
+            rows.append({'locator': f'PDF physical page {page}', 'page_number': page, 'content': '',
+                         'language': language, 'text_status': 'decode_review', 'ocr_status': 'pending',
+                         'discovery_status': 'partial',
+                         'evidence': {'method': 'pdftotext -layout', 'physical_page': page,
+                                      'range_error': range_error, 'error': texts.get(f'{page}:error')}})
+            continue
+        state = supplied_state or ('native_text_candidate' if text else 'no_native_text')
+        if state == 'native_text_verified':
+            raise ValueError(f'page {page}: page-status inventory cannot certify native text')
+        native_sha = hashlib.sha256(text.encode('utf-8')).hexdigest()
+        rows.append({'locator': f'PDF physical page {page}', 'page_number': page,
+                     'content': text, 'language': language, 'text_status': state,
+                     'ocr_status': 'pending',
+                     'evidence': {'method': 'pdftotext -layout', 'physical_page': page,
+                                  'page_count': total, 'classification': 'text output presence only',
+                                  'source_sha256': source_sha256,
+                                  'native_extraction_sha256': native_sha,
+                                  'page_inventory_status': state,
+                                  'text_status_discrepancy': bool(text) != (state != 'no_native_text')}})
+        _apply_page_language(rows[-1], source_id, source_sha256, language, language_overrides or {})
+    return rows, {'selected': [first, last], 'total_pages': total,
+                  'payload_pages': sorted(payloads), 'fallback_pages': missing}
+
+
+def _parse_pages(value):
+    match = re.fullmatch(r'\s*(\d+)\s*-\s*(\d+)\s*', str(value or ''))
+    if not match:
+        raise ValueError('PDF page range must use inclusive START-END physical page numbers')
+    first, last = map(int, match.groups())
+    if first < 1 or last < first:
+        raise ValueError('PDF page range must start at 1 or later and end at or after its start')
+    return first, last
+
+
+def _extract_records(entry, source_list, batch, source_kind):
+    """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
+    if source_kind == 'image':
+        return None, {'method': 'metadata-only', 'ocr_status': 'pending'}
+    one_list = batch / 'input-source.jsonl'
+    one_entry = dict(entry)
+    source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    one_entry['path'] = str(source_path)
+    one_entry.pop('extraction', None)
+    _atomic_write(one_list, _json(one_entry) + '\n')
+    out = batch / 'extraction'
+    try:
+        import extract
+        import passages
+        extract.main(one_list, out)
+        manifest = extract.read_manifest(out)
+        extracted = next((item for item in manifest.get('files', []) if item.get('id') == entry['id']), None)
+        if extracted is None:
+            return None, {'method': 'kb/extract.py', 'status': 'partial',
+                          'reason': 'source extraction produced no manifest entry'}
+        evidence = {'method': 'kb/extract.py', 'extraction_class': extracted.get('class'),
+                    'source_sha256': extracted.get('source_sha256')}
+        if extracted.get('rows'):
+            rows_path = out / extracted['rows']
+            evidence['rows_sha256'] = extracted.get('rows_sha256')
+            page_rows = []
+            for row in _read_jsonl(rows_path):
+                columns = row.get('columns', [])
+                text = ' '.join(f'{name}: {value}' for name, value in columns)
+                table = row.get('table', '')
+                locator = str(row.get('locator') or f'{table} row')
+                page_rows.append({'locator': locator, 'row_locator': locator, 'content':
+                                  ' '.join(part for part in (table, locator, text) if part),
+                                  'language': entry.get('language', ''), 'text_status': 'extracted_text',
+                                  'ocr_status': 'not_applicable', 'evidence': evidence})
+            return page_rows, evidence
+        if extracted.get('docling'):
+            from load_sources import cut_text
+            docling_path = out / extracted['docling']
+            digest, _, _, spans, normalized = cut_text(docling_path)
+            evidence['docling_sha256'] = digest
+            page_rows = []
+            for span in spans:
+                page = span.get('page')
+                locator = f'PDF physical page {page}' if source_kind == 'pdf' and type(page) is int else span['locator']
+                page_rows.append({'locator': locator, 'page_number': page if type(page) is int else None,
+                                  'content': normalized[span['start']:span['end']],
+                                  'language': entry.get('language', ''),
+                                  'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
+                                  'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
+                                  'evidence': {**evidence, 'span_sha256': span['span_sha256']}})
+            return page_rows, evidence
+        return None, {**evidence, 'status': 'partial',
+                      'reason': extracted.get('class_reason') or 'source reader produced metadata without searchable text'}
+    except Exception as error:
+        return None, {'method': 'kb/extract.py', 'status': 'partial',
+                      'reason': f'{type(error).__name__}: {error}'}
+
+
+def _read_native_payload_receipts(path):
+    if not path:
+        return {}
+    receipts = {}
+    for row in _read_jsonl(path):
+        source_id, digest = row.get('source_id'), row.get('payload_sha256')
+        if not source_id or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError(f'{path}: each payload receipt needs source_id and payload_sha256')
+        if source_id in receipts:
+            raise ValueError(f'{path}: duplicate payload receipt for {source_id}')
+        receipts[source_id] = row
+    return receipts
+
+
+def prepare_many(source_list, out, *, limit=100, offset=0, source_kinds=None,
+                 pdf_pages=None, page_statuses=None, native_page_payloads=None,
+                 native_page_receipts=None,
+                 language_overrides=None, resume=False):
+    """Prepare one bounded, resumable selection from a source list; appended unrelated rows do not invalidate it."""
+    source_list = Path(source_list).resolve(strict=True)
+    out = Path(out).absolute()
+    if not 1 <= limit <= 1000 or offset < 0:
+        raise ValueError('limit must be 1..1000 and offset must be nonnegative')
+    manifest_path = out / 'discovery-selection.json'
+    if resume:
+        if not manifest_path.is_file():
+            raise ValueError('resume requires an existing discovery-selection.json')
+        selection = json.loads(manifest_path.read_text(encoding='utf-8'))
+        _verify_resume_rows(source_list, selection)
+        items = selection['items']
+    else:
+        if manifest_path.exists():
+            raise ValueError('selection already exists; use --resume or choose another output directory')
+        rows = _read_register(source_list)
+        items, conflicts = _register_selection(rows, offset, limit, set(source_kinds or []))
+        selection = {'schema': 'engineering-skills-discovery-selection/1', 'source_list': str(source_list),
+                     'offset': offset, 'limit': limit, 'source_kinds': sorted(source_kinds or []),
+                     'items': items, 'conflicts': conflicts, 'prepared': {}}
+        out.mkdir(parents=True, exist_ok=True)
+        _atomic_write(manifest_path, _json(selection) + '\n')
+    results = []
+    page_inventory = _read_page_statuses(page_statuses)
+    payload_receipts = _read_native_payload_receipts(native_page_receipts)
+    language_review = _read_language_overrides(language_overrides)
+    for item in items:
+        entry, source_id, kind = item['entry'], str(item['entry']['id']), item['source_kind']
+        name = hashlib.sha256((source_id + '\0' + item['edition_id']).encode()).hexdigest()[:24]
+        batch = out / 'sources' / name
+        page_file = None
+        source_digest = None
+        extraction = None
+        source_path = acquire.entry_path(source_list, entry).resolve(strict=False)
+        try:
+            generated_evidence = {'source_entry_sha256': item['entry_sha256'],
+                                  'source_id': source_id, 'edition_label_missing': not bool(entry.get('edition'))}
+            if item.get('inventory_status'):
+                generated_evidence['inventory_status'] = item['inventory_status']
+                generated_evidence['inventory_register_rows'] = entry.get('inventory_register_rows')
+            is_failed = entry.get('status') == acquire.INVALID_SOURCE or item.get('inventory_status') == 'excluded_response'
+            if not source_path.is_file() and not is_failed:
+                is_failed = True
+                generated_evidence['reason'] = 'registered source file is missing'
+            if is_failed:
+                page_rows, coverage = None, None
+                status, source_text_status, source_ocr_status = 'failed', 'metadata_only', 'pending'
+                generated_evidence.setdefault('reason', entry.get('reason') or 'invalid acquisition response')
+            elif kind == 'pdf' and pdf_pages:
+                first, last = _parse_pages(pdf_pages)
+                if last - first + 1 > 100:
+                    raise ValueError('one PDF selection may contain at most 100 physical pages')
+                source_digest = _digest(source_path)
+                if entry.get('sha256') and entry['sha256'] != source_digest:
+                    raise ValueError('registered source SHA-256 differs from source bytes')
+                coverage_row = page_inventory.get(source_id)
+                page_states = None
+                if coverage_row:
+                    expected = entry.get('sha256')
+                    if coverage_row.get('registered_sha256') != expected:
+                        raise ValueError('page-status SHA-256 differs from selected source edition')
+                    if last > len(coverage_row['page_states']):
+                        raise ValueError('PDF page range exceeds supplied page-status coverage')
+                    page_states = coverage_row['page_states']
+                    generated_evidence['page_status_inventory'] = {
+                        'registered_sha256': coverage_row.get('registered_sha256'),
+                        'expected_physical_pages': coverage_row.get('expected_physical_pages'),
+                        'returned_pages': coverage_row.get('returned_pages'),
+                        'status': coverage_row.get('status'),
+                        'diagnostic_count': coverage_row.get('diagnostic_count'),
+                        'seconds': coverage_row.get('seconds')}
+                payload_path = None
+                expected_payload_sha256 = None
+                if native_page_payloads and re.fullmatch(r'[A-Za-z0-9._:-]{1,180}', source_id):
+                    candidate = Path(native_page_payloads) / f'{source_id}.jsonl'
+                    if candidate.is_symlink():
+                        raise ValueError(f'{source_id}: native page payload must not be a symbolic link')
+                    if candidate.is_file():
+                        payload_path = candidate
+                        receipt = payload_receipts.get(source_id)
+                        expected_payload_sha256 = receipt.get('payload_sha256') if receipt else None
+                        if receipt and receipt.get('source_sha256') != source_digest:
+                            raise ValueError(f'{source_id}: native payload receipt source digest differs')
+                        if receipt:
+                            generated_evidence['native_page_payload'] = {
+                                'sha256': expected_payload_sha256,
+                                'receipt_sha256': hashlib.sha256(_json(receipt).encode('utf-8')).hexdigest(),
+                                'receipt_status': receipt.get('status')}
+                        else:
+                            generated_evidence['native_page_payload'] = {'sha256': _digest(candidate)}
+                page_rows, coverage = _pdf_records(source_path, (first, last), entry.get('language', ''),
+                                                   page_states, payload_path, source_id, source_digest,
+                                                   language_review, expected_payload_sha256)
+                page_file = batch / 'generated-pages.jsonl'
+                batch.mkdir(parents=True, exist_ok=True)
+                _atomic_write(page_file, ''.join(_json(row) + '\n' for row in page_rows))
+                generated_evidence.update({'pdf_coverage': coverage, 'extractor': 'pdftotext -layout'})
+                status = 'partial' if any(r.get('discovery_status') == 'partial' for r in page_rows) else 'ready'
+                source_text_status = ('extracted_text' if any(r.get('content') for r in page_rows)
+                                      else 'no_native_text')
+                source_ocr_status = 'pending'
+            elif kind == 'pdf':
+                page_rows = None
+                status, source_text_status, source_ocr_status = 'ready', 'metadata_only', 'pending'
+                generated_evidence['reason'] = 'PDF extraction needs an explicit bounded --pdf-pages range'
+            elif kind in {'image', 'metadata'}:
+                page_rows, extraction = None, {'method': 'metadata-only',
+                                                'ocr_status': 'pending' if kind == 'image' else 'not_applicable'}
+                generated_evidence['extraction'] = extraction
+                status, source_text_status = 'ready', 'metadata_only'
+                source_ocr_status = 'pending' if kind == 'image' else 'not_applicable'
+            else:
+                page_rows, extraction = _extract_records(entry, source_list, batch, kind)
+                generated_evidence.update({'extraction': extraction})
+                status = 'partial' if extraction.get('status') == 'partial' else 'ready'
+                source_text_status = 'metadata_only'
+                source_ocr_status = 'pending' if kind in {'image', 'pdf'} else 'not_applicable'
+                if page_rows:
+                    page_file = batch / 'generated-pages.jsonl'
+                    batch.mkdir(parents=True, exist_ok=True)
+                    _atomic_write(page_file, ''.join(_json(row) + '\n' for row in page_rows))
+            result = prepare_batch(source_list, source_id, batch, edition_id=item['edition_id'],
+                                   page_records=page_file, source_kind=kind, text_status=source_text_status,
+                                   ocr_status=source_ocr_status, evidence=generated_evidence,
+                                   discovery_status=status, _entry=entry,
+                                   _entry_sha256=item['entry_sha256'],
+                                   _source_sha256=(source_digest if kind == 'pdf' and pdf_pages else
+                                                   (extraction.get('source_sha256') if kind not in {'pdf','image','metadata'}
+                                                    and extraction else None)))
+            if page_file:
+                page_file.unlink(missing_ok=True)
+            item_status = result['status']
+            item_result = {**result, 'selection_status': item_status}
+        except Exception as error:
+            item_result = {'source_id': source_id, 'edition_id': item['edition_id'],
+                           'selection_status': 'failed', 'reason': f'{type(error).__name__}: {error}'}
+        selection.setdefault('prepared', {})[item['entry_sha256']] = item_result
+        results.append(item_result)
+        _atomic_write(manifest_path, _json(selection) + '\n')
+    return {'selection': str(manifest_path), 'selected': len(items),
+            'prepared': sum(row.get('selection_status') == 'prepared' for row in results),
+            'failed': sum(row.get('selection_status') == 'failed' for row in results),
+            'conflicts': selection.get('conflicts', []), 'items': results}
+
+
+def _read_jsonl(path):
+    if path is None:
+        return []
+    result = []
+    with Path(path).open(encoding='utf-8') as stream:
+        for number, line in enumerate(stream, 1):
+            if line.strip():
+                value = json.loads(line)
+                if not isinstance(value, dict):
+                    raise ValueError(f'{path} line {number}: expected a JSON object')
+                result.append(value)
+    return result
+
+
+def _atomic_write(path, text):
+    path = Path(path)
+    temp = path.with_name('.' + path.name + '.tmp')
+    temp.write_text(text, encoding='utf-8')
+    os.replace(temp, path)
+
+
+def _source_kind(path, media_type=None, inventory_status=None):
+    if inventory_status == 'catalogue_reference_only':
+        return 'metadata'
+    if isinstance(media_type, str):
+        if media_type.lower().startswith('image/'):
+            return 'image'
+        if media_type.lower() == 'application/pdf':
+            return 'pdf'
+    raw_path = str(path)
+    suffix = Path(raw_path).suffix.lower()
+    if suffix == '.part':
+        suffix = Path(raw_path[:-5]).suffix.lower()
+    if suffix == '.pdf':
+        return 'pdf'
+    if suffix in {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}:
+        return 'image'
+    if suffix in {'.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.tabs', '.xml', '.json', '.sqlite', '.sqlite3', '.db'}:
+        return 'structured'
+    return 'text'
+
+
+def _install_schema(db):
+    has_records = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_record'").fetchone()
+    has_fts = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='discovery_fts'").fetchone()
+    rebuild = not has_fts
+    if has_records and 'ngram_text' not in {row[1] for row in db.execute('PRAGMA table_info(discovery_record)')}:
+        for trigger in ('discovery_record_ai', 'discovery_record_ad', 'discovery_record_au'):
+            db.execute(f'DROP TRIGGER IF EXISTS {trigger}')
+        db.execute('DROP TABLE IF EXISTS discovery_fts')
+        db.execute("ALTER TABLE discovery_record ADD COLUMN ngram_text TEXT NOT NULL DEFAULT ''")
+        for rowid, title, metadata_text, content in db.execute(
+                'SELECT rowid,title,metadata_text,content FROM discovery_record').fetchall():
+            db.execute('UPDATE discovery_record SET ngram_text=? WHERE rowid=?',
+                       (_ngram_text(' '.join((title, metadata_text, content))), rowid))
+        rebuild = True
+    if has_records and 'source_title' not in {row[1] for row in db.execute('PRAGMA table_info(discovery_record)')}:
+        db.execute("ALTER TABLE discovery_record ADD COLUMN source_title TEXT NOT NULL DEFAULT ''")
+    if has_records:
+        present = {row[1] for row in db.execute('PRAGMA table_info(discovery_record)')}
+        for column, default in (('language_candidate', "''"), ('language_reviewed', "''"),
+                                ('language_declared', "''"), ('language_status', "'undetermined'")):
+            if column not in present:
+                db.execute(f'ALTER TABLE discovery_record ADD COLUMN {column} TEXT NOT NULL DEFAULT {default}')
+    db.executescript(SCHEMA.read_text(encoding='utf-8'))
+    if rebuild and db.execute('SELECT EXISTS(SELECT 1 FROM discovery_record)').fetchone()[0]:
+        db.execute("INSERT INTO discovery_fts(discovery_fts) VALUES('rebuild')")
+
+
+def _validated_batch(root):
+    root = Path(root).resolve(strict=True)
+    manifest = json.loads((root / 'discovery-batch.json').read_text(encoding='utf-8'))
+    if manifest.get('schema') != 'engineering-skills-discovery-batch/1':
+        raise ValueError('unsupported discovery batch schema')
+    rows_path = root / 'discovery-records.jsonl'
+    row_bytes = rows_path.read_bytes()
+    if hashlib.sha256(row_bytes).hexdigest() != manifest.get('records_sha256'):
+        raise ValueError('discovery record JSONL digest differs from batch manifest')
+    rows = [json.loads(line) for line in row_bytes.decode('utf-8').splitlines() if line.strip()]
+    if len(rows) != manifest.get('record_count'):
+        raise ValueError('discovery record count differs from batch manifest')
+    if any(row.get('source_id') != manifest['source_id'] or row.get('edition_id') != manifest['edition_id'] or
+           row.get('source_sha256') != manifest['source_sha256'] for row in rows):
+        raise ValueError('discovery records do not match source identity and digest')
+    return manifest, rows
+
+
+def _import_validated_batch(db, manifest, rows):
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        metadata = _json(manifest.get('metadata', {}))
+        evidence = _json(manifest.get('evidence', {}))
+        values = (manifest['source_id'], manifest['edition_id'], manifest['source_sha256'],
+                      manifest['source_kind'], manifest.get('metadata', {}).get('title', ''), metadata,
+                      manifest['discovery_status'], manifest['text_status'], manifest['ocr_status'], evidence, now)
+        current = db.execute('SELECT source_sha256 FROM discovery_source WHERE source_id=? AND edition_id=?',
+                                 values[:2]).fetchone()
+        if current and current[0] != manifest['source_sha256']:
+            raise ValueError('source ID and edition already name another digest; register another edition')
+        db.execute('''INSERT INTO discovery_source VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(source_id,edition_id) DO UPDATE SET
+                source_kind=excluded.source_kind,title=excluded.title,metadata_json=excluded.metadata_json,
+                discovery_status=excluded.discovery_status,text_status=excluded.text_status,
+                ocr_status=excluded.ocr_status,evidence_json=excluded.evidence_json,updated_at=excluded.updated_at''', values)
+        for row in rows:
+            prior = db.execute('SELECT source_sha256,locator,content,text_status,evidence_json FROM discovery_record '
+                                   'WHERE discovery_id=?', (row['discovery_id'],)).fetchone()
+            row_values = (row['discovery_id'], row['source_id'], row['edition_id'], row['source_sha256'],
+                              row['kind'], row['source_kind'], row['locator'], row['page_number'], row['row_locator'],
+                              row['language'], row['language_candidate'], row['language_reviewed'],
+                              row['language_declared'], row['language_status'],
+                              row['title'], row.get('source_title', row['title']),
+                              row['metadata_text'], row['content'], row['ngram_text'],
+                              row['discovery_status'], row['text_status'], row['ocr_status'],
+                              _json(row.get('evidence', {})), now)
+            if prior and (prior[0] != row['source_sha256'] or prior[1] != row['locator'] or
+                              prior[2] != row['content'] or prior[3] != row['text_status'] or
+                              prior[4] != _json(row.get('evidence', {}))):
+                raise ValueError(f"stable discovery record {row['discovery_id']} conflicts with stored evidence")
+            db.execute('''INSERT INTO discovery_record VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(discovery_id) DO UPDATE SET
+                    language=excluded.language,language_candidate=excluded.language_candidate,
+                    language_reviewed=excluded.language_reviewed,language_declared=excluded.language_declared,
+                    language_status=excluded.language_status,title=excluded.title,source_title=excluded.source_title,
+                    metadata_text=excluded.metadata_text,
+                    discovery_status=excluded.discovery_status,ocr_status=excluded.ocr_status,
+                    evidence_json=excluded.evidence_json''', row_values)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {'source_id': manifest['source_id'], 'edition_id': manifest['edition_id'],
+            'records': len(rows), 'index': 'ready', 'outcome': 'complete'}
+
+
+def import_batch(db_path, batch):
+    """Explicit offline, single-writer, atomic import into the canonical database file."""
+    db_path = Path(db_path).resolve(strict=True)
+    manifest, rows = _validated_batch(batch)
+    lock_path = Path(str(db_path) + '.source-batch.lock')
+    with lock_path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+            db.execute('PRAGMA foreign_keys=ON')
+            _install_schema(db)
+            return _import_validated_batch(db, manifest, rows)
+
+
+def import_many(db_path, selection_path, *, limit=100):
+    """Import up to ``limit`` prepared sources, once under the canonical source-batch lock."""
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError('import limit must be from 1 to 1000')
+    db_path = Path(db_path).resolve(strict=True)
+    selection_path = Path(selection_path).resolve(strict=True)
+    selection = json.loads(selection_path.read_text(encoding='utf-8'))
+    if selection.get('schema') != 'engineering-skills-discovery-selection/1':
+        raise ValueError('unsupported discovery selection schema')
+    prepared = selection.get('prepared', {})
+    candidates = [(item, prepared.get(item['entry_sha256'], {})) for item in selection.get('items', [])]
+    candidates = [(item, result) for item, result in candidates
+                  if result.get('selection_status') == 'prepared' and
+                  selection.get('imported', {}).get(item['entry_sha256'], {}).get('selection_status') != 'imported']
+    candidates = candidates[:limit]
+    if not candidates:
+        return {'selection': str(selection_path), 'attempted': 0, 'imported': 0, 'failed': 0, 'items': []}
+    results = []
+    lock_path = Path(str(db_path) + '.source-batch.lock')
+    with lock_path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with closing(sqlite3.connect(db_path, timeout=30)) as db:
+            db.execute('PRAGMA foreign_keys=ON')
+            _install_schema(db)
+            for item, result in candidates:
+                try:
+                    manifest, rows = _validated_batch(result['batch'])
+                    output = _import_validated_batch(db, manifest, rows)
+                    output['selection_status'] = 'imported'
+                except Exception as error:
+                    output = {'source_id': item['entry']['id'], 'edition_id': item['edition_id'],
+                              'selection_status': 'failed',
+                              'reason': f'{type(error).__name__}: {error}'}
+                selection.setdefault('imported', {})[item['entry_sha256']] = output
+                results.append(output)
+                _atomic_write(selection_path, _json(selection) + '\n')
+    return {'selection': str(selection_path), 'attempted': len(candidates),
+            'imported': sum(row['selection_status'] == 'imported' for row in results),
+            'failed': sum(row['selection_status'] == 'failed' for row in results),
+            'items': results}
+
+
+def _match_query(query):
+    query = str(query or '').strip()
+    if not query:
+        return ''
+    # Treat ordinary input as a phrase, and allow only an explicit final * for prefix queries.
+    prefix = query.endswith('*') and not query.endswith('**')
+    body = query[:-1].strip() if prefix else query
+    if not body or any(ch in body for ch in '"():{}^'):
+        raise ValueError('query must be plain text with an optional final prefix *')
+    quoted = '"' + body.replace('"', '""') + '"' + ('*' if prefix else '')
+    ngrams = _ngram_text(body)
+    if ngrams:
+        return f'({quoted}) OR (ngram_text : "{ngrams}")'
+    return quoted
+
+
+def search_discoveries(db, args, deadline=None):
+    """Search indexed acquisition evidence on the caller's existing SQLite connection."""
+    query = str(args.get('query', args.get('term', ''))).strip()
+    page_size = args.get('page_size', args.get('limit', 10))
+    offset = args.get('offset', 0)
+    if type(page_size) is not int or not 1 <= page_size <= SEARCH_LIMIT:
+        raise ValueError(f'page_size must be an integer from 1 to {SEARCH_LIMIT}')
+    if type(offset) is not int or offset < 0:
+        raise ValueError('offset must be a nonnegative integer')
+    if not query:
+        return [], {'index': 'ready', 'count': 0, 'has_more': False, 'offset': offset, 'outcome': 'complete'}
+    cancel_event = args.get('_cancel_event')
+    stopped = lambda: ((deadline is not None and time.monotonic() >= deadline) or
+                       (cancel_event is not None and cancel_event.is_set()))
+    if cancel_event is not None and cancel_event.is_set():
+        return [], {'index': 'cancelled', 'count': 0, 'has_more': False, 'offset': offset,
+                    'outcome': 'incomplete', 'reason': 'search cancelled'}
+    try:
+        match = _match_query(query)
+    except ValueError as error:
+        return [], {'index': 'ready', 'count': 0, 'has_more': False, 'offset': offset,
+                    'outcome': 'incomplete', 'reason': str(error)}
+    try:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+        if not {'discovery_record', 'discovery_fts'} <= tables:
+            return [], {'index': 'missing', 'count': 0, 'has_more': False, 'offset': offset,
+                        'outcome': 'unavailable', 'reason': 'discovery index tables are absent'}
+        if deadline is not None or cancel_event is not None:
+            db.set_progress_handler(lambda: int(stopped()), 1000)
+        filters, params = ["r.discovery_status <> 'failed'", "r.discovery_status <> 'excluded'"], []
+        for key, column in (('source_id', 'r.source_id'), ('edition_id', 'r.edition_id'),
+                            ('kind', 'r.kind'), ('source_kind', 'r.source_kind'), ('language', 'r.language'),
+                            ('discovery_status', 'r.discovery_status'), ('text_status', 'r.text_status')):
+            value = args.get(key)
+            if value is not None:
+                filters.append(f'{column}=?')
+                params.append(str(value))
+        where = ' AND '.join(filters)
+        fts_params = [match, *params]
+        sql = f'''WITH candidates AS (
+            SELECT r.rowid, bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0) AS rank
+              FROM discovery_fts JOIN discovery_record r ON r.rowid=discovery_fts.rowid
+             WHERE discovery_fts MATCH ? AND {where}
+            UNION ALL
+            SELECT r.rowid,-100.0 AS rank FROM discovery_record r
+             WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}
+        ), ranked AS (SELECT rowid,MIN(rank) AS rank FROM candidates GROUP BY rowid)
+        SELECT r.*, ranked.rank FROM ranked JOIN discovery_record r ON r.rowid=ranked.rowid
+        ORDER BY ranked.rank ASC,r.source_id,r.edition_id,r.locator,r.discovery_id LIMIT ? OFFSET ?'''
+        rows = [dict(row) for row in db.execute(sql, (*fts_params, query, query, *params, page_size + 1, offset))]
+        has_more = len(rows) > page_size
+        rows = rows[:page_size]
+        count_sql = f'''SELECT count(*) FROM (SELECT r.rowid FROM discovery_fts
+            JOIN discovery_record r ON r.rowid=discovery_fts.rowid WHERE discovery_fts MATCH ? AND {where}
+            UNION SELECT r.rowid FROM discovery_record r WHERE
+            (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where})'''
+        count = db.execute(count_sql, (*fts_params, query, query, *params)).fetchone()[0]
+        output = []
+        for row in rows:
+            content = row.pop('content') or ''
+            rank = float(row.pop('rank'))
+            row['score'] = 1.0 if rank <= -100 else 1.0 / (1.0 + abs(rank))
+            row['matches'] = {'method': 'sqlite-fts5-bm25',
+                              'fields': ['title', 'metadata_text', 'content', 'ngram_text']}
+            row['title'] = row.pop('source_title', row.get('title', ''))
+            row['excerpt'] = (content or row.get('title') or row.get('metadata_text', ''))[:EXCERPT_LIMIT]
+            row.pop('rowid', None)
+            row.pop('metadata_text', None)
+            row.pop('ngram_text', None)
+            row['evidence'] = _bounded_json(json.loads(row.pop('evidence_json')))
+            output.append(row)
+        if cancel_event is not None and cancel_event.is_set():
+            return [], {'index': 'cancelled', 'count': 0, 'has_more': False, 'offset': offset,
+                        'outcome': 'incomplete', 'reason': 'search cancelled'}
+        return output, {'index': 'ready', 'count': count, 'has_more': offset + len(output) < count,
+                        'offset': offset, 'outcome': 'complete'}
+    except sqlite3.OperationalError as error:
+        reason = str(error)
+        code = ('cancelled' if cancel_event is not None and cancel_event.is_set() else
+                'deadline-exceeded' if 'interrupted' in reason.lower() else 'unavailable')
+        return [], {'index': code, 'count': 0, 'has_more': False, 'offset': offset,
+                    'outcome': 'incomplete',
+                    'reason': 'search cancelled' if code == 'cancelled' else
+                              'search deadline reached' if code == 'deadline-exceeded' else reason}
+    finally:
+        if deadline is not None or cancel_event is not None:
+            db.set_progress_handler(None, 0)
+
+
+def get_discovery(db, source_id, edition_id=None, page=None, limit=100):
+    """Return source metadata and evidence excerpts capped at ``limit`` characters per record."""
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError('limit must be an integer from 1 to 1000')
+    where, params = ['source_id=?'], [source_id]
+    if edition_id is not None:
+        where.append('edition_id=?')
+        params.append(edition_id)
+    sources = [dict(row) for row in db.execute('SELECT * FROM discovery_source WHERE ' + ' AND '.join(where) +
+                                               ' ORDER BY edition_id', params)]
+    if not sources:
+        return {'source_id': source_id, 'records': [], 'status': 'missing'}
+    if len(sources) > 1 and edition_id is None:
+        return {'source_id': source_id, 'editions': sources, 'records': [], 'status': 'edition-required'}
+    selected = sources[0]
+    record_where, record_params = ['source_id=?', 'edition_id=?'], [source_id, selected['edition_id']]
+    if page is not None:
+        if type(page) is not int or page < 1:
+            raise ValueError('page must be a positive physical page number')
+        record_where.append('page_number=?')
+        record_params.append(page)
+    records = []
+    for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
+                           ' ORDER BY page_number,locator LIMIT 101', record_params):
+        value = dict(row)
+        value['evidence'] = _bounded_json(json.loads(value.pop('evidence_json')), limit)
+        value.pop('ngram_text', None)
+        value.pop('metadata_text', None)
+        content = value.get('content', '')
+        value['content_truncated'] = len(content) > limit
+        value['content'] = content[:limit]
+        records.append(value)
+    has_more = len(records) > 100
+    records = records[:100]
+    selected['metadata'] = _bounded_json(json.loads(selected.pop('metadata_json')), limit)
+    selected['evidence'] = _bounded_json(json.loads(selected.pop('evidence_json')), limit)
+    return {'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
+            'source_kind': selected['source_kind'], 'discovery_status': selected['discovery_status'],
+            'text_status': selected['text_status'], 'ocr_status': selected['ocr_status'],
+            'metadata': selected['metadata'], 'evidence': selected['evidence'], 'records': records,
+            'status': selected['discovery_status'], 'has_more': has_more}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    prepare = commands.add_parser('prepare', help='prepare a resumable source discovery batch')
+    prepare.add_argument('--source-list', required=True)
+    prepare.add_argument('--source-id', required=True)
+    prepare.add_argument('--out', required=True)
+    prepare.add_argument('--page-records', help='JSONL page or row evidence to include')
+    prepare.add_argument('--source-kind')
+    prepare.add_argument('--text-status', choices=sorted(TEXT_STATES), default='metadata_only')
+    prepare.add_argument('--ocr-status', choices=sorted(OCR_STATES))
+    prepare.add_argument('--discovery-status', choices=sorted(DISCOVERY_STATES))
+    prepare.add_argument('--evidence-json', help='JSON object describing source review evidence')
+    many = commands.add_parser('prepare-many', help='prepare a bounded, resumable source-list selection')
+    many.add_argument('--source-list', required=True)
+    many.add_argument('--out', required=True)
+    many.add_argument('--limit', type=int, default=100)
+    many.add_argument('--offset', type=int, default=0)
+    many.add_argument('--source-kind', action='append', choices=('pdf', 'image', 'metadata', 'structured', 'text'))
+    many.add_argument('--pdf-pages', help='extract this inclusive physical page range for each selected PDF')
+    many.add_argument('--page-statuses', help='JSONL per-source page_states inventory')
+    many.add_argument('--native-page-payloads', help='directory of existing per-source native-text JSONL payloads')
+    many.add_argument('--native-page-receipts', help='JSONL trusted whole-payload SHA-256 receipts')
+    many.add_argument('--language-overrides', help='JSONL page language reviews keyed by exact source and extraction digests')
+    many.add_argument('--resume', action='store_true')
+    imp = commands.add_parser('import-batch', help='transactionally import a prepared batch into its canonical KB')
+    imp.add_argument('--db', required=True)
+    imp.add_argument('--batch', required=True)
+    imp_many = commands.add_parser('import-many', help='import a bounded prepared selection under one writer lock')
+    imp_many.add_argument('--db', required=True)
+    imp_many.add_argument('--selection', required=True)
+    imp_many.add_argument('--limit', type=int, default=100)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'prepare':
+            evidence = json.loads(args.evidence_json) if args.evidence_json else {}
+            result = prepare_batch(args.source_list, args.source_id, args.out,
+                                   page_records=args.page_records, source_kind=args.source_kind,
+                                   text_status=args.text_status, ocr_status=args.ocr_status, evidence=evidence,
+                                   discovery_status=args.discovery_status)
+        elif args.command == 'prepare-many':
+            result = prepare_many(args.source_list, args.out, limit=args.limit, offset=args.offset,
+                                  source_kinds=args.source_kind, pdf_pages=args.pdf_pages,
+                                  page_statuses=args.page_statuses,
+                                  native_page_payloads=args.native_page_payloads,
+                                  native_page_receipts=args.native_page_receipts,
+                                  language_overrides=args.language_overrides, resume=args.resume)
+        elif args.command == 'import-batch':
+            result = import_batch(args.db, args.batch)
+        else:
+            result = import_many(args.db, args.selection, limit=args.limit)
+        print(_json(result))
+    except (OSError, ValueError, sqlite3.Error) as error:
+        parser.exit(2, f'discovery: {error}\n')
+
+
+if __name__ == '__main__':
+    main()
