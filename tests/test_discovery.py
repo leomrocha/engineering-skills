@@ -66,6 +66,11 @@ class DiscoveryIndexTests(TestCase):
             self.assertFalse(state['has_more'])
             self.assertEqual(rows[0]['page_number'], 3)
             self.assertEqual(rows[0]['matches']['method'], 'sqlite-fts5-bm25')
+            exact, exact_state = discovery.search_discoveries(
+                db, {'query': rows[0]['discovery_id'], 'page_size': 10})
+            self.assertEqual(exact_state['outcome'], 'complete')
+            self.assertEqual(exact_state['count'], 1)
+            self.assertEqual(exact[0]['discovery_id'], rows[0]['discovery_id'])
             self.assertGreater(rows[0]['score'], 0.0)
             self.assertLess(rows[0]['score'], 1.0)
             self.assertNotIn('ngram_text', rows[0])
