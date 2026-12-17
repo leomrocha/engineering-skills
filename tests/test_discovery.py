@@ -1,0 +1,258 @@
+"""Synthetic tests for offline acquisition discovery and the read-only FTS helper."""
+import json
+from pathlib import Path
+import sqlite3
+from threading import Event
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+ROOT = Path(__file__).resolve().parents[1]
+import sys
+from unittest.mock import patch
+sys.path.insert(0, str(ROOT / 'kb'))
+import discovery
+
+
+class DiscoveryIndexTests(TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.source = self.root / 'manual.txt'
+        self.source.write_text('Source bytes remain external.\n', encoding='utf-8')
+        self.source_list = self.root / 'sources.jsonl'
+        self.source_list.write_text(json.dumps({'id': 'src-one', 'path': 'manual.txt', 'title': 'Bearing guide',
+                                                'edition': 'rev A', 'language': 'ja',
+                                                'sha256': discovery._digest(self.source)}) + '\n',
+                                    encoding='utf-8')
+        self.db_path = self.root / 'canonical.sqlite3'
+        with sqlite3.connect(self.db_path) as db:
+            db.execute('CREATE TABLE asserted_fact(subject TEXT, predicate TEXT, object TEXT)')
+            db.execute("INSERT INTO asserted_fact VALUES('s','p','o')")
+            db.commit()
+
+    def _batch(self, edition='rev A', content='A bearing guide defines thermal limits.'):
+        pages = self.root / (edition.replace(' ', '_') + '.jsonl')
+        pages.write_text(json.dumps({'locator': 'PDF physical page 3', 'page_number': 3,
+                                     'content': content, 'language': 'en',
+                                     'text_status': 'native_text_verified',
+                                     'evidence': {'review': 'compared with rendered page 3'}}) + '\n',
+                         encoding='utf-8')
+        output = self.root / ('batch-' + edition.replace(' ', '_'))
+        discovery.prepare_batch(self.source_list, 'src-one', output, edition_id=edition,
+                                page_records=pages, source_kind='pdf', text_status='metadata_only',
+                                ocr_status='not_applicable')
+        return output
+
+    def test_import_search_pagination_filter_and_same_file_readonly(self):
+        batch = self._batch()
+        result = discovery.import_batch(self.db_path, batch)
+        self.assertEqual(result['records'], 2)  # one metadata row and one physical page
+        # A retry keeps the original row, and a widened batch adds the next page.
+        pages = self.root / 'widen.jsonl'
+        pages.write_text(json.dumps({'locator': 'PDF physical page 4', 'page_number': 4,
+                                     'content': 'Fatigue resistance under cyclic loading.',
+                                     'text_status': 'native_text_candidate'}) + '\n', encoding='utf-8')
+        widened = self.root / 'batch-widened'
+        discovery.prepare_batch(self.source_list, 'src-one', widened, edition_id='rev A', page_records=pages,
+                                source_kind='pdf', text_status='metadata_only', ocr_status='not_applicable')
+        discovery.import_batch(self.db_path, widened)
+        uri = f'file:{self.db_path}?mode=ro'
+        with sqlite3.connect(uri, uri=True) as db:
+            db.row_factory = sqlite3.Row
+            rows, state = discovery.search_discoveries(db, {'query': 'thermal limits', 'page_size': 1})
+            self.assertEqual(state['count'], 1)
+            self.assertFalse(state['has_more'])
+            self.assertEqual(rows[0]['page_number'], 3)
+            self.assertEqual(rows[0]['matches']['method'], 'sqlite-fts5-bm25')
+            self.assertGreater(rows[0]['score'], 0.0)
+            self.assertLess(rows[0]['score'], 1.0)
+            self.assertNotIn('ngram_text', rows[0])
+            page = discovery.get_discovery(db, 'src-one', 'rev A', page=3)
+            self.assertEqual(page['records'][0]['evidence']['review'], 'compared with rendered page 3')
+            self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("INSERT INTO discovery_source VALUES('x','y','" + '0' * 64 + "','pdf','','{}','ready','metadata_only','pending','{}','now')")
+
+    def test_same_source_digest_can_have_two_editions_and_exact_source_lookup(self):
+        first = self._batch('rev A', 'text for first edition')
+        discovery.import_batch(self.db_path, first)
+        second = self._batch('rev B', 'text for second edition')
+        discovery.import_batch(self.db_path, second)
+        with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            response = discovery.get_discovery(db, 'src-one')
+            self.assertEqual(response['status'], 'edition-required')
+            exact, state = discovery.search_discoveries(db, {'query': 'src-one', 'page_size': 1})
+            self.assertEqual(exact[0]['source_id'], 'src-one')
+            self.assertEqual(exact[0]['score'], 1.0)
+            self.assertTrue(state['has_more'])
+            next_page, next_state = discovery.search_discoveries(db, {'query': 'src-one', 'page_size': 1, 'offset': 1})
+            self.assertEqual(len(next_page), 1)
+            self.assertFalse(next_state['has_more'])
+
+    def test_metadata_title_exact_id_and_two_character_japanese_substrings(self):
+        pages = self.root / 'ja.jsonl'
+        pages.write_text(json.dumps({'locator': 'PDF physical page 12', 'page_number': 12,
+                                     'content': '床下の礎石や束石には安山岩を使用する。',
+                                     'language': 'ja', 'text_status': 'native_text_candidate'}) + '\n',
+                         encoding='utf-8')
+        batch = self.root / 'ja-batch'
+        discovery.prepare_batch(self.source_list, 'src-one', batch, edition_id='ed:src-one',
+                                page_records=pages, source_kind='pdf', text_status='metadata_only',
+                                ocr_status='pending')
+        discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            for term in ('床下の礎石や束石', '安山岩', '礎石', '束石'):
+                rows, state = discovery.search_discoveries(db, {'term': term, 'page_size': 10, 'language': 'ja'})
+                self.assertEqual(state['outcome'], 'complete', term)
+                self.assertTrue(any(row['page_number'] == 12 for row in rows), term)
+            title, _ = discovery.search_discoveries(db, {'query': 'Bearing guide', 'page_size': 10,
+                                                          'text_status': 'metadata_only'})
+            self.assertTrue(any(row['locator'] == 'source metadata' for row in title))
+            exact, _ = discovery.search_discoveries(db, {'query': 'src-one', 'page_size': 10})
+            self.assertTrue(any(row['source_id'] == 'src-one' for row in exact))
+
+    def test_preparation_rejects_unproven_verified_text_and_changed_retry(self):
+        pages = self.root / 'bad.jsonl'
+        pages.write_text(json.dumps({'locator': 'page 1', 'content': 'unreviewed',
+                                     'text_status': 'native_text_verified'}) + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'review evidence'):
+            discovery.prepare_batch(self.source_list, 'src-one', self.root / 'bad-batch', page_records=pages)
+
+    def test_invalid_pattern_reports_incomplete_and_cancelled_query_stays_cancelled(self):
+        batch = self._batch()
+        discovery.import_batch(self.db_path, batch)
+        with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            _, invalid = discovery.search_discoveries(db, {'query': '*', 'page_size': 5})
+            self.assertEqual(invalid['outcome'], 'incomplete')
+            event = Event()
+            event.set()
+            rows, cancelled = discovery.search_discoveries(db, {'query': 'thermal',
+                                                                  '_cancel_event': event},
+                                                            deadline=None)
+            self.assertEqual(rows, [])
+            self.assertEqual(cancelled['index'], 'cancelled')
+            self.assertEqual(cancelled['outcome'], 'incomplete')
+
+    def test_native_payload_language_candidate_survives_reviewed_override(self):
+        source_digest = discovery._digest(self.source)
+        content = 'Texte français de cette page.'
+        extraction_digest = discovery.hashlib.sha256(content.encode('utf-8')).hexdigest()
+        payload = self.root / 'native.jsonl'
+        payload.write_text(json.dumps({'page_number': 1, 'locator': 'PDF physical p.1',
+                                       'content': content, 'language': 'fr',
+                                       'text_status': 'native_text_candidate',
+                                       'evidence': {'source_sha256': source_digest,
+                                                    'native_extraction_sha256': extraction_digest}}) + '\n',
+                           encoding='utf-8')
+        payload_digest = discovery._digest(payload)
+        rows = discovery._read_native_payload(payload, 'src-one', source_digest, (1, 1), payload_digest, ['native_text_candidate'])
+        row = rows[1]
+        self.assertEqual(row['language_candidate'], 'fr')
+        overrides = {('src-one', source_digest, 1, extraction_digest): {
+            'observed_page_language': 'mul', 'registry_language': 'en',
+            'heuristic_candidate': 'fr', 'notes': 'reviewed page'}}
+        discovery._apply_page_language(row, 'src-one', source_digest, 'en', overrides)
+        self.assertEqual(row['language'], 'mul')
+        self.assertEqual(row['language_candidate'], 'fr')
+        self.assertEqual(row['language_declared'], 'en')
+        self.assertEqual(row['language_reviewed'], 'mul')
+        self.assertEqual(row['language_status'], 'reviewed')
+
+    def test_intentionally_unindexed_payload_keeps_raw_digest_with_receipt(self):
+        source_digest = discovery._digest(self.source)
+        raw_digest = 'f' * 64
+        payload = self.root / 'omitted.jsonl'
+        payload.write_text(json.dumps({'page_number': 1, 'locator': 'PDF physical p.1',
+                                       'content': '', 'language': 'fr',
+                                       'text_status': 'short_text_review',
+                                       'evidence': {'source_sha256': source_digest,
+                                                    'native_extraction_sha256': raw_digest}}) + '\n',
+                           encoding='utf-8')
+        rows = discovery._read_native_payload(payload, 'src-one', source_digest, (1, 1),
+                                               discovery._digest(payload), ['short_text_review'])
+        row = rows[1]
+        self.assertEqual(row['content'], '')
+        self.assertEqual(row['evidence']['native_extraction_sha256'], raw_digest)
+        self.assertEqual(row['evidence']['payload_content_sha256'], discovery.hashlib.sha256(b'').hexdigest())
+        self.assertTrue(row['evidence']['payload_content_omitted'])
+        with self.assertRaisesRegex(ValueError, 'UTF-8 content'):
+            discovery._read_native_payload(payload, 'src-one', source_digest, (1, 1), None,
+                                           ['short_text_review'])
+
+    def test_import_many_uses_one_schema_install_and_resumes_with_digest_checks(self):
+        first = self._batch('rev A', 'first source page')
+        second = self._batch('rev B', 'second source page')
+        selection_path = self.root / 'discovery-selection.json'
+        entries = []
+        for i, batch in enumerate((first, second)):
+            manifest = json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+            key = f'entry-{i}'
+            entries.append({'entry_sha256': key, 'entry': {'id': 'src-one'},
+                            'edition_id': manifest['edition_id']})
+        selection_path.write_text(json.dumps({'schema': 'engineering-skills-discovery-selection/1',
+                                              'items': entries,
+                                              'prepared': {'entry-0': {'selection_status': 'prepared',
+                                                                       'batch': str(first)},
+                                                           'entry-1': {'selection_status': 'prepared',
+                                                                       'batch': str(second)}}}),
+                                  encoding='utf-8')
+        original = discovery._install_schema
+        with patch.object(discovery, '_install_schema', wraps=original) as install:
+            first_result = discovery.import_many(self.db_path, selection_path, limit=1)
+            self.assertEqual(first_result['imported'], 1)
+            second_result = discovery.import_many(self.db_path, selection_path, limit=1)
+            self.assertEqual(second_result['imported'], 1)
+            self.assertEqual(install.call_count, 2)  # one install for each bounded command
+        with sqlite3.connect(self.db_path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_source').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(DISTINCT discovery_id) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
+        replay = discovery.import_many(self.db_path, selection_path, limit=100)
+        self.assertEqual(replay['attempted'], 0)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(DISTINCT discovery_id) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
+        manifest_path = first / 'discovery-batch.json'
+        row_path = first / 'discovery-records.jsonl'
+        original_rows = row_path.read_text(encoding='utf-8')
+        row_path.write_text(original_rows + '\n', encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'JSONL digest'):
+            discovery._validated_batch(first)
+
+    def test_import_many_skips_a_bad_batch_and_retries_it_after_repair(self):
+        batches = [self._batch('rev A', 'first source page'), self._batch('rev B', 'second source page')]
+        selection_path = self.root / 'discovery-selection.json'
+        items, prepared = [], {}
+        for i, batch in enumerate(batches):
+            manifest = json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+            key = f'entry-{i}'
+            items.append({'entry_sha256': key, 'entry': {'id': 'src-one'}, 'edition_id': manifest['edition_id']})
+            prepared[key] = {'selection_status': 'prepared', 'batch': str(batch)}
+        selection_path.write_text(json.dumps({'schema': 'engineering-skills-discovery-selection/1',
+                                              'items': items, 'prepared': prepared}), encoding='utf-8')
+        rows_path = batches[0] / 'discovery-records.jsonl'
+        good_bytes = rows_path.read_bytes()
+        rows_path.write_bytes(good_bytes + b'{}\n')
+        first = discovery.import_many(self.db_path, selection_path, limit=2)
+        self.assertEqual(first['attempted'], 2)
+        self.assertEqual(first['failed'], 1)
+        self.assertEqual(first['imported'], 1)
+        rows_path.write_bytes(good_bytes)
+        resumed = discovery.import_many(self.db_path, selection_path, limit=2)
+        self.assertEqual(resumed['attempted'], 1)
+        self.assertEqual(resumed['imported'], 1)
+        with sqlite3.connect(self.db_path) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(DISTINCT discovery_id) FROM discovery_record').fetchone()[0], 4)
+            self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
+
+
+if __name__ == '__main__':
+    import unittest
+    unittest.main()
