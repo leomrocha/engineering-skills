@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import difflib
+import json
 from contextlib import closing
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import time
 import unicodedata
 from fnmatch import fnmatchcase
 
-INDEX_VERSION = "5"
+INDEX_VERSION = "6"
 MAX_PAGE = 500
 MAX_TYPO_CANDIDATES = 500
 KINDS = {"statement", "passage", "fact", "resource", "media"}
@@ -48,11 +49,23 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE TABLE IF NOT EXISTS search_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS search_meta(
         rowid INTEGER PRIMARY KEY,kind TEXT NOT NULL,ident TEXT NOT NULL,revision INTEGER,
-        language TEXT NOT NULL DEFAULT '',subject TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL DEFAULT '');
+        language TEXT NOT NULL DEFAULT '',subject TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL DEFAULT '',
+        annotations TEXT NOT NULL DEFAULT '');
       CREATE INDEX IF NOT EXISTS search_meta_identity ON search_meta(kind,ident,revision);
       CREATE INDEX IF NOT EXISTS search_meta_ident ON search_meta(ident,kind,revision);
       CREATE INDEX IF NOT EXISTS search_meta_language ON search_meta(language,kind);
       CREATE INDEX IF NOT EXISTS search_meta_subject ON search_meta(subject,kind);
+      CREATE TABLE IF NOT EXISTS search_quantity(
+        rowid INTEGER NOT NULL,name TEXT NOT NULL,value_numeric REAL,range_lower REAL,range_upper REAL,
+        unit TEXT NOT NULL DEFAULT '',status TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(rowid,name,value_numeric,range_lower,range_upper,unit,status));
+      CREATE INDEX IF NOT EXISTS search_quantity_name_unit_value ON search_quantity(name,unit,value_numeric,status,rowid);
+      CREATE INDEX IF NOT EXISTS search_quantity_name_unit_range ON search_quantity(name,unit,range_upper,range_lower,status,rowid);
+      CREATE INDEX IF NOT EXISTS search_quantity_unit_value ON search_quantity(unit,value_numeric,name,status,rowid);
+      CREATE INDEX IF NOT EXISTS search_quantity_unit_range ON search_quantity(unit,range_upper,range_lower,name,status,rowid);
+      CREATE TABLE IF NOT EXISTS search_annotation_facet(
+        rowid INTEGER NOT NULL,key TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(rowid,key,value));
+      CREATE INDEX IF NOT EXISTS search_annotation_facet_lookup ON search_annotation_facet(key,value,rowid);
       CREATE TABLE IF NOT EXISTS search_refresh_seen(doc_key TEXT PRIMARY KEY);
       CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
         identifier,title,body,alias,subject,tokenize='unicode61 remove_diacritics 2');
@@ -68,6 +81,8 @@ def _schema(db: sqlite3.Connection) -> None:
     columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
     if 'media_type' not in columns:
         db.execute("ALTER TABLE search_meta ADD COLUMN media_type TEXT NOT NULL DEFAULT ''")
+    if 'annotations' not in columns:
+        db.execute("ALTER TABLE search_meta ADD COLUMN annotations TEXT NOT NULL DEFAULT ''")
 
 
 def _documents(source: sqlite3.Connection):
@@ -108,19 +123,25 @@ def _documents(source: sqlite3.Connection):
                    ident, "", " ".join(str(v) for v in (summary,locator,statement_id) if v),
                    " ".join(label for label,_ in labels), subject_text, labels, "")
     if "kb_fact" in tables:
+        fact_columns={row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
+        annotation_column='f.annotations' if 'annotations' in fact_columns else "''"
         forms=("SELECT m.entity_id,group_concat(lf.written_form,char(31)) AS labels,"
                "group_concat(lf.language,',') AS languages FROM kb_meaning m "
                "JOIN kb_meaning_form mf USING(meaning_id) JOIN kb_lexical_form lf USING(form_id) "
                "GROUP BY m.entity_id" if {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables else empty.replace('statement_id','entity_id'))
         query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
-               "o.labels,o.languages FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
+               "o.labels,o.languages,"+annotation_column+" FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
                "LEFT JOIN ("+forms+") o ON o.entity_id=f.object ORDER BY f.fact_id")
-        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages in source.execute(query):
+        from annotation_schema import public_annotations
+        for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query):
             labels=unpack_labels(form_labels,lang or '')+unpack_labels(object_labels,lang or '')
             langs=",".join(sorted({x for values in (form_languages,object_languages)
                                    for x in (values or '').split(',') if x} | ({lang} if lang else set())))
+            annotations=public_annotations(raw_annotations)
+            encoded=json.dumps(annotations,ensure_ascii=False,sort_keys=True,separators=(',',':')) if annotations else ''
+            annotation_text=' '.join(str(annotations[key]) for key in sorted(annotations)) if annotations else ''
             yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
-                str(v) for v in (subject,predicate,obj) if v), " ".join(x for x,_ in labels), subject or "", labels, "")
+                str(v) for v in (subject,predicate,obj,annotation_text) if v), " ".join(x for x,_ in labels), subject or "", labels, "", encoded)
     if "resource_revision" in tables:
         details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM resource_detail "
                  "GROUP BY resource_id,revision" if 'resource_detail' in tables else
@@ -149,30 +170,80 @@ def _documents(source: sqlite3.Connection):
             yield ("media",ident,revision,langs,"",ident,title or "",body,"","",[],media_type or "")
 
 
+def _store_annotation_index(index: sqlite3.Connection, rowid: int, kind: str, annotations: str) -> None:
+    if kind!='fact': return
+    try: public=json.loads(annotations) if annotations else {}
+    except (TypeError,ValueError): public={}
+    quantities=(list(public.get('quantities',[]))+list(public.get('dimensions',[]))+
+                list(public.get('operating_conditions',[])))
+    for quantity in quantities:
+        raw=quantity.get('value')
+        value=float(raw) if type(raw) in (int,float) else None
+        bounds=quantity.get('range')
+        lower=float(bounds[0]) if isinstance(bounds,list) and len(bounds)==2 else None
+        upper=float(bounds[1]) if isinstance(bounds,list) and len(bounds)==2 else None
+        if value is not None or lower is not None:
+            index.execute('INSERT OR IGNORE INTO search_quantity(rowid,name,value_numeric,range_lower,range_upper,unit,status) VALUES(?,?,?,?,?,?,?)',
+                          (rowid,str(quantity['name']).casefold(),value,lower,upper,str(quantity.get('unit','')),str(quantity.get('status',''))))
+    if public.get('unit'):
+        for value in public.get('numbers',[]):
+            if type(value) in (int,float):
+                index.execute('INSERT OR IGNORE INTO search_quantity(rowid,name,value_numeric,range_lower,range_upper,unit,status) VALUES(?,?,?,?,?,?,?)',
+                              (rowid,'',float(value),None,None,str(public['unit']),''))
+    facets={'verification_status':public.get('verification_status'),
+            'figure_role':public.get('figure_role'),
+            'figure_type':public.get('figure',{}).get('type') if isinstance(public.get('figure'),dict) else None,
+            'source_scope':public.get('source_scope'),
+            'evidence_role':public.get('evidence_role'),
+            'unresolved':'true' if ((isinstance(public.get('unresolved'),list) and public['unresolved']) or
+                                    public.get('verification_status')=='unresolved') else 'false'}
+    for axis in (public.get('axis'),public.get('axis_scope')):
+        if isinstance(axis,str):
+            facets.setdefault('axis',[]).append(axis)
+    figure=public.get('figure')
+    if isinstance(figure,dict) and isinstance(figure.get('axes'),list):
+        for axis in figure['axes']:
+            if isinstance(axis,dict):
+                facets.setdefault('axis',[]).extend(value for value in (axis.get('axis'),axis.get('label')) if isinstance(value,str))
+    for key,values in facets.items():
+        for value in values if isinstance(values,list) else [values]:
+            if isinstance(value,str) and value:
+                index.execute('INSERT OR IGNORE INTO search_annotation_facet(rowid,key,value) VALUES(?,?,?)',
+                              (rowid,key,value.casefold()))
+
+
 def _index_rows(index: sqlite3.Connection, rows) -> int:
     index.execute('DELETE FROM search_refresh_seen')
     changed = 0
-    for kind, ident, revision, language, subject, identifier, title, body, alias, subject_text, labels, media_type in rows:
+    for row in rows:
+        kind, ident, revision, language, subject, identifier, title, body, alias, subject_text, labels, media_type = row[:12]
+        annotations=row[12] if len(row)>12 else ''
         key=(kind,ident,revision)
         doc_key=f'{kind}\x1f{ident}\x1f{revision or ""}'
         index.execute('INSERT OR IGNORE INTO search_refresh_seen VALUES(?)',(doc_key,))
         language_norm=','.join(sorted({_normalize(part) for part in language.split(',') if part}))
         subject_norm=_normalize(subject)
         fields=tuple(_normalize(str(value)) for value in (identifier,title,body,alias,subject_text))
-        values=(language_norm,subject_norm,media_type or '',*fields)
-        old=index.execute('SELECT m.language,m.subject,m.media_type,f.identifier,f.title,f.body,f.alias,f.subject '
+        annotations=annotations or ''
+        values=(language_norm,subject_norm,media_type or '',annotations,*fields)
+        old=index.execute('SELECT m.language,m.subject,m.media_type,m.annotations,f.identifier,f.title,f.body,f.alias,f.subject '
                           'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid '
                           'WHERE m.kind=? AND m.ident=? AND m.revision IS ?',key).fetchone()
         if old is not None and tuple(old)==values:
+            prior=index.execute("SELECT rowid FROM search_meta WHERE kind=? AND ident=? AND revision IS ?",key).fetchone()
+            _store_annotation_index(index,prior[0],kind,annotations)
             continue
         prior=index.execute("SELECT rowid FROM search_meta WHERE kind=? AND ident=? AND revision IS ?",key).fetchone()
         if prior:
+            index.execute("DELETE FROM search_quantity WHERE rowid=?",(prior[0],))
+            index.execute("DELETE FROM search_annotation_facet WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_fts WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_tri WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_meta WHERE rowid=?",(prior[0],))
             index.execute("DELETE FROM search_alias WHERE kind=? AND ident=? AND revision IS ?",key)
-        rowid=index.execute("INSERT INTO search_meta(kind,ident,revision,language,subject,media_type) VALUES(?,?,?,?,?,?)",
-                            (kind,ident,revision,language_norm,subject_norm,media_type or '')).lastrowid
+        rowid=index.execute("INSERT INTO search_meta(kind,ident,revision,language,subject,media_type,annotations) VALUES(?,?,?,?,?,?,?)",
+                            (kind,ident,revision,language_norm,subject_norm,media_type or '',annotations)).lastrowid
+        _store_annotation_index(index,rowid,kind,annotations)
         index.execute("INSERT INTO search_fts(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         index.execute("INSERT INTO search_tri(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)",(rowid,*fields))
         for label, lang in labels:
@@ -184,6 +255,8 @@ def _index_rows(index: sqlite3.Connection, rows) -> int:
                         '(m.kind||char(31)||m.ident||char(31)||coalesce(m.revision,\'\')))')
     while batch:=stale.fetchmany(500):
         for rowid,kind,ident,revision in batch:
+            index.execute('DELETE FROM search_quantity WHERE rowid=?',(rowid,))
+            index.execute('DELETE FROM search_annotation_facet WHERE rowid=?',(rowid,))
             index.execute('DELETE FROM search_fts WHERE rowid=?',(rowid,))
             index.execute('DELETE FROM search_tri WHERE rowid=?',(rowid,))
             index.execute('DELETE FROM search_meta WHERE rowid=?',(rowid,))
@@ -321,9 +394,31 @@ def _typo_query(index: sqlite3.Connection, term: str, cancel_event=None) -> str:
                         for words in alternatives)
 
 
+def validate_annotation_filters(value):
+    if not isinstance(value,dict): raise ValueError('annotation_filters must be an object')
+    allowed={'quantity_name','unit','minimum','maximum','status','verification_status','figure_role','figure_type','axis','source_scope','unresolved','evidence_role'}
+    if value.keys()-allowed: raise ValueError('unsupported annotation filter')
+    text_keys={'quantity_name','unit','status','verification_status','figure_role','figure_type','axis','source_scope','evidence_role'}
+    if any(not isinstance(value.get(key),str) or not value[key].strip() for key in text_keys if key in value):
+        raise ValueError('annotation text filters must be nonempty strings')
+    import math
+    for key in ('minimum','maximum'):
+        bound=value.get(key)
+        if key in value and (type(bound) not in (int,float) or not math.isfinite(bound)):
+            raise ValueError('annotation bounds must be finite numbers')
+    if 'minimum' in value and 'maximum' in value and value['minimum']>value['maximum']:
+        raise ValueError('annotation minimum exceeds maximum')
+    if value.keys() & {'minimum','maximum'} and not value.get('unit'):
+        raise ValueError('numeric annotation bounds require an explicit unit')
+    if 'unresolved' in value and type(value['unresolved']) is not bool:
+        raise ValueError('unresolved must be boolean')
+    return value
+
+
 def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float | None = None):
     """Return bounded, indexed candidates and an isolated source outcome."""
     started=time.monotonic()
+    validate_annotation_filters(args.get('annotation_filters',{}))
     index,state=_open_index(source)
     if index is None:
         return [],dict(kb=alias,index=state,count=0,reason='search index is '+state)
@@ -374,7 +469,52 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
             if any(value not in {'image','audio','video','document','drawing','transcript','other'} for value in media_types):
                 raise ValueError('unsupported media type filter')
             filters.append("(m.kind!='media' OR m.media_type IN ("+','.join('?' for _ in media_types)+'))');params.extend(media_types)
-        if mode=='exact':
+        annotation_filters=args.get('annotation_filters') or {}
+        if not isinstance(annotation_filters,dict): raise ValueError('annotation_filters must be an object')
+        allowed={'quantity_name','unit','minimum','maximum','status','verification_status','figure_role','figure_type','axis','source_scope','unresolved','evidence_role'}
+        if annotation_filters.keys()-allowed: raise ValueError('unsupported annotation filter')
+        if annotation_filters:
+            if any(not isinstance(annotation_filters.get(key),str) or not annotation_filters[key].strip()
+                   for key in ('quantity_name','unit','status','verification_status','figure_role','figure_type','axis','source_scope','evidence_role')
+                   if key in annotation_filters): raise ValueError('annotation text filters must be nonempty strings')
+            for key in ('minimum','maximum'):
+                value=annotation_filters.get(key)
+                if key in annotation_filters and (type(value) not in (int,float) or not __import__('math').isfinite(value)):
+                    raise ValueError('annotation bounds must be finite numbers')
+            if 'minimum' in annotation_filters and 'maximum' in annotation_filters and annotation_filters['minimum']>annotation_filters['maximum']:
+                raise ValueError('annotation minimum exceeds maximum')
+            if annotation_filters.keys() & {'minimum','maximum'} and not annotation_filters.get('unit'):
+                raise ValueError('numeric annotation bounds require an explicit unit')
+            filters.append("m.kind='fact'")
+            for key in ('verification_status','figure_role','axis','source_scope','evidence_role'):
+                if key in annotation_filters:
+                    filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key=? AND value=?)")
+                    params.extend((key,annotation_filters[key].casefold()))
+            if 'figure_type' in annotation_filters:
+                filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='figure_type' AND value=?)")
+                params.append(annotation_filters['figure_type'].casefold())
+            if 'unresolved' in annotation_filters:
+                if type(annotation_filters['unresolved']) is not bool: raise ValueError('unresolved must be boolean')
+                filters.append("m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='unresolved' AND value=?)")
+                params.append('true' if annotation_filters['unresolved'] else 'false')
+            quantity_keys={'quantity_name','unit','minimum','maximum','status'}
+            if annotation_filters.keys() & quantity_keys:
+                qclauses=[];qvalues=[]
+                for key,column in (('quantity_name','name'),('unit','unit'),('status','status')):
+                    if key in annotation_filters:
+                        qclauses.append('q.'+column+'=?')
+                        qvalues.append(annotation_filters[key].casefold() if key in {'quantity_name','status'} else annotation_filters[key])
+                numeric=[];numeric_values=[]
+                if 'minimum' in annotation_filters:
+                    numeric.append('(q.value_numeric>=? OR q.range_upper>=?)')
+                    numeric_values.extend((annotation_filters['minimum'],annotation_filters['minimum']))
+                if 'maximum' in annotation_filters:
+                    numeric.append('(q.value_numeric<=? OR q.range_lower<=?)')
+                    numeric_values.extend((annotation_filters['maximum'],annotation_filters['maximum']))
+                qclauses.extend(numeric);qvalues.extend(numeric_values)
+                filters.append('m.rowid IN (SELECT q.rowid FROM search_quantity q WHERE '+' AND '.join(qclauses)+')')
+                params.extend(qvalues)
+        if mode=='exact' and (term.strip() or not annotation_filters):
             id_query=('SELECT m.kind,m.ident,m.revision,1.0 AS score,m.ident AS identifier,\'\' AS title, '
                       '\'\' AS body,\'\' AS alias,m.subject FROM search_meta m WHERE m.ident=?')
             alias_query=('SELECT m.kind,m.ident,m.revision,1.0,m.ident,\'\',\'\',min(a.alias),m.subject '
@@ -388,28 +528,35 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
             values=[term.strip(),*params,query,term.strip(),*params]
             sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?';values.extend((limit+1,offset))
         else:
-            if channel=='none' or not query:
+            if not term.strip() and annotation_filters:
+                sql=('SELECT m.kind,m.ident,m.revision,0.0,f.identifier,f.title,f.body,f.alias,f.subject '
+                     'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid')
+                if filters:sql+=' WHERE '+' AND '.join(filters)
+                sql+=' ORDER BY m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
+                values=[*params,limit+1,offset]
+            elif channel=='none' or not query:
                 return [],dict(kb=alias,index='ready',count=0,has_more=False,elapsed_ms=(time.monotonic()-started)*1000)
-            values=[query,*params]
-            weights=f'bm25({table},8.0,5.0,1.0,6.0,4.0)'
-            sql=(f'WITH hits AS (SELECT rowid,{weights} AS score FROM {table} WHERE {table} MATCH ?) '
-                 'SELECT m.kind,m.ident,m.revision,hits.score,f.identifier,f.title,f.body,f.alias,f.subject '
-                 'FROM hits JOIN search_meta m ON m.rowid=hits.rowid JOIN search_fts f ON f.rowid=m.rowid')
-            clauses=list(filters)
-            if mode=='wildcard':
-                terms=[t for t in re.split(r'\s+',term.strip()) if t]
-                if not (terms and all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms)):
-                    for token in terms:
-                        pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-                        if '*' in token or '?' in token:
-                            pattern='%'+pattern.replace('*','%').replace('?','_')+'%'
-                        else:
-                            pattern='%'+pattern+'%'
-                        clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
-                        values.extend([pattern]*len(FIELDS))
-            if clauses: sql+=' WHERE '+' AND '.join(clauses)
-            sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
-            values.extend((min(limit+1,MAX_TYPO_CANDIDATES+1) if mode=='typo' else limit+1,offset))
+            else:
+                values=[query,*params]
+                weights=f'bm25({table},8.0,5.0,1.0,6.0,4.0)'
+                sql=(f'WITH hits AS (SELECT rowid,{weights} AS score FROM {table} WHERE {table} MATCH ?) '
+                     'SELECT m.kind,m.ident,m.revision,hits.score,f.identifier,f.title,f.body,f.alias,f.subject '
+                     'FROM hits JOIN search_meta m ON m.rowid=hits.rowid JOIN search_fts f ON f.rowid=m.rowid')
+                clauses=list(filters)
+                if mode=='wildcard':
+                    terms=[t for t in re.split(r'\s+',term.strip()) if t]
+                    if not (terms and all(re.fullmatch(r'[^*?%_]+\*',part) for part in terms)):
+                        for token in terms:
+                            pattern=token.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
+                            if '*' in token or '?' in token:
+                                pattern='%'+pattern.replace('*','%').replace('?','_')+'%'
+                            else:
+                                pattern='%'+pattern+'%'
+                            clauses.append('('+' OR '.join(f'f.{field} LIKE ? ESCAPE \'\\\'' for field in FIELDS)+')')
+                            values.extend([pattern]*len(FIELDS))
+                if clauses: sql+=' WHERE '+' AND '.join(clauses)
+                sql+=' ORDER BY hits.score,m.kind,m.ident,m.revision LIMIT ? OFFSET ?'
+                values.extend((min(limit+1,MAX_TYPO_CANDIDATES+1) if mode=='typo' else limit+1,offset))
         rows=index.execute(sql,values).fetchall()
         has_more=len(rows)>limit;rows=rows[:limit]
         output=[]

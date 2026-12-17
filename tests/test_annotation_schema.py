@@ -51,6 +51,7 @@ class PublicAnnotationSchema(unittest.TestCase):
         self.assertNotIn('verification_status', siblings)
         self.assertIsNone(public_annotations({'schema_version': 2,
                                               'quantities': [{'name': 'width', 'value': 30}]}))
+        self.assertIsNone(public_annotations({'quantities': [{'name': 'width', 'value': 10**400, 'unit': 'mm'}]}))
 
     def test_alias_extensions_require_exact_type_and_explicit_visibility(self):
         annotations = {'project_code': 'A-7', 'review_count': 3, 'author_id': 'private'}

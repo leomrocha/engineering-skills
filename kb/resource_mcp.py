@@ -25,7 +25,8 @@ SCHEMAS={
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
-               'sources': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list)}
+               'sources': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
+               'annotation_filters': ('object', dict)}
 TEXT = ('string', str)
 
 

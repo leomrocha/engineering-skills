@@ -32,14 +32,12 @@ def _annotation_text(value):
 
 def _annotation_number(value):
     import math
-    if type(value) is int:
-        return True
-    if type(value) is float:
-        try:
-            return math.isfinite(value)
-        except OverflowError:
-            return False
-    return False
+    if type(value) not in (int,float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _annotation_object(value, required=(), optional=()):

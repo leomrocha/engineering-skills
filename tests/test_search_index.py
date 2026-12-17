@@ -268,6 +268,19 @@ class SearchIndexTests(unittest.TestCase):
             source_kind='image',text_status='metadata_only',ocr_status='pending')
         discovery.import_batch(self.db_path,metadata_batch)
 
+        with sqlite3.connect(self.db_path) as writer:
+            writer.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('fact-doc','Fixture','Fact source')")
+            writer.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                           "VALUES('fact-ed','fact-doc','1','fixture','https://fixture.test/fact')")
+            writer.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('fact-sec','fact-ed','page 1')")
+            writer.execute("INSERT INTO src_source_passage(passage_id,section_id,locator,summary) "
+                           "VALUES('fact-pass','fact-sec','page 1','fixture fact evidence')")
+            writer.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id,annotations) "
+                           "VALUES('fact-filter','part:beam','has:width','30','literal','asserted','fact-pass',?)",
+                           (json.dumps({'schema_version':1,'verification_status':'verified',
+                                        'quantities':[{'name':'width','value':30,'unit':'mm','status':'measured'}]}),))
+        build_index(self.db_path)
+
         self.db=sqlite3.connect(self.db_path.as_uri()+'?mode=ro',uri=True)
         self.db.row_factory=sqlite3.Row
         self.db.execute('PRAGMA query_only=ON')
@@ -284,6 +297,15 @@ class SearchIndexTests(unittest.TestCase):
         dispatch=catalog_dispatch(catalog,lambda db,name,args:{'result':[]})
         databases={'fixture':self.db}
         before=self.db.execute('SELECT count(*) FROM kb_fact').fetchone()[0]
+
+        with self.assertRaisesRegex(ValueError,'require page_size'):
+            search_kbs(databases,catalog,{'term':'','annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        filtered=search_kbs(databases,catalog,{'term':'','page_size':10,
+            'annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        self.assertEqual([row['id'] for row in filtered['matches']],['fact-filter'])
+        self.assertEqual(filtered['matches'][0]['record']['annotations']['verification_status'],'verified')
+        self.assertEqual(filtered['sources'][0]['discovery']['index'],'annotation-filter-unsupported')
+        self.assertEqual(filtered['sources'][0]['outcome'],'incomplete')
 
         results=search_kbs(databases,catalog,{'term':'礎石','kind':'discovery','mode':'substring','page_size':1},
                            dispatch,records)
@@ -339,6 +361,91 @@ class SearchIndexTests(unittest.TestCase):
             self.assertEqual(state['index'],'ready',state)
             self.assertIn(expected,[row['id'] for row in rows],kind)
 
+    def test_public_annotation_filters_use_same_quantity_and_support_filter_only(self):
+        tool_schema=next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name']=='search_kbs')
+        self.assertEqual(tool_schema['inputSchema']['properties']['annotation_filters']['type'],'object')
+        validate_arguments('search_kbs',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25}},CATALOG_TOOLS)
+        with self.assertRaisesRegex(ValueError,'invalid type for annotation_filters'):
+            validate_arguments('search_kbs',{'term':'','page_size':10,'annotation_filters':[]},CATALOG_TOOLS)
+        writable=sqlite3.connect(self.db_path)
+        writable.execute('ALTER TABLE kb_fact ADD COLUMN annotations TEXT')
+        writable.execute("UPDATE kb_fact SET annotations=? WHERE fact_id='F-1'",(json.dumps({
+            'schema_version':1,
+            'quantities':[{'name':'width','value':30,'unit':'mm','status':'measured'},
+                          {'name':'load','value':200,'unit':'kN','status':'verified'},
+                          {'name':'temperature','range':[20,30],'unit':'°C','status':'source_reported'}],
+            'numbers':[35],'unit':'mm',
+            'verification_status':'verified','figure':{'type':'experimental curve'},
+            'figure_role':'test_result','axis':'load','source_scope':'figure 4','unresolved':['temperature']}),))
+        writable.commit();writable.close()
+        build_index(self.db_path)
+        self.db.close()
+        self.db=sqlite3.connect(self.db_path.as_uri()+'?mode=ro',uri=True)
+        self.db.row_factory=sqlite3.Row;self.db.execute('PRAGMA query_only=ON')
+        rows,state=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25,'maximum':40,'status':'measured'}})
+        self.assertEqual(state['index'],'ready',state)
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        rows,_=search(self.db,'fixture',{'term':'','mode':'exact','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25,'maximum':40}})
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'temperature','unit':'°C','minimum':25,'maximum':27,'status':'source_reported'}})
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'unit':'mm','minimum':35,'maximum':35}})
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'MM','minimum':25,'maximum':40}})
+        self.assertEqual(rows,[])
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'unresolved':False}})
+        self.assertIn('F-JA',[row['id'] for row in rows])
+        from search_index import _cache_path
+        index=sqlite3.connect(_cache_path(self.db_path))
+        plan=index.execute("EXPLAIN QUERY PLAN SELECT m.rowid FROM search_meta m WHERE m.kind='fact' "
+            "AND m.rowid IN (SELECT q.rowid FROM search_quantity q WHERE q.name='width' AND q.unit='mm' "
+            "AND (q.value_numeric>=25 OR q.range_upper>=25) AND (q.value_numeric<=40 OR q.range_lower<=40)) "
+            "AND m.rowid IN (SELECT rowid FROM search_annotation_facet WHERE key='verification_status' AND value='verified')").fetchall()
+        details=' '.join(row[3] for row in plan)
+        self.assertTrue('search_quantity_name_unit_value' in details or 'search_quantity_name_unit_range' in details,details)
+        self.assertIn('search_annotation_facet_lookup',details,details)
+        index.close()
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'kN','minimum':25,'maximum':40}})
+        self.assertEqual(rows,[])
+        rows,_=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'verification_status':'verified','figure_type':'experimental curve',
+                                  'figure_role':'test_result','axis':'load','source_scope':'figure 4','unresolved':True}})
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        with self.assertRaisesRegex(ValueError,'minimum exceeds maximum'):
+            search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'minimum':40,'maximum':25}})
+        with self.assertRaisesRegex(ValueError,'explicit unit'):
+            search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'quantity_name':'width','minimum':25}})
+        with self.assertRaisesRegex(ValueError,'unsupported annotation filter'):
+            search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'private_note':'x'}})
+        rows,_=search(self.db,'fixture',{'term':'*','mode':'wildcard','page_size':10,
+            'annotation_filters':{'verification_status':'verified'}})
+        self.assertEqual(rows,[])
+        sidecar=_cache_path(self.db_path)
+        with sqlite3.connect(sidecar) as index:
+            index.execute('DROP TABLE search_quantity')
+            index.execute('DROP TABLE search_annotation_facet')
+            index.execute('ALTER TABLE search_meta DROP COLUMN annotations')
+            index.execute("UPDATE search_state SET value='5' WHERE key='version'")
+        rebuilt=build_index(self.db_path)
+        self.assertEqual(rebuilt['status'],'ready')
+        self.assertEqual(rebuilt['changed_documents'],1)
+        rows,state=search(self.db,'fixture',{'term':'','page_size':10,
+            'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25,'maximum':40}})
+        self.assertEqual(state['index'],'ready',state)
+        self.assertEqual([row['id'] for row in rows],['F-1'])
+        with sqlite3.connect(self.db_path) as writer:
+            writer.execute("DELETE FROM source_statement WHERE statement_id='S-3'")
+        self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'stale')
+        build_index(self.db_path)
+        self.assertNotIn('S-3',[row['id'] for row in search(self.db,'fixture',{'term':'steel','page_size':10})[0]])
+
     def test_missing_index_uses_visible_bounded_read_only_fallback(self):
         from search_index import _cache_path
         _cache_path(self.db_path).unlink()
@@ -356,6 +463,11 @@ class SearchIndexTests(unittest.TestCase):
         exact=search_kbs({'fixture':self.db},catalog,{'term':'S-1','mode':'exact','page_size':5},dispatch,records)
         self.assertEqual(exact['matches'][0]['id'],'S-1')
         self.assertEqual(exact['sources'][0]['index'],'bounded-readonly-fallback')
+        structured=search_kbs({'fixture':self.db},catalog,{'term':'','page_size':5,
+            'annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        self.assertEqual(structured['sources'][0]['index'],'missing')
+        self.assertEqual(structured['sources'][0]['outcome'],'incomplete')
+        self.assertEqual(structured['matches'],[])
         index_path=_cache_path(self.db_path)
         index_path.write_bytes(b'corrupt sidecar')
         unavailable=search_kbs({'fixture':self.db},catalog,{'term':'cafe','page_size':5},dispatch,records)
