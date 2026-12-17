@@ -461,27 +461,41 @@ class SourceBatchTest(unittest.TestCase):
         prepared = self.complete_pdf(batch, state)
         self.assertEqual(prepared['status'], 'prepared')
         manual_id = 'psg:pdf-fixture:manual-page-36-figure'
-        summary = 'Manually reviewed Table 1 figure region on physical page 36.'
+        summary = 'Printed p. 22, Figure 7, lower-right mortise detail.'
         passage = dict(passage_id=manual_id, section_id='sec:pdf-fixture', ordinal=9_000_036,
                        locator='PDF physical page 36', summary=summary,
                        span_sha256=hashlib.sha256(summary.encode('utf-8')).hexdigest())
+        suffixed = {**passage, 'locator': 'PDF physical page 36, Figure 7, lower-right mortise detail'}
+        (batch / 'records.json').write_text(json.dumps({'passages': [suffixed]}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'selected physical page'):
+            load_sources.mark_batch_ready(batch)
+        self.assertEqual(json.loads((batch / 'batch.json').read_text())['status'], 'prepared')
         records = {'passages': [passage], 'facts': [dict(
-            triple=['ex:ManualFigure', 'ex:reportedValue', 'page 36'], object_kind='literal', language='en',
+            triple=['ex:ManualFigure', 'ex:describes', 'Figure 7 lower-right mortise detail'],
+            object_kind='literal', language='en',
             passage_id=manual_id)]}
         (batch / 'records.json').write_text(json.dumps(records), encoding='utf-8')
-        self.add_fixture_media(batch, manual_id, page_number=36)
+        media = self.add_fixture_media(batch, manual_id, page_number=36)
+        media['segments'][0].update(
+            source_locator='Printed p. 22, Figure 7, lower-right mortise detail',
+            region={'x': 220, 'y': 310, 'width': 160, 'height': 90, 'frame_width': 612, 'frame_height': 792})
+        (batch / 'media.jsonl').write_text(json.dumps(media) + '\n', encoding='utf-8')
         self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
         with sqlite3.connect(self.db) as db:
             saved = db.execute('SELECT section_id,locator,summary,span_sha256 FROM src_source_passage '
                                'WHERE passage_id=?', (manual_id,)).fetchone()
             fact = db.execute('SELECT passage_id FROM kb_fact WHERE subject=?', ('ex:ManualFigure',)).fetchone()
-            media = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
-                               ('fixture-image',)).fetchone()
+            media = db.execute('SELECT m.passage_id,s.source_locator,s.page_number,s.region_json '
+                               'FROM media_reference m JOIN media_segment s USING(media_reference_id) '
+                               'WHERE m.record_id=?', ('fixture-image',)).fetchone()
         self.assertEqual(tuple(saved), ('sec:pdf-fixture', 'PDF physical page 36', summary,
                                         passage['span_sha256']))
         self.assertEqual(tuple(fact), (manual_id,))
-        self.assertEqual(tuple(media), (manual_id,))
+        self.assertEqual(tuple(media[:3]),
+                         (manual_id, 'Printed p. 22, Figure 7, lower-right mortise detail', 36))
+        self.assertEqual(json.loads(media[3]),
+                         {'x': 220, 'y': 310, 'width': 160, 'height': 90, 'frame_width': 612, 'frame_height': 792})
 
         retry, state = self.prepare_pdf('33-36', page_count=36, batch_name='pdf-fixture-conflict')
         self.complete_pdf(retry, state)
