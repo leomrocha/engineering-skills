@@ -12,6 +12,7 @@ LAUNCH = ROOT / 'installers/native/launch.py'
 ROUTER = 'skills/engineering-router/SKILL.md'
 PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
+PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
 # skill of the package. Format: hooks/hooks.json and hookSpecificOutput.additionalContext of a SessionStart hook.
 SESSION_START = '''import json, os, pathlib
@@ -51,6 +52,9 @@ def build(destination, host):
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
             name='engineering-local', owner={'name': PACKAGE}, plugins=[dict(name=PACKAGE, source=source)]))
         files = set(package['files'])
+        missing_runtime = PLUGIN_RUNTIME.difference(files)
+        if missing_runtime:
+            raise ValueError(f'plugin runtime missing from the package files: {sorted(missing_runtime)}')
         skill_dirs = [Path(component['path']).parent for component in package['components']
                       if component['kind'] == 'skill']
         for entry in sorted(files):
@@ -58,7 +62,8 @@ def build(destination, host):
             instructions = any(path.is_relative_to(parent) for parent in skill_dirs)
             references = path.parts[0] in {'profiles', 'docs'} or entry in PLUGIN_REFERENCE_DOCS
             skill_schema = entry in PLUGIN_JSON_SCHEMAS and entry in files and instructions
-            if not (path.suffix == '.md' and (instructions or references) or skill_schema):
+            skill_runtime = entry in PLUGIN_RUNTIME
+            if not (path.suffix == '.md' and (instructions or references) or skill_schema or skill_runtime):
                 continue
             if path.is_absolute() or (ROOT/path).resolve() != ROOT/path:
                 raise ValueError('skill path must be direct and repository relative')

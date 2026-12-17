@@ -14,7 +14,7 @@ description: Record undefined, proposed and specified engineering tolerances for
 
 ## Scalar record and operation
 
-Run `python3 "$PROJECT_ROOT/.agents/skills/feature-tolerances/scripts/assess.py" PROJECT_RECORD.json`. From an installed project use the project-root path shown above; in the source checkout, the original skill-relative command remains valid. Output is JSON on stdout. Invalid input produces a diagnostic on stderr and exit status 2. A valid comparison exits successfully, including an outside value or an open assessment. Python 3 uses only its standard library.
+Set `SKILL_DIR` to the directory containing the active `SKILL.md`. In the source checkout, `SKILL_DIR` is `skills/feature-tolerances`. In a native Codex or Claude package, `SKILL_DIR` is `plugins/engineering-skills/skills/feature-tolerances`. Run `uv run --offline --no-sync python -B "$SKILL_DIR/scripts/assess.py" PROJECT_RECORD.json`. Output is JSON on stdout. Invalid input produces a diagnostic on stderr and exit status 2. The legacy scalar command exits 0 for a valid comparison, including an outside value or open assessment. The assessor uses only Python's standard library.
 
 Illustrative project record with an intentionally open requirement:
 
@@ -81,7 +81,7 @@ The following values form an isolated fixture. They are not tolerance recommenda
 ]
 ```
 
-Save the record separately and run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.agents/skills/feature-tolerances/scripts/assess.py" PROJECT_RECORD.json --rules RULES.json`. For example:
+Save the record separately and run `uv run --offline --no-sync python -B "$SKILL_DIR/scripts/assess.py" PROJECT_RECORD.json --rules RULES.json`. For example:
 
 ```json
 {

@@ -12,6 +12,27 @@ BUILD = ROOT / 'installers/native/build.py'
 
 
 class NativeMarketplace(unittest.TestCase):
+    def run_packaged_assessor(self, skill_dir, record, rules):
+        with tempfile.TemporaryDirectory() as folder:
+            record_path = Path(folder) / 'record.json'
+            rules_path = Path(folder) / 'rules.json'
+            record_path.write_text(json.dumps(record))
+            rules_path.write_text(json.dumps(rules))
+            instructions = (skill_dir / 'SKILL.md').read_text(encoding='utf-8')
+            rule_command = next(line.split('`')[1] for line in instructions.splitlines()
+                                if '$SKILL_DIR/scripts/assess.py' in line and '--rules RULES.json' in line)
+            self.assertEqual(rule_command,
+                             'uv run --offline --no-sync python -B "$SKILL_DIR/scripts/assess.py" '
+                             'PROJECT_RECORD.json --rules RULES.json')
+            completed = subprocess.run(['uv', 'run', '--offline', '--no-sync', 'python', '-B',
+                                        str(skill_dir / 'scripts/assess.py'), str(record_path),
+                                        '--rules', str(rules_path)], cwd=ROOT,
+                                       env=dict(os.environ, SKILL_DIR=str(skill_dir),
+                                                UV_CACHE_DIR=str(Path(folder) / 'uv-cache')),
+                                       capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        return json.loads(completed.stdout)
+
     def test_host_layouts_share_read_only_catalog_launcher(self):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder).resolve()  # macOS: /var links to /private/var; build.py refuses a linked parent
@@ -43,6 +64,44 @@ class NativeMarketplace(unittest.TestCase):
                 self.assertEqual(guide_link, guide.resolve())
                 self.assertTrue(guide_link.is_file())
                 self.assertTrue((plugin/'profiles/README.md').is_file())
+                feature_skill = plugin/'skills/feature-tolerances'
+                self.assertTrue((feature_skill/'SKILL.md').is_file())
+                self.assertIn('Set `SKILL_DIR` to the directory containing the active `SKILL.md`',
+                              (feature_skill/'SKILL.md').read_text(encoding='utf-8'))
+                self.assertIn('"$SKILL_DIR/scripts/assess.py"',
+                              (feature_skill/'SKILL.md').read_text(encoding='utf-8'))
+                assessor_rel = Path('skills/feature-tolerances/scripts/assess.py')
+                assessor = plugin/assessor_rel
+                self.assertTrue(assessor.is_file())
+                self.assertEqual(assessor.read_bytes(), (ROOT/assessor_rel).read_bytes())
+
+                selection = {'characteristic': 'mating_fit', 'feature': 'fixture_tenon_joint',
+                             'material': 'fixture_softwood', 'quality': 'fixture_hand_fit',
+                             'purpose': 'fixture_joinery', 'scale': 'fixture_joint', 'unit': 'mm'}
+                rules = []
+                cases = [
+                    ({'male': '5.3', 'opening': '5'}, {'value': '0.3', 'unit': 'mm'}, 'INTERFERENCE'),
+                    ({'male': '200.3', 'opening': '200'}, {'value': '0.3', 'unit': 'mm'}, 'INTERFERENCE'),
+                    ({'male': '70', 'opening': '72.98'}, {'value': '-2.98', 'unit': 'mm'}, 'CLEARANCE'),
+                ]
+                for dimensions, expected_observed, expected_condition in cases:
+                    record = {'project': 'Fixture project', 'revision': 'A', 'selection': selection,
+                              'measurement': {'type': 'mating_fit', **dimensions, 'axis': 'fixture axis X',
+                                              'unit': 'mm', 'source': 'Fixture measurement'},
+                              'requirement': {'state': 'UNDEFINED', 'reason': 'Fixture has no sourced rule'}}
+                    if dimensions['opening'] == '72.98':
+                        record['geometry_checks'] = {'x_total_clearance_mm': '2.98',
+                                                     'x_clearance_per_face_mm': '1.49',
+                                                     'y_contact_mm': '0', 'tip_male_mm': '90',
+                                                     'tip_opening_mm': '95', 'tip_gap_mm': '5',
+                                                     'collision_precision_mm': '0.000001'}
+                    result = self.run_packaged_assessor(feature_skill, record, rules)
+                    assessment = result['assessment']
+                    self.assertEqual(assessment['status'], 'OPEN')
+                    self.assertFalse(assessment['resolved'])
+                    self.assertEqual(assessment['observed'], expected_observed)
+                    self.assertEqual(assessment['fit_condition'], expected_condition)
+                    self.assertEqual(result['record'], record)
                 hook = plugin/'hooks/hooks.json'
                 self.assertEqual(hook.is_file(), host == 'claude')
                 if host == 'claude':
