@@ -102,6 +102,7 @@ class PackageTests(unittest.TestCase):
     def test_packaged_media_and_bounded_search_modules(self):
         required = {
             'kb/catalog_ranking.py', 'kb/catalog_search.py', 'kb/search_index.py',
+            'kb/discovery.py', 'kb/discovery.sql',
             'kb/media_reference.py', 'kb/media_reference.sql', 'kb/mcp_catalog.py',
             'kb/media_access.py', 'kb/local_ui.py',
             'kb/ui/app.js', 'kb/ui/index.html', 'kb/ui/style.css',
@@ -110,7 +111,7 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn('kb/semantic_index.py', self.manifest['files'])
         result = subprocess.run(
             [sys.executable, '-B', '-c',
-             'import catalog_search, media_access, media_reference, mcp_catalog, search_index'],
+             'import catalog_search, discovery, media_access, media_reference, mcp_catalog, search_index'],
             cwd=self.work, env=dict(os.environ, PYTHONPATH=str(self.install / 'kb')),
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -118,8 +119,10 @@ class PackageTests(unittest.TestCase):
     def test_knowledge_search_curation_runtime_handoff_files(self):
         required = {
             'docs/kb-search-backend.md', 'kb/SOURCE-BATCHES.md',
+            'docs/kb-discovery-index.md',
             'kb/build.py', 'kb/catalog_search.py', 'kb/catalog_ranking.py',
             'kb/search_index.py', 'kb/mcp_catalog.py', 'kb/local_ui.py',
+            'kb/discovery.py', 'kb/discovery.sql',
             'kb/media_reference.py', 'kb/media_reference.sql', 'kb/media_access.py',
             'skills/knowledge-search/SKILL.md', 'skills/knowledge-curation/SKILL.md',
         }
@@ -134,8 +137,20 @@ class PackageTests(unittest.TestCase):
             self.assertIn(term, search)
         curation = (self.install/'skills/knowledge-curation/SKILL.md').read_text()
         for term in ('prepare-batch', 'advance-batch-pdf', 'span_count', 'import-batch',
-                     'one coordinator', 'source-batch lock', 'journal mode'):
+                     'one coordinator', 'source-batch lock', 'journal mode',
+                     'kb/discovery.py prepare', 'metadata_only', 'OCR'):
             self.assertIn(term, curation)
+        for term in ('kinds: ["discovery"]', 'discovery_record', 'source SHA-256',
+                     'native_text_verified', 'OCR', 'page_size', 'language_candidate',
+                     'language_status', 'page_inventory_status', 'physical page'):
+            self.assertIn(term, search)
+        for term in ('page-statuses', 'page_inventory_status', 'language_candidate',
+                     'language_declared', 'language_reviewed'):
+            self.assertIn(term, curation)
+        discovery_guide = (self.install/'docs/kb-discovery-index.md').read_text()
+        for term in ('--native-page-receipts', 'prepare-many', 'import-many',
+                     'physical page', 'search_discoveries', 'read-only'):
+            self.assertIn(term, discovery_guide)
 
         project = self.work/'bound-project'
         project.mkdir()
@@ -149,6 +164,10 @@ class PackageTests(unittest.TestCase):
                                      cwd=self.work, capture_output=True, text=True)
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
         self.assertIn('build', help_result.stdout)
+        discovery_help = subprocess.run([sys.executable, '-B', str(helper), 'kb/discovery.py', '--help'],
+                                        cwd=self.work, capture_output=True, text=True)
+        self.assertEqual(discovery_help.returncode, 0, discovery_help.stderr)
+        self.assertIn('prepare', discovery_help.stdout)
 
     def test_installed_inactive_semantic_then_lexical_search_in_one_process(self):
         script = r'''import os, sqlite3, sys

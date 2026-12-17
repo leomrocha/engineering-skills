@@ -74,7 +74,7 @@ SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
     'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search.',
-                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types', ''),
+                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types source_id edition_id source_kind discovery_status text_status', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
@@ -82,6 +82,8 @@ CATALOG_TOOLS = {
     'facts': ('Search stored fact terms and subject forms by literal substring.', 'kb term limit offset', 'kb'),
     'private_records': ('Find project-authorized private records and their stored resource links.', 'kb term', 'kb'),
     'media_record': ('Read one reference-only media record, provenance and text segments.', 'kb id', 'kb id'),
+    'discovery_record': ('Read source discovery metadata and bounded page or row evidence by source ID.',
+                         'kb source_id edition_id page limit', 'kb source_id'),
     **{name: ('Read the source record and citation by exact ID in the selected KB.', 'kb id', 'kb id') for name in SOURCES},
 }
 
@@ -161,6 +163,11 @@ def capabilities(db):
         db.execute('SELECT segment_id FROM media_segment LIMIT 0')
         ops.append('media_record')
         layers.append('media')
+    if {'discovery_source', 'discovery_record'} <= tables:
+        db.execute('SELECT source_id,edition_id,source_sha256 FROM discovery_source LIMIT 0')
+        db.execute('SELECT discovery_id,source_id,edition_id,locator,page_number FROM discovery_record LIMIT 0')
+        ops.append('discovery_record')
+        layers.append('discovery')
     if 'resources' not in layers and db.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('broken source or KB reference')
     if db.execute('PRAGMA quick_check(1)').fetchone()[0] != 'ok':
@@ -493,6 +500,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
+        if name == 'discovery_record':
+            from discovery import get_discovery
+            return {'kb':alias,'result':get_discovery(
+                db, params['source_id'], params.get('edition_id'), params.get('page'), params.get('limit', 100))}
         if name == 'private_records':
             project,path,identity = access[alias]
             try:

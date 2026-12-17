@@ -200,7 +200,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
-    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media'} for kind in requested_kinds):
+    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media','discovery'} for kind in requested_kinds):
         raise ValueError('unsupported search kind')
     language=args.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
@@ -244,11 +244,84 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             continue
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
-        local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported)}
+        if 'discovery_record' in info.get('tools',[]):supported.add('discovery')
+        discovery_requested = 'discovery' in supported and (requested_kinds is None or 'discovery' in requested_kinds)
+        local_args={**args,'page_size':per_source,'offset':0,'kinds':sorted(supported-{'discovery'})}
         if requested_kinds is not None:
-            local_args['kinds']=sorted(supported.intersection(requested_kinds))
+            local_args['kinds']=sorted((supported-{'discovery'}).intersection(requested_kinds))
         try:
-            rows=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[];index_causes=[];fallback_reasons=[]
+            rows=[];discovery_candidates=[];private_rows=[];index_states=[];more_flags=[];index_outcomes=[];index_causes=[];fallback_reasons=[]
+            discovery_state=None
+            if requested_kinds is not None and 'discovery' in requested_kinds and not discovery_requested:
+                discovery_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
+                                     reason='discovery records are unavailable for this source')
+                index_states.append('unavailable');more_flags.append(False);index_outcomes.append('incomplete')
+            elif discovery_requested and mode != 'semantic':
+                from discovery import search_discoveries
+                query_args={key:args[key] for key in ('source_id','edition_id','source_kind','language',
+                    'discovery_status','text_status') if key in args}
+                discovery_query=term
+                if mode=='prefix' and discovery_query and not discovery_query.endswith('*'):
+                    discovery_query+='*'
+                wildcard_supported=(mode=='wildcard' and discovery_query.endswith('*') and
+                    discovery_query.count('*')==1 and '?' not in discovery_query)
+                discovery_mode_supported=mode in {'auto','phrase','exact','prefix','substring','hybrid'} or wildcard_supported
+                malformed_wildcard = ('?' in discovery_query or
+                    ('*' in discovery_query and mode not in {'prefix','wildcard'}))
+                if malformed_wildcard:
+                    discovery_mode_supported=False
+                if not discovery_mode_supported:
+                    discovery_state=dict(index='unsupported-mode',outcome='incomplete',count=0,has_more=False,
+                        reason='discovery search accepts plain text for automatic, exact, phrase and substring queries; prefix or one terminal wildcard is supported')
+                    index_states.append('unsupported-mode');more_flags.append(False);index_outcomes.append('incomplete')
+                else:
+                    query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
+                    fetch_count=min(MAX_PAGE,offset+page_size+1)
+                    discovery_rows=[];discovery_offset=0;discovery_states=[]
+                    while discovery_offset < fetch_count and not stopped():
+                        chunk_size=min(100,fetch_count-discovery_offset)
+                        try:
+                            chunk,chunk_state=search_discoveries(db,{**query_args,'page_size':chunk_size,
+                                'offset':discovery_offset},deadline)
+                        except ValueError as error:
+                            chunk=[]
+                            chunk_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
+                                             reason=str(error))
+                        discovery_states.append(chunk_state)
+                        discovery_rows.extend(chunk)
+                        if chunk_state.get('index') != 'ready' or len(chunk)<chunk_size:
+                            break
+                        discovery_offset+=len(chunk)
+                    discovery_state=(discovery_states[-1] if discovery_states else
+                        dict(index='deadline-exceeded',outcome='incomplete',count=0,has_more=False,
+                             reason='search deadline reached'))
+                    if discovery_states:
+                        discovery_state=dict(discovery_states[0],
+                        has_more=(len(discovery_rows)<discovery_states[0].get('count',0)),
+                            outcome='incomplete' if any(s.get('outcome')=='incomplete' for s in discovery_states)
+                                   else discovery_states[0].get('outcome','complete'))
+                        failed=next((s for s in discovery_states if s.get('index')!='ready'),None)
+                        if failed:
+                            discovery_state.update(index=failed['index'],reason=failed.get('reason'))
+                    if cancel_event is not None and cancel_event.is_set():
+                        discovery_state.update(index='cancelled',outcome='incomplete',reason='search cancelled')
+                    for hit in discovery_rows:
+                        hit['relevance']=hit.pop('score',0.0)
+                        fields=hit.get('matches',{}).get('fields',[])
+                        hit['matches']=fields or ['discovery FTS5']
+                        discovery_candidates.append(dict(kind='discovery',id=hit['discovery_id'],revision=None,
+                            score=-float(hit['relevance']),matches=hit['matches'],
+                            fields={'title':hit.get('title',''),'body':hit.get('excerpt',''),
+                                    'alias':'','subject':''},_index='discovery-fts5',
+                            _discovery_record=hit))
+                    index_states.append('ready' if discovery_state.get('index')=='ready'
+                                        else discovery_state.get('index','unavailable'))
+                    more_flags.append(discovery_state.get('has_more',False))
+                    index_outcomes.append(discovery_state.get('outcome','incomplete'))
+            elif discovery_requested:
+                discovery_state=dict(index='semantic-unavailable',outcome='incomplete',count=0,has_more=False,
+                                     reason='discovery search uses lexical modes')
+                index_states.append('semantic-unavailable');more_flags.append(False);index_outcomes.append('incomplete')
             private_requested='private_records' in info.get('tools',[]) and (requested_kinds is None or 'private' in requested_kinds)
             if private_requested and mode=='semantic':
                 index_states.append('private-semantic-unsupported');index_outcomes.append('incomplete');more_flags.append(False)
@@ -287,7 +360,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     more_flags.extend((lexical_state.get('has_more',False),False))
                     index_outcomes.extend((lexical_state.get('outcome','complete'),'incomplete'))
             elif local_args['kinds']:
-                indexed_rows,index_state=indexed_with_fallback(db,alias,local_args)
+                indexed_rows,index_state=indexed_with_fallback(db,alias,local_args) if local_args['kinds'] else ([],dict(index='ready',outcome='complete',has_more=False))
                 if index_state.get('index_cause'):
                     index_causes.append(index_state['index_cause'])
                     if index_state.get('fallback_reason'):
@@ -295,15 +368,21 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 for row in indexed_rows:
                     row['_index']=index_state.get('index')
                 rows.extend(indexed_rows)
-                index_states.append(index_state.get('index','unavailable'))
-                more_flags.append(index_state.get('has_more',False))
-                index_outcomes.append(index_state.get('outcome','complete'))
+                if local_args['kinds']:
+                    index_states.append(index_state.get('index','unavailable'))
+                    more_flags.append(index_state.get('has_more',False))
+                    index_outcomes.append(index_state.get('outcome','complete'))
                 rows.extend(private_rows)
             else:
                 rows.extend(private_rows)
+            rows.extend(discovery_candidates)
             state=dict(kb=alias,index=index_states[0] if len(set(index_states))<=1 and index_states else 'mixed' if index_states else 'ready',
                        outcome='incomplete' if 'incomplete' in index_outcomes or 'timed_out' in index_outcomes else 'complete',
                        has_more=any(more_flags),indexes=index_states)
+            if discovery_state is not None:
+                state['discovery']=discovery_state
+                if discovery_state.get('outcome')=='incomplete' and discovery_state.get('reason'):
+                    state['reason']=discovery_state['reason']
             if len(index_causes)==1:
                 state['index_cause']=index_causes[0]
             elif index_causes:
@@ -351,14 +430,22 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             connections=list({id(db):db for db in databases.values()}.values())
             for connection in connections:
                 connection.set_progress_handler(lambda:int(stopped()),1000)
-            record=resolve(key,databases,dispatch,records)
+            if key[1]=='discovery':
+                record=candidate['_discovery_record']
+            else:
+                record=resolve(key,databases,dispatch,records)
             for connection in connections:
                 connection.set_progress_handler(None,0)
             item=shaped(key,record)
-            item['bm25']=candidate['score']
+            if key[1] != 'discovery':
+                item['bm25']=candidate['score']
             item['rank_score']=candidate['_rrf']
-            item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':candidate.get('matches',[]),
+            matched_fields=candidate.get('matches',[])
+            if isinstance(matched_fields,dict):
+                matched_fields=matched_fields.get('fields',[])
+            item['match_explanation']={'mode':args.get('mode','auto'),'matched_fields':matched_fields,
                                        'method':('bounded authorized private scan' if candidate.get('_index')=='bounded-private-scan' else
+                                                 'same-file discovery FTS5' if candidate.get('_index')=='discovery-fts5' else
                                                  'lexical fallback; semantic unavailable' if args.get('mode')=='hybrid' and candidate.get('_index')=='hybrid-lexical-fallback' else
                                                  'exact identifier or alias' if args.get('mode')=='exact' else
                                                  'SQLite FTS5 BM25' if candidate.get('_index')=='ready' else
