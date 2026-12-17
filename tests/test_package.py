@@ -117,6 +117,12 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_knowledge_search_curation_runtime_handoff_files(self):
+        schema_rel = 'skills/knowledge-curation/agents/docling-items.json'
+        self.assertIn(schema_rel, self.manifest['files'])
+        installed_schema = self.install / schema_rel
+        self.assertEqual(installed_schema.read_bytes(), (ROOT / schema_rel).read_bytes())
+        prompt = (self.install / 'skills/knowledge-curation/agents/pdf.md').read_text(encoding='utf-8')
+        self.assertIn('agents/docling-items.json', prompt)
         required = {
             'docs/kb-search-backend.md', 'kb/SOURCE-BATCHES.md',
             'docs/kb-discovery-index.md',

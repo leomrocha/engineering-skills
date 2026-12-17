@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'engineering-skills'
 LAUNCH = ROOT / 'installers/native/launch.py'
 ROUTER = 'skills/engineering-router/SKILL.md'
+PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
 # skill of the package. Format: hooks/hooks.json and hookSpecificOutput.additionalContext of a SessionStart hook.
 SESSION_START = '''import json, os, pathlib
@@ -55,7 +56,8 @@ def build(destination, host):
             path = Path(entry)
             instructions = any(path.is_relative_to(parent) for parent in skill_dirs)
             references = path.parts[0] in {'profiles', 'docs'}
-            if path.suffix != '.md' or not (instructions or references):
+            skill_schema = entry in PLUGIN_JSON_SCHEMAS and entry in files and instructions
+            if not (path.suffix == '.md' and (instructions or references) or skill_schema):
                 continue
             if path.is_absolute() or (ROOT/path).resolve() != ROOT/path:
                 raise ValueError('skill path must be direct and repository relative')
