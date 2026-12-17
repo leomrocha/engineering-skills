@@ -592,6 +592,7 @@ def _extract_records(entry, source_list, batch, source_kind):
     """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
     if source_kind == 'image':
         return None, {'method': 'metadata-only', 'ocr_status': 'pending'}
+    batch.mkdir(parents=True, exist_ok=True)
     one_list = batch / 'input-source.jsonl'
     one_entry = dict(entry)
     source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
