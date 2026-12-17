@@ -102,6 +102,7 @@ class PackageTests(unittest.TestCase):
     def test_packaged_media_and_bounded_search_modules(self):
         required = {
             'kb/catalog_ranking.py', 'kb/catalog_search.py', 'kb/search_index.py',
+            'kb/annotation_schema.py',
             'kb/discovery.py', 'kb/discovery.sql',
             'kb/media_reference.py', 'kb/media_reference.sql', 'kb/mcp_catalog.py',
             'kb/media_access.py', 'kb/local_ui.py',
@@ -111,7 +112,7 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn('kb/semantic_index.py', self.manifest['files'])
         result = subprocess.run(
             [sys.executable, '-B', '-c',
-             'import catalog_search, discovery, media_access, media_reference, mcp_catalog, search_index'],
+             'import annotation_schema, catalog_search, discovery, media_access, media_reference, mcp_catalog, search_index'],
             cwd=self.work, env=dict(os.environ, PYTHONPATH=str(self.install / 'kb')),
             capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -124,7 +125,7 @@ class PackageTests(unittest.TestCase):
         prompt = (self.install / 'skills/knowledge-curation/agents/pdf.md').read_text(encoding='utf-8')
         self.assertIn('agents/docling-items.json', prompt)
         required = {
-            'docs/kb-search-backend.md', 'kb/SOURCE-BATCHES.md',
+            'docs/kb-search-backend.md', 'docs/kb-fact-annotations.md', 'kb/SOURCE-BATCHES.md',
             'docs/kb-discovery-index.md',
             'kb/build.py', 'kb/catalog_search.py', 'kb/catalog_ranking.py',
             'kb/search_index.py', 'kb/mcp_catalog.py', 'kb/local_ui.py',
@@ -133,6 +134,8 @@ class PackageTests(unittest.TestCase):
             'skills/knowledge-search/SKILL.md', 'skills/knowledge-curation/SKILL.md',
         }
         self.assertTrue(required <= set(self.manifest['files']))
+        annotation_doc = self.install / 'docs/kb-fact-annotations.md'
+        self.assertEqual(annotation_doc.read_bytes(), (ROOT / 'docs/kb-fact-annotations.md').read_bytes())
         component_ids = {entry['id'] for entry in self.manifest['components']}
         self.assertTrue({'knowledge-search', 'knowledge-curation'} <= component_ids)
 
