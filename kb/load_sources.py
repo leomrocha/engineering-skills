@@ -910,21 +910,103 @@ def write_spans(out):
         source = next((candidate for candidate in read_manifest(out)['files']
                        if candidate['id'] == entry['source']), {})
         page_scoped = bool(source.get('pdf_page_selection'))
+        span_path = spans_dir / f"{entry['text']}.spans.json"
+        prior_record = json.loads(span_path.read_text(encoding='utf-8')) if page_scoped and span_path.is_file() else None
+        prior = prior_record.get('spans', []) if prior_record else []
+        if prior_record and (prior_record.get('source') != entry['source'] or prior_record.get('text') != entry['text']
+                             or prior_record.get('format') != fmt or not isinstance(prior, list)):
+            raise ValueError(f'{span_path}: prior PDF spans identify another source or extraction')
+        if prior_record and prior_record.get('source_sha256') not in (None, source.get('source_sha256')):
+            raise ValueError(f'{span_path}: prior PDF spans belong to a different source digest')
+        if page_scoped:
+            prior_ids, page_ordinals_seen = set(), set()
+            for old in prior:
+                if not isinstance(old, dict):
+                    raise ValueError(f'{span_path}: prior PDF span is not an object')
+                passage_id_value = old.get('passage_id')
+                if not isinstance(passage_id_value, str) or not passage_id_value.startswith(f"psg:{entry['source']}:"):
+                    raise ValueError(f'{span_path}: prior PDF passage ID belongs to another source')
+                if passage_id_value in prior_ids:
+                    raise ValueError(f'{span_path}: prior PDF span map repeats a passage ID')
+                prior_ids.add(passage_id_value)
+                if type(old.get('ordinal')) is not int or old['ordinal'] < 0:
+                    raise ValueError(f'{span_path}: prior PDF span has an invalid ordinal')
+                page = old.get('page')
+                if page is not None:
+                    match = re.fullmatch(r'psg:' + re.escape(entry['source']) +
+                                         r':pdf-page-([0-9]{4,}):([0-9]{4,})', passage_id_value)
+                    if (type(page) is not int or page < 1 or old.get('locator') != f'PDF physical page {page}' or
+                            not match or int(match.group(1)) != page or
+                            old['ordinal'] != page * 1_000_000 + int(match.group(2))):
+                        raise ValueError(f'{span_path}: prior PDF passage identity conflicts with its physical page')
+                    ordinal_key = (page, int(match.group(2)))
+                    if ordinal_key in page_ordinals_seen:
+                        raise ValueError(f'{span_path}: prior PDF page repeats a passage ordinal')
+                    page_ordinals_seen.add(ordinal_key)
+                if not re.fullmatch(r'[0-9a-f]{64}', old.get('span_sha256', '')):
+                    raise ValueError(f'{span_path}: prior PDF span has an invalid digest')
+                old.setdefault('document_sha256', prior_record.get('text_sha256'))
+        prior_by_content = {}
+        for item in prior:
+            if item.get('span_sha256'):
+                prior_by_content.setdefault((item.get('page'), item['span_sha256']), []).append(item)
         page_ordinals = {}
+        known_ids = {item['passage_id'] for item in prior if item.get('passage_id')}
+        for item in prior:
+            match = re.fullmatch(r'psg:' + re.escape(entry['source']) + r':pdf-page-([0-9]{4,}):([0-9]{4,})',
+                                 item.get('passage_id', ''))
+            if match:
+                page = int(match.group(1))
+                page_ordinals[page] = max(page_ordinals.get(page, 0), int(match.group(2)))
+        merged = []
+        current_mapping = {}
+        matched_prior_ids = set()
         for item in cut:
-            if page_scoped and type(item.get('page')) is int:
-                page = item['page']
-                page_ordinals[page] = page_ordinals.get(page, 0) + 1
-                within_page = page_ordinals[page]
-                item['ordinal'] = page * 1_000_000 + within_page
-                item['locator'] = f"PDF physical page {page}"
-                item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
+            if page_scoped:
+                page = item.get('page')
+                if type(page) is int:
+                    item['locator'] = f"PDF physical page {page}"
+                matches = prior_by_content.get((page, item['span_sha256']), [])
+                old = next((candidate for candidate in matches if candidate.get('key') == item.get('key')), None)
+                if old is None and matches:
+                    old = matches[0]
+                if old is not None:
+                    matches.remove(old)
+                if old is not None:
+                    # Preserve the identity while refreshing document offsets after earlier pages are added.
+                    item['passage_id'] = old['passage_id']
+                    item['ordinal'] = old['ordinal']
+                    matched_prior_ids.add(old['passage_id'])
+                else:
+                    if type(page) is int:
+                        page_ordinals[page] = page_ordinals.get(page, 0) + 1
+                        within_page = page_ordinals[page]
+                        item['ordinal'] = page * 1_000_000 + within_page
+                        item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
+                    else:
+                        item_ordinal = item['ordinal']
+                        item_id = passage_id(entry['source'], item['key'], item_ordinal)
+                        while item_id in known_ids:
+                            item_ordinal += 1
+                            item_id = passage_id(entry['source'], item['key'], item_ordinal)
+                        item['ordinal'], item['passage_id'] = item_ordinal, item_id
+                    if item['passage_id'] in known_ids:
+                        raise ValueError(f'{span_path}: new PDF span collides with an existing passage ID')
+                    known_ids.add(item['passage_id'])
+                merged.append(item)
+                current_mapping[item['key']] = item['passage_id']
             else:
                 item['passage_id'] = passage_id(entry['source'], entry['key'], item['ordinal'])
+                merged.append(item)
+                current_mapping[item['key']] = item['passage_id']
+            item['document_sha256'] = digest
+        if page_scoped:
+            merged.extend(item for item in prior if item.get('passage_id') not in matched_prior_ids)
+            cut = merged
         record = dict(source=entry['source'], file=entry['file'], text=entry['text'], format=fmt, heading=heading,
-                      text_sha256=digest, span_count=len(cut), spans=cut)
-        (spans_dir / f"{entry['text']}.spans.json").write_text(paths.dumps(record, indent=1, ensure_ascii=False) + '\n')
-        mapping = {item['key']: item['passage_id'] for item in cut}
+                      source_sha256=source.get('source_sha256'), text_sha256=digest, span_count=len(cut), spans=cut)
+        span_path.write_text(paths.dumps(record, indent=1, ensure_ascii=False) + '\n')
+        mapping = current_mapping if page_scoped else {item['key']: item['passage_id'] for item in cut}
         (maps_dir / f"{entry['source']}.json").write_text(paths.dumps(mapping, indent=1, ensure_ascii=False) + '\n')
         index[entry['source']] = dict(root=MAP_ROOT, file=f"docling/{entry['text']}", format=fmt, heading=heading,
                                       text=entry['text'], text_sha256=digest, span_count=len(cut))

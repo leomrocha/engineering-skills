@@ -35,7 +35,7 @@
      --batch path/to/batches/SOURCE_ID --pages 90-100
    ```
 
-   The new range must strictly contain the previous selected range. The command adds worker sequences only for newly selected pages. Complete their windows with `advance-batch-pdf`; the next `review.json` records updated inspected and deferred page ranges.
+   The new range must strictly contain the previous selected range. The command adds worker sequences only for newly selected pages. Complete their windows with `advance-batch-pdf`; the next `review.json` records updated inspected and deferred page ranges. Rebuilding spans preserves each prior selected-page passage ID and digest. An unchanged span keeps its ID and receives refreshed document offsets; changed span content gets a new page-local ID, while the earlier passage row remains available to existing citations.
 
 3. Inspect a batch without writing to it or opening a database:
 

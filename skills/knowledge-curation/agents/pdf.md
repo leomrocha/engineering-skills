@@ -15,6 +15,8 @@ Terms:
 
 ## Input
 
+Read the PDF directly or use an OCR reader that is already available as an aid. Direct transcription and OCR-assisted reading use the same output format and `check_output` validation. Check OCR text and locations against the page image before submitting. OCR is optional.
+
 The coordinator gives you one JSON object, the window:
 
 - `source_id` (string), `sequence` (integer): copy into the output.
@@ -26,6 +28,7 @@ The coordinator gives you one JSON object, the window:
 - `prompt` (string): path of this file.
 - `sequence_end_page` (integer or `null`): last page of the sequence as a window page number, or `null` when the sequence continues after the window. A number equals the page count of the window file.
 - `page_sizes` (list): `[width, height]` in PDF points of each page of the window file, page 1 first.
+- `page_boxes` (list): the original page `CropBox` and `MediaBox` as `[left, bottom, right, top]` in PDF user-space points, page 1 first. Use the visible `CropBox` top-left as `(0, 0)` for every `TOPLEFT` bounding box. Coordinates increase rightward for `x` and downward for `y`; `page_sizes` gives the visible CropBox width and height. When measuring in original PDF user-space coordinates, convert `x` to `x - crop_left` and `y` to `crop_top - y`. A MediaBox render can include margins outside the CropBox.
 
 ## Output schema
 

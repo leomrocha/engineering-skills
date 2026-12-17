@@ -238,7 +238,26 @@ def pdf_page_sizes(pdf):
     import pypdfium2
     document = pypdfium2.PdfDocument(str(pdf))
     try:
-        return [tuple(document.get_page_size(index)) for index in range(len(document))]
+        return [tuple(round(float(value), 3) for value in document.get_page_size(index))
+                for index in range(len(document))]
+    finally:
+        document.close()
+
+
+def pdf_page_boxes(pdf):
+    """The CropBox and MediaBox of each physical page, in PDF canvas coordinates."""
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        boxes = []
+        for index in range(len(document)):
+            page = document.get_page(index)
+            try:
+                boxes.append({"crop_box": [round(float(value), 3) for value in page.get_cropbox()],
+                              "media_box": [round(float(value), 3) for value in page.get_mediabox()]})
+            finally:
+                page.close()
+        return boxes
     finally:
         document.close()
 
@@ -277,7 +296,8 @@ def pdf_record(pdf):
     """The metadata step of one PDF: the value of the manifest key "pdf". It extracts no text."""
     sizes = pdf_page_sizes(pdf)
     return {"path": str(Path(pdf).absolute()), "bytes": Path(pdf).stat().st_size, "pages": len(sizes),
-            "page_sizes": [[width, height] for width, height in sizes], "outline": pdf_outline(pdf),
+            "page_sizes": [[width, height] for width, height in sizes], "page_boxes": pdf_page_boxes(pdf),
+            "outline": pdf_outline(pdf),
             "info": pdf_info(pdf)}
 
 
@@ -1980,7 +2000,8 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
     output (path of the agent output file), prompt (path of the prompt file, relative to the repository root),
     sequence_end_page (the last page of the sequence, counted in the window file from 1, or None when the sequence
     ends after the window) and page_sizes ([width, height] in PDF points of each page of the window file, first page
-    first, from page_sizes of the manifest entry). A window holds no path of the original PDF. An attempt-1 window
+    first, from page_sizes of the manifest entry) and page_boxes (the original page CropBox and MediaBox). A window
+    holds no path of the original PDF. An attempt-1 window
     holds at most short_pdf_pages pages. The function cuts no window file (open_windows)."""
     windows = []
     entries = {entry["id"]: entry for entry in read_manifest(out_dir)["files"] if entry.get("pdf")}
@@ -1996,16 +2017,19 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
             first = following["start_page"]
             last = following.get("end_page") or min(first + short_pdf_pages - 1, part["end_page"])
             name = f"{part['sequence']}-{first}-{following['attempt']}"
+            used = {str(Path(path).expanduser().resolve()) for path in state["outputs"]}
             output, number = folder / f"{name}.json", 2
-            while str(output) in state["outputs"]:
+            while str(output.resolve()) in used:
                 output, number = folder / f"{name}-{number}.json", number + 1
+            record = entry["pdf"]
             windows.append({"source_id": source_id, "sequence": part["sequence"],
                             "attempt": following["attempt"], "start_page": first, "end_page": last,
                             "start": shift_cursor(following["start"], 1 - first),
                             "window_file": str(folder / WINDOW_DIR / window_name(first, last, entry["file"])),
                             "output": str(output), "prompt": PDF_PROMPT,
                             "sequence_end_page": part["end_page"] - first + 1 if part["end_page"] <= last else None,
-                            "page_sizes": [list(size) for size in entry["pdf"]["page_sizes"][first - 1:last]]})
+                            "page_sizes": [list(size) for size in record["page_sizes"][first - 1:last]],
+                            "page_boxes": record.get("page_boxes", [None] * len(record["page_sizes"]))[first - 1:last]})
     return windows
 
 
@@ -2401,10 +2425,11 @@ def failed_page_text(out_dir, source_id):
 
 
 def accepted_outputs(folder, plan_data, progress):
-    """The accepted windows of the PDF in sequence order, then in acceptance order."""
-    return sorted((dict(window, sequence=part["sequence"]) for part in plan_data["sequences"]
-                   for window in progress["sequences"][str(part["sequence"])]["accepted"]),
-                  key=lambda window: (window["start_page"], window["sequence"], window["output"]))
+    """The accepted windows of the PDF in physical-page order and sequence acceptance order."""
+    accepted = [(window["start_page"], part["sequence"], index, dict(window, sequence=part["sequence"]))
+                for part in plan_data["sequences"]
+                for index, window in enumerate(progress["sequences"][str(part["sequence"])]["accepted"])]
+    return [window for _, _, _, window in sorted(accepted, key=lambda item: item[:3])]
 
 
 def item_key(kind, item):
@@ -2553,7 +2578,8 @@ def recovery_parts(out_dir, source_id):
                                  "resolved": overlap["resolved"]})
         side.update(window_file=str(folder / WINDOW_DIR / name), start_page=start, end_page=end,
                     window_pages=[page - start + 1 for page in pages],
-                    page_sizes=[list(size) for size in entry["pdf"]["page_sizes"][start - 1:end]])
+                    page_sizes=[list(size) for size in entry["pdf"]["page_sizes"][start - 1:end]],
+                    page_boxes=entry["pdf"].get("page_boxes", [None] * len(entry["pdf"]["page_sizes"]))[start - 1:end])
         if name in cuts:
             side.update(window_file=None, cut_defects=cuts[name])
         return side
