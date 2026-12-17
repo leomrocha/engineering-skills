@@ -928,6 +928,16 @@ class ExtractTest(unittest.TestCase):
                     document.close()
                 self.assertEqual(pdf.read_bytes(), original_bytes)
 
+    def test_read_json_resolves_tilde_output_paths(self):
+        with tempfile.TemporaryDirectory(prefix="kb-tilde-json-home-") as home:
+            target = Path(home) / "batch" / "window-output.json"
+            target.parent.mkdir()
+            target.write_text(json.dumps({"source_id": "fixture", "page": 94}), encoding="utf-8")
+            stored = "~/batch/window-output.json"
+            with mock.patch.dict(os.environ, {"HOME": home}), \
+                    mock.patch.object(extract.paths, "_HOME_TEXT", re.compile(re.escape(home) + r"(?=/|$)")):
+                self.assertEqual(extract.read_json(stored), {"source_id": "fixture", "page": 94})
+
     def test_page_conversion_of_an_agent_output(self):
         out = self.tmp / "out"
         write_pdf_state(out, self.tmp / "p.pdf", 30, 4, [{"title": "A", "level": 1, "page": 21}])

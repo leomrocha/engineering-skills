@@ -1856,7 +1856,8 @@ def write_json(path, data, indent=1):
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    """Read JSON from an ordinary path or a home-abbreviated path written by paths.dumps()."""
+    return json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
 
 
 def read_manifest(out_dir):

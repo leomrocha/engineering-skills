@@ -1,5 +1,7 @@
 """Disposable integration tests for independent source batches and serialized imports."""
 import json
+import os
+import re
 import sqlite3
 import shutil
 import subprocess
@@ -291,6 +293,38 @@ class SourceBatchTest(unittest.TestCase):
         review = json.loads((batch / 'review.json').read_text(encoding='utf-8'))
         self.assertEqual(ready['status'], 'ready')
         self.assertEqual(review['pdf_coverage']['deferred'], [[1, 2], [5, 5]])
+
+    def test_home_serialized_pdf_outputs_assemble_and_pass_readiness(self):
+        with mock.patch.dict(os.environ, {'HOME': str(self.root)}), \
+                mock.patch.object(test_extract.extract.paths, '_HOME_TEXT',
+                                  re.compile(re.escape(str(self.root)) + r'(?=/|$)')):
+            batch, state = self.prepare_pdf('3-4')
+            window = state['pdf_windows'][0]
+            test_extract.write_output(window, [test_extract.text_item('Page 3 heading', 3, 'section_header'),
+                                               test_extract.text_item('Page 3 body.', 3),
+                                               test_extract.text_item('Page 4 heading', 4, 'section_header'),
+                                               test_extract.text_item('Page 4 body.', 4)],
+                                      {'page': 4, 'text': 'Page 4 body.'}, sequence_end=True)
+            environment = dict(os.environ, HOME=str(self.root))
+            advanced = subprocess.run([sys.executable, str(ROOT / 'kb' / 'build.py'), 'advance-batch-pdf',
+                                       '--batch', str(batch)], cwd=self.root, env=environment,
+                                      capture_output=True, text=True)
+            self.assertEqual(advanced.returncode, 0, advanced.stderr)
+            prepared = json.loads(advanced.stdout)
+            progress = json.loads((batch / 'out' / 'pdf' / 'pdf-fixture' / 'progress.json').read_text())
+            stitch = json.loads((batch / 'out' / 'pdf' / 'pdf-fixture' / 'stitch.json').read_text())
+            self.assertTrue(progress['sequences']['1']['accepted'][0]['output'].startswith('~/'))
+            self.assertTrue(stitch['outputs'][0]['output'].startswith('~/'))
+            self.assertEqual((prepared['status'], prepared['span_count']), ('prepared', 2))
+            marked = subprocess.run([sys.executable, str(ROOT / 'kb' / 'build.py'), 'mark-batch-ready',
+                                     '--batch', str(batch)], cwd=self.root, env=environment,
+                                    capture_output=True, text=True)
+            self.assertEqual(marked.returncode, 0, marked.stderr)
+            ready = json.loads(marked.stdout)
+            self.assertEqual(ready['status'], 'ready')
+            review = json.loads((batch / 'review.json').read_text(encoding='utf-8'))
+            self.assertEqual(review['pdf_coverage']['status'], 'PARTIAL')
+            self.assertEqual(review['pdf_coverage']['inspected'], [[3, 4]])
 
     def test_pdf_page_selector_rejects_ranges_outside_source(self):
         with self.assertRaisesRegex(ValueError, 'inclusive physical page range'):
