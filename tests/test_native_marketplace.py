@@ -28,6 +28,12 @@ class NativeMarketplace(unittest.TestCase):
                 self.assertTrue((dest/marketplace/'marketplace.json').is_file())
                 for name in ('engineering-router', 'engineering-writing', 'knowledge-curation', 'knowledge-search'):
                     self.assertTrue((plugin/'skills'/name/'SKILL.md').is_file())
+                schema_rel = Path('skills/knowledge-curation/agents/docling-items.json')
+                schema = plugin/schema_rel
+                self.assertTrue(schema.is_file())
+                self.assertEqual(schema.read_bytes(), (ROOT/schema_rel).read_bytes())
+                prompt = (plugin/'skills/knowledge-curation/agents/pdf.md').read_text(encoding='utf-8')
+                self.assertIn('agents/docling-items.json', prompt)
                 self.assertTrue((plugin/'profiles/README.md').is_file())
                 hook = plugin/'hooks/hooks.json'
                 self.assertEqual(hook.is_file(), host == 'claude')
