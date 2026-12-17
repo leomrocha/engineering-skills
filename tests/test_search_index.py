@@ -1,5 +1,6 @@
 """Exercise the explicit FTS5 sidecar writer and bounded read-only search path."""
 import os
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -11,7 +12,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
 from catalog_search import search_kbs
-from mcp_catalog import catalog_dispatch, records
+from mcp_catalog import catalog_dispatch, capabilities, records
 from mcp_catalog import CATALOG_TOOLS
 from resource_mcp import tools_list, validate_arguments
 from search_index import build_index, search
@@ -200,6 +201,96 @@ class SearchIndexTests(unittest.TestCase):
         next_result=search_kbs({'fixture':self.db},catalog,{'term':'bearing','page_size':10},dispatch,records)
         self.assertIn('S-1',[row['id'] for row in next_result['matches']])
         self.assertFalse(self.db.in_transaction)
+
+    def test_discovery_search_and_exact_source_read_share_the_selected_alias(self):
+        import discovery
+
+        self.db.close()
+        self.db_path=self.root/'discovery-canonical.sqlite3'
+        with sqlite3.connect(self.db_path) as writer:
+            writer.executescript((ROOT/'kb/schema.sql').read_text())
+            writer.executescript((ROOT/'kb/ontology.sql').read_text())
+            writer.commit()
+        source = self.root/'matsushiro.txt'
+        source.write_text('Source bytes remain external.\n',encoding='utf-8')
+        source_list = self.root/'discovery-sources.jsonl'
+        source_list.write_text(json.dumps({'id':'src-japanese','path':source.name,'title':'Matsushiro guide',
+            'edition':'rev-1','sha256':discovery._digest(source)})+'\n',encoding='utf-8')
+        page_file = self.root/'page.jsonl'
+        page_file.write_text('\n'.join(json.dumps(row,ensure_ascii=False) for row in [
+            {'locator':'PDF physical page 12','page_number':12,
+             'content':'床下の礎石や束石には安山岩を使用する。','language':'ja',
+             'text_status':'native_text_verified','evidence':{'review':'checked against source page'}},
+            {'locator':'PDF physical page 13','page_number':13,
+             'content':'礎石の位置を図面で確認する。','language':'ja',
+             'text_status':'native_text_verified','evidence':{'review':'checked against source page'}}])+'\n',
+            encoding='utf-8')
+        batch = self.root/'discovery-batch'
+        discovery.prepare_batch(source_list,'src-japanese',batch,edition_id='rev-1',page_records=page_file,
+            source_kind='pdf',text_status='metadata_only',ocr_status='not_applicable')
+        discovery.import_batch(self.db_path,batch)
+
+        metadata_source=self.root/'metadata-only.txt'
+        metadata_source.write_text('Metadata source bytes remain external.\n',encoding='utf-8')
+        source_list.write_text(json.dumps({'id':'src-metadata','path':metadata_source.name,
+            'title':'Matsushiro Quarry Guide','edition':'catalogue-2',
+            'sha256':discovery._digest(metadata_source)})+'\n',encoding='utf-8')
+        metadata_batch=self.root/'metadata-batch'
+        discovery.prepare_batch(source_list,'src-metadata',metadata_batch,edition_id='catalogue-2',
+            source_kind='image',text_status='metadata_only',ocr_status='pending')
+        discovery.import_batch(self.db_path,metadata_batch)
+
+        self.db=sqlite3.connect(self.db_path.as_uri()+'?mode=ro',uri=True)
+        self.db.row_factory=sqlite3.Row
+        self.db.execute('PRAGMA query_only=ON')
+        self.assertIn('discovery_record',capabilities(self.db)[1])
+        validate_arguments('search_kbs',{'term':'礎石','kind':'discovery','page_size':10,
+                                         'mode':'substring','source_id':'src-japanese'},CATALOG_TOOLS)
+        validate_arguments('discovery_record',{'kb':'fixture','source_id':'src-japanese',
+                                                'edition_id':'rev-1','page':12},CATALOG_TOOLS)
+        listed={tool['name']:tool for tool in tools_list(CATALOG_TOOLS)}
+        self.assertIn('discovery_record',listed)
+        self.assertIn('source_id',listed['discovery_record']['inputSchema']['properties'])
+        tools=['statements','statement_source','facts','passages','passage_source','discovery_record']
+        catalog={'fixture':{'tools':tools}}
+        dispatch=catalog_dispatch(catalog,lambda db,name,args:{'result':[]})
+        databases={'fixture':self.db}
+        before=self.db.execute('SELECT count(*) FROM kb_fact').fetchone()[0]
+
+        results=search_kbs(databases,catalog,{'term':'礎石','kind':'discovery','mode':'substring','page_size':1},
+                           dispatch,records)
+        self.assertEqual(results['outcome'],'complete',results['sources'])
+        self.assertTrue(results['page']['has_more'])
+        japanese=results['matches'][0]
+        self.assertEqual(japanese['record']['source_id'],'src-japanese')
+        self.assertEqual(japanese['kind'],'discovery')
+        seen_pages={japanese['record']['page_number']}
+        self.assertEqual(japanese['record']['source_sha256'],discovery._digest(source))
+        self.assertEqual(japanese['record']['text_status'],'native_text_verified')
+        next_page=search_kbs(databases,catalog,{'term':'礎石','kind':'discovery','mode':'substring',
+            'page_size':1,'offset':results['page']['next_offset']},dispatch,records)
+        seen_pages.add(next_page['matches'][0]['record']['page_number'])
+        self.assertEqual(seen_pages,{12,13})
+        exact=dispatch(databases,'discovery_record',{'kb':'fixture','source_id':'src-japanese',
+            'edition_id':'rev-1','page':12})['result']
+        self.assertEqual(exact['source_sha256'],discovery._digest(source))
+        self.assertEqual(exact['records'][0]['content'],'床下の礎石や束石には安山岩を使用する。')
+        self.assertEqual(exact['records'][0]['evidence']['review'],'checked against source page')
+
+        invalid=search_kbs(databases,catalog,{'term':'literal?wildcard','kind':'discovery',
+            'page_size':10},dispatch,records)
+        self.assertEqual(invalid['outcome'],'incomplete')
+        self.assertEqual(invalid['sources'][0]['discovery']['index'],'unsupported-mode')
+        self.assertIn('plain text',invalid['sources'][0]['reason'])
+
+        title=search_kbs(databases,catalog,{'term':'Matsushiro Quarry Guide','kind':'discovery',
+            'page_size':10},dispatch,records)
+        metadata=next(row for row in title['matches'] if row['record']['source_id']=='src-metadata')
+        self.assertEqual(metadata['record']['text_status'],'metadata_only')
+        self.assertEqual(metadata['record']['ocr_status'],'pending')
+        self.assertEqual(metadata['record']['source_kind'],'image')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM kb_fact').fetchone()[0],before)
+        self.assertTrue(self.db.execute('PRAGMA query_only').fetchone()[0])
 
     def test_language_filter_and_autocomplete_use_sidecar(self):
         rows,_=search(self.db,'fixture',dict(term='palier',mode='exact',language='fr',page_size=10))

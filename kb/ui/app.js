@@ -43,7 +43,7 @@ function recordTitle(row) {
   const r = row.record;
   if (r.subject && r.predicate) return triple([r.subject,r.predicate,r.object],r.object_kind);
   return r.statement_text || r.title || r.summary || r.label || r.content || r.indexed_paraphrase ||
-    r.goal || r.citation?.title || words(row.kind);
+    r.goal || r.metadata?.title || r.citation?.title || words(row.kind);
 }
 function cite(r) {
   const c = el('div','cite',sub(r.issuer || 'Source'));
@@ -439,7 +439,7 @@ function choose(k,origin = false) {
   w.details = false;
   w.edge = null;
   render();
-  if (!origin) expandNode(w,k);
+  if (!origin && w.records.get(k)?.kind!=='discovery') expandNode(w,k);
 }
 function sourceSummary(s) {
   const certain = s.outcome?.startsWith('complete');
@@ -589,9 +589,10 @@ function render() {
       b.append(el('strong','',highlightedSnippet(title(row),w.args.term)),
         sub((k===root?'Origin · ':'')+(w.extra.has(k)?'Later read · ':'')+words(row.kind)+' · '+words(row.kb)));
       if(row.kind==='passage'&&row.record.locator)b.append(sub(row.record.locator.replace(/^#\/texts\/\d+ /,'')));
+      if(row.kind==='discovery'&&row.record.locator)b.append(sub(row.record.locator));
       if(row.revision!=null)b.append(sub('Revision '+row.revision));
       const previewText=[row.record.summary,row.record.goal,row.record.statement_text,row.record.citation?.statement_text,
-        row.record.content,row.record.wikitext,row.record.title,row.record.caption].find(s=>typeof s==='string'&&s.trim());
+        row.record.content,row.record.excerpt,row.record.wikitext,row.record.title,row.record.caption].find(s=>typeof s==='string'&&s.trim());
       if(previewText)b.append(highlightedSnippet(previewText,w.args.term));
       if(row.kind==='media'){
         const preview=mediaSearchPreview(row);if(preview)card.append(preview);
@@ -1099,10 +1100,28 @@ function mediaPreview(row){
 function timecode(milliseconds){const total=Math.floor(milliseconds/1000),hours=Math.floor(total/3600),minutes=Math.floor(total%3600/60),seconds=total%60;
   return hours?`${hours}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`:`${minutes}:${String(seconds).padStart(2,'0')}`;}
 
+async function readDiscovery(row,action) {
+  action.disabled=true;
+  try {
+    const r=row.record;
+    const args={kb:row.kb,source_id:r.source_id,limit:1000};
+    if(r.edition_id)args.edition_id=r.edition_id;
+    if(r.page_number!=null)args.page=r.page_number;
+    const {data}=await call('discovery_record',args);
+    const sourceDiscovery=data.result||data;
+    const exact=sourceDiscovery.records?.find(record=>record.discovery_id===row.id);
+    row.record={...r,...(exact||{}),source_discovery:sourceDiscovery};
+    if(exact&&work?.records.has(key(row)))work.records.set(key(row),row);
+    if(work?.records.has(key(row))&&work.focus===key(row))reader();
+  } catch(error) {
+    action.after(warn('Cannot read source discovery · '+error.message));
+  } finally {action.disabled=false;}
+}
+
 function reader(preview=null) {
   const w = work, k = preview || w.focus;
   const row = w.records.get(k), r = row.record, p = $('reader');
-  const description = r.goal || r.summary || r.indexed_paraphrase || r.content || r.wikitext;
+  const description = r.goal || r.summary || r.indexed_paraphrase || r.content || r.excerpt || r.wikitext;
   p.replaceChildren(label(words(row.kb)+' / '+words(r.kind || row.kind)),el('h2','',title(row)));
   if (preview) p.prepend(label('Preview · click to select'));
   if (w.extra.has(k)) p.prepend(warn('Later exact read. The original reply remains unchanged.'));
@@ -1113,6 +1132,21 @@ function reader(preview=null) {
   if (r.details?.equation) p.append(el('strong','',r.details.equation));
   if (r.scope) p.append(sub(r.scope));
   if(row.kind==='media') p.append(mediaPreview(row));
+  if(row.kind==='discovery') {
+    for(const name of ['source_id','edition_id','source_sha256','source_kind','discovery_status','text_status','ocr_status','locator'])
+      if(r[name]!=null)p.append(el('div','media-metadata',label(name.replaceAll('_',' ')),el('span','',String(r[name]))));
+    for(const name of ['language','language_status','language_declared','language_reviewed','language_candidate'])
+      if(r[name])p.append(el('div','media-metadata',label(name.replaceAll('_',' ')),el('span','',String(r[name]))));
+    if(r.evidence?.page_inventory_status)
+      p.append(el('div','media-metadata',label('page inventory status'),el('span','',String(r.evidence.page_inventory_status))));
+    if(r.source_discovery)p.append(technical({source_discovery:r.source_discovery}));
+    if(r.metadata)p.append(technical({metadata:r.metadata}));
+    for(const evidence of r.records||[]) {
+      p.append(h(evidence.locator||'Source evidence'));
+      if(evidence.content)p.append(el('pre','',evidence.content));
+    }
+    p.append(button('Read source evidence',event=>readDiscovery(row,event.currentTarget),'source-link'));
+  }
   if (r.citation?.statement_text && ![r.goal,title(row)].includes(r.citation.statement_text))
     p.append(el('p','',r.citation.statement_text));
   if (r.citation || r.url || row.source_url || r.source_url)
@@ -1202,9 +1236,9 @@ function resultView(request,data) {
   if (!data?.kb || data.result == null) return null;
   const kind = ({get:'resource',source:'source',statement_source:'statement',passage_source:'passage',
     statements:'statement',passages:'passage',facts:'fact',discover:'resource',select:'selection',
-    evaluate:'evaluation',private_records:'private'})[request.tool];
+    evaluate:'evaluation',private_records:'private',discovery_record:'discovery'})[request.tool];
   const matches = [data.result].flat().map(record => ({kb:data.kb,kind,record,
-    id:record.id || record.fact_id || record.statement_id || record.passage_id,revision:record.rev}));
+    id:record.id || record.fact_id || record.statement_id || record.passage_id || record.source_id,revision:record.rev}));
   return {matches,links:[],linked:[],sources:[],outcome:request.outcome};
 }
 // A request owns every event in its journal. Group only by explicit event

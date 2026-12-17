@@ -46,7 +46,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*_):pass
     def send_json(self,value,status=200):
         raw=json.dumps(value).encode();self.send_response(status);self.send_header('Content-Type','application/json')
-        self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+        self.send_header('Content-Length',str(len(raw)));self.end_headers()
+        try:self.wfile.write(raw)
+        except (BrokenPipeError,ConnectionResetError):
+            if self.command=='POST':raise
+            return
     def do_GET(self):
         url=urlsplit(self.path)
         if url.path=='/api/activity':return self.send_json([])
@@ -64,13 +68,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         request=json.loads(self.rfile.read(int(self.headers['Content-Length'])));name=request['name'];args=request.get('arguments',{})
         self.calls.append({'name':name,'args':args})
-        if name=='list_kbs':data=[{'kb':'fixture','layers':['statements','media'],'tools':['statements','media_record']}]
+        if name=='list_kbs':data=[{'kb':'fixture','layers':['statements','media','discovery'],
+            'tools':['statements','media_record','discovery_record']}]
         elif name=='search_autocomplete':
             sleep(.04);data={'suggestions':[{'term':'bridge scan','documents':4},{'term':'bridge design','documents':2}],'sources':[{'kb':'fixture','outcome':'complete'}]}
         elif name=='search_kbs':
             if args.get('term')=='slow':sleep(.35)
             if args.get('term')=='error':return self.send_json({'error':'fixture search failure'},503)
-            if args.get('offset',0)>=2:
+            if args.get('kinds')==['discovery']:
+                discovery={'discovery_id':'disc:ui-01','source_id':'src-ui-01','edition_id':'ed:ui-01',
+                  'source_sha256':'a'*64,'kind':'discovery','source_kind':'pdf','locator':'PDF physical page 12',
+                  'page_number':12,'row_locator':None,'language':'ja','title':'Matsushiro guide',
+                  'discovery_status':'ready','text_status':'native_text_candidate','ocr_status':'pending',
+                  'excerpt':'床下の礎石や束石には安山岩を使用する。',
+                  'matches':['title','metadata_text','content'],'relevance':.72}
+                matches=[row('discovery','disc:ui-01','Matsushiro guide',discovery,
+                  rank_score=.016,match_explanation={'mode':'substring','matched_fields':['content'],
+                  'method':'same-file discovery FTS5','source_rank':1})]
+            elif args.get('offset',0)>=2:
                 matches=[row('media','m-pdf','Drawing PDF',{'title':'Drawing PDF','summary':'Bridge drawing preview',
                   'mime_type':'application/pdf','media_type':'document','local_path':'drawing.pdf','locator':{'page_number':1}})]
             else:
@@ -80,10 +95,24 @@ class Handler(BaseHTTPRequestHandler):
                   row('media','m-image','Bridge scan image',{'title':'Bridge scan image','summary':'Bridge elevation image',
                     'mime_type':'image/png','media_type':'image','local_path':'bridge.png'})]
             data={'requested':['fixture'],'selected':['fixture'],'sources':[{'kb':'fixture','outcome':'complete_with_results',
-                'match_count':3,'index':'ready','lexical':{'index':'ready'},'semantic':{'index':'ready'}}],
+                'match_count':len(matches),'index':'ready','lexical':{'index':'ready'},'semantic':{'index':'ready'}}],
                 'matches':matches,'linked':[],'links':[],'outcome':'complete',
-                'page':{'offset':args.get('offset',0),'page_size':args.get('page_size',2),'has_more':args.get('offset',0)<2,
-                  'next_offset':2 if args.get('offset',0)<2 else None}}
+                'page':{'offset':args.get('offset',0),'page_size':args.get('page_size',2),
+                  'has_more':args.get('kinds')!=['discovery'] and args.get('offset',0)<2,
+                  'next_offset':2 if args.get('kinds')!=['discovery'] and args.get('offset',0)<2 else None}}
+        elif name=='discovery_record':
+            evidence={'discovery_id':'disc:ui-01','source_id':'src-ui-01','edition_id':'ed:ui-01',
+              'source_sha256':'a'*64,'kind':'discovery','source_kind':'pdf','locator':'PDF physical page 12',
+              'page_number':12,'row_locator':None,'language':'ja','language_status':'reviewed',
+              'language_declared':'fr','language_reviewed':'ja','language_candidate':'de','title':'Matsushiro guide',
+              'discovery_status':'ready','text_status':'native_text_candidate','ocr_status':'pending',
+              'content':'床下の礎石や束石には安山岩を使用する。',
+              'evidence':{'method':'fixture page text','page_inventory_status':'native_text_candidate'}}
+            data={'kb':'fixture','result':{'source_id':'src-ui-01','edition_id':'ed:ui-01',
+              'source_sha256':'a'*64,'source_kind':'pdf','discovery_status':'ready',
+              'text_status':'native_text_candidate','ocr_status':'pending',
+              'metadata':{'title':'Matsushiro guide','url':'urn:fixture:source'},
+              'records':[evidence],'status':'ready','has_more':False}}
         elif name=='graph_neighbors':
             root=row(args['kind'],args['id'],'Selected result',{'title':'Selected result'})
             data={'root':root,'neighbors':[],'links':[],'outcome':'complete'}
@@ -132,9 +161,18 @@ await wait(450);const stale=await ev("document.querySelector('#context h2')?.tex
 await ev("(()=>{document.querySelector('#term').value='error';document.querySelector('#search').requestSubmit()})()");
 for(let i=0;i<100;i++){if(await ev("document.querySelector('#notice button')?.textContent==='Retry search'"))break;await wait(25)}
 const recovery=await ev("({retry:document.querySelector('#notice button')?.textContent,oldResults:document.querySelectorAll('#results .search-result').length})"),aborted=await json(`http://127.0.0.1:${port}/aborted`);
+await ev("(()=>{document.querySelector('#kind').value='discovery';document.querySelector('#search-mode').value='substring';document.querySelector('#term').value='礎石';document.querySelector('#search').requestSubmit()})()");
+for(let i=0;i<200;i++){if(await ev("document.querySelector('#results .search-result-open strong')?.textContent==='Matsushiro guide'"))break;await wait(25)}
+const discoverySearch=await ev("({card:document.querySelector('#results').textContent.includes('PDF physical page 12'),label:document.querySelector('#kind option[value=discovery]').textContent==='Source discovery'})");
+await ev("document.querySelector('#results .search-result-open').click()");
+await ev("[...document.querySelectorAll('#reader button')].find(b=>b.textContent==='Read source evidence').click()");
+for(let i=0;i<200;i++){if((await json(`http://127.0.0.1:${port}/calls`)).some(x=>x.name==='discovery_record'))break;await wait(25)}
+for(let i=0;i<100;i++){if(await ev("document.querySelector('#reader').textContent.includes('fixture page text')"))break;await wait(25)}
+const discoveryCall=(await json(`http://127.0.0.1:${port}/calls`)).findLast(x=>x.name==='discovery_record');
+const discoveryRead=await ev("({page:document.querySelector('#reader').textContent.includes('PDF physical page 12'),text:document.querySelector('#reader').textContent.includes('床下の礎石や束石には安山岩を使用する。'),language:document.querySelector('#reader').textContent.includes('language statusreviewed'),candidate:document.querySelector('#reader').textContent.includes('language candidatede'),inventory:document.querySelector('#reader').textContent.includes('page inventory statusnative_text_candidate')})");
 await send('Page.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await wait(100);
 const mobile=await ev("({viewport:innerWidth,document:document.documentElement.scrollWidth,search:document.querySelector('#search').getBoundingClientRect().width,controls:[...document.querySelectorAll('#search input,#search select,#search button')].every(x=>x.getBoundingClientRect().width>0)})");
-console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,mobile,external_requests:external.length}));ws.close();
+console.log(JSON.stringify({autocomplete,autocompleteCalls,first,searchCall,next,restored,graphCalls,unavailable,beforeUnavailable,afterUnavailable,stale,recovery,aborted,discoverySearch,discoveryCall,discoveryRead,mobile,external_requests:external.length}));ws.close();
 """
 
 
@@ -165,6 +203,10 @@ def main():
             assert result['graphCalls']>0 and result['unavailable']['disabled'] and 'unavailable' in result['unavailable']['notice'] and result['beforeUnavailable']==result['afterUnavailable'] and result['stale']=='fast',result
             assert {'name':'search_kbs','term':'slow'} in result['aborted'],result
             assert result['recovery']['retry']=='Retry search' and result['recovery']['oldResults']>0,result
+            assert result['discoverySearch']=={'card':True,'label':True},result
+            assert result['discoveryCall']['args']=={'kb':'fixture','source_id':'src-ui-01','limit':1000,
+              'edition_id':'ed:ui-01','page':12},result
+            assert result['discoveryRead']=={'page':True,'text':True,'language':True,'candidate':True,'inventory':True},result
             assert result['mobile']['document']<=result['mobile']['viewport'] and result['mobile']['controls'],result
             assert result['external_requests']==0,result
             print(json.dumps(result))

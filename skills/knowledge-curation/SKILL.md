@@ -52,6 +52,25 @@ Run `inspect-batch` for the worker batch and review its source identity, edition
 
 Run one coordinator `import-batch` at a time against the existing KB, using the same coordinator revision. Do not run imports concurrently. The importer takes the source-batch lock, preserves exact prior rows on retry and rejects conflicting stable IDs. Set `--media-root DIR` only when a reviewed media record names a local relative path under that explicit root. See the packaged [source-batch procedure](../../kb/SOURCE-BATCHES.md) for complete command and manifest details.
 
+## Prepare source discovery evidence
+
+Use the packaged `kb/discovery.py` entry point when acquisition records need searchable metadata or page and row text before fact curation. Give each worker a separate `BATCH_DIR`; pass the existing source-list ID and edition so the batch retains the original SHA-256. For an image or scan without reviewed text, prepare a metadata-only record with OCR pending:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/discovery.py prepare \
+  --source-list "$SOURCE_LIST" --source-id SOURCE_ID --out "$BATCH_DIR" \
+  --source-kind image --text-status metadata_only --ocr-status pending
+```
+
+For bounded bulk selections, physical-page payload receipts, `prepare-many` and resumable `import-many`, follow the packaged [discovery index procedure](../../docs/kb-discovery-index.md).
+
+For native PDF or structured text, provide a JSON Lines file with source-backed physical page or row locators through `--page-records PAGES.jsonl`. `--page-statuses FILE.jsonl` can attach a per-physical-page inventory; the importer preserves each value as `evidence.page_inventory_status`, and that inventory does not certify reviewed text. Keep extraction results as `native_text_candidate` until review evidence supports `native_text_verified`. Source-declared language or an exact source-digest, page-number and extraction-digest override populates `language`; retain heuristic values in `language_candidate` until review. The stored fields `language_declared`, `language_reviewed`, `language_candidate`, and `language_status` preserve the evidence for that choice. Inspect the prepared manifest, source digest, locator coverage, page-status evidence and language provenance before importing. Run the single-coordinator offline `import-batch` command against the existing database after review; never import from an MCP or HTTP server. The importer updates discovery records and the in-file FTS index in one SQLite transaction. Discovery search indexes the source and page or row evidence in the same SQLite file and writes no ontology facts. Curators cite the exact source ID, edition, digest and locator, then add factual claims through the normal passage-backed curation route. Search and exact `discovery_record` reads use the same selected alias; see the installed Knowledge Search skill for the bounded request fields and browser route.
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/discovery.py import-batch \
+  --batch "$BATCH_DIR" --db "$KB_PATH"
+```
+
 ## Refresh bounded lexical search indexes
 
 The MCP and HTTP catalog servers serve read-only searches. They never create or refresh the FTS5 sidecar and never change source journal mode. `search_kbs` with `page_size` from 1 to 100 and `offset` from 0 to 400 uses indexed bounded search. Modes are `auto`, `exact`, `phrase`, `prefix`, `substring`, `wildcard` and `typo`. `semantic` and `hybrid` remain unavailable. Read every per-source `index`, `indexes`, `index_cause`, `reason` and `outcome`. A missing, stale or unavailable sidecar appears as `index: bounded-readonly-fallback`, with `index_cause` set to `missing`, `stale` or `unavailable` and `reason` naming the cause. An interrupted or timed-out source reports an incomplete outcome. Keep the returned status with any search handoff.
