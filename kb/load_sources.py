@@ -1148,6 +1148,22 @@ def write_spans(out, preserve_pdf_spans=False):
         pdf_source = bool(source.get('pdf'))
         page_scoped = bool(source.get('pdf_page_selection'))
         preserve_previous = page_scoped or (pdf_source and preserve_pdf_spans)
+        selection_key = None
+        selection_first_page = None
+        if page_scoped and any(item.get('page') is None for item in cut):
+            import extract
+            plan_path = extract.pdf_folder(out, entry['source']) / 'plan.json'
+            if plan_path.is_symlink() or not plan_path.is_file():
+                raise ValueError(f'{plan_path}: selected PDF has no page-range plan')
+            page_ranges = extract.read_json(plan_path).get('page_ranges')
+            if (not isinstance(page_ranges, list) or not page_ranges or any(
+                    not isinstance(page_range, list) or len(page_range) != 2 or
+                    any(type(page) is not int or page < 1 for page in page_range) or
+                    page_range[1] < page_range[0] for page_range in page_ranges)):
+                raise ValueError(f'{plan_path}: selected PDF needs valid inclusive page ranges')
+            selection_key = 'pdf-selection-' + '-and-'.join(
+                f'{first:04d}-{last:04d}' for first, last in page_ranges)
+            selection_first_page = page_ranges[0][0]
         span_path = spans_dir / f"{entry['text']}.spans.json"
         prior_record = json.loads(span_path.read_text(encoding='utf-8')) \
             if preserve_previous and span_path.is_file() else None
@@ -1191,6 +1207,9 @@ def write_spans(out, preserve_pdf_spans=False):
                 prior_by_content.setdefault((item.get('page'), item['span_sha256']), []).append(item)
         page_ordinals = {}
         known_ids = {item['passage_id'] for item in prior if item.get('passage_id')}
+        known_section_ordinals = {(item['ordinal'], item['locator']) for item in prior
+                                  if type(item.get('ordinal')) is int and isinstance(item.get('locator'), str)}
+        new_section_ordinals = set()
         for item in prior:
             match = re.fullmatch(r'psg:' + re.escape(entry['source']) + r':pdf-page-([0-9]{4,}):([0-9]{4,})',
                                  item.get('passage_id', ''))
@@ -1222,13 +1241,41 @@ def write_spans(out, preserve_pdf_spans=False):
                         within_page = page_ordinals[page]
                         item['ordinal'] = page * 1_000_000 + within_page
                         item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
+                    elif page_scoped and selection_first_page == 1:
+                        local_ordinal = item['ordinal']
+                        while True:
+                            item_id = passage_id(entry['source'], item['key'], local_ordinal)
+                            ordinal_key = (local_ordinal, item['locator'])
+                            if item_id not in known_ids and ordinal_key not in known_section_ordinals \
+                                    and ordinal_key not in new_section_ordinals:
+                                break
+                            local_ordinal += 1
+                        item['ordinal'] = local_ordinal
+                        item['passage_id'] = item_id
+                        new_section_ordinals.add(ordinal_key)
+                    elif page_scoped:
+                        local_ordinal = item['ordinal']
+                        while True:
+                            if local_ordinal >= 1_000_000:
+                                raise ValueError(f'{span_path}: selected PDF has too many page-less spans')
+                            scoped_ordinal = (1 << 50) + selection_first_page * 1_000_000 + local_ordinal
+                            if scoped_ordinal > 9_223_372_036_854_775_807:
+                                raise ValueError(f'{span_path}: selected PDF passage ordinal exceeds SQLite INTEGER')
+                            item_id = passage_id(entry['source'], selection_key, local_ordinal)
+                            ordinal_key = (scoped_ordinal, item['locator'])
+                            if item_id not in known_ids and ordinal_key not in known_section_ordinals \
+                                    and ordinal_key not in new_section_ordinals:
+                                break
+                            local_ordinal += 1
+                        item['ordinal'] = scoped_ordinal
+                        item['passage_id'] = item_id
+                        new_section_ordinals.add(ordinal_key)
                     else:
                         item_ordinal = item['ordinal']
-                        id_key = item['key'] if page_scoped else entry['key']
-                        item_id = passage_id(entry['source'], id_key, item_ordinal)
+                        item_id = passage_id(entry['source'], entry['key'], item_ordinal)
                         while item_id in known_ids:
                             item_ordinal += 1
-                            item_id = passage_id(entry['source'], id_key, item_ordinal)
+                            item_id = passage_id(entry['source'], entry['key'], item_ordinal)
                         item['ordinal'], item['passage_id'] = item_ordinal, item_id
                     if item['passage_id'] in known_ids:
                         raise ValueError(f'{span_path}: new PDF span collides with an existing passage ID')
