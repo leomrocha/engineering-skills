@@ -903,7 +903,26 @@ def _import_validated_batch(db, manifest, rows):
     try:
         now = datetime.now(timezone.utc).isoformat()
         metadata = _json(manifest.get('metadata', {}))
-        evidence = _json(manifest.get('evidence', {}))
+        source_evidence = manifest.get('evidence', {})
+        pdf_coverage = source_evidence.get('pdf_coverage', {}) if isinstance(source_evidence, dict) else {}
+        selected_pages = pdf_coverage.get('selected') if isinstance(pdf_coverage, dict) else None
+        total_pages = pdf_coverage.get('total_pages') if isinstance(pdf_coverage, dict) else None
+        if (isinstance(selected_pages, list) and len(selected_pages) == 2 and
+                all(type(page) is int and page >= 1 for page in selected_pages) and
+                selected_pages[1] >= selected_pages[0] and
+                type(total_pages) is int and total_pages >= selected_pages[1]):
+            source_evidence = dict(source_evidence)
+            source_evidence['last_import_window'] = {
+                'first_physical_page': selected_pages[0],
+                'last_physical_page': selected_pages[1],
+                'total_physical_pages': total_pages,
+            }
+            source_evidence['cumulative_coverage_authority'] = {
+                'record_table': 'discovery_record',
+                'page_field': 'page_number',
+                'scope': 'all imported physical page records for this source edition',
+            }
+        evidence = _json(source_evidence)
         values = (manifest['source_id'], manifest['edition_id'], manifest['source_sha256'],
                       manifest['source_kind'], manifest.get('metadata', {}).get('title', ''), metadata,
                       manifest['discovery_status'], manifest['text_status'], manifest['ocr_status'], evidence, now)
