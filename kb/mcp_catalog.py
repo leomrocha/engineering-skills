@@ -10,6 +10,8 @@ import time
 
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
+from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
+                                public_annotations, validate_annotation_fields)
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
 from resource_mcp import SCHEMAS, serve
@@ -36,12 +38,6 @@ FACTS_WITH_ANNOTATIONS = """
 SELECT fact_id, subject, predicate, object, object_kind, datatype, language, origin,
        passage_id, run_id, valid_from, valid_until, annotations FROM kb_fact"""
 
-PUBLIC_FACT_ANNOTATION_KEYS = (
-    'confidence', 'mapping_date', 'mapping_justification', 'printed_scale', 'printed_values',
-    'punctuation_review', 'source_id', 'span_language', 'unit_status', 'view',
-)
-PUBLIC_PUNCTUATION_REVIEW_KEYS = ('location', 'readable_digits', 'unresolved')
-
 FACT_SUBJECT_FORM = """
 subject IN (
     SELECT m.entity_id FROM kb_meaning m
@@ -63,6 +59,7 @@ SUBJECT_FORM_COLUMNS = {
     'kb_meaning_form': {'meaning_id', 'form_id'},
     'kb_lexical_form': {'form_id', 'written_form'},
 }
+
 
 # Only these fixed projections and filters can reach SQLite.
 SEARCH = {
@@ -99,38 +96,8 @@ def has_subject_forms(db):
 
 
 def public_fact_annotations(value):
-    """Return the documented public annotation fields and omit unknown or private fields."""
-    if not value:
-        return None
-    try:
-        annotations = json.loads(value)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(annotations, dict):
-        return None
-    result = {}
-    for key in PUBLIC_FACT_ANNOTATION_KEYS:
-        if key not in annotations:
-            continue
-        item = annotations[key]
-        if key == 'punctuation_review':
-            if not isinstance(item, list):
-                continue
-            reviews = []
-            for review in item:
-                if isinstance(review, dict):
-                    reviews.append({name: review[name] for name in PUBLIC_PUNCTUATION_REVIEW_KEYS
-                                    if name in review and isinstance(review[name], str)})
-            result[key] = reviews
-        elif key == 'printed_values':
-            if isinstance(item, list) and all(isinstance(value, str) for value in item):
-                result[key] = item
-        elif key == 'confidence':
-            if type(item) in (int, float):
-                result[key] = item
-        elif isinstance(item, str):
-            result[key] = item
-    return result or None
+    """Return the fixed common annotation projection; unknown keys stay private."""
+    return public_annotations(value)
 
 
 def capabilities(db):
@@ -256,7 +223,7 @@ def statements_with_meanings(db, rows):
     return rows
 
 
-def records(db, name, args, *, alias=None, exact_id=None):
+def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None):
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     fact_annotations_available = False
@@ -310,7 +277,7 @@ def records(db, name, args, *, alias=None, exact_id=None):
         object_entities={}
         for fact in result:
             if fact_annotations_available:
-                annotations = public_fact_annotations(fact.pop('annotations', None))
+                annotations = public_annotations(fact.pop('annotations', None), annotation_extensions)
                 if annotations is not None:
                     fact['annotations'] = annotations
             if fact.get('object_kind')=='entity':
@@ -333,12 +300,42 @@ def read_config(config):
         raise ValueError('MCP config requires an object of KB aliases and files')
     if len({name.casefold() for name in entries}) != len(entries):
         raise ValueError('duplicate KB aliases differ only in case')
-    for alias, filename in entries.items():
+    paths = {}
+    for alias, value in entries.items():
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', alias):
             raise ValueError('invalid KB alias: '+alias)
+        filename = value.get('path') if isinstance(value, dict) else value
+        if isinstance(value, dict):
+            if value.keys() - {'path', 'annotation_extensions'}:
+                raise ValueError('invalid catalog entry fields for '+alias)
+            _validate_annotation_extensions(value.get('annotation_extensions', {}), alias)
         if not isinstance(filename, str) or not filename or '\x00' in filename:
             raise ValueError('invalid file for '+alias)
-    return entries
+        paths[alias] = filename
+    return paths
+
+
+def _validate_annotation_extensions(extensions, alias):
+    if not isinstance(extensions, dict):
+        raise ValueError('annotation_extensions for '+alias+' must be an object')
+    for key, spec in extensions.items():
+        if (not isinstance(key, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{0,79}', key)
+                or key in PUBLIC_COMMON_ANNOTATION_KEYS or key in PUBLIC_LEGACY_ANNOTATION_KEYS
+                or key.startswith('mapping_')):
+            raise ValueError('invalid alias extension key for '+alias)
+        if (not isinstance(spec, dict) or spec.keys() != {'type', 'visible'}
+                or not isinstance(spec['type'], str)
+                or spec['type'] not in {'string', 'number', 'boolean', 'string_list'}
+                or type(spec['visible']) is not bool):
+            raise ValueError('alias annotation extension requires type and explicit visibility: '+key)
+
+
+def read_annotation_extensions(config):
+    if not config:
+        return {}
+    entries = parse_json(config.read_text(encoding='utf-8'))
+    return {alias: value.get('annotation_extensions', {}) for alias, value in entries.items()
+            if isinstance(value, dict)}
 
 
 CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
@@ -347,6 +344,7 @@ CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 def open_catalog(config, stack, data_root=None, *, project=None, access=None):
     canonical = read_config(CANONICAL_FILE)
     extra = read_config(config) if config else {}
+    extensions = read_annotation_extensions(config)
     if (set(canonical) | {'engineering-resources'}) & {alias.casefold() for alias in extra}:
         raise ValueError('project catalog cannot redefine a canonical or retired KB alias')
     paths = {name: data_root / rel if data_root else None for name, rel in canonical.items()}
@@ -366,6 +364,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
     identities = {}
     for alias, path in paths.items():
         info = catalog[alias] = {'kb': alias}
+        if alias in extensions:
+            info['_annotation_extensions'] = extensions[alias]
         try:
             if alias in discoveries:
                 _,group,error = discoveries[alias]
@@ -461,14 +461,18 @@ def private_candidates(db, term, limit):
 
 
 def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
+    def read_records(db, name, args, *, alias=None, **kwargs):
+        allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
+        return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
+
     def dispatch(databases, name, args):
         if name == 'list_kbs':
-            return list(catalog.values()) + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
+            return [{key:value for key,value in info.items() if not key.startswith('_')} for info in catalog.values()] + [dict(kb=name, access='local', edition=item['edition'], tools=['search_kbs'])
                                              for name, item in (providers or {}).items()]
         if name == 'search_kbs':
             from catalog_search import search_kbs
             authorize(args)
-            return search_kbs(databases, catalog, args, dispatch, records, providers, observe)
+            return search_kbs(databases, catalog, args, dispatch, read_records, providers, observe)
         if name == 'search_autocomplete':
             from search_index import autocomplete
             names=args.get('sources') or [a for a in catalog if a in databases]
@@ -544,7 +548,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 'WHERE record_id=? AND revision=? ORDER BY resource_id,resource_revision',
                 (record['record_id'],record['revision']))]
             return {'kb':alias,'result':record}
-        result = resource_query(db, name, params) if name in SCHEMAS else records(db, name, params, alias=alias)
+        result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
         return {'kb': alias, 'result': result}
     return dispatch
 

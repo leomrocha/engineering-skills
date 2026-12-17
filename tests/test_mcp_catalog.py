@@ -12,7 +12,8 @@ import unittest
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path.insert(0, str(KB))
-from mcp_catalog import catalog_dispatch, has_subject_forms, open_catalog, records
+from mcp_catalog import (catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
+                         read_config, records)
 
 
 def digest(path):
@@ -140,6 +141,7 @@ class Catalog(unittest.TestCase):
                                        'reviewer_email':'private@example.test'}],
                 'source_id':'SRC-01','view':'上部胴付平面','printed_scale':'縮尺 拾分之壹',
                 'mapping_justification':'manual source review','confidence':0.9,'mapping_date':'2026-12-16',
+                'project_code':'P-7',
                 'author_id':'orcid:private','private_note':'do not expose','unrecognized_field':'secret',
             }
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,datatype,language,origin,"
@@ -147,9 +149,12 @@ class Catalog(unittest.TestCase):
                        "'xsd:string',NULL,'asserted','p-annotated',?)",(json.dumps(annotations,ensure_ascii=False),))
             db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
                        "VALUES('fact-empty','joint:01','label','joint','literal','asserted','p-annotated')")
-            catalog={'fixture':{'tools':['facts','passage_source']}}
+            catalog={'fixture':{'tools':['facts','passage_source'], '_annotation_extensions': {
+                'project_code': {'type':'string','visible':True}}},
+                     'other':{'tools':['facts','passage_source']}}
             dispatch=catalog_dispatch(catalog,None)
-            databases={'fixture':db}
+            databases={'fixture':db,'other':db}
+            self.assertNotIn('_annotation_extensions', dispatch(databases,'list_kbs',{} )[0])
             rows=dispatch(databases,'facts',{'kb':'fixture','term':'fact-public'})['result']
             self.assertEqual(len(rows),1)
             hit=rows[0]
@@ -160,12 +165,15 @@ class Catalog(unittest.TestCase):
                                        'unresolved':'Small point overlaps the printed line.'}],
                 'source_id':'SRC-01','span_language':'ja',
                 'unit_status':'unknown; the source drawing states no unit for these callouts',
-                'view':'上部胴付平面',
+                'view':'上部胴付平面','project_code':'P-7',
             })
             self.assertEqual((hit['object'],hit['datatype'],hit['passage_id']),('.30 .70','xsd:string','p-annotated'))
             self.assertNotIn('author_id',hit['annotations'])
             self.assertNotIn('private_note',hit['annotations'])
             self.assertNotIn('unrecognized_field',hit['annotations'])
+            other,=dispatch(databases,'facts',{'kb':'other','term':'fact-public'})['result']
+            self.assertNotIn('project_code',other['annotations'])
+            self.assertEqual(hit['annotations']['project_code'],'P-7')
             source=dispatch(databases,'passage_source',{'kb':'fixture','id':'p-annotated'})['result']
             self.assertEqual((source['passage_id'],source['locator'],source['summary']),
                              ('p-annotated','Central profile','Dimension callout'))
@@ -363,6 +371,22 @@ class Catalog(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
             self.assertIn(error, p.stderr)
+
+    def test_alias_annotation_extension_requires_type_and_visibility(self):
+        self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {
+            'project_code': {'type':'string', 'visible':True},
+            'review_count': {'type':'number', 'visible':False},
+        }}}))
+        self.assertEqual(read_config(self.config), {'one':'one.sqlite3'})
+        self.assertEqual(read_annotation_extensions(self.config), {'one':{
+            'project_code': {'type':'string', 'visible':True},
+            'review_count': {'type':'number', 'visible':False},
+        }})
+        self.config.write_text(json.dumps({'one': {'path':'one.sqlite3', 'annotation_extensions': {
+            'project_code': {'type':'string'},
+        }}}))
+        with self.assertRaisesRegex(ValueError, 'explicit visibility'):
+            read_config(self.config)
     def test_legacy_entry(self):
         path = KB/'engineering'/'engineering.sqlite3'
         if not path.is_file():
