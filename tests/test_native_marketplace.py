@@ -34,6 +34,14 @@ class NativeMarketplace(unittest.TestCase):
                 self.assertEqual(schema.read_bytes(), (ROOT/schema_rel).read_bytes())
                 prompt = (plugin/'skills/knowledge-curation/agents/pdf.md').read_text(encoding='utf-8')
                 self.assertIn('agents/docling-items.json', prompt)
+                guide_rel = Path('kb/SOURCE-BATCHES.md')
+                guide = plugin/guide_rel
+                self.assertEqual(guide.read_bytes(), (ROOT/guide_rel).read_bytes())
+                curation_skill = plugin/'skills/knowledge-curation/SKILL.md'
+                self.assertIn('../../kb/SOURCE-BATCHES.md', curation_skill.read_text(encoding='utf-8'))
+                guide_link = (curation_skill.parent/'../../kb/SOURCE-BATCHES.md').resolve()
+                self.assertEqual(guide_link, guide.resolve())
+                self.assertTrue(guide_link.is_file())
                 self.assertTrue((plugin/'profiles/README.md').is_file())
                 hook = plugin/'hooks/hooks.json'
                 self.assertEqual(hook.is_file(), host == 'claude')
