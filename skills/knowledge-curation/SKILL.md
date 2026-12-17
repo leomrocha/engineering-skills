@@ -71,6 +71,42 @@ uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" 
   --batch "$BATCH_DIR" --db "$KB_PATH"
 ```
 
+## Prepare one pending PDF page by OCR or reviewer transcription
+
+Use `kb/ocr.py` when one PDF `discovery_record` has empty content and `ocr_status: pending`. Select either OCR with existing local PaddleOCR models or reviewed UTF-8 transcription. Both routes read the SQLite database read-only and write a separate output directory. Neither route changes the database.
+
+For offline OCR, run:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/ocr.py run \
+  --db "$KB_PATH" --discovery-id DISCOVERY_ID --source "$SOURCE_PDF" \
+  --page PHYSICAL_PAGE --language LANGUAGE --output "$OUTPUT_DIR"
+```
+
+Set `LANGUAGE` to `ja`, `fr` or `en`. Existing model paths can be selected with `--detector-dir DIR` and `--recognizer-dir DIR`; `--scale VALUE` accepts 0.5 through 6 pixels per point.
+
+For reviewer transcription, supply reviewed UTF-8 page text:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/ocr.py transcribe \
+  --db "$KB_PATH" --discovery-id DISCOVERY_ID --source "$SOURCE_PDF" \
+  --page PHYSICAL_PAGE --language LANGUAGE --text-file "$TEXT_FILE" \
+  --output "$OUTPUT_DIR"
+```
+
+Set `LANGUAGE` to `ja`, `fr` or `en`.
+
+Both routes verify the PDF digest against the selected discovery page and emit `ocr-completion.json`, `ocr-state.json` and `docling/SOURCE_ID.json`. `DoclingDocument.model_validate_json()` and `extract.assemble()` validate the DoclingDocument. Items retain physical-page provenance and `TOPLEFT` coordinates in PDF points relative to the visible CropBox. OCR provenance includes model and weight digests plus measured confidence; transcription provenance uses `pdf__method: agent_transcription` and contains no OCR confidence score. Review the DoclingDocument and completion evidence. An OCR page with no recognized regions remains pending.
+
+After review, use the explicit coordinator import against the existing database:
+
+```sh
+uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/discovery.py import-batch \
+  --db "$KB_PATH" --batch "$OUTPUT_DIR"
+```
+
+The import records `ocr_candidate` text and provenance; it does not create facts or certify transcription accuracy. Keep page text as a candidate until a reviewer checks it against the source. See the [single-page OCR and transcription procedure](../../docs/kb-ocr.md) for completion validation and recovery behavior.
+
 ## Refresh bounded lexical search indexes
 
 The MCP and HTTP catalog servers serve read-only searches. They never create or refresh the FTS5 sidecar and never change source journal mode. `search_kbs` with `page_size` from 1 to 100 and `offset` from 0 to 400 uses indexed bounded search. Modes are `auto`, `exact`, `phrase`, `prefix`, `substring`, `wildcard` and `typo`. `semantic` and `hybrid` remain unavailable. Read every per-source `index`, `indexes`, `index_cause`, `reason` and `outcome`. A missing, stale or unavailable sidecar appears as `index: bounded-readonly-fallback`, with `index_cause` set to `missing`, `stale` or `unavailable` and `reason` naming the cause. An interrupted or timed-out source reports an incomplete outcome. Keep the returned status with any search handoff.
@@ -81,7 +117,7 @@ For a source database that must accept edits during searches, use one writer and
 
 ## Search and curate typed engineering fact annotations
 
-Call `search_kbs` with `page_size` and an `annotation_filters` object to find source-backed quantities, verification states, figure roles or unresolved evidence. Use an empty `term` for filter-only searches. A numeric range always includes the recorded unit and constrains one stored quantity row. Unit symbols are case-sensitive. An unnamed legacy `numbers` value remains unnamed; search it by its explicit unit and range. The filter does not infer a role, coordinate, datum or quantity name.
+Call `search_kbs` with `page_size` and an `annotation_filters` object to find source-backed quantities, quantity status, fact verification status, figure type or role, axes, source scope, evidence role, or unresolved evidence. Supported keys are `quantity_name`, `unit`, `minimum`, `maximum`, `status`, `verification_status`, `figure_role`, `figure_type`, `axis`, `source_scope`, `evidence_role` and `unresolved`. Use an empty `term` for filter-only searches. A numeric bound requires an explicit unit and constrains one stored quantity row; unit symbols are case-sensitive. Quantity status and fact verification status are independent filters. An unnamed legacy `numbers` value remains unnamed; search it by its explicit unit and range. Filters do not infer a role, coordinate, datum or quantity name.
 
 Open the returned fact to inspect its citation and grouped public annotation fields. The MCP and HTTP APIs return the same versioned common fields for every alias. The catalog omits private producer keys and alias extensions unless the exact alias grants explicit visibility. If a structured query reports a missing, stale or unavailable sidecar, retain its incomplete source status and ask the index owner to run the documented sidecar builder after the source writer commits.
 
