@@ -34,3 +34,78 @@ For a specified interval use a requirement such as
 This example expresses a one-sided minimum for the characteristic named in its record. Each supplied endpoint requires an explicit inclusion flag. An optional `proposal` contains `range` and `basis`. Its range uses the record's unit, as does the specified range. An optional `observation` contains `value`, `unit` and `source`. Use decimal strings. Convert observations to the record unit explicitly and preserve original values and conversion evidence in the project. Add project context such as datum or source expression as record-level fields. Use the complete returned `record` as the next handoff input.
 
 `OPEN` means the requirement is undefined or the observation is absent. `WITHIN` and `OUTSIDE` describe the numerical comparison to the specified interval. A proposal never supplies the limits for that comparison.
+
+## Explicit rule selection
+
+Use the optional `--rules RULES.json` only when the project chooses a sourced rule configuration. The positional project record and the no-option scalar CLI keep their existing format and result. The rules file is a JSON array. Each rule has a unique `id`, `state`, exact `selection`, bounded `size_interval`, signed `range`, and source identity. A usable rule has `state: "SPECIFIED"`; a provisional rule cannot resolve the assessment.
+
+Every selection has these exact string fields: `characteristic`, `feature`, `material`, `quality`, `purpose`, `scale`, and `unit`. The checker compares each field exactly. The record must provide all seven fields. The checker does not infer a material, quality, purpose, scale, unit, or characteristic.
+
+Each `size_interval` has inclusive or exclusive `lower` and `upper` decimal endpoints. For `measurement.type: "mating_fit"`, the checker requires `selection.characteristic: "mating_fit"`, a shared nonempty `measurement.axis` for the male and opening dimensions, and positive male and opening values. The checker selects the interval using `measurement.opening` and computes `measurement.male - measurement.opening` with `Decimal`. For `measurement.type: "scalar"`, the checker rejects `selection.characteristic: "mating_fit"`, selects the interval using the explicit `measurement.size` field, and compares `measurement.value` with the signed rule `range`. The measurement and selection units must match.
+
+Each rule's `source` gives `id`, `title`, `revision`, and `locator`; `url` is optional. The result returns that source identity, the selected rule ID, size interval selection value, signed observation and signed limits. Mating-fit output also reports `fit_condition`: positive male-minus-opening means `INTERFERENCE`, negative means `CLEARANCE`, and zero means `CONTACT`. `WITHIN` and `OUTSIDE` compare the observed value with the one selected rule's signed `range`.
+
+The checker returns `OPEN`, `resolved: false`, and exit status 1 when the record lacks selection or measurement fields, no rule matches, multiple rules match, a potentially matching rule is incomplete, a matching rule is provisional, or source identity is missing. The checker uses no physical default and no generic reference band. A record with `requirement.state: "SPECIFIED"` uses its existing scalar requirement and bypasses external rule selection. A record with `requirement.state: "PROVISIONAL"` remains `OPEN`. Malformed JSON or invalid rule syntax returns exit status 2.
+
+The following values form an isolated fixture. They are not tolerance recommendations or defaults.
+
+```json
+[
+  {
+    "id": "fixture-tenon-fit",
+    "state": "SPECIFIED",
+    "selection": {
+      "characteristic": "mating_fit",
+      "feature": "tenon_mortise",
+      "material": "fixture_softwood",
+      "quality": "fixture_hand_fit",
+      "purpose": "fixture_joinery",
+      "scale": "fixture_small_joint",
+      "unit": "mm"
+    },
+    "size_interval": {
+      "lower": {"value": "1", "inclusive": true},
+      "upper": {"value": "10", "inclusive": true}
+    },
+    "range": {
+      "lower": {"value": "0.2", "inclusive": true},
+      "upper": {"value": "0.4", "inclusive": true}
+    },
+    "source": {
+      "id": "fixture-drawing-1",
+      "title": "Fixture drawing",
+      "revision": "A",
+      "locator": "detail 1"
+    }
+  }
+]
+```
+
+Save the record separately and run `uv run --offline --no-sync python -B "$PROJECT_ROOT/.agents/skills/feature-tolerances/scripts/assess.py" PROJECT_RECORD.json --rules RULES.json`. For example:
+
+```json
+{
+  "project": "Fixture project",
+  "revision": "A",
+  "selection": {
+    "characteristic": "mating_fit",
+    "feature": "tenon_mortise",
+    "material": "fixture_softwood",
+    "quality": "fixture_hand_fit",
+    "purpose": "fixture_joinery",
+    "scale": "fixture_small_joint",
+    "unit": "mm"
+  },
+  "measurement": {
+    "type": "mating_fit",
+    "male": "5.3",
+    "opening": "5.0",
+    "axis": "fixture insertion axis X",
+    "unit": "mm",
+    "source": "Fixture measurement 1"
+  },
+  "requirement": {"state": "UNDEFINED", "reason": "Fixture selects a sourced rule at assessment"}
+}
+```
+
+This fixture selects size from the `5.0 mm` opening and calculates `+0.3 mm` male-minus-opening. The checker reports `WITHIN` and `INTERFERENCE` because the fixture rule's signed range contains `+0.3 mm`. Changing a selector field, removing source identity, or adding a second matching rule returns `OPEN` with exit status 1. A multi-metre member length needs its own `characteristic`, `feature`, `purpose`, `scale`, size interval, and sourced rule. A joinery-fit rule cannot assess member length.
