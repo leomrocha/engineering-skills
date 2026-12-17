@@ -360,7 +360,11 @@ def inspect_batch(batch):
         path = root / manifest[key]
         if path.is_symlink() or not path.is_file():
             raise ValueError(f'batch artifact {key} is missing or unsafe')
-        json.loads(path.read_text(encoding='utf-8'))
+        value = json.loads(path.read_text(encoding='utf-8'))
+        if key == 'records':
+            records = value
+            if not isinstance(records, dict):
+                raise ValueError('records artifact must contain an ontology.load JSON object')
     media = root / manifest['media']
     if media.is_symlink() or not media.is_file():
         raise ValueError('batch media artifact is missing or unsafe')
@@ -405,6 +409,7 @@ def inspect_batch(batch):
     expected_output = manifest.get('output_sha256')
     if expected_output and _batch_output_hashes(out, extracted) != expected_output:
         raise ValueError('batch extraction or span files changed after coordinator review')
+    _validate_record_shape(records)
     pdf_entry = extracted if extracted.get('pdf') else None
     pdf_windows = []
     pdf_progress = None
@@ -420,6 +425,9 @@ def inspect_batch(batch):
                             'ended_sequences': sum(state['ended'] for state in progress['sequences'].values()),
                             'failed_pages': sum(len(state['failed_pages']) for state in progress['sequences'].values()),
                             'recovery': progress.get('recovery')}
+    projection_passages = _validate_source_projection(records, root, manifest)
+    _ensure_projection_passages(records, projection_passages)
+    annotation_warnings = _annotation_warnings(records)
     coverage = pdf_coverage(out, manifest['source_id']) if pdf_entry and (extract.pdf_folder(out, manifest['source_id']) / 'plan.json').is_file() else None
     return {'batch': str(root), 'status': manifest['status'], 'phase': manifest['phase'],
             'source_id': manifest['source_id'], 'edition': manifest['edition'],
@@ -431,6 +439,7 @@ def inspect_batch(batch):
                            'rows': extracted.get('rows'), 'rows_sha256': extracted.get('rows_sha256'),
                            'pdf_gaps': extracted.get('pdf_gaps')},
             'span_count': span_count, 'records': manifest['records'], 'media_rows': len(media_rows),
+            'annotation_warnings': annotation_warnings,
             'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', []),
             'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress, 'pdf_coverage': coverage}
 
@@ -607,15 +616,141 @@ def _read_media_rows(path):
 
 def _validate_record_shape(data):
     allowed = {'namespaces','passages','domains','entities','meanings','forms','occurrences','facts','rules',
-               'extractions','decisions','decision_reviews','edition_watch','candidates'}
+               'extractions','decisions','decision_reviews','edition_watch','candidates','source_projection'}
     if not isinstance(data, dict) or data.keys() - allowed:
         raise ValueError('records artifact must use the ontology.load fields')
     if not isinstance(data.get('namespaces', {}), dict):
         raise ValueError('records.namespaces must be an object')
     for field in allowed - {'namespaces'}:
+        if field == 'source_projection':
+            continue
         rows = data.get(field, [])
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError(f'records.{field} must be a list of objects')
+
+
+def _canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+
+
+def _json_pointer_value(document, pointer):
+    """Resolve one RFC 6901 JSON Pointer against a parsed JSON document."""
+    if not isinstance(pointer, str) or not pointer.startswith('/') or len(pointer) > 1010:
+        raise ValueError('source projection pointer must be a bounded RFC 6901 path starting with /')
+    current = document
+    for raw in pointer[1:].split('/'):
+        if re.search(r'~(?![01])', raw):
+            raise ValueError('source projection pointer has invalid RFC 6901 escaping')
+        token = raw.replace('~1', '/').replace('~0', '~')
+        if isinstance(current, dict):
+            if token not in current:
+                raise ValueError(f'source projection pointer does not exist: {pointer}')
+            current = current[token]
+        elif isinstance(current, list):
+            if not re.fullmatch(r'0|[1-9][0-9]*', token) or int(token) >= len(current):
+                raise ValueError(f'source projection pointer has an invalid array index: {pointer}')
+            current = current[int(token)]
+        else:
+            raise ValueError(f'source projection pointer crosses a scalar value: {pointer}')
+    return current
+
+
+def _projection_rows(projection, source_id, source_path, source_sha256):
+    if not isinstance(projection, dict) or set(projection) != {'source_sha256', 'projection_sha256', 'rows'}:
+        raise ValueError('records.source_projection needs source_sha256, projection_sha256 and rows')
+    if projection['source_sha256'] != source_sha256:
+        raise ValueError('source projection source digest differs from the original source')
+    rows = projection['rows']
+    if not isinstance(rows, list) or not rows:
+        raise ValueError('source projection rows must be a nonempty ordered list')
+    canonical = _canonical_json(rows).encode('utf-8')
+    expected_projection_sha256 = hashlib.sha256(canonical).hexdigest()
+    if projection['projection_sha256'] != expected_projection_sha256:
+        raise ValueError('source projection digest differs from its ordered pointer rows')
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError(f'JSON source repeats object key {key!r}')
+            value[key] = item
+        return value
+
+    def invalid_constant(name):
+        raise ValueError(f'JSON source contains invalid numeric constant {name}')
+
+    try:
+        source_bytes = Path(source_path).read_bytes()
+    except (OSError, UnicodeDecodeError) as error:
+        raise ValueError(f'JSON Pointer projections require a readable JSON source: {error}') from error
+    if hashlib.sha256(source_bytes).hexdigest() != source_sha256:
+        raise ValueError('JSON source bytes differ from the batch source digest during pointer validation')
+    try:
+        source_text = source_bytes.decode('utf-8-sig')
+        document = json.loads(source_text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    except UnicodeDecodeError as error:
+        raise ValueError(f'JSON Pointer projections require UTF-8 source bytes: {error}') from error
+    except json.JSONDecodeError as error:
+        raise ValueError(f'JSON Pointer projections require valid JSON source bytes: {error}') from error
+    seen = set()
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or set(row) != {'pointer', 'value'}:
+            raise ValueError('each source projection row needs exactly pointer and value')
+        pointer = row['pointer']
+        if pointer in seen:
+            raise ValueError(f'source projection repeats JSON Pointer {pointer!r}')
+        seen.add(pointer)
+        actual = _json_pointer_value(document, pointer)
+        if _canonical_json(actual) != _canonical_json(row['value']):
+            raise ValueError(f'source projection value differs from original at JSON Pointer {pointer}')
+        value_text = _canonical_json(actual)
+        if len(value_text) > 200000:
+            raise ValueError(f'source projection value exceeds 200000 characters at JSON Pointer {pointer}')
+        pointer_hash = hashlib.sha256(pointer.encode('utf-8')).hexdigest()
+        result.append({'passage_id': f"psg:{source_id}:json-pointer-{pointer_hash[:24]}",
+                       'locator': f'JSON Pointer {pointer}', 'summary': f'JSON value: {value_text}',
+                       'span_sha256': hashlib.sha256(value_text.encode('utf-8')).hexdigest(),
+                       'ordinal': int(pointer_hash[:15], 16)})
+    return result
+
+
+def _validate_source_projection(records, root, manifest):
+    if 'source_projection' not in records:
+        return []
+    source_list = root / manifest['source_list']
+    entries = acquire.read_source_list(source_list)
+    entry = entries[0]
+    source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    rows = _projection_rows(records['source_projection'], manifest['source_id'], source_path,
+                            manifest['source_sha256'])
+    return [{**row, 'section_id': 'sec:' + manifest['source_id']} for row in rows]
+
+
+def _ensure_projection_passages(records, projected):
+    if not projected:
+        return
+    passages = records.setdefault('passages', [])
+    if not isinstance(passages, list):
+        raise ValueError('records.passages must be a list')
+    existing = {row.get('passage_id'): row for row in passages if isinstance(row, dict)}
+    for row in projected:
+        previous = existing.get(row['passage_id'])
+        if previous is not None and previous != row:
+            raise ValueError(f"projected passage {row['passage_id']} conflicts with records.passages")
+        if previous is None:
+            passages.append(row)
+
+
+def _annotation_warnings(records):
+    import annotation_schema
+    warnings = []
+    for index, fact in enumerate(records.get('facts', [])):
+        if not isinstance(fact, dict) or 'annotations' not in fact:
+            continue
+        fields = annotation_schema.validate_annotation_fields(fact['annotations'])
+        if fields:
+            warnings.append({'fact_index': index, 'invalid_fields': fields})
+    return warnings
 
 
 def _validate_batch_media(rows, source_id, allowed_passages=None, media_root=None, db=None):
@@ -681,6 +816,12 @@ def mark_batch_ready(batch, media_root=None):
         raise ValueError('review artifact needs language_tags, evidence_gaps and conflicts with matching JSON types')
     for language in review.get('language_tags', {}).values():
         acquire.language_tag(language)
+    _validate_record_shape(records)
+    projected = _validate_source_projection(records, root, manifest)
+    before_projection_passages = len(records.get('passages', []))
+    _ensure_projection_passages(records, projected)
+    if len(records.get('passages', [])) != before_projection_passages:
+        _batch_write(root / manifest['records'], records)
     _validate_record_shape(records)
     inspect_batch(root)
     out = root / manifest['out']
@@ -791,6 +932,8 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
         # Verify every worker and curator artifact immediately before opening the canonical writer. This check also
         # runs on retries after a committed phase, so the accepted batch cannot change between phases.
         inspect_batch(root)
+        projected = _validate_source_projection(records, root, manifest)
+        _ensure_projection_passages(records, projected)
         db = ontology.open_db(db_path, 'load')
         try:
             with db:
@@ -805,6 +948,9 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 load(db, out, entries)
+                if records.get('source_projection'):
+                    insert(db, 'document_section', ('sec:' + entries[0]['id'], 'ed:' + entries[0]['id'],
+                                                     'whole document'))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('source batch violates foreign keys')
             if manifest['phase'] in ('prepared', 'ready'):
@@ -816,7 +962,8 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
                 review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
                 source_language = entries[0].get('language') or review.get('language_tags', {}).get(entries[0]['id']) or 'und'
                 sources = {'ed:' + entries[0]['id']: source_language}
-                ontology.load(db, records, sources=sources)
+                ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
+                ontology.load(db, ontology_records, sources=sources)
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('ontology records violate foreign keys')
                 manifest['phase'] = 'records-loaded'

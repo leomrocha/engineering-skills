@@ -16,7 +16,7 @@
 
    Preparation extracts only the selected source into `out/`. For a PDF, it also runs the normal page plan and cuts the initial page windows under that batch's `out/pdf/SOURCE_ID/windows/`. It returns each window's input path, output path, page range, and existing PDF agent prompt. The source PDF stays at its registered path. The code creates only the temporary page-window PDFs needed by the existing extraction workflow.
 
-   Preparation creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
+   Preparation creates `records.json`, `media.jsonl`, and `review.json` without replacing existing curation files when an exact batch resumes. `records.json` accepts the record object documented by `ontology.load`. A structured JSON source may also use `records.source_projection` for reviewed nested values. Set `source_sha256` to the batch's original source digest, and set `rows` to an ordered array of exact `{"pointer": "/...", "value": ...}` objects using RFC 6901 JSON Pointers. Encode `/` as `~1` and `~` as `~0` inside a path token. Set `projection_sha256` to the SHA-256 of UTF-8 bytes from compact JSON for `rows`, with Unicode preserved, object keys sorted, and array order preserved. The importer resolves every pointer against the original JSON bytes, checks both digests, rejects duplicate or missing pointers and mismatched values, and derives one stable source passage for each pointer. Equal values at different pointers receive different passage IDs and locators. Facts may cite those generated passage IDs. The source projection and generated passages remain in `records.json`; the ontology loader receives the ordinary record fields only. `media.jsonl` accepts one JSON media-reference object per line. `review.json` accepts `language_tags`, `evidence_gaps`, and `conflicts`; unresolved evidence remains recorded for review.
 
 2. **Complete PDF windows.** Give each returned `pdf_windows` item to the existing agent at the path in `prompt`. The agent reads `window_file` and writes the checked JSON output to `output`. Then run:
 
@@ -42,6 +42,8 @@
    ```sh
    uv run --offline --no-sync python kb/build.py inspect-batch --batch path/to/batches/SOURCE_ID
    ```
+
+   The command returns `annotation_warnings` for malformed declared common fact annotation fields. Each warning gives the fact index and invalid field names. The check does not change `records.json`, fact literals, passage citations, or annotations. Unknown producer fields remain stored and do not appear in the warning list. Keep incomplete evidence in the batch; correct a field only from source evidence.
 
 4. After a reviewer has read the source evidence, extraction manifest, span index, records, media references, language tags, evidence gaps, and conflicts, mark that batch ready:
 
