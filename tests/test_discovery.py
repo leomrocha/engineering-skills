@@ -1,4 +1,5 @@
 """Synthetic tests for offline acquisition discovery and the read-only FTS helper."""
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -73,6 +74,94 @@ class DiscoveryIndexTests(TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
             with self.assertRaises(sqlite3.OperationalError):
                 db.execute("INSERT INTO discovery_source VALUES('x','y','" + '0' * 64 + "','pdf','','{}','ready','metadata_only','pending','{}','now')")
+
+    def test_pdf_source_evidence_labels_last_window_and_page_rows_cover_widened_source(self):
+        pdf = self.root / 'windowed.pdf'
+        pdf.write_bytes(b'synthetic PDF bytes; extraction is controlled by the test')
+        digest = discovery._digest(pdf)
+        source_list = self.root / 'windowed-sources.jsonl'
+        source_list.write_text(''.join(json.dumps({'id': source_id, 'path': pdf.name,
+                                                    'title': source_id, 'sha256': digest}) + '\n'
+                                       for source_id in ('src-widened', 'src-single')),
+                               encoding='utf-8')
+        original_rows = {}
+
+        def fake_pdf_records(source_path, page_range, language='', page_status=None, payload_path=None,
+                             source_id=None, source_sha256=None, language_overrides=None,
+                             expected_payload_sha256=None):
+            first, last = page_range
+            rows = [{'locator': f'PDF physical page {page}', 'page_number': page,
+                     'content': f'{source_id} physical page {page}', 'language': 'en',
+                     'text_status': 'native_text_candidate', 'ocr_status': 'pending',
+                     'evidence': {'synthetic_fixture': True}}
+                    for page in range(first, last + 1)]
+            return rows, {'selected': [first, last], 'total_pages': 4,
+                           'payload_pages': [], 'fallback_pages': list(range(first, last + 1))}
+
+        with patch.object(discovery, '_pdf_records', side_effect=fake_pdf_records):
+            widened_out = self.root / 'widened-selection'
+            first = discovery.prepare_many(source_list, widened_out, limit=1, offset=0,
+                                           source_kinds=['pdf'], pdf_pages='1-2')
+            self.assertEqual(first['prepared'], 1)
+            widened_batch = Path(first['items'][0]['batch'])
+            first_manifest = json.loads((widened_batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+            first_rows_path = widened_batch / 'discovery-records.jsonl'
+            first_rows_bytes = first_rows_path.read_bytes()
+            first_rows = [json.loads(line) for line in first_rows_bytes.decode('utf-8').splitlines()]
+            self.assertEqual(first_manifest['records_sha256'], hashlib.sha256(first_rows_bytes).hexdigest())
+            original_rows = {row['page_number']: row for row in first_rows if row['page_number'] is not None}
+            self.assertEqual(first_manifest['evidence']['pdf_coverage']['selected'], [1, 2])
+            discovery.import_batch(self.db_path, widened_batch)
+            with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+                db.row_factory = sqlite3.Row
+                first_source = discovery.get_discovery(db, 'src-widened')
+                self.assertEqual(first_source['evidence']['last_import_window'], {
+                    'first_physical_page': 1, 'last_physical_page': 2, 'total_physical_pages': 4})
+                self.assertEqual(first_source['evidence']['pdf_coverage']['selected'], [1, 2])
+
+            widened = discovery.prepare_many(source_list, widened_out, limit=1, offset=0,
+                                               source_kinds=['pdf'], pdf_pages='3-4', resume=True)
+            self.assertEqual(widened['prepared'], 1)
+            widened_batch = Path(widened['items'][0]['batch'])
+            widened_manifest = json.loads((widened_batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+            widened_rows_bytes = (widened_batch / 'discovery-records.jsonl').read_bytes()
+            widened_rows = [json.loads(line) for line in widened_rows_bytes.decode('utf-8').splitlines()]
+            self.assertEqual(widened_manifest['records_sha256'], hashlib.sha256(widened_rows_bytes).hexdigest())
+            self.assertEqual(widened_manifest['source_sha256'], digest)
+            for row in widened_rows:
+                if row.get('page_number') in original_rows:
+                    self.assertEqual(row, original_rows[row['page_number']])
+            evidence = widened_manifest['evidence']
+            self.assertEqual(evidence['pdf_coverage']['selected'], [3, 4])
+            discovery.import_batch(self.db_path, widened_batch)
+
+            single_out = self.root / 'single-selection'
+            single = discovery.prepare_many(source_list, single_out, limit=1, offset=1,
+                                            source_kinds=['pdf'], pdf_pages='1-4')
+            self.assertEqual(single['prepared'], 1)
+            single_batch = Path(single['items'][0]['batch'])
+            single_manifest = json.loads((single_batch / 'discovery-batch.json').read_text(encoding='utf-8'))
+            self.assertEqual(single_manifest['evidence']['pdf_coverage']['selected'], [1, 4])
+            discovery.import_batch(self.db_path, single_batch)
+
+        with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            widened_record = discovery.get_discovery(db, 'src-widened')
+            widened_pages = sorted(record['page_number'] for record in widened_record['records']
+                                   if record['page_number'] is not None)
+            self.assertEqual(widened_pages, [1, 2, 3, 4])
+            self.assertEqual(widened_record['evidence']['pdf_coverage']['selected'], [3, 4])
+            self.assertEqual(widened_record['evidence']['last_import_window'], {
+                'first_physical_page': 3, 'last_physical_page': 4, 'total_physical_pages': 4})
+            self.assertEqual(widened_record['evidence']['cumulative_coverage_authority']['page_field'],
+                             'page_number')
+            single_record = discovery.get_discovery(db, 'src-single')
+            single_pages = sorted(record['page_number'] for record in single_record['records']
+                                  if record['page_number'] is not None)
+            self.assertEqual(single_pages, [1, 2, 3, 4])
+            self.assertEqual(single_record['evidence']['last_import_window'], {
+                'first_physical_page': 1, 'last_physical_page': 4, 'total_physical_pages': 4})
+            self.assertEqual(db.execute('SELECT count(*) FROM asserted_fact').fetchone()[0], 1)
 
     def test_same_source_digest_can_have_two_editions_and_exact_source_lookup(self):
         first = self._batch('rev A', 'text for first edition')
