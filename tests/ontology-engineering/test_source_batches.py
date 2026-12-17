@@ -76,6 +76,134 @@ class SourceBatchTest(unittest.TestCase):
             triple=['ex:FixtureState', 'ex:reportedValue', value], object_kind='literal', language='en',
             passage_id=f'psg:{source_id}:0001')]}), encoding='utf-8')
 
+    def test_exact_json_pointer_projection_preserves_distinct_paths_and_retries(self):
+        source_id = 'pointer-fixture'
+        payload = {'@graph': [{'label': '樽', 'description': ['同じ文', '同じ文', '別の文'],
+                               'a/b~c': 'escaped key'}]}
+        source_path = self.sources / 'pointer.json'
+        source_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+        source_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+        register = self.root / 'pointer-sources.jsonl'
+        acquire.write_source_list(register, [dict(id=source_id, path='sources/pointer.json',
+                                                  title='Pointer fixture', publisher='Fixture publisher',
+                                                  edition='pointer-edition', language='ja', sha256=source_digest)])
+        batch = self.root / 'batches' / source_id
+        load_sources.prepare_batch(register, source_id, batch, 'revision-42')
+        selected = [('/@graph/0/description/0', '同じ文'),
+                    ('/@graph/0/description/1', '同じ文'),
+                    ('/@graph/0/description/2', '別の文'),
+                    ('/@graph/0/a~1b~0c', 'escaped key')]
+        projection_rows = [{'pointer': pointer, 'value': value} for pointer, value in selected]
+        projection_digest = hashlib.sha256(json.dumps(
+            projection_rows, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+        projection = {'source_sha256': source_digest, 'projection_sha256': projection_digest,
+                      'rows': projection_rows}
+
+        def pointer_passage(pointer):
+            suffix = hashlib.sha256(pointer.encode('utf-8')).hexdigest()[:24]
+            return f'psg:{source_id}:json-pointer-{suffix}'
+
+        facts = [dict(triple=[f'ex:PointerFixture{index}', 'ex:sourceText', value], object_kind='literal',
+                      language='ja', passage_id=pointer_passage(pointer))
+                 for index, (pointer, value) in enumerate(selected)]
+        records = {'source_projection': projection, 'facts': facts}
+        (batch / 'records.json').write_text(json.dumps(records, ensure_ascii=False), encoding='utf-8')
+        reviewed = load_sources.mark_batch_ready(batch)
+        self.assertEqual(len(reviewed['annotation_warnings']), 0)
+        stored_records = json.loads((batch / 'records.json').read_text(encoding='utf-8'))
+        passages = stored_records['passages']
+        self.assertEqual(len(passages), 4)
+        self.assertEqual(len({row['passage_id'] for row in passages}), 4)
+        self.assertEqual(len({row['locator'] for row in passages}), 4)
+        self.assertEqual(passages[0]['locator'], 'JSON Pointer /@graph/0/description/0')
+        self.assertEqual(passages[0]['summary'], passages[1]['summary'])
+        self.assertNotEqual(passages[0]['passage_id'], passages[1]['passage_id'])
+
+        result = load_sources.import_batch(batch, self.db, 'revision-42')
+        self.assertEqual(result['status'], 'complete')
+        first_snapshot = self.snapshot()
+        load_sources.import_batch(batch, self.db, 'revision-42')
+        self.assertEqual(self.snapshot(), first_snapshot)
+        with sqlite3.connect(self.db) as db:
+            saved = db.execute('SELECT passage_id,locator,summary FROM src_source_passage '
+                               'WHERE section_id=? ORDER BY locator', ('sec:' + source_id,)).fetchall()
+            facts_saved = db.execute('SELECT object,passage_id FROM kb_fact WHERE subject LIKE ? '
+                                     'ORDER BY object,passage_id', ('ex:PointerFixture%',)).fetchall()
+        self.assertEqual(len(saved), 4)
+        self.assertEqual(len({row[1] for row in saved}), 4)
+        self.assertEqual(len(facts_saved), 4)
+        self.assertEqual(len({row[1] for row in facts_saved}), 4)
+
+    def test_projection_rejects_source_or_projection_digest_change_before_write(self):
+        source_id = 'pointer-digest-fixture'
+        payload = {'items': [{'text': 'original'}]}
+        source_path = self.sources / 'pointer-digest.json'
+        source_path.write_text(json.dumps(payload), encoding='utf-8')
+        source_digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+        register = self.root / 'pointer-digest-sources.jsonl'
+        acquire.write_source_list(register, [dict(id=source_id, path='sources/pointer-digest.json',
+                                                  title='Pointer digest fixture', publisher='Fixture publisher',
+                                                  edition='pointer-edition', language='en', sha256=source_digest)])
+        batch = self.root / 'batches' / source_id
+        load_sources.prepare_batch(register, source_id, batch, 'revision-42')
+        rows = [{'pointer': '/items/0/text', 'value': 'original'}]
+        projection = {'source_sha256': source_digest, 'projection_sha256': '0' * 64, 'rows': rows}
+        (batch / 'records.json').write_text(json.dumps({'source_projection': projection}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'projection digest'):
+            load_sources.mark_batch_ready(batch)
+        self.assertEqual(self.counts()['source_document'], 0)
+        self.assertEqual(json.loads((batch / 'batch.json').read_text())['status'], 'prepared')
+
+        changed_id = 'pointer-original-change'
+        changed_source = self.sources / 'pointer-original-change.json'
+        changed_source.write_text(json.dumps({'items': [{'text': 'original'}]}), encoding='utf-8')
+        changed_digest = hashlib.sha256(changed_source.read_bytes()).hexdigest()
+        changed_register = self.root / 'pointer-original-change-sources.jsonl'
+        acquire.write_source_list(changed_register, [dict(id=changed_id, path='sources/pointer-original-change.json',
+                                                          title='Original digest fixture', publisher='Fixture',
+                                                          edition='edition-1', language='en', sha256=changed_digest)])
+        changed_batch = self.root / 'batches' / changed_id
+        load_sources.prepare_batch(changed_register, changed_id, changed_batch, 'revision-42')
+        changed_rows = [{'pointer': '/items/0/text', 'value': 'original'}]
+        changed_projection = {'source_sha256': changed_digest,
+                              'projection_sha256': hashlib.sha256(json.dumps(
+                                  changed_rows, ensure_ascii=False, sort_keys=True,
+                                  separators=(',', ':')).encode('utf-8')).hexdigest(),
+                              'rows': changed_rows}
+        (changed_batch / 'records.json').write_text(
+            json.dumps({'source_projection': changed_projection}), encoding='utf-8')
+        load_sources.mark_batch_ready(changed_batch)
+        changed_source.write_text(json.dumps({'items': [{'text': 'changed'}]}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'source bytes differ'):
+            load_sources.import_batch(changed_batch, self.db, 'revision-42')
+        self.assertEqual(self.counts()['source_document'], 0)
+
+    def test_annotation_schema_warnings_preserve_incomplete_and_private_fact_data(self):
+        batch = self.prepare('alpha')
+        fact = dict(triple=['ex:AnnotationFixture', 'ex:reportedValue', 'source literal'],
+                    object_kind='literal', language='en', passage_id='psg:alpha:0001',
+                    annotations={'unit': 4, 'producer_private': {'retained': True}})
+        private_fact = dict(triple=['ex:PrivateAnnotationFixture', 'ex:reportedValue', 'independent literal'],
+                            object_kind='literal', language='en', passage_id='psg:alpha:0001',
+                            annotations={'producer_private': {'retained': True}})
+        (batch / 'records.json').write_text(json.dumps({'facts': [fact, private_fact]}), encoding='utf-8')
+        self.assertEqual(load_sources.inspect_batch(batch)['annotation_warnings'],
+                         [{'fact_index': 0, 'invalid_fields': ['unit']}])
+        readiness = load_sources.mark_batch_ready(batch)
+        self.assertEqual(readiness['annotation_warnings'], [{'fact_index': 0, 'invalid_fields': ['unit']}])
+        retained = json.loads((batch / 'records.json').read_text(encoding='utf-8'))['facts']
+        self.assertEqual(retained[0]['annotations'], fact['annotations'])
+        self.assertEqual(retained[1]['annotations'], private_fact['annotations'])
+        self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
+        with sqlite3.connect(self.db) as db:
+            stored = db.execute('SELECT object,annotations FROM kb_fact WHERE subject=?',
+                                ('ex:AnnotationFixture',)).fetchone()
+            private_stored = db.execute('SELECT annotations FROM kb_fact WHERE subject=?',
+                                        ('ex:PrivateAnnotationFixture',)).fetchone()
+        self.assertEqual(stored[0], 'source literal')
+        self.assertEqual(json.loads(stored[1]), fact['annotations'])
+        self.assertEqual(json.loads(private_stored[0]), private_fact['annotations'])
+
     def import_batch(self, batch):
         return load_sources.import_batch(batch, self.db, 'revision-42')
 
