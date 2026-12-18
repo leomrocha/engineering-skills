@@ -38,7 +38,15 @@ NUMBER = re.compile(
 )
 OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 PREFIX = re.compile(r"^(\s*)(#{1,6}\s+|[-+*]\s+|\d+[.)]\s+|>\s+)")
+# Match a dollar pair only when it encloses non-space content. A closing
+# dollar before a digit would capture the prose between two prices.
+MATH = re.compile(
+    r"\$\$(?:\\.|[^\\$\n])+\$\$|\\\[(?:\\(?!\])|[^\\\n])+\\\]|"
+    r"\\\((?:\\(?!\))|[^\\\n])+\\\)|"
+    r"\$(?![\s$])(?:\\.|[^\\$\n])+(?<!\s)\$(?![\d$])"
+)
 TOKEN = re.compile(
+    MATH.pattern + r"|\\\$|\$\$|\\[()]|\$(?=[^\s\d$])|"
     r"\\[\\`*{}\[\]()#+.!_|>~-]|`+|\[[^\]\n]+\]\([^()\n]+\)|“[^”\n]*”|\"[^\"\n]*\""
 )
 HEADER = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
@@ -89,7 +97,13 @@ def inventory(request):
                 add(cursor, match.start())
                 token = match.group()
                 a, b = match.span()
-                if token.startswith("\\"):
+                if token.startswith(("$", "\\(", "\\[")) and len(token) > 2:
+                    literal_spans.append(("math", token))
+                    add(a, b, True)
+                elif token in ("$", "$$", "\\(", "\\)", "\\[", "\\]"):
+                    gaps.append({"path": path, "reason": "unmatched_math_delimiter"})
+                    add(a, b, True)
+                elif token.startswith("\\"):
                     add(a + 1, b)
                     mapping[-1][0] = boundaries[a]
                 elif token.startswith("`"):
@@ -179,11 +193,26 @@ def inventory(request):
             ends = ends + [len(line)]
         return [(start + 1, end) for start, end in zip(separators, ends)]
 
+    # Resume independent paragraphs after a broken display block.
+    last_close = {raw.strip(): i for i, raw in enumerate(lines, 1)
+                  if raw.strip() in ("$$", r"\]")}
+    display = None
     for line_no, raw in enumerate(lines, 1):
         line = raw.rstrip("\r\n")
         start = offset
         offset += len(raw)
         path = f"{section}/line-{line_no}"
+        if display:
+            delimiter, first, first_path = display
+            if line.strip() == delimiter:
+                region(first, start + len(line), first_path, "math", True)
+                display = None
+                continue
+            if not OPEN.match(line) and (line.strip() or line_no < last_close.get(delimiter, 0)):
+                continue
+            gaps.append({"path": first_path, "reason": "unmatched_math_delimiter"})
+            region(first, start, first_path, "math", True)
+            display = None
         if fence:
             if re.fullmatch(
                 r"\s*" + re.escape(fence[0]) + "{" + str(len(fence)) + r",}\s*", line
@@ -209,6 +238,14 @@ def inventory(request):
             literal_spans.append(("fence_start", line))
             fence = opening[1]
             continue
+        if line.strip() in ("$$", r"\[", r"\]"):
+            table_header = None
+            if line.strip() == r"\]":
+                gaps.append({"path": path, "reason": "unmatched_math_delimiter"})
+                region(start, start + len(line), path, "math", True)
+            else:
+                display = ("$$" if line.strip() == "$$" else r"\]", start, path)
+            continue
         if not line.strip():
             table_header = None
             continue
@@ -224,11 +261,14 @@ def inventory(request):
         if pref and pref[2].startswith("#"):
             section = f"heading-{line_no}"
             path = f"{section}/line-{line_no}"
-        if ("|" in line and not line.strip().startswith("|")) or re.search(
-            r"!\[|<[/!A-Za-z]|(?<!\\)[*_]{1,3}\S|^\s*\[.+?\]:", line
+        # Keep offsets intact and exclude mathematical subscripts, bars and
+        # comparison operators from Markdown emphasis, table and HTML checks.
+        markup = MATH.sub(lambda m: "x" * len(m.group()), line)
+        if ("|" in markup and not markup.strip().startswith("|")) or re.search(
+            r"!\[|<[/!A-Za-z]|(?<!\\)[*_]{1,3}\S|^\s*\[.+?\]:", markup
         ):
             gaps.append({"path": path, "reason": "unverified_rendering_or_figure"})
-        cells = cell_ranges(line)
+        cells = cell_ranges(markup)
         if cells and line_no < len(lines):
             delimiter = lines[line_no].rstrip("\r\n")
             separators = cell_ranges(delimiter)
@@ -263,6 +303,10 @@ def inventory(request):
                     else "list"
                 )
             region(start + n, start + len(line), path, kind, kind == "quote")
+    if display:
+        _, first, first_path = display
+        gaps.append({"path": first_path, "reason": "unmatched_math_delimiter"})
+        region(first, len(source), first_path, "math", True)
     if fence:
         gaps.append({"path": "document", "reason": "unclosed_code_fence"})
     if not regions:

@@ -16,6 +16,31 @@ In the full package, run `uv run python -B "$PROJECT_ROOT/.engineering-skills/ru
 Version 0.4 imports 0.3 records read-only with migrate-03 into a new SQLite path. Add editions under the same document identity and declare a successor only with publisher support. Keep section locators and rule citations immutable. Review affected rule_version rows via rule_review before creating any new version. Historical reproductions must identify both issuer and access copy. Checkpoints from 0.3 retain their original schema and stay with the earlier release.
 
 
+## Report knowledge-base ingestion
+
+When the author requires a plan, present it before starting the task. Wait for any required approval and reuse approval for the same scope. Read the owning skill before asking about a procedure. A report request authorizes no import or index refresh. Use existing evidence and the read-only catalog. Keep one coordinator for authorized writes.
+
+Give a pipeline report in one table. Name each operation, output location, count unit and denominator. Count registration against files on disk. Distinguish register lines from distinct source IDs and explain repeats. Count each file once even when several media references point to it. State the input revision or observation date. Use a dash for an unknown total, ratio or percentage. Verify each ratio against the same snapshot. Ask a reviewer to identify each operation, output, count and denominator from its row alone.
+
+Example with synthetic counts and paths
+
+| Operation | Output location | Count and denominator | Ratio | Percentage |
+| --- | --- | --- | --- | --- |
+| Register files | `sources.jsonl` | 4 files of 5 files on disk | 4 / 5 | 80.0% |
+| Store source descriptions | `ontology.sqlite3` → `discovery_source` | 3 descriptions for 4 distinct source IDs | 3 / 4 | 75.0% |
+| Extract page text | `ontology.sqlite3` → `discovery_record.content` | 6 pages with text of 8 PDF pages | 6 / 8 | 75.0% |
+| Prepare statements | `batch/records.json` | 2 batches of 4 planned batches | 2 / 4 | 50.0% |
+| Import facts | `ontology.sqlite3` → `kb_fact` | 12 facts, total target – | – | – |
+
+For an inventory, separate filesystem files from SQLite rows. Give a dictionary entry one line with the term, a dash and its definition. Name the source title, author, year, exact path, page range and pending operation. Preserve the original bibliography and distinguish document language from passage language.
+
+- `discovery_source` — One row describes a source and its edition.
+- `discovery_record` — One row identifies a page or row by locator and stores plain text in `content`.
+- `discovery_fts` — SQLite indexes discovery text for keyword search.
+- `kb_fact` — One row identifies a fact after import.
+
+Name the Docling output file separately from extracted text. Distinguish local files, external URLs, inline bytes and media references. For the project search cache, name the input database, cache path, offline writer (`kb/search_index.py build`) and last recorded refresh. Searches never create or refresh the cache. Report keyword and numeric-filter results separately when the cache lacks data.
+
 ## Select the knowledge base of a question
 
 Each knowledge base (KB) uses a folder `kb/NAME/` under the designated data checkout. The folder’s `kb.json` names the domain. Select the KB from the subject of the question before opening its official file. For a read that answers a question, use the MCP server (section "Read a knowledge base through the MCP server"). In a build step or a check step, use `kb/ontology.py` for ontology queries and `kb/resources.py` for procedures and checklists.

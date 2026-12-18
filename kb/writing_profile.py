@@ -99,6 +99,30 @@ def digest(value):
     return hashlib.sha256(encoded).hexdigest()
 
 
+def lookup_diagnostic(error):
+    """Expose recovery guidance without returning paths, SQL or exception details."""
+    message = str(error)
+    if message == 'project has no designated canonical data root':
+        return 'missing_data_root', 'Set data_root in .engineering-skills/data.json to the canonical data checkout.'
+    if message == 'designated data root lacks a Git checkout marker':
+        return 'invalid_data_root', 'Check that data_root in .engineering-skills/data.json names a Git checkout.'
+    if isinstance(error, FileNotFoundError) or message == 'missing file or not a regular file':
+        return 'missing_file', 'Check the catalog and controlled-language file paths in the designated checkout.'
+    if isinstance(error, OSError) or message.startswith((
+        'cannot access', 'unable to open', 'private database requires', 'authorization denied',
+        'attempt to write', 'disk I/O error', 'database is locked',
+    )):
+        return 'access_failure', 'Check read access to the project configuration and controlled-language catalog.'
+    if 'schema' in message or message.startswith((
+        'no such table:', 'no such column:', 'file is not a database', 'database disk image is malformed',
+        'SQLite integrity check failed', 'broken source or KB reference',
+    )):
+        return 'schema_error', 'Check the controlled-language database schema and integrity against the runtime.'
+    if isinstance(error, (ValueError, KeyError)):
+        return 'invalid_configuration', 'Check .engineering-skills/data.json and the project catalog configuration.'
+    return 'lookup_failed', 'Check the controlled-language catalog and runtime compatibility.'
+
+
 def brief(args, locations):
     configured = defaults(locations)
     requested = args.profile or configured['project']
@@ -123,9 +147,11 @@ def brief(args, locations):
                                 reason='use the edition-specific audit with applicability and review receipts'))
     try:
         lookup = lookup_evidence(args.term)
-    except (OSError, ValueError, KeyError, sqlite3.Error):
-        lookup = dict(outcome='unable_to_run', editions=[], passages=[])
-        unavailable.append(dict(operation='lookup', outcome='unable_to_run'))
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        code, reason = lookup_diagnostic(exc)
+        failure = dict(outcome='unable_to_run', code=code, reason=reason)
+        lookup = dict(editions=[], passages=[], **failure)
+        unavailable.append(dict(operation='lookup', **failure))
     skills = [LANGUAGE_SKILL, WRITING_SKILL]
     revision = digest(dict(profile=profile, evidence=lookup.get('version'),
                            skills={path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in skills}))
