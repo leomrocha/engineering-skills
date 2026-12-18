@@ -1,7 +1,9 @@
 """Exercise the brief, Markdown checker and ingestion guide through their public inputs."""
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -57,8 +59,18 @@ class WritingReporting(unittest.TestCase):
             catalog.parent.mkdir(parents=True)
             catalog.write_bytes(b'wrong format for a database')
             failure('schema_error')
-            data.write_text(json.dumps({'data_root': str(ROOT)}))
-            self.assertEqual(brief()['outcome'], 'checked')
+            catalog.unlink()
+            with closing(sqlite3.connect(catalog)) as db:
+                for schema in ('schema.sql', 'ontology.sql'):
+                    db.executescript((ROOT / 'kb' / schema).read_text())
+                db.executescript('''
+                    INSERT INTO source_document(document_id, issuer, title) VALUES('doc', 'Lab', 'Guide');
+                    INSERT INTO document_edition(edition_id, document_id, revision, publication_type, url)
+                        VALUES('ed', 'doc', 'v1', 'test', 'urn:guide');
+                ''')
+            lookup = brief()
+            self.assertEqual(lookup['outcome'], 'checked')
+            self.assertEqual(lookup['editions'], [dict(edition_id='ed', revision='v1', url='urn:guide')])
 
     def test_access_diagnostic_redacts_error_details(self):
         # Deny only the lookup in a child process. chmod cannot simulate access
