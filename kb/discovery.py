@@ -1237,7 +1237,7 @@ def _match_query(query):
     return quoted
 
 
-def search_discoveries(db, args, deadline=None):
+def search_discoveries(db, args, deadline=None, *, catalog_order=False):
     """Search indexed acquisition evidence on the caller's existing SQLite connection."""
     query = str(args.get('query', args.get('term', ''))).strip()
     page_size = args.get('page_size', args.get('limit', 10))
@@ -1276,6 +1276,10 @@ def search_discoveries(db, args, deadline=None):
                 params.append(str(value))
         where = ' AND '.join(filters)
         fts_params = [match, *params]
+        # The catalog merges this bounded prefix with other record kinds and
+        # ranks discovery candidates by descending relevance, then discovery ID.
+        order = ('score DESC,r.discovery_id' if catalog_order else
+                 'ranked.rank ASC,r.source_id,r.edition_id,r.locator,r.discovery_id')
         sql = f'''WITH candidates AS (
             SELECT r.rowid, bm25(discovery_fts,8.0,2.0,1.0,0.2,0.0,0.0) AS rank
               FROM discovery_fts CROSS JOIN discovery_record r ON r.rowid=discovery_fts.rowid
@@ -1284,8 +1288,10 @@ def search_discoveries(db, args, deadline=None):
             SELECT r.rowid,-100.0 AS rank FROM discovery_record r
              WHERE (r.discovery_id=? OR (r.source_id=? AND r.locator='source metadata')) AND {where}
         ), ranked AS (SELECT rowid,MIN(rank) AS rank FROM candidates GROUP BY rowid)
-        SELECT r.*, ranked.rank FROM ranked JOIN discovery_record r ON r.rowid=ranked.rowid
-        ORDER BY ranked.rank ASC,r.source_id,r.edition_id,r.locator,r.discovery_id LIMIT ? OFFSET ?'''
+        SELECT r.*, CASE WHEN ranked.rank <= -100.0 THEN 1.0
+                        ELSE 1.0 / (1.0 + abs(ranked.rank)) END AS score
+          FROM ranked JOIN discovery_record r ON r.rowid=ranked.rowid
+        ORDER BY {order} LIMIT ? OFFSET ?'''
         rows = [dict(row) for row in db.execute(sql, (*fts_params, query, query, *params, page_size + 1, offset))]
         has_more = len(rows) > page_size
         rows = rows[:page_size]
@@ -1297,8 +1303,6 @@ def search_discoveries(db, args, deadline=None):
         output = []
         for row in rows:
             content = row.pop('content') or ''
-            rank = float(row.pop('rank'))
-            row['score'] = 1.0 if rank <= -100 else 1.0 / (1.0 + abs(rank))
             row['matches'] = {'method': 'sqlite-fts5-bm25',
                               'fields': ['title', 'metadata_text', 'content', 'ngram_text']}
             row['title'] = row.pop('source_title', row.get('title', ''))

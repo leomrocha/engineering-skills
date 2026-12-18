@@ -154,6 +154,54 @@ class CatalogSnapshot(unittest.TestCase):
         indexed = self.search(kinds=['discovery','fact'])
         self.assertTrue(indexed['sources'][0]['cache_identity'])
 
+    def test_discovery_catalog_pages_follow_one_ranked_order(self):
+        self.writer.executescript((ROOT/'kb/discovery.sql').read_text())
+        self.writer.execute("""
+            INSERT INTO discovery_source(source_id,edition_id,source_kind,discovery_status,text_status,
+                ocr_status,updated_at) VALUES('manual','ed','pdf','complete','verified','none','2026-01-01')
+        """)
+        self.writer.executemany("""
+            INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,locator,
+                content,discovery_status,text_status,ocr_status,created_at)
+                VALUES(?,'manual','ed',lower(hex(zeroblob(32))),'pdf',?,?,'complete','verified','none','2026-01-01')
+        """, [
+            (f'd{8-page}', f'page {page}', 'bearing ' * (1 + page // 3))
+            for page in range(8)
+        ])
+        self.writer.commit()
+        self.dispatch = catalog_dispatch({'fixture':{'tools':[
+            'facts', 'passage_source', 'passages', 'discovery_record',
+        ]}}, None)
+        build_index(self.path)
+
+        for kinds in (['discovery'], ['discovery', 'fact']):
+            with self.subTest(kinds=kinds):
+                whole = self.search(kinds=kinds, page_size=100)
+                expected = [row['id'] for row in whole['matches']]
+                self.assertEqual(len(expected), 8 if kinds == ['discovery'] else 10)
+                self.assertFalse(whole['page']['has_more'])
+                self.assertLess(expected.index('d6'), expected.index('d7'))
+                self.assertLess(expected.index('d7'), expected.index('d8'))
+                for page_size in (1, 2, 3):
+                    page = self.search(kinds=kinds, page_size=page_size)
+                    token = page['page']['snapshot']
+                    self.assertTrue(token)
+                    seen = []
+                    for offset in range(0, len(expected), page_size):
+                        if offset:
+                            page = self.search(kinds=kinds, page_size=page_size, offset=offset, snapshot=token)
+                        self.assertEqual(page['page']['snapshot'], token)
+                        self.assertEqual(page['page']['has_more'], offset + page_size < len(expected))
+                        seen.extend(row['id'] for row in page['matches'])
+                    self.assertEqual(len(set(seen)), len(seen), seen)
+                    self.assertEqual(seen, expected)
+
+        first = self.search(kinds=['discovery'])
+        self.writer.execute("UPDATE discovery_source SET updated_at='2026-01-02' WHERE source_id='manual'")
+        self.writer.commit()
+        with self.assertRaisesRegex(ValueError, 'snapshot mismatch'):
+            self.search(kinds=['discovery'], offset=1, snapshot=first['page']['snapshot'])
+
     def test_restricted_cache_and_empty_result(self):
         with patch('search_index._cache_path', side_effect=PermissionError('restricted')):
             fallback = self.search(term='term without a record')

@@ -376,13 +376,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     index_states.append('unsupported-mode');more_flags.append(False);index_outcomes.append('incomplete')
                 else:
                     query_args.update(query=discovery_query,mode='auto' if mode=='hybrid' else mode)
-                    fetch_count=min(MAX_PAGE,offset+page_size+1)
                     discovery_rows=[];discovery_offset=0;discovery_states=[]
-                    while discovery_offset < fetch_count and not stopped():
-                        chunk_size=min(100,fetch_count-discovery_offset)
+                    while discovery_offset < per_source and not stopped():
+                        chunk_size=min(100,per_source-discovery_offset)
                         try:
                             chunk,chunk_state=search_discoveries(db,{**query_args,'page_size':chunk_size,
-                                'offset':discovery_offset},deadline)
+                                'offset':discovery_offset},deadline,catalog_order=True)
                         except ValueError as error:
                             chunk=[]
                             chunk_state=dict(index='unavailable',outcome='incomplete',count=0,has_more=False,
