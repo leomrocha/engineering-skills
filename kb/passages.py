@@ -3,10 +3,10 @@
 The output holds offsets, headings and SHA-256 digests. It holds no source text.
 
 Commands (JSON output):
-  terms FILE [--format F] [--min-count N] [--db DB] [--document DOC] [--map MAP]
+  terms FILE [--format F] [--min-count N] [--max-words N] [--names] [--db DB] [--document DOC] [--map MAP]
       List candidate terms of FILE for named entity recognition. Method 'parser': HTML <dfn>, <dt> and <abbr title>
       elements, and RDF/XML labels (rdfs:label, skos:prefLabel, skos:altLabel). Method 'statistical': word
-      sequences of 1 to 4 words (one word only with a hyphen) that occur at least N times (default 3), with no
+      sequences of 1 to --max-words words (default 4, range 1 to 32, one word only with a hyphen) that occur at least N times (default 3), with no
       stop word at either end. Method 'japanese-ngram': overlapping 2-to-6-character Japanese-script candidates
       in spans tagged ja that occur at least N times. Candidates keep the language of their Docling span. This
       method does not segment Japanese text into lexical words. With --db, terms that are lexical forms of DB are left out.
@@ -21,7 +21,8 @@ Commands (JSON output):
       fragment), listing (true when the span of the term is front matter, a table of contents, an index or a
       reference list; the placement chooses such a span only when no other span holds the term).
       A bracket at either end of a term is removed only when it has no partner inside the term.
-      Order: noise last, parser first, then by spans and count.
+      --names adds capitalized name candidates, including single occurrences. Review name_candidate in context.
+      Standard error reports recognition limits. Order: noise last, parser first, then by spans and count.
       With --document, the output is {"candidates": [...]} for `ontology.py load`, with document_id and, with
       --map, the passage_id of the span.
   quote-check FILE --db DB --map MAP [--format F] [--heading REGEX] [--as-of DATE] [--document ID]
@@ -57,14 +58,16 @@ Commands (JSON output):
       lines of 1 or 2 characters, share of characters outside letters, digits, space and common punctuation,
       count of lines that end with a hyphen.
   find FILE --db DB --map MAP [--format F] [--heading REGEX] [--min-length N] [--domain D] [--first]
-            [--candidates REGEX] [--terms TERMS] [--language L] [--stop-forms FILE] [--resolve FILE] [--as-of DATE]
+            [--candidates REGEX] [--terms TERMS] [--language L] [--stop-forms FILE] [--auto-resolve] [--resolve FILE] [--as-of DATE]
       Pattern named entity recognition. Find each lexical form of DB in each span of FILE.
       MAP is a JSON object from span key, anchor or locator to passage ID. Spans without a passage are skipped.
       Only current meanings count.
       --stop-forms reads a JSON list of written forms that are not matched as known forms in this source (common
       words). --resolve reads a JSON object from written form to meaning ID; it resolves that form in this source.
       The output is a JSON object {"occurrences": [...]} for `ontology.py load`. Offsets are relative to the span.
-      A form with exactly one meaning gets that meaning ID. A form with several meanings gets the only meaning
+      Review each matched_text in context. candidate_meaning_ids lists lexical matches. Add meaning_id only to
+      individual occurrences that the context supports. --auto-resolve or --resolve FILE uses the legacy rules.
+      A form with exactly one meaning then gets that meaning ID. A form with several meanings gets the only meaning
       in domain D, else in the nearest ancestor of D that holds exactly one of them. When no meaning is in D or
       its ancestors, the meaning whose domain is nearest to D in the domain tree (fewest edges) resolves.
       Otherwise (two meanings in one domain, or a tie in distance) the occurrence stays without meaning.
@@ -543,7 +546,34 @@ def normalize(text):
     return ' '.join(text.casefold().split())
 
 
-def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=None, document=None):
+def _name_candidates(text, longest):
+    """Yield capitalized name candidates, including acronyms and intervening particles."""
+    word = re.compile(r"[^\W\d_][^\W_]*(?:[-’'][^\W_]+)*")
+    joiners = {'of', 'and', 'the', 'de', 'du', 'von', 'van', 'la'}
+    start = end = None
+    size = 0
+    for match in word.finditer(text):
+        token = match.group()
+        capital = token[0].isupper()
+        if start is not None and (size >= longest or not text[end:match.start()].isspace()
+                                  or '\n' in text[end:match.start()] or not (capital or token in joiners)):
+            yield start, text[start:last_capital]
+            start = None
+            size = 0
+        if start is None:
+            if not capital:
+                continue
+            start = match.start()
+        end = match.end()
+        if capital:
+            last_capital = end
+        size += 1
+    if start is not None:
+        yield start, text[start:last_capital]
+
+
+def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=None, document=None,
+          max_words=4, names=False):
     """Candidate terms of a file (see the module documentation).
 
     A form decision of db removes a term with the same normalized string and the same language, when the decision
@@ -589,7 +619,9 @@ def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=N
             for tag, lang, value in values:
                 if tag in LABELS:
                     add(value, lang or language, 'parser', span=by_anchor.get(about))
-    grams = _grams(text)
+    if not 1 <= max_words <= 32:
+        raise ValueError('max_words must be between 1 and 32')
+    grams = _grams(text, max_words)
     japanese_grams = _japanese_grams(text)
     listing = {n for n, span in enumerate(items) if is_listing(text[span['start']:span['end']], span['locator'])}
     term_stats = {}
@@ -622,6 +654,28 @@ def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=N
                 stat['offsets'].update(offset for _, offset in values)
                 stat['spans'].update(n for n, _ in values)
                 stat['count'] += len(values)
+    if names:
+        # Keep names as review candidates even when they occur only once. Never count the same
+        # occurrence twice when the statistical or markup pass already recorded the term.
+        name_spans = {}
+        for offset, value in _name_candidates(text, max_words):
+            n = bisect.bisect_right(starts, offset) - 1
+            if n < 0 or offset + len(value) > items[n]['end']:
+                continue
+            lang = items[n].get('language') or language or UNDETERMINED
+            key = (value.casefold(), lang)
+            candidate = found.get(key)
+            if candidate is None or candidate['method'] == 'pattern':
+                candidate = add(value, lang, 'pattern')
+                if candidate:
+                    if candidate['ordinal'] is None:
+                        place(candidate, n)
+                    name_spans.setdefault(key, set()).add(n)
+                    candidate['spans'] = len(name_spans[key])
+            if candidate:
+                candidate['name_candidate'] = True
+                if candidate['method'] == 'statistical':
+                    candidate['term'] = value
     alone = _alone(grams, min_count)
     for item in found.values():
         stat = term_stats.get((item['term'].casefold(), item['language']))
@@ -1108,7 +1162,7 @@ def resolve(meanings, chain, parents=None):
 
 
 def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, first=False, candidates=None,
-         candidate_terms=(), language=UNDETERMINED, stop_forms=(), resolutions=None, as_of=None):
+         candidate_terms=(), language=UNDETERMINED, stop_forms=(), resolutions=None, as_of=None, review=False):
     """Occurrences of the lexical forms of db in the mapped spans of path.
 
     domain: domain ID of the passages; it resolves a form with several meanings (see resolve).
@@ -1119,10 +1173,14 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
     with the method and language of the term.
     stop_forms: written forms that are not matched as known forms in this source (common words).
     resolutions: written form -> meaning ID; the meaning of that form in this source.
+    review: leave meaning_id absent and give candidate_meaning_ids for contextual review.
+    The Python API keeps automatic resolution for existing callers. The CLI defaults to review.
     as_of: only the meanings that are current at this date count (current_filter).
     A span without a passage in mapping gets no occurrence: the key unmapped_spans lists each such span that holds a
     match (key, locator, the written forms found), so the caller can give the span a passage or record open work.
     """
+    if review and resolutions:
+        raise ValueError('review requires per-occurrence decisions, not form-wide resolutions')
     text, items = spans(path, fmt, heading)
     index = _forms(db, min_length, as_of)
     for form in stop_forms:
@@ -1166,9 +1224,13 @@ def find(path, db, mapping, fmt=None, heading=None, min_length=3, domain=None, f
                 seen.add((written, lang))
                 record = dict(passage_id=passage, written_form=written, language=lang, start_offset=match.start(),
                               end_offset=match.end(), method=method)
-                meaning = resolutions.get(found.casefold()) or (resolve(meanings, chain, parents) if meanings else None)
-                if meaning:
-                    record['meaning_id'] = meaning
+                if review:
+                    record['candidate_meaning_ids'] = [ident for ident, _ in meanings]
+                    record['matched_text'] = found
+                else:
+                    meaning = resolutions.get(found.casefold()) or (resolve(meanings, chain, parents) if meanings else None)
+                    if meaning:
+                        record['meaning_id'] = meaning
                 out.append(record)
     return dict(occurrences=out, unmapped_spans=unmapped)
 
@@ -1197,6 +1259,10 @@ def main():
         if name == 'terms':
             command.add_argument('--min-count', type=int, help='default: key terms.min_count of kb/checks.json, '
                                                                'else 3')
+            command.add_argument('--max-words', type=int, default=4,
+                                 help='maximum words per statistical or name candidate (1 to 32, default 4)')
+            command.add_argument('--names', action='store_true',
+                                 help='also retain capitalized name candidates including singletons for review')
             command.add_argument('--db', type=Path)
             command.add_argument('--language', default=UNDETERMINED, metavar='TAG',
                                  help='language tag of the source text; default: und (section Language)')
@@ -1230,7 +1296,10 @@ def main():
             command.add_argument('--language', default=UNDETERMINED, metavar='TAG',
                                  help='language of a candidate term without language; default: und')
             command.add_argument('--stop-forms', type=Path, help='JSON list of forms not matched in this source')
-            command.add_argument('--resolve', type=Path, help='JSON object from written form to meaning ID')
+            command.add_argument('--auto-resolve', action='store_true',
+                                 help='use legacy automatic meaning assignment instead of contextual review')
+            command.add_argument('--resolve', type=Path,
+                                 help='legacy automatic assignment with form-wide overrides from a JSON object')
     a = parser.parse_args()
     use_checks(a.checks or kb_checks(getattr(a, 'db', None)))
     as_of = (a.as_of or checks_as_of()) if a.action == 'find' else None
@@ -1254,12 +1323,15 @@ def main():
                              values['min_share'], as_of, a.document)
         result['options'] = options
     elif a.action == 'terms':
+        extra = dict(max_words=a.max_words, names=a.names)
         if a.db:
             with _open_read(a.db) as db:
-                result = terms(a.file, a.format, values['min_count'], db, a.language, a.heading, a.document)
+                result = terms(a.file, a.format, values['min_count'], db, a.language, a.heading, a.document, **extra)
         else:
-            result = terms(a.file, a.format, values['min_count'], None, a.language, a.heading)
-        print(json.dumps(dict(options=options), sort_keys=True), file=sys.stderr)
+            result = terms(a.file, a.format, values['min_count'], None, a.language, a.heading, **extra)
+        coverage = dict(**extra, min_count=values['min_count'], japanese_max_characters=6,
+                        statistical_offset_limit_per_term=1000, exhaustive=False)
+        print(json.dumps(dict(options=options, scope=coverage)), file=sys.stderr)
         if a.document:
             result = candidates(result, a.document, json.loads(a.map.read_text()) if a.map else None)
     else:
@@ -1268,7 +1340,8 @@ def main():
         resolutions = json.loads(a.resolve.read_text()) if a.resolve else None
         with _open_read(a.db) as db:
             result = find(a.file, db, json.loads(a.map.read_text()), a.format, a.heading, a.min_length, a.domain,
-                          a.first, a.candidates, candidate_terms, a.language, stop_forms, resolutions, as_of)
+                          a.first, a.candidates, candidate_terms, a.language, stop_forms, resolutions, as_of,
+                          review=not (a.auto_resolve or a.resolve))
     print(json.dumps(result, indent=1, ensure_ascii=False))
 
 

@@ -77,6 +77,8 @@ CATALOG_TOOLS = {
        for name, (description, keys, required) in SCHEMAS.items()},
     **{name: ('Search '+name+' by literal substring in the selected KB.', 'kb term limit offset', 'kb') for name in SEARCH},
     'facts': ('Search stored fact terms and subject forms by literal substring.', 'kb term limit offset', 'kb'),
+    'meanings': ('Read ontology definitions, domains and citations by exact written form. '
+                 'Supply as_of (YYYY-MM-DD) to filter by validity.', 'kb term language as_of limit offset', 'kb term'),
     'private_records': ('Find project-authorized private records and their stored resource links.', 'kb term', 'kb'),
     'media_record': ('Read one reference-only media record, provenance and text segments.', 'kb id', 'kb id'),
     'discovery_record': ('Read source discovery metadata and bounded page or row evidence by source ID.',
@@ -112,6 +114,14 @@ def capabilities(db):
             raise ValueError('incomplete ontology schema')
         layers.append('ontology')
         ops.extend(('facts', 'passages', 'passage_source'))
+        if has_subject_forms(db) and 'kb_domain' in tables:
+            try:
+                # Earlier schemas can support facts while lacking definition or citation fields.
+                meanings(db, {'term': 'probe'}, probe=True)
+            except sqlite3.OperationalError:
+                pass
+            else:
+                ops.append('meanings')
     if {'resource_revision', 'snapshot_member', 'resource_snapshot'} & tables:
         if 'resource_revision' not in tables:
             raise ValueError('incomplete resource schema')
@@ -221,6 +231,53 @@ def statements_with_meanings(db, rows):
                 """,(item['meaning_id'],))]
                 row['ontology_meanings'].append(item)
     return rows
+
+
+def meanings(db, args, *, probe=False):
+    """One result per meaning, including historical records unless the caller supplies a date."""
+    term = args['term'].strip()
+    if not term:
+        raise ValueError('meanings requires a nonempty written form')
+    limit, offset = args.get('limit', 20), args.get('offset', 0)
+    if not 1 <= limit <= 100 or not 0 <= offset < 2**63:
+        raise ValueError('expected limit from 1 to 100 and a nonnegative offset')
+    filters = ['f.written_form = ? COLLATE NOCASE']
+    params = [term]
+    if 'language' in args:
+        filters.append('f.language = ? COLLATE NOCASE')
+        params.append(args['language'])
+    if 'as_of' in args:
+        from passages import current_filter
+        condition, dates = current_filter(db, args['as_of'])
+        if condition:
+            filters.append(condition)
+            params.extend(dates)
+    query = """
+        SELECT DISTINCT m.meaning_id, m.entity_id, m.domain_id, d.label AS domain,
+               COALESCE(json_extract(m.definitions,'$[0]."@value"'), m.definition) AS definition,
+               m.definitions, m.definition_kind, m.authority, m.valid_from, m.valid_until,
+               m.passage_id, c.edition_id, COALESCE(c.title,m.reference_title) AS source_title,
+               COALESCE(c.url,m.reference_uri) AS source_uri,
+               COALESCE(c.revision,m.reference_edition) AS source_edition,
+               COALESCE(c.passage_locator,m.reference_locator) AS source_locator
+        FROM kb_lexical_form f JOIN kb_meaning_form mf USING(form_id)
+        JOIN kb_meaning m USING(meaning_id) JOIN kb_domain d USING(domain_id)
+        LEFT JOIN passage_citation c ON c.passage_id=m.passage_id
+        WHERE """ + ' AND '.join(filters) + ' ORDER BY m.meaning_id LIMIT ? OFFSET ?'
+    forms = """SELECT f.written_form,f.language,mf.form_type FROM kb_meaning_form mf
+               JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?
+               ORDER BY f.language,f.written_form,mf.form_type"""
+    if probe:
+        db.execute(query, (*params, 0, 0))
+        db.execute(forms + ' LIMIT 0', ('',))
+        return
+    results = []
+    for row in db.execute(query, (*params, limit, offset)):
+        item = dict(row)
+        item['definitions'] = json.loads(item['definitions'])
+        item['forms'] = [dict(form) for form in db.execute(forms, (item['meaning_id'],))]
+        results.append(item)
+    return results
 
 
 def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None):
@@ -501,6 +558,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}
         db = databases[alias]
+        if name == 'meanings':
+            return {'kb': alias, 'result': meanings(db, params)}
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
