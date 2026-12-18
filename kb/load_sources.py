@@ -227,6 +227,32 @@ def _unsupported_errors(entry):
             for record, reason in extract.entry_errors(entry) if record is None]
 
 
+def _original_locations(root, manifest, entry, source_path):
+    import source_locations
+    if not entry or not entry.get('docling') or source_path.suffix.lower() not in source_locations.SUFFIXES:
+        return
+    out = root / manifest['out']
+    document = out / entry['docling']
+    data = source_locations.inventory(source_path, entry['id'], entry['source_sha256'],
+                                      json.loads(document.read_text(encoding='utf-8')))
+    span_path = out / 'spans' / (document.name + '.spans.json')
+    record = json.loads(span_path.read_text(encoding='utf-8'))
+    source_locations.attach_spans(data, record)
+    _batch_write(span_path, record)
+    target = out / 'spans' / 'source-locations.json'
+    _batch_write(target, data)
+    manifest['source_locations'] = dict(path=target.relative_to(root).as_posix(), sha256=acquire.sha256_file(target),
+                                        items=len(data['items']), gaps=len(data['gaps']))
+    if data['gaps']:
+        path = root / manifest['review']
+        review = json.loads(path.read_text(encoding='utf-8'))
+        gaps = review.setdefault('evidence_gaps', [])
+        gap = {'source_id': entry['id'], 'source_location_gaps': data['gaps']}
+        if gap not in gaps:
+            gaps.append(gap)
+            _batch_write(path, review)
+
+
 def _record_unsupported(root, manifest, entry):
     errors = _unsupported_errors(entry)
     if not errors:
@@ -373,6 +399,7 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     except (OSError, KeyError) as error:
         raise ValueError(f'source extraction has no complete span map: {error}') from error
     _record_unsupported(root, manifest, extracted)
+    _original_locations(root, manifest, extracted, source_path)
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
     manifest['prepared_source_sha256'] = source_digest
@@ -485,6 +512,17 @@ def inspect_batch(batch):
         result['extraction_errors'] = result['extraction_errors'] + _unsupported_errors(extracted)
     if pdf_entry:
         result['semantic_classification'] = 'unverified'
+    if 'source_locations' in manifest:
+        locations = out / 'spans' / 'source-locations.json'
+        if (locations.is_symlink() or not locations.is_file() or not locations.resolve().is_relative_to(root)
+                or acquire.sha256_file(locations) != manifest['source_locations']['sha256']):
+            raise ValueError('original source locations changed after preparation')
+        result['source_locations'] = manifest['source_locations']
+        if extracted.get('source_gaps'):
+            result['extraction_status'] = 'partial' if span_count else 'unavailable'
+            result['extraction_errors'] = result['extraction_errors'] + [
+                {'step': 'extract', 'source': extracted['id'], 'record': None, 'reason': gap}
+                for gap in extracted['source_gaps']]
     rejected_recovery = (pdf_progress or {}).get('recovery') or {}
     retry_state = manifest.get('pdf_recovery_retry') or {}
     if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
@@ -822,12 +860,31 @@ def _projection_rows(projection, source_id, source_path, source_sha256):
 
 
 def _validate_source_projection(records, root, manifest):
+    if 'source_locations' in manifest:
+        prefix = f"psg:{manifest['source_id']}:original-"
+        selection = records.get('source_projection')
+        keys = selection.get('location_keys', []) if isinstance(selection, dict) else []
+        if not isinstance(keys, list):
+            raise ValueError('location_keys must be a list')
+        selected = {prefix + key for key in keys if isinstance(key, str)}
+        for row in records.get('passages', []):
+            passage_id = row.get('passage_id')
+            if isinstance(passage_id, str) and passage_id.startswith(prefix) and passage_id not in selected:
+                raise ValueError(f'original passage lacks a current reviewed selection: {passage_id}')
     if 'source_projection' not in records:
         return []
     source_list = root / manifest['source_list']
     entries = acquire.read_source_list(source_list)
     entry = entries[0]
     source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    selection = records['source_projection']
+    if isinstance(selection, dict) and 'location_keys' in selection:
+        import source_locations
+        if 'source_locations' not in manifest or acquire.sha256_file(source_path) != manifest['source_sha256']:
+            raise ValueError('original location projection requires a matching prepared source')
+        # Regenerate candidate text from the source rather than trusting editable review artifacts.
+        original = source_locations.inventory(source_path, manifest['source_id'], manifest['source_sha256'], {})
+        return source_locations.reviewed_passages(original, selection)
     rows = _projection_rows(records['source_projection'], manifest['source_id'], source_path,
                             manifest['source_sha256'])
     return [{**row, 'section_id': 'sec:' + manifest['source_id']} for row in rows]
@@ -942,8 +999,6 @@ def mark_batch_ready(batch, media_root=None):
     projected = _validate_source_projection(records, root, manifest)
     before_projection_passages = len(records.get('passages', []))
     _ensure_projection_passages(records, projected)
-    if len(records.get('passages', [])) != before_projection_passages:
-        _batch_write(root / manifest['records'], records)
     _validate_record_shape(records)
     inspect_batch(root)
     out = root / manifest['out']
@@ -953,6 +1008,11 @@ def mark_batch_ready(batch, media_root=None):
         raise ValueError('batch extraction manifest must contain exactly the selected source ID')
     if any(error not in review.get('evidence_gaps', []) for error in _unsupported_errors(selected[0])):
         raise ValueError('unsupported extraction must stay in review.json before readiness')
+    if 'source_locations' in manifest:
+        original = json.loads((out / 'spans' / 'source-locations.json').read_text(encoding='utf-8'))
+        gap = {'source_id': manifest['source_id'], 'source_location_gaps': original['gaps']}
+        if original['gaps'] and gap not in review.get('evidence_gaps', []):
+            raise ValueError('source location gaps must stay in review.json before readiness')
     coverage = None
     if selected[0].get('pdf'):
         docling = selected[0].get('docling')
@@ -988,6 +1048,8 @@ def mark_batch_ready(batch, media_root=None):
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
                                            allowed_passages=available_passages, media_root=media_root)
     manifest['catalog_preflight'] = catalog_checks
+    if len(records.get('passages', [])) != before_projection_passages:
+        _batch_write(root / manifest['records'], records)
     manifest['artifact_sha256'] = {key: acquire.sha256_file(root / manifest[key])
                                    for key in ('records', 'media', 'review')}
     manifest['output_sha256'] = _batch_output_hashes(out, selected[0])
@@ -1183,12 +1245,14 @@ def write_spans(out, preserve_pdf_spans=False):
     maps_dir.mkdir(parents=True, exist_ok=True)
     index = {}
     for entry in source_texts(out):
-        digest, fmt, heading, cut, _ = cut_text(entry['path'])
+        digest, fmt, heading, cut, normalized = cut_text(entry['path'])
         if digest != entry['text_sha256']:
             raise ValueError(f"{entry['path']}: SHA-256 {digest} differs from manifest.json {entry['text_sha256']}")
         source = next((candidate for candidate in read_manifest(out)['files']
                        if candidate['id'] == entry['source']), {})
         pdf_source = bool(source.get('pdf'))
+        if not normalized.strip() and Path(source.get('file', '')).suffix.lower() in {'.tex', '.bbl'}:
+            cut = []
         if pdf_source:
             for item in cut:
                 if not item.get('physical_pages'):

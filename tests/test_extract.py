@@ -167,8 +167,8 @@ class ExtractTest(unittest.TestCase):
     def test_batch_unsupported_evidence_and_independent_text(self):
         import load_sources
         listing = self.tmp / "sources.jsonl"
-        acquire.write_source_list(listing, [dict(id=kind, path="paper." + kind) for kind in ("tex", "bbl", "txt")])
-        for kind in ("tex", "bbl", "txt"):
+        acquire.write_source_list(listing, [dict(id=kind, path="paper." + kind) for kind in ("java", "jsp", "txt")])
+        for kind in ("java", "jsp", "txt"):
             (self.tmp / ("paper." + kind)).write_text("A source sentence.")
             root = self.tmp / kind
             args = ("prepare-batch", "--source-list", listing, "--source-id", kind, "--out", root,

@@ -186,7 +186,7 @@ PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
 # Docling reads text documents, image documents and PDF files only. A structured source gets no DoclingDocument.
-DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf")
+DOCLING_SUFFIXES = (".html", ".htm", ".md", ".txt", ".pdf", ".tex", ".bbl")
 TEXT_SUFFIX = ".txt"  # suffix of a text document: text_document writes its DoclingDocument file
 TEXT_MIMETYPE = "text/plain"  # mimetype of the origin of the DoclingDocument of a text document
 LOCATOR_META = "source__locator"  # item meta key of the locator of an item (kb/passages.py LOCATOR_META)
@@ -1842,6 +1842,16 @@ def main(source_list, out_dir, extractions=None):
         elif src.suffix.lower() == ".pdf":
             entry["tools"] = {"pypdfium2": version("pypdfium2")}
             entry["pdf"] = pdf_record(src)
+        elif src.suffix.lower() in {".tex", ".bbl"}:
+            import tex_source
+            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
+            document, inventory = tex_source.extract(src, item["id"], digest)
+            document.save_as_json(target)
+            entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
+            entry["source_gaps"] = inventory["gaps"]
+            entry["docling"] = str(target.relative_to(out_dir))
+            entry["docling_sha256"] = sha256_file(target)
+            documents[item["id"]] = target
         elif src.suffix.lower() == TEXT_SUFFIX:
             target = out_dir / DOCLING_DIR / f"{item['id']}.json"
             text_document(src, item["id"], digest).save_as_json(target)
