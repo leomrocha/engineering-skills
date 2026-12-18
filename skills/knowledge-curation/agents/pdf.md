@@ -17,6 +17,8 @@ Terms:
 
 Read the PDF directly or use an OCR reader that is already available as an aid. Direct transcription and OCR-assisted reading use the same output format and `check_output` validation. Check OCR text and locations against the page image before submitting. OCR is optional.
 
+The checker reports structural defects. It leaves `semantic_classification` at `unverified`. Compare each label with the page image, including code, ordinary paragraphs and page footers. If you identify a classification error you cannot resolve, include the optional top-level field `"source_review_errors": ["texts[3] page 2: footer labelled code"]` with the actual item, page and reason. A coordinator can add this field before advancing a pending window. Preserve the original output before annotating it. The normal PDF advance retains the rejected output and sends `retry_defects` to the next attempt or routes the failed page to recovery. Check the corrected labels against the page before advancing again. Keep each other window intact.
+
 The coordinator gives you one JSON object, the window:
 
 - `source_id` (string), `sequence` (integer): copy into the output.
@@ -101,7 +103,7 @@ List of points `{"page": P, "description": "..."}`. One point per region that yo
 
 12. **Text item fields**
 
-- `text` (always present): the words of the page, with the lines joined and the hyphenated words joined.
+- `text` (always present): join lines. Keep semantic hyphens such as `state-operator` and `numeric-indifferent` even across a line break. Remove only a line-wrap hyphen when the source supports the unhyphenated spelling. When uncertain, keep the hyphen and report the join in `source_review_errors`. Count Unicode characters in the resulting `text` for `charspan`.
 - `orig` (always present): the characters as printed, with the line-end hyphens.
 - `level` (`section_header` only): `1` for "1 Introduction", `2` for "1.1 Scope", and so on.
 - `enumerated` and `marker` (`list_item` only): for example `true` and `"1."`, or `false` and `"-"`.

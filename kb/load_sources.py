@@ -218,6 +218,30 @@ def pdf_coverage(out, source_id):
             "deferred": _page_ranges(deferred), "pending": _page_ranges(pending)}
 
 
+def _unsupported_errors(entry):
+    """Derive the same file-level diagnostic as the extraction error log, including for prior batches."""
+    if not entry or entry.get('class') != 'unsupported':
+        return []
+    import extract
+    return [{'step': 'extract', 'source': entry['id'], 'record': record, 'reason': reason}
+            for record, reason in extract.entry_errors(entry) if record is None]
+
+
+def _record_unsupported(root, manifest, entry):
+    errors = _unsupported_errors(entry)
+    if not errors:
+        return
+    path = root / manifest['review']
+    review = json.loads(path.read_text(encoding='utf-8'))
+    gaps = review.setdefault('evidence_gaps', [])
+    for error in errors:
+        if error not in gaps:
+            gaps.append(error)
+    _batch_write(path, review)
+    # Keep the preparation phase available for metadata-only review.
+    manifest['extraction_status'] = 'unsupported'
+
+
 def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
     """Prepare one independently resumable source batch; never write to the source register or a KB database."""
     source_list = Path(source_list).resolve(strict=True)
@@ -300,7 +324,12 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
             current = extract.read_json(plan_path) if plan_path.is_file() else {}
             if current.get('page_ranges') != [[first, last]]:
                 raise ValueError('use extend-batch-pdf to widen a prepared PDF page selection')
-        return inspect_batch(root)
+        current_batch = inspect_batch(root)
+        if manifest['status'] == 'prepared' and current_batch.get('extraction_status') == 'unsupported':
+            entry = next(item for item in read_manifest(out_dir)['files'] if item['id'] == source_id)
+            _record_unsupported(root, manifest, entry)
+            _batch_write(manifest_path, manifest)
+        return current_batch
     import extract
     extraction_manifest = out_dir / 'manifest.json'
     if not extraction_manifest.exists() and original_extraction is not None and original_extraction.is_file():
@@ -343,6 +372,7 @@ def prepare_batch(source_list, source_id, out, kb_revision, pdf_pages=None):
         index = write_spans(out_dir)
     except (OSError, KeyError) as error:
         raise ValueError(f'source extraction has no complete span map: {error}') from error
+    _record_unsupported(root, manifest, extracted)
     manifest['status'] = 'prepared'
     manifest['phase'] = 'prepared'
     manifest['prepared_source_sha256'] = source_digest
@@ -450,6 +480,11 @@ def inspect_batch(batch):
             'catalog_preflight': {'status': catalog_status, **catalog_checks},
             'review': manifest['review'], 'extraction_errors': extraction_manifest.get('errors', []),
             'pdf_windows': pdf_windows, 'pdf_progress': pdf_progress, 'pdf_coverage': coverage}
+    if extracted.get('class') == 'unsupported':
+        result['extraction_status'] = 'unsupported'
+        result['extraction_errors'] = result['extraction_errors'] + _unsupported_errors(extracted)
+    if pdf_entry:
+        result['semantic_classification'] = 'unverified'
     rejected_recovery = (pdf_progress or {}).get('recovery') or {}
     retry_state = manifest.get('pdf_recovery_retry') or {}
     if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
@@ -916,6 +951,8 @@ def mark_batch_ready(batch, media_root=None):
     selected = [item for item in extraction_manifest.get('files', []) if item.get('id') == manifest['source_id']]
     if len(selected) != 1:
         raise ValueError('batch extraction manifest must contain exactly the selected source ID')
+    if any(error not in review.get('evidence_gaps', []) for error in _unsupported_errors(selected[0])):
+        raise ValueError('unsupported extraction must stay in review.json before readiness')
     coverage = None
     if selected[0].get('pdf'):
         docling = selected[0].get('docling')
@@ -1125,10 +1162,16 @@ def cut_text(path):
     for item in cut:
         first = text.count('\n', 0, item['start'])
         last = text.count('\n', 0, item['end']) - 1
-        out.append(dict(ordinal=item['ordinal'], level=item['level'], locator=item['locator'],
+        # Source preflight includes the historical locator in passage identity. Keep
+        # that field stable while exposing the exact physical locator separately.
+        locator = '(front matter)' if item['key'] == '(front matter)' else item['locator']
+        out.append(dict(ordinal=item['ordinal'], level=item['level'], locator=locator,
                         anchor=item['anchor'], key=item['key'], start=item['start'], end=item['end'],
                         norm_first_line=first + 1, norm_last_line=last + 1, page=item.get('page'),
                         span_sha256=item['span_sha256']))
+        for field in ('physical_pages', 'physical_locator', 'page_review'):
+            if field in item:
+                out[-1][field] = item[field]
     return acquire.sha256_file(path), 'docling', None, out, text
 
 
@@ -1146,6 +1189,10 @@ def write_spans(out, preserve_pdf_spans=False):
         source = next((candidate for candidate in read_manifest(out)['files']
                        if candidate['id'] == entry['source']), {})
         pdf_source = bool(source.get('pdf'))
+        if pdf_source:
+            for item in cut:
+                if not item.get('physical_pages'):
+                    item['page_review'] = 'no page provenance'
         page_scoped = bool(source.get('pdf_page_selection'))
         preserve_previous = page_scoped or (pdf_source and preserve_pdf_spans)
         selection_key = None

@@ -112,7 +112,9 @@ def prov(page, top=100):
 
 
 def text_item(text, page, label="text", top=100):
-    return {"label": label, "text": text, "orig": text, "prov": prov(page, top)}
+    provenance = prov(page, top)
+    provenance[0]["charspan"] = [0, len(text)]
+    return {"label": label, "text": text, "orig": text, "prov": provenance}
 
 
 def write_output(window, texts, end, tables=(), pictures=(), empty_pages=(), start="window", sequence_end=False):
@@ -154,6 +156,91 @@ class ExtractTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
+
+    def batch_command(self, *args):
+        import build
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(build.main(list(map(str, args))), 0)
+        return json.loads(out.getvalue())
+
+    def test_batch_unsupported_evidence_and_independent_text(self):
+        import load_sources
+        listing = self.tmp / "sources.jsonl"
+        acquire.write_source_list(listing, [dict(id=kind, path="paper." + kind) for kind in ("tex", "bbl", "txt")])
+        for kind in ("tex", "bbl", "txt"):
+            (self.tmp / ("paper." + kind)).write_text("A source sentence.")
+            root = self.tmp / kind
+            args = ("prepare-batch", "--source-list", listing, "--source-id", kind, "--out", root,
+                    "--kb-revision", "test")
+            result = self.batch_command(*args)
+            if kind == "txt":
+                self.assertGreater(result["span_count"], 0)
+                self.assertEqual(result["extraction_errors"], [])
+                continue
+            self.assertEqual(result["extraction_status"], "unsupported")
+            self.assertIn("." + kind, result["extraction_errors"][0]["reason"])
+            self.assertEqual(self.batch_command(*args), result)
+            path = root / "review.json"
+            review = json.loads(path.read_text())
+            self.assertEqual(review["evidence_gaps"], result["extraction_errors"])
+            review["evidence_gaps"] = []
+            path.write_text(json.dumps(review))
+            with self.assertRaisesRegex(ValueError, "unsupported extraction"):
+                load_sources.mark_batch_ready(root)
+            self.assertEqual(self.batch_command(*args), result)
+            self.assertEqual(json.loads(path.read_text())["evidence_gaps"], result["extraction_errors"])
+
+    def test_reported_semantic_error_retries_and_span_coverage(self):
+        listing = self.tmp / "sources.jsonl"
+        make_pdf(self.tmp / "paper.pdf", [(612, 792, "Source.") for _ in range(4)])
+        acquire.write_source_list(listing, [dict(id="paper", path="paper.pdf")])
+        root = self.tmp / "batch"
+        prepared = self.batch_command("prepare-batch", "--source-list", listing, "--source-id", "paper",
+                                      "--out", root, "--kb-revision", "test", "--pdf-pages", "2-4")
+        first = prepared["pdf_windows"][0]
+        self.assertEqual(first["semantic_classification"], "unverified")
+        text = text_item("Footer", 2, "code")
+        text["prov"][0]["charspan"] = [0, 7]
+        data = write_output(first, [text], {"page": 2, "text": "Footer"})
+        data["source_review_errors"] = ["texts[0] footer labelled code"]
+        original = Path(first["output"])
+        original.write_text(json.dumps(data))
+        before = original.read_bytes()
+        retry = self.batch_command("advance-batch-pdf", "--batch", root)["pdf_windows"][0]
+        self.assertIn("footer labelled code", str(retry["retry_defects"]))
+        self.assertIn("texts[0].prov[0].charspan", str(retry["retry_defects"]))
+        items = [text_item("Opening.", 2), text_item("Scope", 2, "section_header"),
+                 dict(text_item("state-operator", 3), orig="state-\noperator")]
+        write_output(retry, items, {"page": 3, "text": "state-operator"})
+        following = self.batch_command("advance-batch-pdf", "--batch", root)["pdf_windows"][0]
+        joined = dict(text_item("numericindifferent", 4), orig="numeric-\nindifferent")
+        write_output(following, [text_item("Continuation.", 3, top=150), joined],
+                     {"page": 4, "text": joined["text"]}, sequence_end=True)
+        done = self.batch_command("advance-batch-pdf", "--batch", root)
+        self.assertEqual(done["status"], "prepared")
+        self.assertEqual(done["semantic_classification"], "unverified")
+        self.assertEqual(original.read_bytes(), before)
+        spans = json.loads((root / "out/spans/paper.json.spans.json").read_text())["spans"]
+        self.assertEqual(spans[0]["physical_pages"], [2])
+        self.assertEqual(spans[0]["locator"], "(front matter)")
+        self.assertEqual(spans[0]["physical_locator"], "PDF physical page 2")
+        self.assertEqual(spans[1]["physical_pages"], [2, 3, 4])
+        self.assertEqual(done["extraction"]["pdf_gaps"]["hyphen_review"],
+                         [{"item": "#/texts/4", "pages": [4], "printed": "numeric-indifferent",
+                           "join": "numericindifferent"}])
+
+    def test_single_text_provenance_character_count_and_split_item(self):
+        valid = text_item("式𝑄", 1)
+        invalid = text_item("1 Introduction", 1, "section_header")
+        invalid["prov"][0]["charspan"] = [0, 15]
+        split = text_item("ab", 1)
+        split["prov"][0]["charspan"] = [0, 1]
+        split["prov"].append(dict(prov(2)[0], charspan=[1, 2]))
+        data = dict(texts=[valid, invalid, split], tables=[], pictures=[])
+        self.assertEqual(extract.check_items(data), ["texts[1].prov[0].charspan: expected [0, 14], got [0, 15]"])
+        split["prov"][1]["page_no"] = 1
+        self.assertIn("texts[2].prov: expected one entry per page", extract.check_items(data))
 
     def test_html_markdown_structured_and_unsupported(self):
         listing, out = make_sources(self.tmp, with_pdf=False)
@@ -410,6 +497,7 @@ class ExtractTest(unittest.TestCase):
                                     "window_file": str(out / "pdf" / "p" / "windows" / "000001-000004_p.pdf"),
                                     "output": str(out / "pdf" / "p" / "1-1-1.json"),
                                     "prompt": "skills/knowledge-curation/agents/pdf.md",
+                                    "semantic_classification": "unverified", "retry_defects": [],
                                     "sequence_end_page": None, "page_sizes": [[612.0, 792.0]] * 4,
                                     "page_boxes": [None] * 4}])
         write_pdf_state(out, self.tmp / "p.pdf", 10, 4, [{"title": "A", "level": 1, "page": 1},

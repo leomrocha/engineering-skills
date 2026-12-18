@@ -89,7 +89,7 @@ Give each item the meta key `pdf__window_file` with the file name of its recover
 
 12. **Text**
 
-Copy the words of the page. Invent no text. Add no summary, no correction and no translation. `orig` holds the characters as printed, with the line-end hyphens. `text` holds the joined lines and the joined hyphenated words.
+Copy the words of the page. Invent no text. Add no summary, no correction and no translation. `orig` holds the characters as printed, with the line-end hyphens. In `text`, join lines and keep semantic hyphens such as `state-operator`. Remove only a line-wrap hyphen when the source supports the unhyphenated spelling. Compare labels and joins with the page image. If uncertainty remains, retain the hyphen and report the item, page and reason in the optional top-level list of strings `source_review_errors`. The checker rejects that recovery for review. The coordinator retains the rejected file, corrects the working copy and uses `retry-batch-pdf-recovery`.
 
 
 13. **Labels**

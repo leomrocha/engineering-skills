@@ -2027,6 +2027,8 @@ def next_windows(out_dir, short_pdf_pages=SHORT_PDF_PAGES):
                             "start": shift_cursor(following["start"], 1 - first),
                             "window_file": str(folder / WINDOW_DIR / window_name(first, last, entry["file"])),
                             "output": str(output), "prompt": PDF_PROMPT,
+                            "semantic_classification": "unverified",
+                            "retry_defects": following.get("failed", {}).get("defects", []),
                             "sequence_end_page": part["end_page"] - first + 1 if part["end_page"] <= last else None,
                             "page_sizes": [list(size) for size in record["page_sizes"][first - 1:last]],
                             "page_boxes": record.get("page_boxes", [None] * len(record["page_sizes"]))[first - 1:last]})
@@ -2209,6 +2211,11 @@ def check_items(data):
     from docling_core.types.doc import PictureItem, TableItem
     from pydantic import ValidationError
     defects = []
+    reports = data.get("source_review_errors", [])
+    if not isinstance(reports, list) or not all(isinstance(issue, str) and issue.strip() for issue in reports):
+        defects.append("source_review_errors: expected a list of non-empty descriptions")
+    else:
+        defects.extend(f"source review: {issue}" for issue in reports)
     for kind in ITEM_LISTS:
         if not isinstance(data.get(kind), list):
             defects.append(f"{kind}: no list")
@@ -2238,6 +2245,16 @@ def check_items(data):
                 continue
             if not parsed.prov:
                 defects.append(f"{where}: no prov")
+            elif kind == "texts":
+                pages = {prov.page_no for prov in parsed.prov}
+                if len(pages) != len(parsed.prov):
+                    defects.append(f"{where}.prov: expected one entry per page")
+                if len(pages) == 1:
+                    expected = (0, len(item["text"]))
+                    for number, prov in enumerate(parsed.prov):
+                        if tuple(prov.charspan) != expected:
+                            defects.append(f"{where}.prov[{number}].charspan: expected {list(expected)}, "
+                                           f"got {list(prov.charspan)}")
             for key in ("captions", "references", "footnotes"):
                 for ref in getattr(parsed, key, None) or []:
                     match = re.fullmatch(r"#/texts/(\d+)", ref.cref)
@@ -2251,7 +2268,7 @@ def item_pages(item):
 
 
 def check_output(window):
-    """Defects of the agent output file of the window (kb/EXTRACT.md). An empty list means the output is valid.
+    """Structural defects and reported source errors. The checker cannot verify labels against the page image.
     (a) schema: the keys OUTPUT_KEYS, the values of source_id, sequence, start_page and end_page of the window, a
     producer, a boolean sequence_end, and items that validate with check_items. (b) continuity: start repeats the
     start cursor of the window; the end cursor page lies inside the window and on or after the start cursor page;
@@ -2354,7 +2371,7 @@ def record_result(window, defects):
         data = read_output(window)
         end = data["end"]
         state["accepted"].append({key: window[key] for key in ("output", "attempt", "start_page", "end_page")}
-                                 | {"start": following["start"], "end": end})
+                                 | {"start": following["start"], "end": end, "semantic_classification": "unverified"})
         if data["sequence_end"]:
             state.update(next=None, ended=True)
         else:
@@ -2770,6 +2787,17 @@ def ordered_items(data, heights):
     return order
 
 
+def hyphen_review(texts):
+    """Flag ambiguous joins without guessing whether the printed hyphen belongs to a compound."""
+    findings = []
+    for index, item in enumerate(texts):
+        for left, right in re.findall(r"(\w+)-[ \t]*\r?\n[ \t]*(\w+)", item.get("orig", "")):
+            if left + right in item.get("text", ""):
+                findings.append({"item": f"#/texts/{index}", "pages": sorted(item_pages(item)),
+                                 "printed": left + "-" + right, "join": left + right})
+    return findings
+
+
 def assemble(out_dir, source_id, source_list=None, extractions=None):
     """Join the accepted outputs of one PDF, in page order, without the items that stitch dropped, into one
     DoclingDocument. An accepted recovery output (check_recovery without defects) gives the items of each page that
@@ -2840,6 +2868,9 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
             "not_found": not_found,
             "unresolved_overlaps": [{key: o[key] for key in ("before", "after", "pages")} for o in data["overlaps"]
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
+    joins = hyphen_review(body["texts"])
+    if joins:
+        gaps["hyphen_review"] = joins
     entry.update(docling=str(target.relative_to(out_dir)), docling_sha256=sha256_file(target), pdf_gaps=gaps)
     write_json(out_dir / "manifest.json", manifest, 2)
     if source_list is not None and extractions is not None:

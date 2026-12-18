@@ -277,7 +277,7 @@ def _docling_items(source):
     return [(item, page) for page, _, item in items]
 
 
-def normalize_docling(source):
+def normalize_docling(source, *, coverage=None):
     """Return (text, heading marks) of a DoclingDocument JSON text. One line per item (a table gives one line per
     row, cells joined by ' | '). A title starts a span of level 1; a section header of Docling level L starts a span of level L + 1. A mark has level, anchor (the document
     item reference, for example '#/texts/12'), line, locator (the reference plus ' p.N' with the page N, when the
@@ -308,6 +308,12 @@ def normalize_docling(source):
             # A text item with a locator (a paragraph of a .txt file, kb/extract.py text_document) starts a span.
             marks.append(dict(level=1, anchor=item.self_ref, line=len(lines), page=page or None, locator=locator,
                               language=language))
+        if coverage is not None:
+            # Heading indices start at one. Index zero covers text before the first heading.
+            pages = coverage.setdefault(len(marks), set())
+            pages.update(prov.page_no for prov in item.prov)
+            if not item.prov:
+                pages.add(None)
         lines += body
     return '\n'.join(lines) + '\n', marks
 
@@ -327,10 +333,11 @@ def _spans(path, fmt=None, heading=None):
     """spans() plus, for each span, the index of its heading mark (0 = front matter)."""
     source = Path(path).read_text(encoding='utf-8', errors='replace')
     fmt = file_format(path, fmt)
+    coverage = {}
     if fmt == 'rdf':
         text, marks = normalize_rdf(source)
     elif fmt == 'docling':
-        text, marks = normalize_docling(source)
+        text, marks = normalize_docling(source, coverage=coverage)
     elif fmt == 'html':
         text, marks = normalize_html(source)
     elif fmt == 'markdown':
@@ -358,6 +365,17 @@ def _spans(path, fmt=None, heading=None):
                         start=start, end=end, span_sha256=hashlib.sha256(span.encode()).hexdigest()))
         if mark.get('page'):
             out[-1]['page'] = mark['page']
+        pages = coverage.get(i, set())
+        physical = sorted(pages - {None})
+        if physical:
+            # Keep the original heading page and key for existing selection-scoped IDs.
+            label = 'PDF physical page' if len(physical) == 1 else 'PDF physical pages'
+            out[-1]['physical_pages'] = physical
+            out[-1]['physical_locator'] = label + ' ' + ', '.join(map(str, physical))
+            if mark.get('front'):
+                out[-1]['locator'] = out[-1]['physical_locator']
+        if None in pages and (physical or mark.get('page')):
+            out[-1]['page_review'] = 'item without page provenance'
         if mark.get('language'):
             out[-1]['language'] = mark['language']
         bound_of.append(i)
