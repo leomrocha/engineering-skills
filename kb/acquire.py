@@ -4,8 +4,9 @@ The command downloads DOWNLOAD_URL to --path only when no file exists at --path.
 and no network call happens for it. Then the command adds or updates one entry of the source list --source-list
 (one JSON object per line, one line per source file). The entry holds: id, path, title, publisher, edition, url,
 download_url, licence, sha256, extraction. path is relative to the folder of the source list, or absolute. The
-command writes a relative path when the file and the source list lie inside the repository root, else an absolute
-path.
+bound launcher writes a relative path for a file and source list within the project and an absolute path
+for an external source. Supply --svn-revision NUMBER only for an authorized public svn:// file. The command
+uses the local svn client in noninteractive mode with an isolated configuration and no authentication cache.
 extraction is the location of the Docling extraction of the source (a DoclingDocument JSON file), relative to the
 folder of the source list, or null; kb/extract.py writes it (record_extractions), and this command keeps the value of
 an existing entry. The entry has the key id as identity: an entry with the same id is updated, an entry with another
@@ -51,7 +52,9 @@ from pathlib import Path, PurePosixPath
 import re
 import ssl
 import stat
+import subprocess
 import sys
+from threading import Timer
 import tarfile
 import tempfile
 import unicodedata
@@ -143,6 +146,57 @@ def acquire(url, save=None):
             Path(stream.name).unlink(missing_ok=True)
 
 
+def svn_download(url, revision, destination, expected_sha256=None):
+    """Fetch one public file at its operative and peg revision. Never publish partial bytes."""
+    if not destination.parent.is_dir():
+        raise ValueError('save directory missing')
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix='.acquire-') as work:
+        temporary = Path(work) / 'source'
+        args = ['svn', 'cat', '--non-interactive', '--no-auth-cache', '--config-dir', work,
+                '--config-option', 'config:auth:password-stores=', '--ignore-keywords',
+                '--revision', str(revision), '--', f'{url}@{revision}']
+        try:
+            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL,
+                                       env={'HOME': work, 'PATH': os.environ.get('PATH', os.defpath)})
+        except OSError as exc:
+            raise InvalidSource('cannot launch local svn client') from exc
+        with process:
+            timer = Timer(30, process.kill)
+            timer.start()
+            size = 0
+            try:
+                with temporary.open('xb') as stream:
+                    while chunk := process.stdout.read(65536):
+                        size += len(chunk)
+                        if size > LIMIT:
+                            raise InvalidSource('publication exceeds pilot limit')
+                        stream.write(chunk)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if process.wait():
+                    raise InvalidSource(f'svn cat failed (exit {process.returncode})')
+                if not size:
+                    raise InvalidSource('empty file')
+                if expected_sha256 and sha256_file(temporary) != expected_sha256:
+                    raise InvalidSource('SVN download differs from the recorded digest')
+                os.link(temporary, destination)
+            finally:
+                timer.cancel()
+                if process.poll() is None:
+                    process.kill()
+
+
+def check_svn_request(url, revision):
+    target = urllib.parse.urlsplit(url)
+    if (target.scheme != 'svn' or not target.hostname or '@' in target.netloc or not target.path.strip('/')
+            or target.query or target.fragment or any(c.isspace() or ord(c) < 32 for c in url)):
+        raise ValueError('expected a public svn:// file URL without credentials, query or fragment')
+    if type(revision) is not int or revision < 1:
+        raise ValueError('supply --svn-revision with a positive repository revision')
+
+
+SVN_FIELDS = ('svn_revision', 'svn_retrieved', 'acquisition_failures')
 ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'sha256',
                 'extraction')
 MARK_FIELDS = ('status', 'reason')  # keys of the invalid source mark; an entry holds them only with the mark
@@ -163,10 +217,10 @@ def language_tag(text):
 def entry_record(entry, *, preserve_unknown=False):
     """The acquisition fields of an entry, and optional opaque fields for an identical upsert."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
-    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS
+    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS
                    if entry.get(key) is not None})
     if preserve_unknown:
-        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS)
+        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS)
         record.update({key: value for key, value in entry.items() if key not in known})
     return record
 
@@ -308,6 +362,10 @@ def stored_path(destination, list_file):
     destination = Path(destination).absolute()
     list_dir = Path(list_file).absolute().parent
     stored = os.path.relpath(destination, list_dir)
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    if binding:
+        project = Path(binding).resolve().parent.parent
+        return stored if inside(destination, project) and inside(list_dir, project) else str(destination)
     if stored.startswith('..') and not (inside(destination, ROOT) and inside(list_dir, ROOT)):
         stored = str(destination)
     return stored
@@ -475,7 +533,7 @@ def unpack(archive):
 
 
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None):
+          licence=None, language=None, svn_revision=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
     values that the call gives; a value that the call omits stays as in the existing entry of the same id. language:
@@ -487,11 +545,26 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     language = language_tag(language) if language is not None else None
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
+    existing = {e['id']: e for e in read_source_list(list_file)}
+    old = existing.get(entry_id, {})
+    if svn_revision is not None or download_url.lower().startswith('svn:'):
+        check_svn_request(download_url, svn_revision)
+        if old.get('sha256') and (old.get('svn_revision'), old.get('download_url')) != (svn_revision, download_url):
+            raise ValueError('use a separate source ID and destination for another SVN revision or URL')
+        if not downloaded and not old.get('sha256'):
+            raise ValueError('existing file lacks a matching SVN retrieval record')
+    elif old.get('svn_revision') is not None:
+        raise ValueError('use a separate source ID for an alternative download')
     status = reason = digest = None
     if downloaded:
         try:
-            acquire(download_url, destination)
+            if svn_revision is None:
+                acquire(download_url, destination)
+            else:
+                svn_download(download_url, svn_revision, destination, old.get('sha256'))
         except InvalidSource as error:
+            if svn_revision and old.get('sha256'):
+                raise ValueError(f'SVN retry failed: {error}; retained the previous receipt') from error
             status, reason, downloaded = INVALID_SOURCE, str(error), False
     if status is None:
         try:
@@ -501,11 +574,23 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
                 digest = sha256_file(destination)
         except OSError as error:
             status, reason = INVALID_SOURCE, f'read failed: {error.strerror or error}'
+    if svn_revision and old.get('sha256') and digest != old['sha256']:
+        raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
     stored = stored_path(destination, list_file)
-    existing = {e['id']: e for e in read_source_list(list_file)}
-    old = existing.get(entry_id, {})
     given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language)
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
+    if svn_revision:
+        entry['svn_revision'] = svn_revision
+        if status is None:
+            entry['svn_retrieved'] = (datetime.datetime.now(datetime.timezone.utc).isoformat()
+                                      if downloaded else old.get('svn_retrieved'))
+        failures = list(old.get('acquisition_failures', []))
+        if old.get('status') == INVALID_SOURCE:
+            failure = {key: old[key] for key in ('download_url', 'svn_revision', 'reason') if key in old}
+            if failure not in failures:
+                failures.append(failure)
+        if failures:
+            entry['acquisition_failures'] = failures
     entry['extraction'] = old.get('extraction')
     for key, value in given.items():
         entry[key] = value if value is not None else old.get(key)
@@ -551,6 +636,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('download_url')
+    parser.add_argument('--svn-revision', type=int, help='public svn:// file at this positive revision')
     parser.add_argument('--path', type=Path, required=True, help='local file; downloaded only when it is missing')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE', help='JSON Lines source list')
     parser.add_argument('--id', required=True, help='identity of the entry in the source list')
@@ -564,7 +650,7 @@ def main(argv=None):
                              'language of the entry')
     args = parser.parse_args(argv)
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
-                   args.edition, args.url, args.licence, args.language)
+                   args.edition, args.url, args.licence, args.language, args.svn_revision)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     for item in result.get('refused', []):
         print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)
