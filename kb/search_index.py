@@ -330,9 +330,10 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
 def _open_index(source: sqlite3.Connection):
     filename=source.execute("PRAGMA database_list").fetchone()[2]
     if not filename or filename==":memory:": return None,'missing'
-    target=_cache_path(Path(filename))
-    if not target.is_file(): return None,'missing'
+    index=None
     try:
+        target=_cache_path(Path(filename))
+        if not target.is_file(): return None,'missing'
         index=sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=1)
         index.execute('PRAGMA query_only=ON')
         journal_mode=index.execute('PRAGMA journal_mode').fetchone()[0].casefold()
@@ -343,6 +344,7 @@ def _open_index(source: sqlite3.Connection):
             index.close();return None,'stale'
         return index,'ready'
     except (OSError,sqlite3.Error):
+        if index is not None: index.close()
         return None,'unavailable'
 
 

@@ -71,7 +71,7 @@ SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 CATALOG_TOOLS = {
     'list_kbs': ('List configured KB aliases, availability and supported tools.', '', ''),
     'search_kbs': ('Search local sources. Add page_size for indexed bounded search; omit it for exhaustive compatibility search.',
-                   'sources term access public_query dbpedia_resource page_size offset mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions from selected local sources.', 'sources term limit', 'term'),
     **{name: (description, 'kb '+keys, 'kb '+required)
        for name, (description, keys, required) in SCHEMAS.items()},
@@ -158,6 +158,12 @@ def passage_with_evidence(db, row):
     evidence = passage_evidence(db, row['passage_id'])
     if evidence:
         row['ingestion_outputs'] = evidence
+    digests = {item['raw_sha256'] for item in evidence if item.get('raw_sha256')}
+    if not digests and row.get('edition_id') and db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='acquisition_receipt'").fetchone():
+        digests.update(item[0] for item in db.execute(
+            'SELECT sha256 FROM acquisition_receipt WHERE edition_id=?', (row['edition_id'],)))
+    row['source_digest'] = next(iter(digests)) if len(digests) == 1 else None
     return row
 
 
@@ -470,7 +476,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None):
                 stack.enter_context(opening.pop_all())
             connections[alias] = db
             identities[identity] = alias
-            info.update(layers=layers, tools=ops)
+            info.update(layers=layers, tools=ops, _identity=identity)
         except OSError:
             info.update(error='cannot access designated KB file', tools=[])
         except (ValueError, sqlite3.Error) as exc:
@@ -607,6 +613,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 'WHERE record_id=? AND revision=? ORDER BY resource_id,resource_revision',
                 (record['record_id'],record['revision']))]
             return {'kb':alias,'result':record}
+        if name in {'facts', 'passages', 'passage_source'}:
+            from catalog_search import catalog_revision
+            revision, _ = catalog_revision(db, info)
+            result = read_records(db, name, params, alias=alias)
+            if catalog_revision(db, info)[0] != revision:
+                raise ValueError('catalog changed during query, retry the same operation')
+            return {'kb': alias, 'result': result, 'revision': revision, 'cache_identity': None,
+                    'query': {'tool': name, **{k:v for k,v in args.items() if not k.startswith('_')}}}
         result = resource_query(db, name, params) if name in SCHEMAS else read_records(db, name, params, alias=alias)
         return {'kb': alias, 'result': result}
     return dispatch

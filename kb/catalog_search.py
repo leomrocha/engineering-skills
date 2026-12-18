@@ -2,6 +2,8 @@
 from collections import deque
 from itertools import islice
 import json
+import hashlib
+from pathlib import Path
 import sqlite3
 import time
 import re
@@ -88,6 +90,72 @@ def resolve(key, databases, dispatch, records):
     return dispatch(databases,tool,args)['result']
 
 
+def _token(value):
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def _file_revision(path, expected=None):
+    stat = path.stat()
+    if expected is not None and (stat.st_dev, stat.st_ino) != expected:
+        raise ValueError('catalog file replaced, refresh list_kbs and restart the query')
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def catalog_revision(db, info, *, cache=False):
+    """Fingerprint file metadata and the WAL, without opening a persistent read transaction."""
+    try:
+        filename = db.execute('PRAGMA database_list').fetchone()[2]
+        if not filename:
+            return None, None
+        path = Path(filename)
+        source = _file_revision(path, info.get('_identity'))
+        try:
+            wal = _file_revision(Path(filename + '-wal'))
+        except FileNotFoundError:
+            wal = None
+    except (OSError, sqlite3.Error):
+        return None, None
+    revision = _token([source, wal])
+    identity = None
+    if cache:
+        from search_index import INDEX_VERSION, _cache_path
+        try:
+            identity = _token([INDEX_VERSION, _file_revision(_cache_path(path))])
+        except OSError:
+            pass
+    return revision, identity
+
+
+def _page_receipt(result, databases, catalog, args, before):
+    query = {key: value for key, value in args.items() if not key.startswith('_') and key not in ('snapshot', 'offset')}
+    versions = []
+    stable = result['outcome'] == 'complete'
+    for state in result['sources']:
+        alias = state['kb']
+        revision, identity = before.get(alias, (None, None))
+        indexed = state.pop('_used_sidecar', False)
+        if alias in databases:
+            try:
+                after, current_cache = catalog_revision(databases[alias], catalog.get(alias, {}), cache=indexed)
+            except ValueError:
+                after = current_cache = None
+            if revision != after or (indexed and identity != current_cache):
+                state.update(outcome='incomplete', reason='source or cache changed during search, restart at offset 0')
+                result['outcome'] = 'incomplete'
+                revision = identity = None
+        state.update(revision=revision, cache_identity=identity if indexed else None)
+        if revision is None or (indexed and identity is None):
+            stable = False
+        versions.append((alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause')))
+    snapshot = _token([query, versions]) if stable and versions else None
+    if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
+        raise ValueError('search snapshot mismatch or unavailable, restart at offset 0 without snapshot')
+    result['page']['snapshot'] = snapshot
+    result['query'] = {**query, 'offset': result['page']['offset']}
+    return result
+
+
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     """Search the selected sources, or every catalog source and provider when the request names no source.
 
@@ -101,7 +169,21 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         return deadline[0] is not None and time.monotonic() > deadline[0]
 
     if 'page_size' in args:
-        return search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        selected = args.get('sources') or list(catalog)
+        before = {}
+        for alias in selected:
+            if alias not in databases:
+                continue
+            try:
+                before[alias] = catalog_revision(databases[alias], catalog.get(alias, {}), cache=True)
+            except ValueError as exc:
+                # A reader still refers to the previous file. Keep independent aliases available.
+                databases = {name: db for name, db in databases.items() if name != alias}
+                catalog = {**catalog, alias: {'error': str(exc)}}
+        result = search_bounded(databases,catalog,args,dispatch,records,providers,observe)
+        return _page_receipt(result, databases, catalog, args, before)
+    if 'snapshot' in args:
+        raise ValueError('search snapshot requires page_size')
     if args.get('annotation_filters'):
         raise ValueError('structured annotation filters require page_size')
     if args.get('mode') in {'semantic','hybrid'}:
@@ -224,8 +306,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     cancel_event=args.get('_cancel_event')
     def stopped():
         return time.monotonic()>=deadline or (cancel_event is not None and cancel_event.is_set())
+    used_sidecar = set()
     def indexed_with_fallback(db,alias,local_args):
         rows,index_state=indexed_search(db,alias,local_args,deadline)
+        if index_state.get('index') == 'ready':
+            used_sidecar.add(alias)
         if index_state.get('index') not in {'ready','cancelled','deadline-exceeded'}:
             cause=index_state.get('index','unavailable')
             if local_args.get('annotation_filters'):
@@ -430,7 +515,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 state['reason']=f'search index is {causes}; bounded read-only fallback used'
                 if fallback_reasons:
                     state['fallback_reason']='; '.join(dict.fromkeys(fallback_reasons))
-            state.update(access='local',attempted=True,queried=True,match_count=len(rows))
+            state.update(access='local',attempted=True,queried=True,match_count=len(rows), _used_sidecar=alias in used_sidecar)
             state['outcome']='incomplete' if state.get('outcome') in ('incomplete','timed_out') else 'complete_with_results' if rows else 'complete_no_match'
             states.append(state)
             rows.sort(key=lambda row:(row['score'],row['kind'],str(row['id']),row.get('revision') or 0))
