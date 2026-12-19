@@ -1095,7 +1095,164 @@ def preflight_batch_source(db, out, entries):
                     raise ValueError(f"passage {span['passage_id']} conflicts with stored source evidence")
 
 
-def import_batch(batch, db_path, kb_revision, media_root=None):
+def _review_records(manifest, review, entry):
+    """Retain the review digest and each source-local finding, including repeated declarations."""
+    review_hash = manifest['artifact_sha256']['review']
+    source = manifest['source_id']
+    edition = 'ed:' + source
+    gaps = []
+    for position, finding in enumerate(review.get('evidence_gaps', [])):
+        fields = finding if isinstance(finding, dict) else {}
+        if fields.get('source_id', source) != source or fields.get('source_sha256', manifest['source_sha256']) != manifest['source_sha256']:
+            raise ValueError('review gap source or digest differs from the batch')
+        locator = fields.get('source_locator', fields.get('locator', fields.get('page')))
+        if locator is not None and not isinstance(locator, str):
+            locator = _canonical_json(locator)
+        gaps.append(dict(gap_key=ontology.identity('gap', source, manifest['source_sha256'], review_hash, str(position)),
+                         edition_id=edition, source_id=source, source_sha256=manifest['source_sha256'],
+                         review_sha256=review_hash, ordinal=position, gap_id=fields.get('gap_id'),
+                         locator=locator, finding_json=_canonical_json(finding)))
+    rights = {key: entry[key] for key in ('licence', 'license', 'rights', 'rights_notice', 'rights_locator',
+                                         'rights_notice_locator', 'license_url') if entry.get(key)}
+    acquisition = {key: entry[key] for key in ('url', 'download_url', 'retrieved', 'retrieved_at', 'bytes',
+                                               'media_type', 'status', 'acquisition', 'acquisition_gap',
+                                               'acquisition_receipt') if entry.get(key) is not None}
+    evidence = dict(edition_id=edition, source_sha256=manifest['source_sha256'],
+                    registration_sha256=manifest['source_register_sha256'],
+                    language=entry.get('language') or review.get('language_tags', {}).get(source) or 'und',
+                    rights_json=_canonical_json(rights or {'status': 'unknown'}),
+                    acquisition_json=_canonical_json(acquisition or {'status': 'unknown'}))
+    return dict(review_gaps=gaps, edition_evidence=[evidence])
+
+
+def _target_key(manifest, db_path):
+    path = db_path.resolve()
+    identity = [str(path)]
+    if path.exists():
+        stat = path.stat()
+        identity.extend([stat.st_dev, stat.st_ino])
+    evidence = {k: manifest.get(k) for k in ('source_id', 'source_sha256', 'source_register_sha256',
+                                             'edition', 'output_sha256', 'artifact_sha256', 'kb_revision')}
+    return hashlib.sha256(_canonical_json([identity, evidence]).encode()).hexdigest()
+
+
+def _contributions(db, phase, source, spans, section, data, media, media_root):
+    """Enumerate the reviewed batch only. Do not compare other rows in the destination."""
+    yield 'source_document', ('doc:' + source,)
+    yield 'document_edition', ('ed:' + source,)
+    if section:
+        yield 'document_section', ('sec:' + source,)
+    for pid in spans:
+        yield 'src_source_passage', (pid,)
+    if phase == 'source-loaded':
+        return
+    for field, table, keys in (
+            ('passages', 'src_source_passage', ('passage_id',)),
+            ('domains', 'kb_domain', ('domain_id',)),
+            ('entities', 'kb_entity', ('entity_id',)),
+            ('meanings', 'kb_meaning', ('meaning_id',)),
+            ('extractions', 'src_extraction_record', ('edition_id', 'tool', 'arguments')),
+            ('edition_watch', 'src_edition_watch', ('document_id',)),
+            ('edition_evidence', 'src_edition_evidence', ('edition_id', 'registration_sha256')),
+            ('review_gaps', 'src_review_gap', ('gap_key',))):
+        for row in data.get(field, []):
+            yield table, tuple(row[key] for key in keys)
+    for prefix in data.get('namespaces', {}):
+        yield 'kb_namespace', (prefix,)
+    for row in data.get('forms', []):
+        fid = ontology.form_id(row['written_form'], row['language'])
+        yield 'kb_lexical_form', (fid,)
+        yield 'kb_meaning_form', (row['meaning_id'], fid, row['form_type'])
+    for row in data.get('occurrences', []):
+        fid = ontology.form_id(row['written_form'], row['language'])
+        oid = row.get('occurrence_id') or ontology.identity('occ', row['passage_id'], fid, row.get('start_offset'))
+        yield 'kb_lexical_form', (fid,)
+        yield 'src_entity_occurrence', (oid,)
+        if row.get('candidate_meaning_ids') is not None:
+            yield 'src_occurrence_review', (oid,)
+    corrections = (ontology._literal_correction_index(db) if data.get('facts') and
+                   ontology._columns(db, 'hist_record_withdrawal') else {})
+    for row in data.get('facts', []):
+        terms = (*row['triple'], row.get('object_kind', 'entity'), row.get('datatype'), row.get('language'))
+        # A reviewed literal correction retains the original identifier.
+        ids = corrections.get(terms, set())
+        if len(ids) > 1:
+            raise ValueError('target_invalid: a fact matches multiple correction histories')
+        yield 'kb_fact', (next(iter(ids)) if ids else ontology.reasoning.fact_id(*terms),)
+    for rule in data.get('rules', []):
+        row = ontology.reasoning.rule_record(rule)
+        key = row['rule_id'], row['version']
+        yield 'kb_inference_rule', key
+        for index, _ in enumerate(row.get('exceptions', [])):
+            yield 'kb_rule_exception', (*key, index)
+    for row in data.get('decisions', []):
+        yield 'tmp_build_form_decision', ontology.decision_key(row)
+    for row in data.get('decision_reviews', []):
+        yield 'tmp_build_decision_review', (*ontology.decision_key(row), row['reviewer'])
+    for row in data.get('candidates', []):
+        term = ontology.normalize(row.get('term') or row['normalized'])
+        yield 'tmp_build_term_candidate', (row['document_id'], term, row.get('language', ontology.UNDETERMINED))
+    if phase == 'complete':
+        import media_reference
+        for item in media:
+            row = media_reference.normalize(item, media_root)
+            yield 'media_reference', (row['media_reference_id'],)
+            for segment in row['segments']:
+                yield 'media_segment', (segment['segment_id'],)
+
+
+def _verify_contributions(db, phase, inputs, saved=None, restore_missing=False):
+    """Check all saved contributions before any replay. A conflict always prevents restoration."""
+    if phase not in ('source-loaded', 'records-loaded', 'complete'):
+        raise ValueError('target_invalid: unknown saved import phase')
+    queries, hashes, missing = {}, {}, []
+    for table, key in _contributions(db, phase, *inputs):
+        source_span = table == 'src_source_passage' and key[0] in inputs[1]
+        query_key = table, source_span
+        if query_key not in queries:
+            keys = ontology._primary_key(db, table)
+            columns = ontology._columns(db, table)
+            # Later review can resolve gaps and enrich extracted passages.
+            if table == 'src_review_gap' and 'resolution' in columns:
+                columns.remove('resolution')
+            if source_span:
+                columns = ['passage_id', 'section_id', 'ordinal', 'locator', 'span_sha256']
+            queries[query_key] = ('SELECT ' + ','.join(columns) + ' FROM ' + table + ' WHERE ' +
+                              ' AND '.join(k + '=?' for k in keys)) if keys else None
+        row = db.execute(queries[query_key], key).fetchone() if queries[query_key] else None
+        ident = hashlib.sha256(_canonical_json([table, key]).encode()).hexdigest()
+        if row is None:
+            missing.append(table)
+            continue
+        hashes[ident] = hashlib.sha256(_canonical_json(list(row)).encode()).hexdigest()
+        if saved is not None and saved.get(ident) != hashes[ident]:
+            raise ValueError(f'target_invalid: {phase} contribution in {table} conflicts with stored metadata')
+    if missing and not restore_missing:
+        names = ', '.join(sorted(set(missing)))
+        raise ValueError(f'target_missing: {phase} lacks {names}. Use --restore-missing to restore absent rows.')
+    return None if missing else hashes
+
+
+def _save_import_phase(root, manifest, target, destination, db, inputs):
+    hashes = _verify_contributions(db, manifest['phase'], inputs)
+    manifest.setdefault('import_paths', {})[destination] = target
+    manifest.setdefault('import_targets', {})[target] = {
+        'phase': manifest['phase'], 'status': manifest['status'], 'contributions': hashes}
+    _batch_write(root / 'batch.json', manifest)
+
+
+def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
+    """Serialize shared manifest progress even when destinations use separate writer locks."""
+    root = _batch_root(batch)
+    fd = os.open(root / 'import.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
+    finally:
+        os.close(fd)
+
+
+def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
     """Import one reviewed batch sequentially. Each committed phase resumes idempotently after interruption."""
     root = _batch_root(batch)
     manifest = _batch_manifest(root)
@@ -1103,7 +1260,7 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
         raise ValueError('batch must pass read-only review and be marked ready before import')
     if kb_revision != manifest.get('kb_revision'):
         raise ValueError('coordinator KB revision does not match the batch provenance')
-    db_path = Path(db_path).absolute()
+    db_path = Path(db_path).resolve()
     lock_path = Path(str(db_path) + '.source-batch.lock')
     lock_fd = os.open(lock_path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     try:
@@ -1121,46 +1278,72 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
         inspect_batch(root)
         projected = _validate_source_projection(records, root, manifest)
         _ensure_projection_passages(records, projected)
-        db = ontology.open_db(db_path, 'load')
+        target = _target_key(manifest, db_path)
+        destination = hashlib.sha256(str(db_path).encode()).hexdigest()
+        previous = manifest.get('import_paths', {}).get(destination, target)
+        state = manifest.get('import_targets', {}).get(previous, {})
+        manifest['phase'] = state.get('phase', 'prepared')
+        manifest['status'] = state.get('status', 'ready')
+        review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
+        provenance = _review_records(manifest, review, entries[0])
+        ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
+        ontology_records.update(provenance)
+        try:
+            db = ontology.open_db(db_path, 'load')
+        except ValueError as error:
+            if state and not db_path.exists():
+                raise ValueError('target_missing: initialize the destination before restoring this batch') from error
+            raise
         try:
             with db:
                 db.execute('BEGIN IMMEDIATE')
+                if state and not ontology._columns(db, 'source_document'):
+                    raise ValueError('target_missing: initialize the destination before restoring this batch')
                 extracted = next(item for item in read_manifest(out)['files'] if item['id'] == entries[0]['id'])
                 coverage = pdf_coverage(out, entries[0]['id']) if extracted.get('pdf') else None
                 span_rows = _batch_span_rows(out, entries[0]['id'])
+                media_rows = _read_media_rows(root / manifest['media'])
+                section = records.get('source_projection') or any(
+                    text['source'] == entries[0]['id'] for text in source_texts(out))
+                inputs = (entries[0]['id'], span_rows, section, ontology_records, media_rows, media_root)
+                if state:
+                    saved = state.get('contributions')
+                    if not saved and not restore_missing:
+                        raise ValueError('target_invalid: legacy receipt lacks contribution hashes. '
+                                         'Use --restore-missing to reapply the reviewed batch.')
+                    receipt = _verify_contributions(db, manifest['phase'], inputs, saved, restore_missing)
+                    if receipt is None or not saved:
+                        manifest.update(phase='prepared', status='ready')
                 manual_passages = _validate_manual_passages(records, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
                 _validate_batch_records(records, db, entries[0]['id'], planned_passages)
-                media_rows = _read_media_rows(root / manifest['media'])
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
-                load(db, out, entries)
-                if records.get('source_projection'):
-                    insert(db, 'document_section', ('sec:' + entries[0]['id'], 'ed:' + entries[0]['id'],
-                                                     'whole document'))
+                if manifest['phase'] == 'prepared':
+                    load(db, out, entries)
+                    if records.get('source_projection'):
+                        insert(db, 'document_section', ('sec:' + entries[0]['id'], 'ed:' + entries[0]['id'],
+                                                         'whole document'))
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('source batch violates foreign keys')
             if manifest['phase'] in ('prepared', 'ready'):
                 manifest['phase'] = 'source-loaded'
                 manifest['status'] = 'importing'
-                _batch_write(root / 'batch.json', manifest)
+                _save_import_phase(root, manifest, target, destination, db, inputs)
             if manifest['phase'] == 'source-loaded':
                 db.write_mode = None
-                review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
                 source_language = entries[0].get('language') or review.get('language_tags', {}).get(entries[0]['id']) or 'und'
                 sources = {'ed:' + entries[0]['id']: source_language}
-                ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
                 ontology.load(db, ontology_records, sources=sources)
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('ontology records violate foreign keys')
                 manifest['phase'] = 'records-loaded'
-                _batch_write(root / 'batch.json', manifest)
+                _save_import_phase(root, manifest, target, destination, db, inputs)
             if manifest['phase'] == 'records-loaded':
                 import media_reference
-                rows = [json.loads(line) for line in (root / manifest['media']).read_text(encoding='utf-8').splitlines() if line.strip()]
                 with db:
                     db.execute('BEGIN IMMEDIATE')
-                    for media in rows:
+                    for media in media_rows:
                         if media.get('passage_id') and not db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
                                                                        (media['passage_id'],)).fetchone():
                             raise ValueError(f"media reference passage {media['passage_id']} is not present in the KB")
@@ -1169,8 +1352,11 @@ def import_batch(batch, db_path, kb_revision, media_root=None):
                         raise ValueError('media references violate foreign keys')
                 manifest['phase'] = 'complete'
                 manifest['status'] = 'complete'
-                _batch_write(root / 'batch.json', manifest)
-            return inspect_batch(root)
+                _save_import_phase(root, manifest, target, destination, db, inputs)
+            result = inspect_batch(root)
+            result.update(status=manifest['status'], phase=manifest['phase'], import_target=target,
+                          review_gap_count=len(provenance['review_gaps']))
+            return result
         finally:
             db.close()
     finally:

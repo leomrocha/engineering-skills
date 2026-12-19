@@ -128,36 +128,51 @@ const agent = async (prompt, opts) => {
   if (l.startsWith('report-')) return { changed: true, not_done: '', note: '', error: '' }
   return null
 }
-const run = new Function('agent', 'parallel', 'log', 'phase', 'args', `return (async () => { ${src} })()`)
-run(agent, async (fs) => Promise.all(fs.map(f => f())), () => {}, () => {}, JSON.parse(process.argv[3]))
+const dispatch = async request => {
+  if (request.task !== 'improvement' || !request.deployment) throw new Error('implicit call')
+  const result = await agent(request.input.prompt, {label: request.input.label, model: request.deployment})
+  return {status: 'RESULT', attempt_id:'fixture', request_id: request.request_id, actual_model:'UNKNOWN',
+          deployment: request.deployment, result}
+}
+const run = new Function('engSkDispatch', 'parallel', 'log', 'phase', 'args', `return (async () => { ${src} })()`)
+run(process.argv[4] === 'off' ? undefined : dispatch, async (fs) => Promise.all(fs.map(f => f())), () => {}, () => {}, JSON.parse(process.argv[3]))
   .then(result => console.log(JSON.stringify({ result, seen })))
 '''
 
-    def run_script(self, args):
+    deployments = {f'level-{i}': f'dep-{i}' for i in range(1, 5)}
+
+    def run_script(self, args, bridge='on'):
         with tempfile.TemporaryDirectory() as folder:
             stub = Path(folder) / 'stub.js'
             stub.write_text(self.STUB, encoding='utf-8')
-            done = subprocess.run(['node', str(stub), str(TOOLS / 'workflow.js'), json.dumps(args)],
+            done = subprocess.run(['node', str(stub), str(TOOLS / 'workflow.js'), json.dumps(args), bridge],
                                   capture_output=True, text=True, cwd=ROOT)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
-    def test_defaults_give_one_round_over_9_targets_with_the_tools_and_work_folder(self):
-        out = self.run_script({})
+    def test_no_session_model_fallback(self):
+        for args, bridge in [({}, 'on'), ({'agents': self.deployments}, 'off'),
+                             ({'agents': {'level-2': 'dep'}}, 'on')]:
+            out = self.run_script(args, bridge)
+            self.assertEqual(out['result']['status'], 'BLOCKED')
+            self.assertEqual(out['seen'], [])
+
+    def test_one_round_over_9_targets_with_the_tools_and_work_folder(self):
+        out = self.run_script({'agents': self.deployments})
         self.assertEqual(sorted(out['result']['order']), list(range(9)))
         self.assertEqual(out['result']['failures'], 0)
         commands = '\n'.join(prompt for _, _, prompt in out['seen'])
         self.assertIn('tools/improvement-loop/targets.py check tools/improvement-loop/targets.json', commands)
         self.assertIn('tools/improvement-loop/clean_rounds.py 1 --keep 3', commands)
         self.assertIn('tmp/improvement-loop/rounds/round-1/', commands)
-        self.assertEqual({model for _, model, _ in out['seen']}, {None})
+        self.assertEqual({model for _, model, _ in out['seen']}, set(self.deployments.values()))
 
     def test_agents_argument_maps_roles_to_models(self):
-        out = self.run_script({'round': 2, 'agents': {'level-4': 'model-a', 'level-1': 'model-b'}})
+        out = self.run_script({'round': 2, 'agents': {**self.deployments, 'level-4': 'model-a', 'level-1': 'model-b'}})
         models = {label.split('-')[0]: model for label, model, _ in out['seen']}
         self.assertEqual(models['manager'], 'model-a')
         self.assertEqual(models['git'], 'model-b')
-        self.assertIsNone(models['runner'])
+        self.assertEqual(models['runner'], 'dep-3')
 
 
 class MapsStepTest(unittest.TestCase):

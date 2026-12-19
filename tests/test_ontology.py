@@ -49,6 +49,8 @@ def facts(*triples):
     out = []
     for t in triples:
         out.append(dict(triple=list(t[:3]), object_kind=t[3] if len(t) > 3 else 'entity', passage_id='psg:TEST-OD101-S3'))
+        if len(t) == 5:
+            out[-1]['datatype'] = t[4]
     return out
 
 
@@ -110,9 +112,9 @@ RULE_CASES = [
      ('ex:u', 'ex:p', 'ex:v')),
     ('cls-hv2', [('ex:R', 'owl:hasValue', 'ex:v'), ('ex:R', 'owl:onProperty', 'ex:p'), ('ex:u', 'ex:p', 'ex:v')],
      ('ex:u', 'rdf:type', 'ex:R')),
-    ('cls-maxc1', [('ex:R', 'owl:maxCardinality', '0', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxc1', [('ex:R', 'owl:maxCardinality', '0', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                    ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v')], ('ex:u', V, 'owl2rl:cls-maxc1', 'literal')),
-    ('cls-maxc2', [('ex:R', 'owl:maxCardinality', '1', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxc2', [('ex:R', 'owl:maxCardinality', '1', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                    ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:u', 'ex:p', 'ex:w')],
      ('ex:v', 'owl:sameAs', 'ex:w')),
     ('cax-sco', [('ex:A', 'rdfs:subClassOf', 'ex:B'), ('ex:x', 'rdf:type', 'ex:A')], ('ex:x', 'rdf:type', 'ex:B')),
@@ -156,16 +158,16 @@ RULE_CASES = [
                  ('ex:x', 'ex:q', 'k1', 'literal'), ('ex:y', 'ex:q', 'k1', 'literal')], ('ex:x', 'owl:sameAs', 'ex:y')),
     ('prp-npa2', [('ex:n', 'owl:sourceIndividual', 'ex:a'), ('ex:n', 'owl:assertionProperty', 'ex:p'),
                   ('ex:n', 'owl:targetValue', '5', 'literal'), ('ex:a', 'ex:p', '5', 'literal')], ('ex:n', V, 'owl2rl:prp-npa2', 'literal')),
-    ('cls-maxqc1', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxqc1', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                     ('ex:R', 'owl:onClass', 'ex:C'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:v', 'rdf:type', 'ex:C')],
      ('ex:u', V, 'owl2rl:cls-maxqc1', 'literal')),
-    ('cls-maxqc2', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxqc2', [('ex:R', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                     ('ex:R', 'owl:onClass', 'owl:Thing'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v')],
      ('ex:u', V, 'owl2rl:cls-maxqc2', 'literal')),
-    ('cls-maxqc3', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxqc3', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                     ('ex:R', 'owl:onClass', 'ex:C'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:v', 'rdf:type', 'ex:C'),
                     ('ex:u', 'ex:p', 'ex:w'), ('ex:w', 'rdf:type', 'ex:C')], ('ex:v', 'owl:sameAs', 'ex:w')),
-    ('cls-maxqc4', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal'), ('ex:R', 'owl:onProperty', 'ex:p'),
+    ('cls-maxqc4', [('ex:R', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'), ('ex:R', 'owl:onProperty', 'ex:p'),
                     ('ex:R', 'owl:onClass', 'owl:Thing'), ('ex:u', 'rdf:type', 'ex:R'), ('ex:u', 'ex:p', 'ex:v'), ('ex:u', 'ex:p', 'ex:w')],
      ('ex:v', 'owl:sameAs', 'ex:w')),
     ('cls-oo', [('ex:C', 'owl:oneOf', 'ex:l1'), *L('ex:l1', 'ex:a', 'ex:l2'), *L('ex:l2', 'ex:b', 'rdf:nil')], ('ex:b', 'rdf:type', 'ex:C')),

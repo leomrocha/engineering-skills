@@ -180,6 +180,10 @@ class ServerReaderTests(unittest.TestCase):
                     state.search_done.set()
                     if not state.followup.wait(10):
                         raise TimeoutError('follow-up read was not released')
+                    if journal == 'wal' and not interrupt:
+                        state.retry = dispatch(databases, 'search_kbs', {
+                            'sources': ['fixture'], 'term': 'nohitcustomtoken', 'page_size': 5, 'offset': 0,
+                        })
                     state.rows_after_write = records(db, 'statements', {'term': 'writer committed marker'})
                     state.reader_state = (
                         db.execute('PRAGMA query_only').fetchone()[0],
@@ -231,6 +235,13 @@ class ServerReaderTests(unittest.TestCase):
                 if interrupt:
                     self.assertEqual(state.result['sources'][0]['outcome'], 'incomplete')
                     self.assertTrue(state.result['sources'][0].get('reason') or state.result['sources'][0].get('index'))
+                elif journal == 'wal':
+                    self.assertEqual(state.result['sources'][0]['outcome'], 'incomplete')
+                    self.assertEqual(state.result['sources'][0]['reason'],
+                                     'source or cache changed during search, restart at offset 0')
+                    self.assertIsNone(state.result['page']['snapshot'])
+                    self.assertEqual(state.retry['sources'][0]['outcome'], 'complete_no_match')
+                    self.assertTrue(state.retry['page']['snapshot'])
                 else:
                     self.assertEqual(state.result['sources'][0]['outcome'], 'complete_no_match')
                 return commit_s

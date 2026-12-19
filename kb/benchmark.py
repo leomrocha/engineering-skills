@@ -13,9 +13,9 @@ Commands:
       kb/build.py stops before the first agent step, and the run starts no agent step. OUT/build.txt holds the output
       of kb/build.py; the key build of result.json holds the finished steps and the agent step that waits
       (next_step). Without the key maps in the profile, M2 reads the map index OUT/build/spans/maps/_index.json.
-  rescore RUN_DIR
-      Compute the code measures again on the stored snapshot, for each entry whose measure code digest differs from
-      the current digest.
+  rescore RUN_DIR [--source FILE]
+      Recompute stale code measures against the recorded source revision. Supply --source for a moved original
+      or matching historical revision. Older runs can use their retained snapshots.
   version [--write]
       Print the current measure code digests. --write stores them in kb/benchmark/version.json and raises the version
       when a digest changed.
@@ -74,13 +74,12 @@ A profile string may hold {source_dir}, {maps_index} or {extract_out}; run takes
 --maps-index and --extract-out (the --out folder of kb/extract.py).
 The database of --db and each database of a builder opens with ontology.open_db(FILE, 'read').
 Agent calls go through call_agent(role, packet). Tests replace ADAPTER with a stub.
-default_adapter sends the prompt file of the role (ROLE_PROMPTS: skills/knowledge-curation/agents/
-benchmark-ROLE.md) and the JSON packet to the agent command. The key AGENT_COMMAND holds the agent command: the
-environment variable AGENT_COMMAND, else the key AGENT_COMMAND of .env. The command words split as in a shell. The word
-{prompt} takes the prompt. A command without the word {prompt} takes the prompt as its last word. A call without an
-agent command stops with ValueError.
+default_adapter requires ENG_SK_BENCHMARK_DEPLOYMENT and routes the role prompt and packet through
+the engineering dispatcher. The dispatcher checks policy, discloses the attempt and records its result.
+Use --no-agents for code-only measurement. Missing token observations remain UNKNOWN.
 """
 import argparse
+from contextlib import closing
 from datetime import date, datetime, timezone
 import glob
 import hashlib
@@ -91,7 +90,6 @@ import os
 from pathlib import Path
 import random
 import re
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -127,44 +125,32 @@ ROLE_PROMPTS = {role: AGENTS_DIR / f'benchmark-{role}.md' for role in ROLES}  # 
 
 
 # Agent adapter
-AGENT_COMMAND = 'AGENT_COMMAND'  # key of the agent command: environment variable, else .env
-
-
-def agent_command(prompt, environ=None, pairs=None):
-    """The words of the agent command for prompt. The source of the command: the key AGENT_COMMAND of environ (default:
-    os.environ), else of pairs (default: the pairs of .env). The word {prompt} takes prompt. A command without the
-    word {prompt} takes prompt as its last word. ValueError when no source holds a command."""
-    environ = os.environ if environ is None else environ
-    pairs = settings.read_env() if pairs is None else pairs
-    text = (environ.get(AGENT_COMMAND) or pairs.get(AGENT_COMMAND) or '').strip()
-    if not text:
-        raise ValueError(f'no agent command: set {AGENT_COMMAND} in the environment or in .env')
-    words = shlex.split(text)
-    if '{prompt}' in words:
-        return [prompt if word == '{prompt}' else word for word in words]
-    return [*words, prompt]
-
-
 def default_adapter(role, packet):
-    """Call one agent with the agent command (agent_command): the prompt file of the role (ROLE_PROMPTS), then the
-    JSON packet. The command writes JSON with the keys result (text), usage and model, else the answer text.
-    Result: dict with result (parsed JSON), usage and model."""
-    prompt = (ROLE_PROMPTS[role].read_text(encoding='utf-8') + '\nJSON packet:\n'
-              + json.dumps(packet, ensure_ascii=False))
-    done = subprocess.run(agent_command(prompt), capture_output=True, text=True)
+    """Send only the role prompt and packet to the selected deployment."""
+    deployment = os.environ.get('ENG_SK_BENCHMARK_DEPLOYMENT', '').strip()
+    if not deployment:
+        raise ValueError('set ENG_SK_BENCHMARK_DEPLOYMENT or run --no-agents')
+    prompt = ROLE_PROMPTS[role].read_text(encoding='utf-8') + '\nJSON packet:\n' + json.dumps(packet, ensure_ascii=False)
+    request = dict(task='benchmark', deployment=deployment, input=prompt, data_class='project',
+                   purpose='Benchmark role ' + role, output='JSON result for ' + role)
+    request['request_id'] = 'benchmark-' + hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+    # Inherit stderr so a caller can see the dispatch disclosure before transmission.
+    done = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/eng_sk.py'), 'dispatch'],
+                          input=json.dumps(request), stdout=subprocess.PIPE, text=True)
     if done.returncode:
-        raise ValueError(f'agent {role} failed: {done.stderr.strip()}')
-    try:
-        outer = json.loads(done.stdout)
-    except ValueError:
-        outer = dict(result=done.stdout)
-    if not isinstance(outer, dict) or 'result' not in outer:
-        outer = dict(result=done.stdout)
-    text = outer.get('result', '')
-    text = text if isinstance(text, str) else json.dumps(text)
-    match = re.search(r'\{.*\}', text, re.S)
-    return dict(result=json.loads(match.group(0)) if match else {}, usage=outer.get('usage', {}),
-                model=outer.get('model', 'unknown'))
+        raise ValueError(f'benchmark request {request["request_id"]} incomplete. Check the dispatch journal')
+    row = json.loads(done.stdout)
+    if (row['status'] not in ('RESULT', 'VERIFIED') or row['request_id'] != request['request_id']
+            or row['deployment'] != deployment):
+        raise ValueError('invalid benchmark receipt')
+    result = row['result']
+    if isinstance(result, str):
+        match = re.search(r'\{.*\}', result, re.S)
+        result = json.loads(match.group(0)) if match else None
+    if not isinstance(result, dict):
+        raise ValueError('benchmark agent returned no JSON object')
+    return dict(result=result, usage=row.get('usage'), model=row.get('actual_model') or 'UNKNOWN',
+                attempt_id=row['attempt_id'], charge=row.get('charge'), billing=row['billing'])
 
 
 ADAPTER = default_adapter
@@ -180,14 +166,24 @@ class RunLog:
         self.path.write_text('')
 
     def call(self, role, packet):
-        start = time.time()
-        reply = self.adapter(role, packet)
-        usage = reply.get('usage') or {}
-        line = dict(role=role, seconds=round(time.time() - start, 3), model=reply.get('model', 'unknown'),
-                    input_tokens=usage.get('input_tokens', 0), output_tokens=usage.get('output_tokens', 0))
-        with self.path.open('a') as handle:
-            handle.write(json.dumps(line) + '\n')
-        return reply.get('result') or {}
+        start = time.monotonic()
+        reply = {}
+        try:
+            reply = self.adapter(role, packet)
+            return reply.get('result') or {}
+        finally:
+            usage = reply.get('usage') or {}
+            def count(key, alternate):
+                value = usage.get(key, usage.get(alternate))
+                return value if type(value) is int and value >= 0 else 'UNKNOWN'
+            line = dict(role=role, seconds=round(time.monotonic() - start, 3),
+                        model=reply.get('model') or 'UNKNOWN', attempt_id=reply.get('attempt_id'),
+                        status='RESULT' if reply else 'INCOMPLETE',
+                        input_tokens=count('input_tokens', 'prompt_tokens'),
+                        output_tokens=count('output_tokens', 'completion_tokens'),
+                        usage=usage, charge=reply.get('charge'), billing=reply.get('billing'))
+            with self.path.open('a') as handle:
+                handle.write(json.dumps(line) + '\n')
 
     def lines(self):
         return [json.loads(x) for x in self.path.read_text().splitlines() if x.strip()]
@@ -198,31 +194,41 @@ class RunLog:
 
 # Subjects: the KB under measure
 class Subject:
-    """One KB under measure: built databases (as copies in memory) and the export graph."""
+    """Hold one read transaction per input through graph export and scoring."""
 
-    def __init__(self, name, db_paths=(), graph_file=None, as_of=None):
+    def __init__(self, name, db_paths=(), graph_file=None, as_of=None, *, pin=False, expected=None):
         import rdflib
         self.name = name
         self.db_paths = [Path(p) for p in db_paths]
         self.dbs = []
         self.graph = rdflib.Graph()
         self.turtle = ''
-        for path in self.db_paths:
-            source = ontology.open_db(path, 'read')
-            db = sqlite3.connect(':memory:')
-            source.backup(db)
-            source.close()
-            db.execute('PRAGMA foreign_keys=ON')
-            day = as_of or _as_of_of(path)
-            ontology.use_as_of(db, day)
-            self.dbs.append(db)
-            text = ontology.export_turtle(db)
-            self.turtle += text
-            self.graph.parse(data=text, format='turtle')
-        if graph_file:
-            text = Path(graph_file).read_text()
-            self.turtle += text
-            self.graph.parse(data=text, format=rdflib.util.guess_format(str(graph_file)) or 'turtle')
+        self.pins = []
+        try:
+            for path in self.db_paths:
+                if expected and not path.is_file():
+                    raise ValueError(f'{path}: source unavailable. Supply the matching revision with --source')
+                db = ontology.open_db(path, 'read')
+                self.dbs.append(db)
+                db.execute('BEGIN')
+                day = as_of or _as_of_of(path)
+                ontology.use_as_of(db, day)
+                if pin or expected:
+                    record = source_pin(db, day)
+                    if expected and record != expected:
+                        raise ValueError(f'{path}: benchmark source or schema changed. '
+                                         'Supply the matching historical revision with --source')
+                    self.pins.append(record)
+                text = ontology.export_turtle(db)
+                self.turtle += text
+                self.graph.parse(data=text, format='turtle')
+            if graph_file:
+                text = Path(graph_file).read_text()
+                self.turtle += text
+                self.graph.parse(data=text, format=rdflib.util.guess_format(str(graph_file)) or 'turtle')
+        except BaseException:
+            self.close()
+            raise
 
     @property
     def has_db(self):
@@ -902,9 +908,8 @@ def m8_repeat(ctx):
     graphs = []
     for run in (1, 2):
         paths = build_kb(ctx['log'], f'repeat{run}', 'skill', ctx['targets'], ctx['domain'], ctx['run_dir'] / 'builds')
-        subject = Subject(f'repeat{run}', paths, as_of=ctx['as_of'])
-        graphs.append({tuple(map(str, t)) for t in subject.graph})
-        subject.close()
+        with closing(Subject(f'repeat{run}', paths, as_of=ctx['as_of'])) as subject:
+            graphs.append({tuple(map(str, t)) for t in subject.graph})
     union = graphs[0] | graphs[1]
     same = graphs[0] & graphs[1]
     return _entry('reproducibility', _ratio(len(same), len(union)), len(same), len(union),
@@ -937,9 +942,9 @@ def m9_variants(ctx):
             targets = [ROOT / t for t in variant['targets']]
             paths = build_kb(ctx['log'], variant['name'], kind, targets, ctx['domain'], ctx['run_dir'] / 'builds')
             subject = Subject(variant['name'], paths, as_of=ctx['as_of'])
-        variant_ctx = dict(ctx, gold=variant.get('gold', ctx['gold']))
-        scored[variant['name']] = score_subject(subject, variant_ctx)
-        subject.close()
+        with closing(subject):
+            variant_ctx = dict(ctx, gold=variant.get('gold', ctx['gold']))
+            scored[variant['name']] = score_subject(subject, variant_ctx)
     return _entry('variants', len(scored), len(scored), len(variants), 'variants of the profile', ctx['seed'],
                   ctx['log'].models('builder'), (m9_variants, build_kb), variants=scored)
 
@@ -948,11 +953,22 @@ def m11_cost(ctx):
     lines = ctx['log'].lines()
     if not lines:
         return None
-    return _entry('cost', len(lines), len(lines), len(lines), 'agent calls of the run log', ctx['seed'],
-                  ctx['log'].models(), (m11_cost,), input_tokens=sum(x['input_tokens'] for x in lines),
-                  output_tokens=sum(x['output_tokens'] for x in lines),
+    # An idempotent response can appear more than once. Count each billed attempt once.
+    attempts = {line.get('attempt_id') or i: line for i, line in enumerate(lines)}
+    def total(key):
+        values = [x[key] for x in attempts.values()]
+        return sum(values) if all(type(x) is int for x in values) else 'UNKNOWN'
+    units = sorted({x['billing'] for x in attempts.values() if x.get('billing')})
+    charges = {}
+    for unit in units:
+        values = [x['charge'] for x in attempts.values() if x.get('billing') == unit]
+        charges[unit] = sum(values) if all(type(x) is int for x in values) else 'UNKNOWN'
+    count = len(attempts)
+    return _entry('cost', count, count, count, 'distinct attempts in the run log', ctx['seed'],
+                  ctx['log'].models(), (m11_cost,), input_tokens=total('input_tokens'),
+                  output_tokens=total('output_tokens'), charges_by_unit=charges, requests=len(lines),
                   seconds=round(sum(x['seconds'] for x in lines), 3),
-                  calls_by_role={r: sum(1 for x in lines if x['role'] == r) for r in sorted({x['role'] for x in lines})})
+                  calls_by_role={r: sum(1 for x in attempts.values() if x['role'] == r) for r in sorted({x['role'] for x in lines})})
 
 
 # Profile and run
@@ -996,16 +1012,39 @@ def resolve_targets(patterns):
     return sorted(set(found))
 
 
-def snapshot(subject, run_dir):
-    folder = run_dir / 'snapshot'
-    folder.mkdir(parents=True, exist_ok=True)
-    for path in subject.db_paths:
-        target = folder / f'{subject.name}-{path.name}'
-        source = ontology.open_db(path, 'read')
-        copy = sqlite3.connect(target)
-        source.backup(copy)
-        copy.close()
-        source.close()
+def source_pin(db, day):
+    """Hash the logical SQLite snapshot, including committed WAL rows, without a second database.
+
+    The ontology digest intentionally skips some columns and tables. Here the benchmark needs all
+    stored rows, including relation and FTS shadow tables. SQLite supplies rowid order for ordinary
+    tables and primary key order for WITHOUT ROWID tables when scanning without indexes.
+    """
+    schema = list(db.execute('SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name'))
+    version = db.execute('PRAGMA main.user_version').fetchone()[0]
+    schema_hash = hashlib.sha256(json.dumps([version, schema], ensure_ascii=True).encode()).hexdigest()
+    rows = hashlib.sha256()
+    for _, name, kind, _, without_rowid, _ in sorted(db.execute('PRAGMA main.table_list')):
+        if kind not in ('table', 'shadow') or name == 'sqlite_schema':
+            continue
+        table = '"' + name.replace('"', '""') + '"'
+        # Explicit order avoids a dependency on planner settings such as reverse_unordered_selects.
+        info = list(db.execute(f'PRAGMA main.table_xinfo({table})'))
+        columns = {r[1].lower() for r in info}
+        rowid = next((x for x in ('rowid', '_rowid_', 'oid') if x not in columns), None)
+        if without_rowid or not rowid:
+            keys = sorted((r[5], r[1]) for r in info if r[5])
+            order = ','.join('"' + key.replace('"', '""') + '"' for _, key in keys)
+            fields = '*'
+        else:
+            order = rowid
+            fields = rowid + ',*'
+        rows.update(repr(name).encode() + b'\n')
+        query = f'SELECT {fields} FROM main.{table} NOT INDEXED'
+        if order:
+            query += ' ORDER BY ' + order
+        for row in db.execute(query):
+            rows.update(repr(row).encode() + b'\n')
+    return dict(format='sqlite-logical-v1', as_of=day, schema_sha256=schema_hash, rows_sha256=rows.hexdigest())
 
 
 BUILD_FOLDER = 'build'  # --out folder of kb/build.py below the --out folder of run (build_targets)
@@ -1116,16 +1155,16 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
                sample_size=profile['sample_size'], repeat=profile['repeat'], variants=profile['variants'], as_of=as_of)
     (run_dir / 'profile.json').write_text(json.dumps(profile, indent=1, sort_keys=True))
     measures = {}
-    subject = Subject('main', [ROOT / db] if db else (), as_of=as_of)
-    measures.update(score_subject(subject, ctx))
-    if db:
-        snapshot(subject, run_dir)
-    subject.close()
+    with closing(Subject('main', [ROOT / db] if db else (), as_of=as_of, pin=True)) as subject:
+        measures.update(score_subject(subject, ctx))
+        source_revision = subject.pins[0] if db else None
     for key, entry in (('M8', m8_repeat(ctx)), ('M9', m9_variants(ctx)), ('M10', m10_seeded(ctx)), ('M11', m11_cost(ctx))):
         if entry is not None:
             measures[key] = entry
     result = dict(profile=profile['name'], run=stamp, version=json.loads(VERSION_FILE.read_text()).get('version')
                   if VERSION_FILE.is_file() else None, measures=measures)
+    if source_revision:
+        result['source_revision'] = source_revision
     if built:
         result['build'] = built
     (run_dir / 'result.json').write_text(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False) + '\n')
@@ -1155,18 +1194,27 @@ def write_version():
     return dict(version=version, measures=current)
 
 
-def rescore(run_dir):
-    """Compute the code measures again on the stored snapshot for each entry with an old digest."""
+def rescore(run_dir, source=None):
+    """Recheck the source revision before replacing any stale code scores."""
     run_dir = Path(run_dir)
     result = json.loads((run_dir / 'result.json').read_text())
     profile = json.loads((run_dir / 'profile.json').read_text())
     current = measure_digests()
     stale = [k for k, v in result['measures'].items() if k in ('M1', 'M2', 'M3', 'M4', 'M5', 'M10') and v['digest'] != _entry_digest(k, current)]
-    files = sorted((run_dir / 'snapshot').glob('*.sqlite3')) if (run_dir / 'snapshot').is_dir() else []
+    pin = result.get('source_revision')
+    if pin:
+        files = [Path(source) if source else ROOT / profile['db']]
+        day = pin['as_of']
+    else:
+        if source:
+            raise ValueError('This historical run has no source revision for verifying --source')
+        files = sorted((run_dir / 'snapshot').glob('*.sqlite3'))
+        day = profile.get('as_of')
+        if profile.get('db') and not files:
+            raise ValueError('Missing historical snapshot and source revision')
     ctx = dict(seed=profile['seed'], gold=profile['gold'], agents=False, map_entries=read_map_index(profile.get('maps')))
-    subject = Subject('main', files)
-    fresh = score_subject(subject, ctx, include_agents=False)
-    subject.close()
+    with closing(Subject('main', files, as_of=day, expected=pin)) as subject:
+        fresh = score_subject(subject, ctx, include_agents=False)
     if 'M10' in stale:
         fresh['M10'] = m10_seeded(ctx)
     for key in stale:
@@ -1297,6 +1345,7 @@ def main(argv=None):
     r.add_argument('--no-agents', action='store_true')
     s = sub.add_parser('rescore')
     s.add_argument('run_dir', type=Path)
+    s.add_argument('--source', type=Path)
     v = sub.add_parser('version')
     v.add_argument('--write', action='store_true')
     c = sub.add_parser('compare')
@@ -1320,7 +1369,7 @@ def main(argv=None):
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))
     elif a.action == 'rescore':
-        print(json.dumps(rescore(a.run_dir), indent=1))
+        print(json.dumps(rescore(a.run_dir, a.source), indent=1))
     elif a.action == 'compare':
         result = compare(a.before, a.after, a.tolerance)
         print(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False))

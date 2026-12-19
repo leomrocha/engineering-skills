@@ -33,12 +33,15 @@ the archive entry the invalid source mark with the reason "unpack failed: ...". 
 a .7z archive gets the mark with the reason "unpack failed: no 7z reader in the environment". A member entry of an
 earlier call that the call does not give again gets the mark with the reason "member absent from the archive" or
 "archive is an invalid source"; the result lists it under marked_members. The keys archive, member and unpacked
-appear only in the entries that hold a value for them. The command sets no size limit and no member count limit.
+appear only in the entries that hold a value for them. The optional --policy supplies a folder limit in bytes. The command sets no member count limit.
 Language: --language TAG writes the key language of the entry: the BCP 47 language tag of the text of the source
 (language_tag: a primary language subtag of 2 or 3 letters, then parts of 1 to 8 letters or digits, each after a '-';
 the command stores the tag in lowercase). A call without --language keeps the language of the existing entry. Each
 member entry of an archive takes the language of the archive entry. An entry without a language holds no key
 language. The build reads the key (kb/build.py, step language-check); no code gives a source a language by default.
+Supply --policy FILE outside --root DIR to enforce folder_limit_bytes and publisher holds during transfer.
+The command records attempts in that policy. An HTTP 429 holds requests until an explicit host_resumed event.
+Audit completeness offline with kb/acquire.py audit MANIFEST --root SOURCE_FOLDER. See audit --help.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
        [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG]
 """
@@ -79,7 +82,7 @@ class SamePublisher(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
-def acquire(url, save=None):
+def acquire(url, save=None, *, guard=None):
     """Stream the response into a SHA-256 digest.
 
     With save, the bytes also go to a temporary file in the directory of save.
@@ -98,25 +101,40 @@ def acquire(url, save=None):
             raise ValueError(f'save path exists: {destination}')
         if not destination.parent.is_dir():
             raise ValueError(f'save directory missing: {destination.parent}')
+    if guard:
+        guard.before_transfer(url)
     stream = None
     try:
         if destination is not None:
             stream = tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.acquire-', delete=False)
         try:
             with urllib.request.build_opener(SamePublisher).open(url, timeout=30) as response:
+                if guard:
+                    length = response.headers.get('Content-Length')
+                    if length and length.isdecimal():
+                        guard.check(int(length))
                 digest = hashlib.sha256()
                 size = 0
                 while chunk := response.read(65536):
+                    if guard:
+                        guard.reserve(len(chunk), transfer=True)
                     size += len(chunk)
                     if size > LIMIT:
                         raise InvalidSource('publication exceeds pilot limit')
                     digest.update(chunk)
                     if stream is not None:
                         stream.write(chunk)
+                advertised = response.headers.get('Content-Length')
+                if getattr(response, 'status', None) == 206 or response.headers.get('Content-Range'):
+                    raise InvalidSource(f'partial response: {size} bytes received')
+                if advertised is not None and (not advertised.isdecimal() or int(advertised) != size):
+                    raise InvalidSource(f'incomplete transfer: {size} bytes received, {advertised} advertised')
                 receipt = dict(url=response.url, sha256=digest.hexdigest(), bytes=size,
                                content_type=response.headers.get_content_type(),
                                retrieved=datetime.datetime.now(datetime.timezone.utc).isoformat())
         except urllib.error.HTTPError as error:
+            if guard:
+                guard.http_status = error.code
             raise InvalidSource(f'HTTP status {error.code}') from error
         except urllib.error.URLError as error:
             raise InvalidSource(f'download failed: {error.reason}') from error
@@ -146,10 +164,12 @@ def acquire(url, save=None):
             Path(stream.name).unlink(missing_ok=True)
 
 
-def svn_download(url, revision, destination, expected_sha256=None):
+def svn_download(url, revision, destination, expected_sha256=None, *, guard=None):
     """Fetch one public file at its operative and peg revision. Never publish partial bytes."""
     if not destination.parent.is_dir():
         raise ValueError('save directory missing')
+    if guard:
+        guard.before_transfer(url)
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix='.acquire-') as work:
         temporary = Path(work) / 'source'
         args = ['svn', 'cat', '--non-interactive', '--no-auth-cache', '--config-dir', work,
@@ -168,6 +188,8 @@ def svn_download(url, revision, destination, expected_sha256=None):
             try:
                 with temporary.open('xb') as stream:
                     while chunk := process.stdout.read(65536):
+                        if guard:
+                            guard.reserve(len(chunk), transfer=True)
                         size += len(chunk)
                         if size > LIMIT:
                             raise InvalidSource('publication exceeds pilot limit')
@@ -303,7 +325,7 @@ def upsert_entry(list_file, entry):
     return upsert_entries(list_file, [entry])[0]
 
 
-def upsert_entries(list_file, new_entries):
+def upsert_entries(list_file, new_entries, *, guard=None):
     """Add each entry, or replace the entry with the same id, in one write of the source list.
     Returns one action per entry: 'added' or 'updated'."""
     path = Path(list_file).absolute()
@@ -352,6 +374,9 @@ def upsert_entries(list_file, new_entries):
             line_by_id[entry_id] = len(raw_lines) - 1
             actions.append('added')
     path.parent.mkdir(parents=True, exist_ok=True)
+    if guard and guard.limit is not None and inside(path, guard.root):
+        if _occupied(guard.root) + sum(map(len, raw_lines)) > guard.limit:
+            raise ValueError('source folder allowance cannot fit the temporary source list')
     _atomic_write_source_bytes(path, b''.join(raw_lines))
     return actions
 
@@ -446,7 +471,7 @@ def archive_members(archive):
         raise UnpackFailed(str(error) or type(error).__name__) from error
 
 
-def write_member(stream, destination):
+def write_member(stream, destination, *, guard=None):
     """Write the bytes of stream to destination through a temporary file in its folder; return the sha256.
     os.link fails when the destination appeared meanwhile: no file is replaced."""
     digest = hashlib.sha256()
@@ -455,6 +480,8 @@ def write_member(stream, destination):
         with temporary:
             while chunk := stream.read(65536):
                 digest.update(chunk)
+                if guard:
+                    guard.reserve(len(chunk), unpack=True)
                 temporary.write(chunk)
             temporary.flush()
             os.fsync(temporary.fileno())
@@ -478,7 +505,7 @@ def member_digest(stream):
     return digest.hexdigest()
 
 
-def unpack(archive):
+def unpack(archive, *, guard=None):
     """Unpack the archive into unpack_folder(archive). Returns (folder, files, refused). files lists
     {member, path, sha256, written, differs} for each regular file: written is False for a file that existed,
     differs is True when that file has other bytes than the member. refused lists {member, reason}.
@@ -518,6 +545,7 @@ def unpack(archive):
         if destination.is_symlink() or (destination.exists() and not destination.is_file()):
             refused.append(dict(member=name, reason='existing path is no regular file'))
             continue
+        prior = guard.remaining if guard else None
         try:
             with open_member() as stream:
                 if destination.exists():
@@ -525,15 +553,124 @@ def unpack(archive):
                     files.append(dict(member=member, path=destination, sha256=digest, written=False,
                                       differs=member_digest(stream) != digest))
                 else:
-                    files.append(dict(member=member, path=destination, sha256=write_member(stream, destination),
+                    files.append(dict(member=member, path=destination, sha256=write_member(stream, destination, guard=guard),
                                       written=True, differs=False))
+        except _MemberAllowance as error:
+            guard.remaining = prior
+            refused.append(dict(member=member, reason=str(error), allowance_exceeded=True))
         except (zipfile.BadZipFile, tarfile.TarError, EOFError, RuntimeError, NotImplementedError, OSError) as error:
             raise UnpackFailed(f'member {name}: {error}' if str(error) else f'member {name}: {type(error).__name__}') from error
     return folder, files, refused
 
 
+def _byte_count(number):
+    if type(number) is not int or number < 0:
+        raise ValueError('expected a nonnegative byte count')
+    return number
+
+
+def _attempts(manifest):
+    paused, transferred = set(), 0
+    for attempt in manifest.get('attempts', []):
+        host = urllib.parse.urlsplit(attempt['url']).hostname
+        if not host:
+            raise ValueError('expected a publisher URL')
+        transferred += _byte_count(attempt['bytes'])
+        if attempt.get('http_status') == 429:
+            paused.add(host)
+        elif attempt.get('host_resumed') is True:
+            paused.discard(host)
+    return paused, transferred
+
+
+def _occupied(root):
+    def failed(error):
+        raise error
+    size = 0
+    for folder, _, names in os.walk(root, onerror=failed):
+        for name in names:
+            info = (Path(folder) / name).lstat()
+            if stat.S_ISREG(info.st_mode):
+                size += info.st_size
+    return size
+
+
+class _MemberAllowance(UnpackFailed):
+    """An archive member exceeds the remaining folder bytes."""
+
+
+class _Allowance:
+    """Reserve each new file against the remaining folder bytes under the folder lock."""
+
+    def __init__(self, root, manifest):
+        self.root = root
+        self.limit = manifest.get('folder_limit_bytes')
+        self.remaining = None if self.limit is None else _byte_count(self.limit) - _occupied(root)
+        self.paused, _ = _attempts(manifest)
+        self.received = 0
+        self.http_status = None
+        self.started = False
+
+    def before_transfer(self, url):
+        if urllib.parse.urlsplit(url).hostname in self.paused:
+            raise ValueError('host on HTTP 429 hold, record host_resumed before retry')
+        if self.remaining is not None and self.remaining <= 0:
+            raise ValueError('no source folder allowance available')
+        self.started = True
+
+    def check(self, length, *, unpack=False):
+        if self.remaining is not None and length > self.remaining:
+            error = _MemberAllowance if unpack else InvalidSource
+            raise error('source folder allowance exceeded')
+
+    def reserve(self, length, *, transfer=False, unpack=False):
+        if transfer:
+            self.received += length
+        self.check(length, unpack=unpack)
+        if self.remaining is not None:
+            self.remaining -= length
+
+
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None, svn_revision=None):
+          licence=None, language=None, svn_revision=None, *, policy=None, root=None):
+    """Supply --policy FILE and --root DIR to enforce the audit manifest at acquisition time.
+
+    The caller stores the policy and attempt history outside the measured source
+    folder. A 429 pauses future requests to that publisher until an explicit
+    host_resumed event. Files already on disk remain available for local work.
+    """
+    args = (download_url, path, list_file, entry_id, title, publisher, edition, url, licence,
+            language, svn_revision)
+    if policy is None and root is None:
+        return _fetch(*args)
+    if policy is None or root is None:
+        raise ValueError('supply --root and --policy together')
+    import fcntl
+    root, policy = Path(root).resolve(strict=True), Path(policy).absolute()
+    if (not root.is_dir() or not inside(path, root) or inside(policy, root)
+            or policy.is_symlink() or policy.resolve() in (Path(list_file).resolve(), Path(path).resolve())):
+        raise ValueError('keep the source under --root and a separate policy outside --root')
+    fd = os.open(root / '.acquire.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = policy.read_bytes()
+        manifest = json.loads(before)
+        guard = _Allowance(root, manifest)
+        try:
+            return _fetch(*args, guard=guard)
+        finally:
+            if guard.started:
+                attempt = dict(url=download_url, bytes=guard.received)
+                if guard.http_status is not None:
+                    attempt['http_status'] = guard.http_status
+                manifest.setdefault('attempts', []).append(attempt)
+                if policy.read_bytes() != before:
+                    raise ValueError('policy changed during transfer, reconcile attempt before retry')
+                _atomic_write_source_bytes(policy, (json.dumps(manifest, ensure_ascii=False) + '\n').encode())
+
+
+def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
+          licence=None, language=None, svn_revision=None, *, guard=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
     values that the call gives; a value that the call omits stays as in the existing entry of the same id. language:
@@ -559,9 +696,9 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     if downloaded:
         try:
             if svn_revision is None:
-                acquire(download_url, destination)
+                acquire(download_url, destination, guard=guard)
             else:
-                svn_download(download_url, svn_revision, destination, old.get('sha256'))
+                svn_download(download_url, svn_revision, destination, old.get('sha256'), guard=guard)
         except InvalidSource as error:
             if svn_revision and old.get('sha256'):
                 raise ValueError(f'SVN retry failed: {error}; retained the previous receipt') from error
@@ -599,7 +736,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     members, refused, missing = [], [], []
     if status is None and archive_suffix(destination):
         try:
-            folder, files, refused = unpack(destination)
+            folder, files, refused = unpack(destination, guard=guard)
         except UnpackFailed as error:
             entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {error}')
         else:
@@ -622,7 +759,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
         if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
             reason = ('archive is an invalid source' if entry.get('status') else 'member absent from the archive')
             missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
-    actions = upsert_entries(list_file, [entry] + members + missing)
+    actions = upsert_entries(list_file, [entry] + members + missing, guard=guard)
     result = dict(action=actions[0], downloaded=downloaded, entry=entry_record(entry))
     if 'unpacked' in entry:
         result['members'] = [dict(id=m['id'], action=action, written=m['written'], differs=m['differs'])
@@ -633,9 +770,99 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
     return result
 
 
+def audit_acquisition(manifest, root):
+    """Compare publisher parts against local files. This command never contacts a publisher.
+
+    Supply a JSON object with parts (id, url, path relative to root, expected bytes
+    and/or sha256). Optionally include pages for a PDF, dimensions_px for an image,
+    or original=false for a provisional rendition. Use access=restricted or
+    metadata-only when the publication itself remains unavailable. Record attempts
+    in order with url, bytes and optional http_status. HTTP 429 pauses that host
+    until the caller supplies an explicit host_resumed event.
+    """
+    root = Path(root).resolve(strict=True)
+    parts = manifest['parts']
+    if not root.is_dir() or not isinstance(parts, list) or not parts:
+        raise ValueError('supply the source folder and a non-empty inventory')
+    seen, results = set(), []
+    paused, transferred = _attempts(manifest)
+    for part in parts:
+        identity, url = part['id'], part['url']
+        if not isinstance(identity, str) or not identity.strip() or identity in seen:
+            raise ValueError('missing or duplicate part ID')
+        if not urllib.parse.urlsplit(url).hostname:
+            raise ValueError('expected a publisher URL')
+        seen.add(identity)
+        issues = []
+        record = dict(id=identity, url=url, issues=issues)
+        results.append(record)
+        if part.get('access', 'available') != 'available':
+            issues.append(str(part['access']))
+            continue
+        if part.get('original', True) is not True:
+            issues.append('original rendition requires verification')
+        if not part.get('path'):
+            issues.append('missing file')
+            continue
+        path = root / part['path']
+        if Path(part['path']).is_absolute() or not inside(path, root):
+            raise ValueError('expected a path under the supplied source folder')
+        record['path'] = part['path']
+        if path.suffix == '.part':
+            issues.append('partial file')
+        try:
+            if not path.is_file():
+                issues.append('missing file')
+                continue
+            record.update(bytes=path.stat().st_size, sha256=sha256_file(path))
+            if not record['bytes']:
+                issues.append('empty file')
+            if 'bytes' in part and _byte_count(part['bytes']) != record['bytes']:
+                issues.append('byte count mismatch')
+            if 'sha256' in part and part['sha256'] != record['sha256']:
+                issues.append('digest mismatch')
+            if 'bytes' not in part and 'sha256' not in part:
+                issues.append('missing publisher length or digest')
+            if 'pages' in part or path.suffix.lower() == '.pdf':
+                import pypdfium2 as pdfium
+                with pdfium.PdfDocument(path) as document:
+                    record['pages'] = len(document)
+                if part.get('pages') != record['pages']:
+                    issues.append('publisher page count missing or different')
+            if 'dimensions_px' in part:
+                from PIL import Image
+                with Image.open(path) as image:
+                    record['dimensions_px'] = list(image.size)
+                    image.verify()
+                if record['dimensions_px'] != part['dimensions_px']:
+                    issues.append('image dimensions differ')
+        except (OSError, ValueError, RuntimeError, ImportError, SyntaxError) as error:
+            issues.append(f'cannot verify file: {error}')
+    for part in results:
+        part['complete'] = not part['issues']
+        part['retry_held'] = not part['complete'] and urllib.parse.urlsplit(part['url']).hostname in paused
+    occupied = _occupied(root)
+    allowance = manifest.get('folder_limit_bytes')
+    return dict(parts=results, complete=all(p['complete'] for p in results), paused_hosts=sorted(paused),
+                transferred_bytes=transferred, folder_bytes=occupied,
+                within_budget=None if allowance is None else occupied <= _byte_count(allowance),
+                remaining_bytes=None if allowance is None else allowance - occupied)
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ['audit']:
+        audit = argparse.ArgumentParser(description=audit_acquisition.__doc__)
+        audit.add_argument('manifest', type=Path)
+        audit.add_argument('--root', type=Path, required=True)
+        args = audit.parse_args(argv[1:])
+        result = audit_acquisition(json.loads(args.manifest.read_text(encoding='utf-8')), args.root)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result['complete'] and result['within_budget'] is not False else 2
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('download_url')
+    parser.add_argument('--policy', type=Path, help='audit manifest outside --root, records attempts and 429 holds')
+    parser.add_argument('--root', type=Path, help='source folder for the policy folder_limit_bytes')
     parser.add_argument('--svn-revision', type=int, help='public svn:// file at this positive revision')
     parser.add_argument('--path', type=Path, required=True, help='local file; downloaded only when it is missing')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE', help='JSON Lines source list')
@@ -650,10 +877,12 @@ def main(argv=None):
                              'language of the entry')
     args = parser.parse_args(argv)
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
-                   args.edition, args.url, args.licence, args.language, args.svn_revision)
+                   args.edition, args.url, args.licence, args.language, args.svn_revision, policy=args.policy, root=args.root)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     for item in result.get('refused', []):
         print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)
+    if any(item.get('allowance_exceeded') for item in result.get('refused', [])):
+        return 2
     if result['entry'].get('status') == INVALID_SOURCE:
         print(json.dumps({'error': f"{INVALID_SOURCE}: {result['entry']['reason']}"}), file=sys.stderr)
         sys.exit(2)
@@ -661,7 +890,7 @@ def main(argv=None):
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

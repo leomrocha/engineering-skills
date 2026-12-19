@@ -166,7 +166,7 @@ Source: OWL 2 Web Ontology Language Profiles (Second Edition), W3C Recommendatio
 2. `prp-trp`, `scm-sco` and `scm-spo` compose two active edges per reasoning round and cite those exact stored fact IDs. The list rules walk `rdf:first` and `rdf:rest` with a recursive CTE and cite every list fact as a premise. `prp-spo2` follows the chain with a recursive CTE.
 3. `scm-cls` derives `c rdfs:subClassOf c` and `c rdfs:subClassOf owl:Thing` for each class. A KB rule that detects a subclass cycle must filter `?a <> ?b`. A query for superclasses must leave out the class itself and `owl:Thing`, or read asserted facts only.
 4. `structure` lists the rules of `owl2rl.py` that the database lacks or holds in an earlier form (`owl2rl_stale`). After a code update, run `load-owl2rl --valid-from DATE`, then `reason`.
-5. Not implemented: eq-ref (one `owl:sameAs` fact per term; the store compares terms by identity); cls-thing, cls-nothing1 and prp-ap (axiomatic triples without premises); dt-type1, dt-type2, dt-eq and dt-diff (they need the value spaces of the datatypes). `owlrl` computes these; its closure is a superset of the SQL closure.
+5. Not implemented: eq-ref (one `owl:sameAs` fact per term; the store compares terms by identity); cls-thing, cls-nothing1 and prp-ap (axiomatic triples without premises); Table 8 rules `dt-type1`, `dt-type2`, `dt-eq`, `dt-diff` and `dt-not-type` (they require datatype value spaces). The Table 8 passage documents the scope. Table 6 cardinality premises require `xsd:nonNegativeInteger` with lexical value `0` or `1`. `owlrl` computes these; its closure is a superset of the SQL closure.
 
 ## Commands
 

@@ -17,8 +17,7 @@ The key APPLY_CHANGES holds the value true or false (function flag): the setting
 sources of the value: the option --apply-changes of kb/improve.py, then the key APPLY_CHANGES of .env, then the default
 value false.
 
-The key AGENT_COMMAND holds the agent command of kb/benchmark.py (function agent_command). The environment variable
-AGENT_COMMAND comes before the key of .env.local and .env. The code holds no default value for this key.
+The benchmark reads ENG_SK_BENCHMARK_DEPLOYMENT from the operator environment and requires a registered deployment.
 """
 from pathlib import Path
 

@@ -104,7 +104,7 @@ def _literal(value):
 def compile_pattern(body, head, negated=(), filters=()):
     """Compile triple patterns into one SELECT over active_fact.
 
-    body: list of [s, p, o] or [s, p, o, kind]; head: [s, p, o] or [s, p, o, kind];
+    body: list of [s, p, o], [s, p, o, kind] or [s, p, o, literal, datatype]; head: [s, p, o] or [s, p, o, kind];
     negated: list of pattern groups; each group becomes one NOT EXISTS (an exception);
     filters: list of [left, operator, right] with operator '=' or '<>'.
     A variable used as a subject or predicate, or as the head subject, binds only to entity objects.
@@ -117,8 +117,8 @@ def compile_pattern(body, head, negated=(), filters=()):
     def scan(patterns, prefix, scope, where):
         object_uses = []
         for j, triple in enumerate(patterns):
-            if len(triple) not in (3, 4):
-                raise ValueError('a pattern has 3 or 4 terms')
+            if len(triple) not in (3, 4, 5):
+                raise ValueError('a pattern has 3, 4 or 5 terms')
             alias = f'{prefix}{j}'
             for term, column in zip(triple[:3], ('subject', 'predicate', 'object')):
                 ref = f'{alias}.{column}'
@@ -134,11 +134,16 @@ def compile_pattern(body, head, negated=(), filters=()):
                     object_uses.append((term, alias))
                 elif _is_var(term):
                     entity_vars.add(term)
-            kind = triple[3] if len(triple) == 4 else (None if _is_var(triple[2]) else 'entity')
+            kind = triple[3] if len(triple) >= 4 else (None if _is_var(triple[2]) else 'entity')
             if kind not in (None, 'entity', 'literal'):
                 raise ValueError('object kind must be entity or literal')
             if kind:
                 where.append(f"{alias}.object_kind='{kind}'")
+            if len(triple) == 5:
+                datatype = triple[4]
+                if kind != 'literal' or not isinstance(datatype, str) or not datatype.strip() or _is_var(datatype):
+                    raise ValueError('typed patterns require a literal and a fixed datatype')
+                where.append(f"{alias}.datatype={_literal(datatype)} AND {alias}.language IS NULL")
         return object_uses
 
     binding, where, entity_vars = {}, [], set()

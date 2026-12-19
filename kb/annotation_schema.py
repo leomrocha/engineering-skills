@@ -11,7 +11,7 @@ PUBLIC_COMMON_ANNOTATION_KEYS = {
     'source', 'dimensions', 'coordinates', 'reference_frame', 'orientation', 'datum', 'edition', 'page',
     'figure', 'figure_role', 'axis', 'axis_scope', 'source_scope', 'table', 'passage', 'media',
     'operating_conditions', 'verification_status', 'unresolved', 'applicability', 'exceptions',
-    'validity_period', 'source__language',
+    'validity_period', 'source__language', 'source_evidence',
 }
 PUBLIC_LEGACY_ANNOTATION_KEYS = {
     'confidence', 'mapping_date', 'mapping_justification', 'printed_scale', 'printed_values',
@@ -22,7 +22,7 @@ VERSIONED_ANNOTATION_FIELDS = {
     'quantities', 'ratio', 'numbers', 'unit', 'evidence_role', 'source__locator', 'source', 'dimensions',
     'coordinates', 'reference_frame', 'orientation', 'datum', 'edition', 'page', 'figure', 'figure_role',
     'axis', 'axis_scope', 'source_scope', 'table', 'passage', 'media', 'operating_conditions',
-    'verification_status', 'unresolved', 'applicability', 'exceptions', 'validity_period', 'source__language',
+    'verification_status', 'unresolved', 'applicability', 'exceptions', 'validity_period', 'source__language', 'source_evidence',
 }
 
 
@@ -113,6 +113,26 @@ def _annotation_records(value, required, optional=(), validators=None):
                all(validators.get(key, _annotation_text)(item[key]) for key in item) for item in value)
 
 
+def _source_evidence(value):
+    required = ('source_id', 'passage_id')
+    optional = ('candidate_passage_locator', 'physical_pdf_page', 'printed_page', 'docling_text',
+                'representation', 'cited_reference_as_printed', 'cited_reference_resolved', 'attribution_note')
+    if not _annotation_object(value, required, optional):
+        return False
+    for name, field in value.items():
+        if name == 'physical_pdf_page':
+            if type(field) is not int or field < 1:
+                return False
+        elif name == 'printed_page' and type(field) is int and field >= 0:
+            continue
+        elif name == 'cited_reference_resolved':
+            if type(field) is not bool:
+                return False
+        elif not _annotation_text(field):
+            return False
+    return True
+
+
 def public_annotations(value, extensions=None):
     """Return versioned common fields and explicitly visible alias extensions."""
     if not value:
@@ -130,6 +150,7 @@ def public_annotations(value, extensions=None):
         'numbers': lambda x: isinstance(x, list) and bool(x) and all(_annotation_number(v) for v in x),
         'unit': _annotation_text,
         'source__locator': _annotation_locator,
+        'source_evidence': _source_evidence,
         'source': lambda x: _annotation_locator(x) or _annotation_records(x, ('source_id',),
             ('edition', 'page', 'figure', 'table', 'passage', 'evidence_role', 'locator'),
             {'source_id': _annotation_text, 'edition': _annotation_text,

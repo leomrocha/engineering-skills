@@ -862,6 +862,9 @@ def upgrade_decisions(db, script, today=None):
                 text = json.dumps(record, sort_keys=True, ensure_ascii=False)
                 insert(db, 'hist_record_withdrawal', (identity('wd', 'src_entity_occurrence', text, today), 'src_entity_occurrence', text,
                                                  MIGRATION_REASON, today))
+                if _columns(db, 'src_occurrence_review'):
+                    _withdraw_row(db, 'src_occurrence_review', 'occurrence_id=?',
+                                  [record['occurrence_id']], MIGRATION_REASON, today)
                 write(db, 'src_entity_occurrence', delete=True, where='occurrence_id=?', params=(record['occurrence_id'],))
                 occurrences += 1
             removed = [(fid,) for fid in sorted(decided - used)]
@@ -1358,6 +1361,23 @@ def _literal_correction_index(db):
     return by_tuple
 
 
+def _occurrence_review(db, occurrence, oid, fid):
+    candidates = occurrence.get('candidate_meaning_ids')
+    if candidates is None:
+        return
+    if not isinstance(candidates, list) or not all(isinstance(item, str) and item.strip() for item in candidates):
+        raise ValueError('candidate_meaning_ids must be an array of meaning identifiers')
+    candidates = sorted(set(candidates))
+    for ident in candidates:
+        if not db.execute('SELECT 1 FROM kb_meaning_form WHERE form_id=? AND meaning_id=?', (fid, ident)).fetchone():
+            raise ValueError(f'unknown candidate meaning for this form: {ident}')
+    state = 'unresolved' if not candidates else 'pending_context' if len(candidates) == 1 else 'ambiguous'
+    reason = occurrence.get('review_reason', state)
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError('review_reason must contain text')
+    insert_legacy(db, 'src_occurrence_review', (oid, json.dumps(candidates), state, reason))
+
+
 def load(db, data, sources=None):
     """Import ontology records. A plain connection skips an identical row, fills a null fillable column
     (insert_or_fill) and refuses another change of a row with an existing key. A connection of open_db in mode load
@@ -1390,6 +1410,23 @@ def load(db, data, sources=None):
         db.execute('BEGIN IMMEDIATE')
         db.execute('PRAGMA defer_foreign_keys=ON')
         correction_index = _literal_correction_index(db) if data.get('facts') else {}
+        for table, field in (('src_edition_evidence', 'edition_evidence'), ('src_review_gap', 'review_gaps')):
+            for record in data.get(field, []):
+                values = tuple(record.get(key) for key in _columns(db, table))
+                if table == 'src_review_gap':
+                    stored = db.execute('SELECT resolution FROM src_review_gap WHERE gap_key=?', (record['gap_key'],)).fetchone()
+                    if stored and values[-1] is None:
+                        values = values[:-1] + (stored[0],)
+                insert_legacy(db, table, values)
+        for correction in data.get('gap_resolutions', []):
+            key, evidence = correction['gap_key'], correction['resolution']
+            if not isinstance(evidence, str) or not evidence.strip():
+                raise ValueError('resolution requires evidence')
+            current = db.execute('SELECT resolution FROM src_review_gap WHERE gap_key=?', (key,)).fetchone()
+            if current is None or current[0] not in (None, evidence):
+                raise ValueError('unknown or conflicting review gap')
+            if current[0] is None:
+                write(db, 'src_review_gap', changes={'resolution': evidence}, where='gap_key=?', params=(key,))
         for prefix, iri in data.get('namespaces', {}).items():
             insert(db, 'kb_namespace', (prefix, iri))
         for p in data.get('passages', []):
@@ -1422,6 +1459,7 @@ def load(db, data, sources=None):
             try:
                 insert_or_fill(db, 'src_entity_occurrence', (oid, o['passage_id'], fid, o.get('meaning_id'),
                                                          o.get('start_offset'), o.get('end_offset'), o['method']))
+                _occurrence_review(db, o, oid, fid)
             except ValueError as error:
                 raise ValueError(f"{error}. Occurrence of '{o['written_form']}' in {o['passage_id']} at "
                                  f"{o.get('start_offset')}: another meaning or method is stored for it. A form that is "
@@ -1612,6 +1650,9 @@ def _withdraw_row(db, table, where, params, reason, today):
     rows = db.execute(f'SELECT {",".join(columns)} FROM {table} WHERE {where}', params).fetchall()
     for row in rows:
         record = dict(zip(columns, row))
+        if table == 'src_entity_occurrence' and _columns(db, 'src_occurrence_review'):
+            _withdraw_row(db, 'src_occurrence_review', 'occurrence_id=?',
+                          [record['occurrence_id']], reason, today)
         text = json.dumps(record, sort_keys=True, ensure_ascii=False)
         insert(db, 'hist_record_withdrawal', (identity('wd', table, text, today), table, text, reason, today))
     write(db, table, delete=True, where=where, params=params)
@@ -1658,6 +1699,16 @@ def withdraw(db, data):
             elif not db.execute('SELECT 1 FROM kb_meaning_form WHERE meaning_id=? AND form_id=?', (f['meaning_id'], fid)).fetchone():
                 count('src_entity_occurrence', _withdraw_row(db, 'src_entity_occurrence', 'form_id=? AND meaning_id=?',
                                                          [fid, f['meaning_id']], reason, today))
+                # Preserve the old review and keep surviving candidates valid for export and replay.
+                reviews = db.execute(
+                    'SELECT occurrence_id,candidate_meaning_ids,reason FROM src_occurrence_review '
+                    'JOIN src_entity_occurrence USING(occurrence_id) WHERE form_id=?', [fid]).fetchall()
+                for oid, raw, prior_reason in reviews:
+                    ids = json.loads(raw)
+                    if f['meaning_id'] in ids:
+                        _withdraw_row(db, 'src_occurrence_review', 'occurrence_id=?', [oid], reason, today)
+                        ids.remove(f['meaning_id'])
+                        _occurrence_review(db, dict(candidate_meaning_ids=ids, review_reason=prior_reason), oid, fid)
         for o in data.get('occurrences', []):
             if o.get('occurrence_id'):
                 where, params = 'occurrence_id=?', [o['occurrence_id']]
@@ -1694,6 +1745,9 @@ def owl2rl_passages(db):
         for number in owl2rl.TABLES:
             row = db.execute('SELECT section_id,locator FROM source_statement JOIN document_section USING(section_id) '
                              'WHERE statement_id=?', (f'W3C-OWL2-RL-T{number}',)).fetchone()
+            if row is None and number == 8:
+                # Earlier seeds lack the table on datatype value spaces. No executable rule uses it.
+                continue
             if row is None:
                 raise ValueError(f'statement W3C-OWL2-RL-T{number} is missing; import owl2rl.source_seed() first')
             existing = db.execute('SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id',
@@ -2192,6 +2246,10 @@ def closure(db, rules=()):
         'decision_without_review': 'SELECT document_id,normalized,language,written_form,decision,reason '
                                    'FROM decision_without_review ORDER BY 1,2,3,4',
     }, 'CLOSED', 'OPEN')
+    if _columns(db, 'src_occurrence_review'):
+        out['pending_context'] = _items([list(row) for row in db.execute(
+            "SELECT occurrence_id,passage_id,candidate_meaning_ids,reason FROM src_entity_occurrence "
+            "JOIN src_occurrence_review USING(occurrence_id) WHERE meaning_id IS NULL AND review_state='pending_context' ORDER BY 1")])
     if 'normalized' not in _columns(db, 'tmp_build_form_decision') or 'noise' not in _columns(db, 'tmp_build_term_candidate'):
         out['triage_rule_unchecked'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
         out['shared_reason'] = dict(count=0, items=[], note='not applicable to the schema before the upgrade')
@@ -2612,6 +2670,16 @@ def export_records(db):
                          for r in data]
     occurrences = table('SELECT o.occurrence_id,o.passage_id,f.written_form,f.language,o.start_offset,o.end_offset,o.method,'
                         'o.meaning_id FROM src_entity_occurrence o JOIN kb_lexical_form f USING(form_id) ORDER BY o.occurrence_id')
+    if _columns(db, 'src_occurrence_review'):
+        reviews = {k: (ids, reason) for k, ids, reason in db.execute(
+            'SELECT occurrence_id,candidate_meaning_ids,reason FROM src_occurrence_review')}
+        for row in occurrences:
+            if row['occurrence_id'] in reviews:
+                ids, reason = reviews[row['occurrence_id']]
+                row.update(candidate_meaning_ids=json.loads(ids), review_reason=reason)
+    for name, field in (('src_edition_evidence', 'edition_evidence'), ('src_review_gap', 'review_gaps')):
+        if _columns(db, name):
+            out[field] = table(f'SELECT {",".join(_columns(db, name))} FROM {name} ORDER BY 1,2,3')
     return {k: v for k, v in out.items() if v}, dict(occurrences=occurrences)
 
 
@@ -2769,6 +2837,7 @@ def check_owl(path):
 # so a layer of an earlier version without these rows keeps its digest.
 LATER_TABLES = ('tmp_build_form_decision', 'tmp_build_term_candidate', 'hist_record_withdrawal', 'src_extraction_record', 'tmp_build_decision_review',
                 'kb_vocabulary_gap')
+LATER_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
 
 
 def rows_digest(db):

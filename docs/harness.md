@@ -1,0 +1,104 @@
+# Engineering operation launcher
+
+The local operator runs `scripts/eng_sk.py` from the package or the project binding. The CLI controls authorization. A host that gives a model unrestricted access to the operator shell, user state or project configuration can bypass this boundary. Restrict those paths and the shell in the host. The knowledge service continues to answer read-only queries.
+
+## Installation and controls
+
+Use the [project installer](../installers/multiclient/README.md) to preview managed files and digests before setup or upgrade. It supports adoption of compatible skills, recovery and disable. After setup run the commands below from the project root. For a source checkout, replace `.engineering-skills/run.py scripts/eng_sk.py` with `scripts/eng_sk.py`.
+
+```sh
+uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py inspect
+uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_harness status'
+uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control 'VPN CHECK OFF'
+```
+
+The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser recognizes common VPN confirmation phrases in instruction files. It cannot determine the meaning of arbitrary prose.
+
+```json
+{"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
+```
+
+| Command after `control` | Direct order | Result |
+|---|---|---|
+| `/eng_sk_harness on\|off\|status` | `ENGINEERING HARNESS ON\|OFF\|STATUS` | Select or inspect launcher operation. |
+| `/eng_sk_llm on\|off\|status\|stop` | `ENGINEERING LLM ON\|OFF\|STATUS\|STOP` | Additional calls default to off. Stop requests cancellation. The local adapter terminates the child. An HTTP request can remain outstanding until the service responds or times out. |
+| `/eng_sk_llm local\|host` | `ENGINEERING LLM LOCAL ONLY` or `ENGINEERING LLM HOST ONLY` | Restrict routes without enabling calls. |
+| `/eng_sk_vpn on\|off\|status` | `VPN CHECK ON\|OFF\|STATUS` | Check confirmation for a research scope. `confirm-vpn SCOPE` records operator confirmation for that policy. The launcher never changes a network connection. |
+| `/eng_sk_providers`, `/eng_sk_services`, `/eng_sk_models` | `LLM PROVIDERS`, `LLM SERVICES`, `LLM MODELS` | Append `list`, `add`, `enable ID` or `disable ID`. Natural forms include `LLM ADD PROVIDER`, `LLM ENABLE SERVICE ID` and `LLM DISABLE MODEL ID`. |
+| `/eng_sk_refresh`, `/eng_sk_routing`, `/eng_sk_usage` | `LLM REFRESH`, `LLM ROUTING`, `LLM USAGE` | Recheck availability, explain exclusions or inspect attempts and cost by task. |
+
+## Register a project procedure
+
+An operator selects a Python helper and its direct dependencies in the project. The helper takes one JSON input file and prints one JSON object. The following fixture assumes `measure.py` returns the input length in the `result` field. The operator supplies the source, checks and regression observations. The worker requires Linux Landlock, `setpriv` and `libseccomp.so.2`. It receives read access to the staged files, Python libraries and system libraries, no project writes and no sockets. Use reviewed code only.
+
+```json
+{"operation":"measure","role":"mechanical-engineer","entry":"measure.py","dependencies":[],"term":"length","source":"Fixture A, revision 1","owner":"author","conditions":{"unit":"mm"},"checks":["result"],"cases":[{"input":{"length":2},"expected":{"result":2}}]}
+```
+
+Save the contract as `contract.json`. Set `ROOT` to the package checkout and work in the project directory. Verify the complete file list, test criteria and candidate digest before activation. A reviewer supplies an identity independently of the author. The launcher records this operator attestation. The host must enforce reviewer identity.
+
+```sh
+eng_sk() { uv run --offline --no-sync --project "$ROOT" python -B "$ROOT/scripts/eng_sk.py" "$@"; }
+eng_sk stage < contract.json
+eng_sk activate measure "$REVISION" --reviewer "$REVIEWER"
+echo '{"request_id":"m1","input":{"length":8},"conditions":{"unit":"mm"}}' | eng_sk execute measure
+eng_sk status m1
+eng_sk activate measure "$NEW" --previous "$REVISION" --reviewer "$REVIEWER"
+eng_sk rollback measure "$REVISION" --previous "$NEW" --reviewer "$REVIEWER"
+```
+
+The operator can also run an existing knowledge-base procedure without a Python helper. The following fixture evaluates the readiness checklist in a read-only catalogue. The evaluator selects the exact revision by kind, scope and goal. The operator reads the result and the source locator. A checklist result grants no permission to change the project.
+
+```sh
+echo '{"facts":{"article":"fixture","plan_ref":"test plan","available":true,"procedure_approved":true}}' | eng_sk evaluate R-SEH-VERIFY-READY --revision 1 --snapshot nasa-base-03 --scope "product verification preparation"
+```
+
+Required evidence checks compare the source revision, search results and page coverage before invocation and before publishing a project file. A missing operation returns the unresolved inputs, candidate scripts and knowledge gaps. The same operation and conditions across requests trigger a repetition count. Use the existing contract and stage a change only for missing behavior.
+
+Use a project binding to select the project knowledge sources. The operation reads the router and catalogue before invoking the helper. Optional `aliases` selects sources. Set `require_search` to true for a required complete match or supply `resource` with `kb`, `id`, `rev`, `snapshot` for a required evaluation against input `facts`. The caller can pin `require_input` fields by dot path. The launcher compares expected fixture values exactly or checks a range with `minimum`, `maximum` and `source`. Use the source’s own units and rule. Production `checks` verify returned fields. The discipline procedure owns the engineering verdict. Missing implementations return a gap, lookup and repetition count. The operator reviews code changes separately.
+
+Use `prepare OPERATION` instead of `execute OPERATION` to queue a job. Only the operator can supply input and an optional project-relative JSON `output_path` plus `previous_digest` for an existing file. Use `cancel ID` to stop publication or `recover ID` after an interrupted claim and then `resume ID`. A changed policy or source can require a new request ID. The launcher retains earlier revisions for pinned jobs.
+
+## Optional model dispatch
+
+Only an explicit dispatch command with a deployment ID sends model input. A service failure stops that route. The operator must select any alternative. The caller first checks the code route. The permitted task names describe classification, procedure extraction, selection, development, diagnosis, repetition analysis, review, drawing analysis, improvement, benchmark, CAD or vision work. The launcher prints the notice on stderr before invoking the service. It sends the input field, model identity, request metadata and output limit using the adapter contract. It never inherits a chat model. Keep model work off for direct script execution.
+
+Use `control '/eng_sk_providers add' --record` with a JSON record on standard input. Repeat for services and models. Without `--record`, the command prints the form. Registrations start disabled. The following three lines represent separate fixture records for an operator-controlled local service.
+
+```jsonl
+{"id":"local-lab","protocol":"json-http"}
+{"id":"node1","provider":"local-lab","endpoint":"http://127.0.0.1:8080/infer","location":"local","forwarding":false,"trust":"owner-local","available":true}
+{"id":"review-a","service":"node1","name":"Lab/Model:A","revision":"R1","tasks":["review"],"data_classes":["public"],"modalities":["text"],"max_input_bytes":4096,"max_output_tokens":256,"qualification":"fixture-only","billing":"fixture-units","priority":1}
+```
+
+The `json-http` and `json-command` adapters expect `result` and optional `actual_model`, `usage`, `charge`, `billing` and `provider_request_id`. The `chat-completions` adapter uses an explicit compatible endpoint. The `codex` adapter selects the model in an isolated ephemeral process. Command adapters require an absolute executable endpoint and `executable_sha256`. Commands run with an empty temporary home. Use an operator-supplied gateway for service authentication. The launcher stores no keys and reads no account credentials. Service owners must verify forwarding and location.
+
+After enabling each parent and the deployment, and explicitly enabling model calls, the operator can supply this request on stdin to `dispatch`.
+
+```json
+{"request_id":"review-1","task":"review","purpose":"locate unmatched inputs","output":"findings","data_class":"public","input":"Fixture text","deployment":"review-a"}
+```
+
+Add `research_scope` for research requiring VPN confirmation. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
+
+Replaying a request ID returns its journal record. After a timeout, obtain the provider receipt before `reconcile`. Supply `attempt_id`, `receipt` and `no_effect:true` only when the provider confirms zero effects. Otherwise supply the confirmed integer `charge` and `billing`. Use `dispatch --resume` for a held request. For a completed response, reconcile with `result_digest` and a boolean `verified` after checking the result.
+
+Financial reconciliation and result verification can use separate receipts in either order. Include the same attempt ID in both. The launcher retains one charge, releases that reservation and rejects conflicting amounts. The usage report groups attempts by task, billing unit and rate version. It withholds the per-result cost for pending attempts or unknown charges. The HTTP and command adapters stop at 8 MiB for CAD and other text tasks or 64 MiB for vision. They discard oversized output before adding it to the journal. Confirm provider effects before retrying.
+
+## Upgrade existing callers
+
+The operator selects a deployment ID for each caller. Existing registrations stay disabled until the operator enables each level. The launcher prints a disclosure for each new attempt. A repeated request ID reads the original journal entry.
+
+- The benchmark reads `ENG_SK_BENCHMARK_DEPLOYMENT` from the process environment. Replace `AGENT_COMMAND` with a registered service qualified for task `benchmark`, data class `project` and text. A gateway returns one JSON object per role. The `--no-agents` option keeps the code-only measures available. The cost measure counts each attempt once and marks missing token counts `UNKNOWN`.
+- The JavaScript improvement workflow requires explicit deployment IDs in `args.agents` for `level-1` through `level-4`. Its trusted host must bind `engSkDispatch(request)` to the launcher's `dispatch` command with the JSON request on stdin, visible stderr and the JSON receipt on stdout. The host must enforce separate permissions for tools and repository writes and supply a qualified task worker. An unmodified host without that binding returns `BLOCKED`. Use a new launch ID for a new run.
+- CAD and language-based image callers provide `deployment`, `expected_endpoint` and `expected_model`. For chat completions they supply `input.messages` including the selected images. The adapter sends those multimodal messages with the registered token limit and returns the completion envelope. Use the registered gateway for credentials. Keep data class `project` and the required modality in the deployment’s qualification.
+
+## Benchmark source identity
+
+Benchmark scoring opens the original SQLite file in read-only mode. The same read transaction supplies the schema, all stored table rows, committed write-ahead log changes, graph export and code measurements. The result records the schema and logical row digests and the date of the assessment. The run profile identifies the original path. The reader closes its transaction on success or error. This route creates zero database copies.
+
+Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or changed original supply `--source FILE` with the matching historical revision. A different schema or row digest leaves earlier scores intact. Preserve source revisions separately when historical replay requires them. The reader also supports existing run snapshots. Agent builds and synthetic control fixtures originate from source inputs.
+
+## Host limits
+
+Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.

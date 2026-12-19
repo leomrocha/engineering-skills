@@ -52,6 +52,15 @@ def _html(path):
         elif node.find_parent(interfaces) or node.name in interfaces or anchor in surrounding:
             entry['unresolved'] = 'site interface'
         items.append(entry)
+    for node in tree.find_all('p', id=True):
+        anchor = node['id']
+        paragraph = dict(kind='paragraph', locator='#' + anchor, anchor=anchor,
+                         text=node.get_text(' ', strip=True))
+        if not anchor or ids[anchor] != 1:
+            paragraph['unresolved'] = 'missing or repeated HTML anchor'
+        elif node.find_parent(interfaces):
+            paragraph['unresolved'] = 'site interface'
+        items.append(paragraph)
     for node in tree.find_all(['math', 'figure', 'img']):
         if node.name == 'img' and node.find_parent('figure'):
             continue
@@ -99,6 +108,7 @@ def _markdown(path):
             items.append(dict(kind='section', locator=_line(start+1, stop), heading=title,
                               text='\n'.join(lines[start:stop])))
     table = row = None
+    cell_offsets = []
     for tok in tokens:
         if tok.type == 'table_open':
             first, last = tok.map
@@ -111,6 +121,15 @@ def _markdown(path):
             row_index += 1
             column = 0
             first, last = tok.map
+            source_row = lines[first]
+            ends = [i for i, char in enumerate(source_row)
+                    if char == '|' and (i == 0 or source_row[i-1] != '\\')]
+            boundaries = [-1, *ends, len(source_row)]
+            cell_offsets = [(a + 1, b) for a, b in zip(boundaries, boundaries[1:])]
+            if source_row.lstrip().startswith('|'):
+                cell_offsets.pop(0)
+            if ends and ends[-1] == len(source_row.rstrip()) - 1:
+                cell_offsets.pop()
             row = dict(kind='row', table=table['locator'], row=row_index, locator=_line(first+1, last),
                        text='\n'.join(lines[first:last]))
             items.append(row)
@@ -121,7 +140,8 @@ def _markdown(path):
             if row:
                 column += 1
                 items.append(dict(kind='cell', table=table['locator'], row=row_index, column=column,
-                                  locator=f'{line}, column {column}', text=tok.content))
+                                  locator=f'{line}, column {column}', text=tok.content,
+                                  line_charspan=cell_offsets[column-1] if column <= len(cell_offsets) else None))
             for child in tok.children or []:
                 if child.type == 'image':
                     items.append(dict(kind='figure', locator=line, asset=child.attrGet('src'), text=child.content))

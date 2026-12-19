@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def arguments(operation, remaining, cwd):
     paths = {
         'mcp': ('kb/resources.py', 'mcp'),
+        'actions': ('scripts/eng_sk.py', 'mcp'),
+        'harness': ('scripts/eng_sk.py',),
         'route': ('scripts/package.py', 'route'),
         'writing-brief': ('kb/writing_profile.py',),
     }
@@ -28,9 +30,9 @@ def arguments(operation, remaining, cwd):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief'))
+    parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief', 'actions', 'harness'))
     args, remaining = parser.parse_known_args()
-    if args.operation == 'mcp' and remaining:
+    if args.operation in ('mcp', 'actions') and remaining:
         parser.error('MCP accepts no path or command overrides')
     try:
         argv = arguments(args.operation, remaining, Path.cwd().resolve())

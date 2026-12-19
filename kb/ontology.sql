@@ -89,6 +89,38 @@ CREATE TABLE IF NOT EXISTS src_entity_occurrence(
   _created_at TEXT,
   _last_updated_at TEXT,
   UNIQUE(passage_id,form_id,start_offset));
+-- A reviewer can assign a meaning without deleting the original candidate evidence.
+CREATE TABLE IF NOT EXISTS src_occurrence_review(
+  occurrence_id TEXT PRIMARY KEY REFERENCES src_entity_occurrence ON DELETE CASCADE,
+  candidate_meaning_ids TEXT NOT NULL CHECK(json_valid(candidate_meaning_ids) AND json_type(candidate_meaning_ids)='array'),
+  review_state TEXT NOT NULL CHECK(review_state IN ('pending_context','ambiguous','unresolved')),
+  reason TEXT NOT NULL,
+  _created_at TEXT,
+  _last_updated_at TEXT);
+CREATE TABLE IF NOT EXISTS src_edition_evidence(
+  edition_id TEXT NOT NULL REFERENCES document_edition,
+  source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+  registration_sha256 TEXT NOT NULL CHECK(length(registration_sha256)=64),
+  language TEXT NOT NULL,
+  rights_json TEXT NOT NULL CHECK(json_valid(rights_json)),
+  acquisition_json TEXT NOT NULL CHECK(json_valid(acquisition_json)),
+  _created_at TEXT,
+  _last_updated_at TEXT,
+  PRIMARY KEY(edition_id,registration_sha256));
+CREATE TABLE IF NOT EXISTS src_review_gap(
+  gap_key TEXT PRIMARY KEY,
+  edition_id TEXT NOT NULL REFERENCES document_edition,
+  source_id TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+  review_sha256 TEXT NOT NULL CHECK(length(review_sha256)=64),
+  ordinal INTEGER NOT NULL,
+  gap_id TEXT,
+  locator TEXT,
+  finding_json TEXT NOT NULL CHECK(json_valid(finding_json)),
+  resolution TEXT,
+  _created_at TEXT,
+  _last_updated_at TEXT,
+  UNIQUE(edition_id,source_sha256,review_sha256,ordinal));
 CREATE TABLE IF NOT EXISTS kb_reasoning_run(
   run_id TEXT PRIMARY KEY,
   as_of TEXT NOT NULL,

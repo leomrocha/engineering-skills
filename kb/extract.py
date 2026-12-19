@@ -1662,7 +1662,7 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
             or earlier.get("class") != kind:
         return None
     pdf = src.suffix.lower() == ".pdf"
-    if pdf and not earlier.get("pdf"):
+    if pdf and (not earlier.get("pdf") or item.get("source_checks", []) != earlier.get("source_checks", [])):
         return None
     base = kind == "structured" and earlier.get("knowledge_base") is True
     rows = kind == "structured" and src.suffix.lower() in ROW_SUFFIXES and not base
@@ -1698,6 +1698,14 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
             entry["docling"] = None
             entry.pop("docling_sha256", None)
             entry.pop("pdf_gaps", None)
+            entry.pop("pdf_content", None)
+        elif entry.get("pdf_content"):
+            content = entry["pdf_content"]
+            detail = (Path(out_dir) / content["path"]).resolve()
+            if (not detail.is_relative_to(Path(out_dir).resolve()) or not detail.is_file()
+                    or sha256_file(detail) != content["sha256"]):
+                entry.pop("pdf_content")
+                entry["content_review_gap"] = "item coordinates unavailable or changed, run review-pdf"
     return entry
 
 
@@ -1813,6 +1821,8 @@ def main(source_list, out_dir, extractions=None):
             parsed = NOT_PARSED
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
                  "metadata": source_metadata(src, item, errors, digest)}
+        if src.suffix.lower() == ".pdf" and item.get("source_checks"):
+            entry["source_checks"] = item["source_checks"]
         if errors:
             entry["metadata_error"] = "; ".join(errors)
         if class_reason is not None:
@@ -2318,6 +2328,9 @@ def check_output(window):
     if data["start"] != window["start"]:
         defects.append(f"start {data['start']!r} differs from the start cursor of the window {window['start']!r}")
     data = to_original(data, window["start_page"] - 1)
+    if window.get("source_checks"):
+        review = pdf_content_review(data, window["source_checks"])
+        defects.extend(f"source review: {gap}" for gap in review["evidence_gaps"])
     start, end = shift_cursor(window["start"], window["start_page"] - 1), data["end"]
     if not isinstance(end, dict) or not isinstance(end.get("page"), int) or not isinstance(end.get("text"), str):
         return defects + ["end: no cursor {page, text}"]
@@ -2797,6 +2810,61 @@ def ordered_items(data, heights):
     return order
 
 
+def pdf_content_review(document, requirements=(), *, source_id=None):
+    """Compare explicit source observations to individual physical pages and item references.
+
+    Each observation names a page, optional item anchor, optional label, and expected text.
+    Use source_limit instead of expected text to preserve a clipped original. The result
+    covers only the supplied checks. Presence of a page alone never completes a check.
+    """
+    items = []
+    for group in ITEM_LISTS:
+        for index, node in enumerate(document.get(group, [])):
+            ref = f"#/{group}/{index}"
+            if node.get("self_ref", ref) != ref:
+                raise ValueError(f"{ref}: inconsistent item reference")
+            pages = sorted(item_pages(node))
+            text = node.get("text", "")
+            marker = node.get("marker")
+            if marker and not text.startswith(marker):
+                text = marker + " " + text
+            if group == "tables":
+                text = "\n".join(cell.get("text", "") for cell in node["data"]["table_cells"])
+            if group == "pictures":
+                description = (node.get("meta") or {}).get("description") or {}
+                text = description.get("text", "")
+            item = dict(anchor=ref, pages=pages, label=node.get("label"), text=text,
+                        provenance=node.get("prov", []),
+                        links={k: node[k] for k in ("captions", "references", "footnotes") if node.get(k)})
+            if source_id:
+                item["passage_id"] = f"psg:{source_id}:pdf-{group}-{index}"
+            items.append(item)
+    gaps, limitations, verified = [], [], []
+    for check in requirements:
+        page = check["page"]
+        if type(page) is not int or page < 1:
+            raise ValueError("review requires a positive physical page")
+        if "source_limit" in check:
+            if not normalize(check["source_limit"]):
+                raise ValueError("supply the source limitation")
+            limitations.append(check)
+            continue
+        if not isinstance(check.get("text"), str) or not normalize(check["text"]):
+            raise ValueError("review requires expected source text")
+        candidates = [i for i in items if page in i["pages"]
+                      and ("anchor" not in check or i["anchor"] == check["anchor"])
+                      and ("label" not in check or i["label"] == check["label"])
+                      and len(i["pages"]) == 1
+                      and normalize(check["text"]) in normalize(i["text"])]
+        if len(candidates) != 1:
+            gaps.append(dict(check, reason="ambiguous match" if candidates
+                             else "missing, mislabelled or spans multiple pages"))
+        else:
+            verified.append(dict(check, anchor=candidates[0]["anchor"]))
+    return dict(items=items, evidence_gaps=gaps, verified=verified, source_limits=limitations,
+                outcome="incomplete" if gaps else "checked" if verified else "unverified")
+
+
 def hyphen_review(texts):
     """Flag ambiguous joins without guessing whether the printed hyphen belongs to a compound."""
     findings = []
@@ -2878,6 +2946,15 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
             "not_found": not_found,
             "unresolved_overlaps": [{key: o[key] for key in ("before", "after", "pages")} for o in data["overlaps"]
                                     if not o["resolved"] and not set(o["pages"]) <= recovered]}
+    review = pdf_content_review(body, entry.get("source_checks", []), source_id=source_id)
+    detail = folder / "item-locations.json"
+    write_json(detail, dict(source_sha256=entry["source_sha256"], **review))
+    entry.pop("content_review_gap", None)
+    entry["pdf_content"] = dict(path=str(detail.relative_to(out_dir)), sha256=sha256_file(detail),
+                                outcome=review["outcome"], item_count=len(review["items"]))
+    for name in ("source_limits", "evidence_gaps"):
+        if review[name]:
+            gaps[name] = review[name]
     joins = hyphen_review(body["texts"])
     if joins:
         gaps["hyphen_review"] = joins
@@ -2890,8 +2967,11 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", nargs="?", choices=["extract", "plan"], default="extract")
+    parser.add_argument("action", nargs="?", choices=["extract", "plan", "review-pdf"], default="extract")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--checks", type=Path,
+                        help="review-pdf: JSON array of {page, anchor?, label?, text} or {page, source_limit}")
+    parser.add_argument("--source-id", help="review-pdf: source in the extraction manifest")
     parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract: JSON Lines source list")
     parser.add_argument("--extractions", type=Path, metavar="DIR",
                         help="extract: folder of the Docling extractions of the knowledge base; the command copies "
@@ -2902,7 +2982,21 @@ if __name__ == "__main__":
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()
     try:
-        if args.action == "extract":
+        if args.action == "review-pdf":
+            if not args.checks or not args.source_id:
+                parser.error("review-pdf requires --checks and --source-id")
+            records = [e for e in read_manifest(args.out)["files"] if e["id"] == args.source_id]
+            if len(records) != 1 or not records[0].get("pdf"):
+                raise ValueError("expected one PDF in the manifest")
+            record = records[0]
+            target = (args.out / record["docling"]).resolve()
+            if not target.is_relative_to(args.out.resolve()) or sha256_file(target) != record["docling_sha256"]:
+                raise ValueError("PDF derivative path or digest changed")
+            result = pdf_content_review(read_json(target), read_json(args.checks), source_id=args.source_id)
+            print(json.dumps(dict(source_sha256=record["source_sha256"], **result), ensure_ascii=False))
+            if result["outcome"] != "checked":
+                raise SystemExit(2)
+        elif args.action == "extract":
             if not args.source_list:
                 parser.error("extract requires --source-list")
             extractions = args.extractions

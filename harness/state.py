@@ -1,0 +1,115 @@
+"""Atomic, user-private state for one project. Workers never receive this directory."""
+
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def encode(value):
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode()
+
+
+def digest(value):
+    return hashlib.sha256(
+        value if isinstance(value, bytes) else encode(value)
+    ).hexdigest()
+
+
+def text(value):
+    require(
+        isinstance(value, str) and value.strip() and value.isprintable(),
+        "expected text",
+    )
+    return value
+
+
+def private(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    st = path.stat()
+    require(
+        path.resolve() == path and st.st_uid == os.getuid() and not st.st_mode & 0o077,
+        "state directory must be direct and owner-private",
+    )
+    return path
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+            fd = os.open(path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+class Store:
+    def __init__(self, project=None, session=None):
+        binding = os.environ.get("ENGINEERING_SKILLS_BINDING")
+        root = Path(binding).parent.parent if binding else Path.cwd()
+        self.project = Path(project or root).resolve(strict=True)
+        self.actor = str(os.getuid())
+        self.session = session
+        self.key = digest([self.actor, str(self.project)])
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        require(base.is_absolute(), "use an absolute state directory")
+        self.base = base / "engineering-skills" / self.key
+
+    def empty(self):
+        return dict(
+            version=1,
+            preferences={},
+            sessions={},
+            providers={},
+            services={},
+            models={},
+            attempts={},
+            active={},
+            history=[],
+            stages={},
+            jobs={},
+            quarantine=[],
+            confirmations={},
+            generation=0,
+            events=[],
+            budget={},
+        )
+
+    @contextmanager
+    def transaction(self):
+        private(self.base)
+        fd = os.open(
+            self.base / "state.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(fd, "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            path = self.base / "state.json"
+            require(not path.is_symlink(), "invalid state path")
+            state = json.loads(path.read_bytes()) if path.exists() else self.empty()
+            require(state["version"] == 1, "unsupported journal version")
+            before = digest(state)
+            yield state
+            if digest(state) != before:
+                save(path, encode(state))

@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -185,6 +184,81 @@ class RunTests(Base):
         self.assertIn('from the source', benchmark.target_text(target))
         self.assertIn('from the DoclingDocument', benchmark.target_text(target, str(out)))
         self.assertNotIn('from the source', benchmark.target_text(target, str(out)))
+
+    def stale_run(self):
+        result = self.run_it()
+        folder = self.dir / 'out' / 't' / result['run']
+        self.assertFalse((folder / 'snapshot').exists())
+        self.assertEqual(result['source_revision']['as_of'], AS_OF)
+        result['measures']['M1']['digest'] = 'stale'
+        (folder / 'result.json').write_text(json.dumps(result))
+        return folder
+
+    def test_pinned_input_and_moved_original(self):
+        folder = self.stale_run()
+        archive = self.db.rename(self.dir / 'historical.sqlite3')
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            benchmark.rescore(folder)
+        self.assertEqual(benchmark.rescore(folder, archive), dict(rescored=['M1']))
+        self.assertEqual(benchmark.rescore(folder, archive), dict(rescored=[]))
+
+    def test_legacy_rescore_reads_retained_original(self):
+        folder = self.stale_run()
+        saved = folder / 'result.json'
+        result = json.loads(saved.read_text())
+        result.pop('source_revision')
+        saved.write_text(json.dumps(result))
+        (folder / 'snapshot').mkdir()
+        historical = self.db.rename(folder / 'snapshot' / 'main-old.sqlite3')
+        self.assertEqual(benchmark.rescore(folder), dict(rescored=['M1']))
+        self.assertTrue(historical.is_file())
+
+    def test_read_only_wal_consistency_and_changed_revision(self):
+        writer = sqlite3.connect(self.db)
+        self.addCleanup(writer.close)
+        self.assertEqual(writer.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+        writer.execute('CREATE TABLE control(value TEXT)')
+        writer.execute('PRAGMA wal_autocheckpoint=0')
+        writer.commit()
+        original = benchmark.score_subject
+        def score(subject, ctx):
+            db = subject.dbs[0]
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("INSERT INTO control VALUES ('forbidden')")
+            writer.execute("INSERT INTO control VALUES ('new revision')")
+            writer.commit()
+            self.assertEqual(db.execute('SELECT * FROM control').fetchall(), [])
+            return original(subject, ctx)
+        with mock.patch.object(benchmark, 'score_subject', side_effect=score):
+            folder = self.stale_run()
+        saved = (folder / 'result.json').read_bytes()
+        with self.assertRaisesRegex(ValueError, 'source or schema changed'):
+            benchmark.rescore(folder)
+        self.assertEqual((folder / 'result.json').read_bytes(), saved)
+        self.assertEqual(writer.execute("SELECT * FROM control").fetchall(), [('new revision',)])
+
+    def test_schema_change_leaves_score_intact(self):
+        folder = self.stale_run()
+        writer = sqlite3.connect(self.db)
+        self.addCleanup(writer.close)
+        writer.execute('CREATE VIEW fresh AS SELECT 1')
+        writer.commit()
+        with self.assertRaisesRegex(ValueError, 'source or schema changed'):
+            benchmark.rescore(folder)
+        self.assertEqual(json.loads((folder / 'result.json').read_text())['measures']['M1']['digest'], 'stale')
+
+    def test_failed_reader_releases_input(self):
+        for target in ('export', 'score'):
+            handles = []
+            def fail(arg, *args):
+                handles.append(arg if target == 'export' else arg.dbs[0])
+                raise InterruptedError()
+            obj, method = (ontology, 'export_turtle') if target == 'export' else (benchmark, 'score_subject')
+            with mock.patch.object(obj, method, side_effect=fail), self.assertRaises(InterruptedError):
+                self.run_it()
+            with self.assertRaises(sqlite3.ProgrammingError):
+                handles[-1].execute('SELECT 1')
+        self.assertFalse(list(self.dir.rglob('snapshot/*.sqlite3')))
 
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
@@ -464,47 +538,45 @@ class BuildTargetsTests(unittest.TestCase):
 
 
 class AgentCommandTests(unittest.TestCase):
-    """The agent command comes from the key AGENT_COMMAND. No tracked code names a provider."""
+    """Only registered deployments receive benchmark prompts."""
 
-    def test_environment_comes_before_env_file(self):
-        words = benchmark.agent_command('P', environ={'AGENT_COMMAND': 'tool-a --x'},
-                                        pairs={'AGENT_COMMAND': 'tool-b'})
-        self.assertEqual(words, ['tool-a', '--x', 'P'])
+    def test_unregistered_command_stops(self):
+        with mock.patch.dict(os.environ, {'ENG_SK_BENCHMARK_DEPLOYMENT': '', 'AGENT_COMMAND': 'ignored'}), \
+                mock.patch.object(subprocess, 'run') as command:
+            with self.assertRaisesRegex(ValueError, 'no-agents'):
+                benchmark.default_adapter('answer', {})
+            command.assert_not_called()
 
-    def test_env_file_without_environment(self):
-        words = benchmark.agent_command('P', environ={}, pairs={'AGENT_COMMAND': "tool-b -p {prompt} --y 'a b'"})
-        self.assertEqual(words, ['tool-b', '-p', 'P', '--y', 'a b'])
+    def test_default_adapter_uses_explicit_deployment(self):
+        def launch(argv, *, input, stdout, text):
+            request = json.loads(input)
+            self.assertEqual(argv[-1], 'dispatch')
+            self.assertEqual(request['deployment'], 'pinned')
+            self.assertIn('Q?', request['input'])
+            row = dict(status='RESULT', result='answer {"ok": true}', deployment='pinned',
+                       usage=dict(prompt_tokens=5), request_id=request['request_id'],
+                       attempt_id='test', billing='units', charge=7)
+            return subprocess.CompletedProcess(argv, 0, json.dumps(row))
+        with tempfile.TemporaryDirectory() as work, \
+                mock.patch.dict(os.environ, {'ENG_SK_BENCHMARK_DEPLOYMENT': 'pinned'}), \
+                mock.patch.object(subprocess, 'run', side_effect=launch):
+            log = benchmark.RunLog(Path(work)/'log', benchmark.default_adapter)
+            for _ in range(2):
+                self.assertEqual(log.call('answer', dict(question='Q?')), dict(ok=True))
+            self.assertEqual(log.models(), ['UNKNOWN'])
+            cost = benchmark.m11_cost(dict(log=log, seed='s'))
+            self.assertEqual(cost['value'], 1)
+            self.assertEqual(cost['input_tokens'], 5)
+            self.assertEqual(cost['output_tokens'], 'UNKNOWN')
+            self.assertEqual(cost['charges_by_unit'], {'units': 7})
 
-    def test_missing_command_stops(self):
-        with self.assertRaises(ValueError):
-            benchmark.agent_command('P', environ={}, pairs={})
-        with self.assertRaises(ValueError):
-            benchmark.agent_command('P', environ={'AGENT_COMMAND': '  '}, pairs={})
-
-    def test_default_adapter_runs_the_command(self):
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / 'agent.py'
-            script.write_text(
-                'import json, sys\n'
-                'prompt = sys.argv[-1]\n'
-                'print(json.dumps(dict(result=\'answer {"ok": true, "size": %d}\' % len(prompt),'
-                ' usage=dict(input_tokens=1), model="m1")))\n', encoding='utf-8')
-            command = shlex.join([sys.executable, '-B', str(script)])
-            with mock.patch.dict(os.environ, {'AGENT_COMMAND': command}):
-                reply = benchmark.default_adapter('answer', dict(question='Q?'))
-        self.assertTrue(reply['result']['ok'])
-        self.assertGreater(reply['result']['size'], 0)
-        self.assertEqual(reply['usage'], dict(input_tokens=1))
-        self.assertEqual(reply['model'], 'm1')
-
-    def test_default_adapter_reads_plain_text(self):
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / 'agent.py'
-            script.write_text('print(\'text {"ok": 1} end\')\n', encoding='utf-8')
-            command = shlex.join([sys.executable, '-B', str(script)])
-            with mock.patch.dict(os.environ, {'AGENT_COMMAND': command}):
-                reply = benchmark.default_adapter('answer', dict(question='Q?'))
-        self.assertEqual(reply, dict(result={'ok': 1}, usage={}, model='unknown'))
+    def test_error_retains_attempt_evidence(self):
+        with tempfile.TemporaryDirectory() as work:
+            log = benchmark.RunLog(Path(work)/'log', mock.Mock(side_effect=ValueError('held')))
+            with self.assertRaises(ValueError):
+                log.call('answer', {})
+            self.assertEqual(log.lines()[0]['status'], 'INCOMPLETE')
+            self.assertEqual(log.lines()[0]['input_tokens'], 'UNKNOWN')
 
     def test_no_provider_name_in_kb(self):
         done = subprocess.run(['git', 'ls-files', 'kb/'], cwd=ROOT, capture_output=True, text=True)

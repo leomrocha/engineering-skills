@@ -27,7 +27,7 @@ def json_file(path, value):
     path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
 
 
-def build(destination, host):
+def build(destination, host, *, actions=False, prompt_hook=False):
     destination = destination.absolute()
     if destination.exists() or destination.is_symlink() or destination.is_relative_to(ROOT):
         raise ValueError('use a new marketplace directory outside the engineering checkout')
@@ -48,6 +48,12 @@ def build(destination, host):
         json_file(plugin / '.mcp.json', dict(mcpServers={
             'engineering-knowledge': dict(command='uv', args=['run', '--no-sync', '--offline', '--no-cache',
                                                                '--project', str(ROOT), 'python', '-B', launcher, 'mcp'])}))
+        if actions:
+            servers = json.loads((plugin / '.mcp.json').read_text())
+            servers["mcpServers"]["engineering-actions"] = dict(
+                command="uv", args=["run", "--no-sync", "--offline", "--no-cache",
+                                    "--project", str(ROOT), "python", "-B", launcher, "actions"])
+            json_file(plugin / ".mcp.json", servers)
         source = {'source': 'local', 'path': './plugins/' + PACKAGE} if host == 'codex' else './plugins/' + PACKAGE
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
             name='engineering-local', owner={'name': PACKAGE}, plugins=[dict(name=PACKAGE, source=source)]))
@@ -79,6 +85,14 @@ def build(destination, host):
                 type='command', command=' '.join(
                     ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', shlex.quote(str(ROOT)),
                      'python', '-B', '"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"']))])])))
+        if prompt_hook:
+            hooks = plugin / "hooks/hooks.json"
+            hooks.parent.mkdir(exist_ok=True)
+            spec = json.loads(hooks.read_text()) if hooks.exists() else {"hooks": {}}
+            command = shlex.join(["uv", "run", "--offline", "--no-sync", "--no-cache",
+                                  "--project", str(ROOT), "python", "-B", launcher, "harness", "hook"])
+            spec["hooks"]["UserPromptSubmit"] = [dict(hooks=[dict(type="command", command=command)])]
+            json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'])
 
@@ -87,9 +101,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host', choices=('codex', 'claude'))
     parser.add_argument('destination', type=Path)
+    parser.add_argument("--actions", action="store_true")
+    parser.add_argument("--prompt-hook", action="store_true")
     args = parser.parse_args()
     try:
-        print(json.dumps(build(args.destination, args.host)))
+        print(json.dumps(build(args.destination, args.host, actions=args.actions, prompt_hook=args.prompt_hook)))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
 

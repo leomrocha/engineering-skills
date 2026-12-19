@@ -1,0 +1,499 @@
+"""Public report command and section-level regressions on synthetic observations."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from harness import reporting as r
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def section(renderer, **data):
+    return dict(kind=renderer, data=data)
+
+
+def report(*items):
+    return r.report(
+        dict(
+            sections=list(items),
+            request_id="review",
+            original_request="Compare the supplied evidence",
+        )
+    )
+
+
+class Reports(unittest.TestCase):
+    def test_dictionary_before_statistics(self):
+        payload = dict(
+            request_id="brief",
+            original_request="Explain the terms",
+            sections=[
+                section(
+                    "dictionary",
+                    terms={
+                        "Blank": "A saw cuts stock.",
+                        "Kerf": "The blade removes material.",
+                    },
+                ),
+                section("answer", question="Count?", answers=["17"], locator="Table 1"),
+            ],
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            proc = subprocess.run(
+                [sys.executable, "-B", ROOT / "scripts/eng_sk.py", "report"],
+                env={**os.environ, "XDG_STATE_HOME": folder},
+                cwd=folder,
+                input=json.dumps(payload),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+        result = json.loads(proc.stdout)
+        self.assertIn("engineering-writing", result["route"])
+        self.assertEqual(
+            result["markdown"],
+            "- Blank — A saw cuts stock.\n- Kerf — The blade removes material.\n\nCount? — 17 (Table 1)",
+        )
+        self.assertRaises(ValueError, r.dictionary, {"terms": {"A": "First\nnext"}})
+
+    def test_corpus_and_media(self):
+        source = dict(
+            database="data.sqlite3",
+            directory="sources/parts",
+            files={"a": "PDF", "b": "PNG", "c": "PDF"},
+            local_targets=["a", "a", "b"],
+            urls=["https://example.org"],
+            register=["A", "A", "B"],
+            register_path="input.jsonl",
+            database_bytes=101,
+            file_bytes=500,
+            inline_bytes=0,
+            text_bytes=55,
+            tracking="Local originals stay outside Git",
+            rows=dict.fromkeys(r.STORAGE, 2),
+            derivative="raw.json",
+            with_entries=["a", "b"],
+            with_text=["a"],
+        )
+        out = r.inventory(source)
+        for word in (
+            "3 lines, 2 distinct source IDs. 1 IDs × 1, 1 IDs × 2",
+            "Local links | 3",
+            "Distinct files in sources/parts | 2",
+            "Files with entries | 2",
+            "Files with text | 1",
+            "External URLs | 1",
+            "Inline data | 0",
+            "Plain text | 55",
+            "SQLite database | 101",
+            "Local originals stay outside Git",
+            "discovery_source",
+            "discovery_record.content",
+            "discovery_fts",
+            "kb_fact",
+            "raw.json",
+            "One row describes a source and edition",
+        ):
+            self.assertIn(word, out)
+        self.assertNotIn("kb_fact", out.split("## data.sqlite3")[0])
+        self.assertIn(
+            "Unresolved paths — x", r.inventory(dict(source, local_targets=["x"]))
+        )
+        self.assertRaises(ValueError, r.inventory, dict(source, with_text=["c"]))
+        self.assertRaises(ValueError, r.inventory, dict(source, database_bytes=True))
+
+    def test_cache_identity_and_lifecycle(self):
+        data = dict(
+            project="Library",
+            source="parts.sqlite3",
+            path="index.sqlite3",
+            actor="Operator",
+            trigger="Manual",
+            lifetime="Until refresh",
+            created="day 1",
+            refresh="day 3",
+            observations=[
+                dict(operation="Keyword", input="tenon", result="2 hits"),
+                dict(operation="Range", input="25 to 35 mm", result="unavailable"),
+            ],
+        )
+        md = r.cache(data)
+        for word in (
+            "Library search cache",
+            "parts.sqlite3",
+            "index.sqlite3",
+            "kb/search_index.py build",
+            "day 1",
+            "day 3",
+            "Keyword | tenon | 2 hits",
+            "Range | 25 to 35 mm | unavailable",
+        ):
+            self.assertIn(word, md)
+        self.assertRaises(ValueError, r.cache, dict(data, path=data["source"]))
+
+    def test_pipeline_scopes(self):
+        a = dict(
+            operation="Register files",
+            location="inputs",
+            unit="files",
+            done=["a", "a", "b"],
+            population=["a", "b", "c"],
+            denominator="files on disk",
+        )
+        b = dict(
+            operation="Prepare statements",
+            location="records.json",
+            done=["x"],
+            unit="batches",
+            population=["x", "y"],
+            denominator="batches",
+        )
+        c = dict(
+            operation="Import",
+            location="kb_fact",
+            done=["p", "q"],
+            unit="facts",
+            population=None,
+        )
+        result = r.pipeline({"steps": [a, b, c]})
+        self.assertIn("2 files of 3 files on disk | 2 / 3 | 66.7%", result)
+        self.assertLess(result.index("records.json"), result.index("kb_fact"))
+        self.assertIn("2 facts, total target – | – | –", result)
+        self.assertRaises(ValueError, r.pipeline, {"steps": [dict(a, done=["absent"])]})
+        self.assertIn(
+            "0 / 0 | –", r.pipeline({"steps": [dict(a, done=[], population=[])]})
+        )
+
+    def test_bibliography_and_languages(self):
+        data = dict(
+            author="A. Editor",
+            year="1935",
+            title="木",
+            edition="2",
+            language="ja",
+            passage_language="en",
+            path="book.pdf",
+            pages="pp. 10–17",
+            task="Inspect the figure",
+            sha256="secret",
+        )
+        out = r.bibliography(data)
+        for word in [
+            "木",
+            "book.pdf",
+            "1935",
+            "ja",
+            "en",
+            "pp. 10–17",
+            "Inspect the figure",
+        ]:
+            self.assertIn(word, out)
+        self.assertNotIn("secret", out)
+        self.assertRaises(KeyError, r.bibliography, dict(data, translation="Tree"))
+        self.assertIn(
+            "木 — Tree",
+            r.bibliography(
+                dict(
+                    data,
+                    translation="Tree",
+                    original="木",
+                    translation_source="appendix",
+                )
+            ),
+        )
+
+    def test_scope_and_sequence(self):
+        d = dict(
+            intent="execution",
+            effects=["checkpoint"],
+            authorized=True,
+            permitted=["checkpoint"],
+            plan_first=True,
+            events=["plan", "approval", "effect", "route", "skills", "draft"],
+        )
+        self.assertIn("checkpoint", r.action(d))
+        for change in (
+            dict(intent="plan"),
+            dict(intent="correction"),
+            dict(authorized=False),
+            dict(permitted=[]),
+            dict(events=["effect", "plan", "approval"]),
+            dict(events=["plan", "approval", "effect", "draft", "route", "skills"]),
+        ):
+            self.assertRaises(ValueError, r.action, dict(d, **change))
+        for mode in ("question", "correction"):
+            self.assertRaises(
+                ValueError,
+                r.action,
+                dict(intent=mode, effects=[], events=[], decision=True),
+            )
+
+    def test_private_revisions(self):
+        a = dict(
+            intent="audit",
+            events=[],
+            effects=[],
+            private=True,
+            ignored=True,
+            tracked=False,
+            revision="article",
+            original="article",
+            preserve=["figure", "station"],
+            retained=["figure", "station", "new"],
+        )
+        self.assertIn("audit", r.action(a))
+        for change in (
+            dict(ignored=False),
+            dict(tracked=True),
+            dict(revision="copy"),
+            dict(retained=["new"]),
+        ):
+            self.assertRaises(ValueError, r.action, dict(a, **change))
+
+    def test_work_roles_and_reuse(self):
+        a = dict(
+            intent="execution",
+            authorized=True,
+            events=[],
+            effects=["acquire"],
+            permitted=["acquire", "interpret", "duplicate_database"],
+            role="acquisition",
+            delegated=True,
+            assignments=["transfer"],
+            writers=["owner"],
+            coordinator="owner",
+        )
+        self.assertIn("acquire", r.action(a))
+        for change in (
+            dict(effects=["interpret"]),
+            dict(effects=["duplicate_database"], role="reporter"),
+            dict(writers=["other"]),
+            dict(assignments=[]),
+            dict(prior_results=["acquire"]),
+        ):
+            self.assertRaises(ValueError, r.action, dict(a, **change))
+
+    def test_comparison_basis(self):
+        left = dict(
+            tool="first",
+            owner="app",
+            input="wall",
+            format="STEP",
+            stage="reopened",
+            property="inner loops",
+            conditions="same face",
+            operation="Export opening",
+            unit="loops",
+            locator="test A",
+            value=1,
+        )
+        right = dict(left, tool="second", owner="library", value=0, locator="test B")
+        c = dict(
+            left=left, right=right, consequence="The second export loses the opening."
+        )
+        out = r.comparison(c)
+        self.assertIn("second | library | test B | 0", out)
+        for change in (
+            dict(input="panel"),
+            dict(stage="exported"),
+            dict(property="thickness"),
+            dict(unit="mm"),
+            dict(conditions="another face"),
+            dict(format="STL"),
+            dict(operation="Model"),
+            dict(samples=0),
+        ):
+            self.assertRaises(
+                ValueError, r.comparison, dict(c, right=dict(right, **change))
+            )
+
+    def test_inventory_order_and_ownership(self):
+        item = dict(
+            name="Export",
+            owner="adapter",
+            input="face",
+            operation="Save",
+            output="STEP",
+            reuse="procedure",
+            locator="src",
+        )
+        data = dict(required=["Export"], items=[item])
+        self.assertIn(
+            "Export | adapter | face | Save | STEP | procedure", r.capabilities(data)
+        )
+        self.assertRaises(
+            ValueError, r.capabilities, dict(data, required=["Export", "Inspect"])
+        )
+        self.assertRaises(ValueError, r.capabilities, dict(data, items=[item] * 14))
+        self.assertRaises(
+            ValueError,
+            r.capabilities,
+            dict(data, items=[dict(item, reuse="unsupported")]),
+        )
+        result = report(section("comparison"), section("capabilities", **data))
+        self.assertEqual(result["gaps"][0]["reason"], "inventory precedes comparison")
+        self.assertIn("adapter", result["markdown"])
+
+    def test_draft_scope_and_incomplete_checks(self):
+        data = dict(
+            subject="Output",
+            kind="software",
+            answer="The test was completed.",
+            evidence_class="software",
+            locator="receipt",
+        )
+        result = report(section("claim", **data))
+        self.assertIn("engineering-controlled-language", result["route"])
+        self.assertTrue(
+            any(c["finding"] == "review_required" for c in result["draft"]["checks"])
+        )
+        checker = dict(complete=True, exit_code=0, unavailable=[], pending=[])
+        for change in (
+            dict(exit_code=1),
+            dict(complete=False),
+            dict(unavailable=["dictionary"]),
+            dict(pending=["enumeration"]),
+        ):
+            self.assertRaises(
+                ValueError, r.claim, dict(data, checker=dict(checker, **change))
+            )
+        self.assertIn(
+            "Proposition",
+            r.claim(dict(data, kind="proposal", evidence_class="proposal")),
+        )
+
+    def test_answers_and_claim_text(self):
+        q = dict(question="How many titles?", answers=["17"], locator="Table 1")
+        self.assertIn("17", r.answer(q))
+        self.assertRaises(ValueError, r.answer, dict(q, answers=["17", "19"]))
+        a = dict(
+            subject="Count",
+            kind="passage",
+            answer="17 titles",
+            evidence_class="passage",
+            locator="page 8",
+        )
+        self.assertIn("17 titles", r.claim(dict(a, passage="Table lists 17 titles.")))
+        self.assertRaises(ValueError, r.claim, dict(a, passage=""))
+        self.assertRaises(ValueError, r.claim, dict(a, passage="I agree."))
+        self.assertRaises(
+            ValueError, r.claim, dict(a, passage="17 titles", evidence_class="software")
+        )
+        self.assertRaises(
+            ValueError,
+            r.claim,
+            dict(
+                a, kind="stability", evidence_class="stability", deferred=["stability"]
+            ),
+        )
+
+    def test_original_drawing_and_alternatives(self):
+        obs = dict(
+            sheet="A", region="base", stroke="outer edge", visible=True, original=True
+        )
+        a = dict(
+            subject="Post",
+            kind="drawing",
+            answer="Visible joint",
+            evidence_class="drawing",
+            locator="sheet A",
+            observations=[obs],
+            sheets=["A"],
+        )
+        for change in (
+            dict(sheets=["A", "B"]),
+            dict(observations=[dict(obs, original=False)]),
+            dict(observations=[dict(obs, visible=False)]),
+            dict(contradiction=True),
+            dict(alternative="round", decision_source=""),
+            dict(analogy=dict(feature="Rafter", date="1950", source="plate")),
+            dict(
+                alternatives=[
+                    dict(name="round", scale="1:5"),
+                    dict(name="square", scale="1:2"),
+                ]
+            ),
+        ):
+            self.assertRaises(ValueError, r.claim, dict(a, **change))
+        out = r.claim(
+            dict(
+                a,
+                contradiction=True,
+                resolution="uncertain",
+                alternatives=[dict(name=n, scale="1:5") for n in ("round", "square")],
+            )
+        )
+        self.assertIn("Uncertain", out)
+        self.assertIn("round, square", out)
+
+    def test_lookup_and_helper_evidence(self):
+        receipt = dict(
+            status="VERIFIED",
+            output_digest=r.digest({"geometry": 1}),
+            result={"geometry": 1},
+        )
+        lookup = dict(
+            scope="sheet A",
+            status="lookup_failed",
+            fallback="passage 3",
+            original="sheet A, detail X",
+        )
+        a = dict(
+            subject="Post",
+            kind="software",
+            answer="Route",
+            evidence_class="software",
+            locator="receipt",
+            helper=receipt,
+            lookup=lookup,
+        )
+        self.assertIn("Post", r.claim(a))
+        self.assertRaises(
+            ValueError, r.claim, dict(a, helper=dict(receipt, status="ROUTED"))
+        )
+        self.assertRaises(
+            ValueError, r.claim, dict(a, helper=dict(receipt, result={"geometry": 2}))
+        )
+        self.assertRaises(
+            ValueError, r.claim, dict(a, lookup=dict(lookup, fallback=""))
+        )
+
+    def test_completion_and_independence(self):
+        tasks = [
+            dict(
+                name="Joint",
+                requires=[
+                    "entry",
+                    "bearing",
+                    "restraint",
+                    "left end",
+                    "right end",
+                    "access",
+                ],
+            ),
+            dict(name="Sheet", requires=["source"]),
+            dict(name="Finish", requires=["roof", "floor"]),
+        ]
+        checks = {
+            k: "PASS"
+            for k in ("entry", "bearing", "left end", "access", "source", "roof")
+        }
+        a = dict(
+            tasks=tasks,
+            checks=checks,
+            endpoint=["Joint", "Sheet", "Finish", "Inventory"],
+        )
+        result = r.completion(a)
+        self.assertEqual(
+            result["open_checks"],
+            {"Joint": ["restraint", "right end"], "Finish": ["floor"]},
+        )
+        self.assertEqual(result["missing_outputs"], ["Inventory"])
+        self.assertIn("Sheet | DONE", result["markdown"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(r.completion(dict(a, endpoint=["Sheet"]))["complete"])

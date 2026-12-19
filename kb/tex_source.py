@@ -1,6 +1,6 @@
 """Read literal LaTeX and BibTeX-generated bibliography entries without executing TeX.
 
-This is a lexical inventory. It neither expands macros nor follows inputs, images or links.
+The lexical inventory expands no macros. The optional CLI follows only manifest-pinned files.
 Each item points into the supplied file. The source remains authoritative for typesetting.
 """
 from bisect import bisect_right
@@ -130,6 +130,12 @@ def extract(path, source_id, digest):
                 kind = 'text'
             else:
                 cursor = end
+        elif command in ('input', 'include') and (arg := ARGUMENT.match(text, cursor)) and (
+                end := _argument_end(text, arg.end())):
+            kind = 'include'
+            fields['include'] = text[arg.end():end - 1]
+            gap(start, 'no expansion of ' + match[0])
+            cursor = end
         elif command in UNEXPANDED:
             gap(start, 'no expansion of ' + match[0])
             cursor = text.find('\n', cursor)
@@ -172,3 +178,78 @@ def extract(path, source_id, digest):
     if not items:
         gaps.append('no source text')
     return doc, result
+
+
+def review_tree(root, main, members):
+    """Trace literal TeX references only within a digest-pinned publisher inventory."""
+    root = Path(root).resolve(strict=True)
+    if not isinstance(members, dict) or main not in members or not main.endswith('.tex'):
+        raise ValueError('supply the main TeX path and a mapping of member paths to SHA-256 digests')
+    entries, gaps, stack = {}, [], set()
+
+    def visit(name):
+        if name in stack:
+            gaps.append(f'{name}: cyclic input')
+            return
+        if name in entries:
+            return
+        if name not in members:
+            gaps.append(f'{name}: missing member')
+            return
+        path = root / name
+        if (Path(name).is_absolute() or '..' in Path(name).parts or path.resolve() != path
+                or not path.is_file()):
+            gaps.append(f'{name}: unavailable direct member')
+            return
+        try:
+            with path.open('rb') as stream:
+                digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if digest != members[name]:
+                gaps.append(f'{name}: member digest changed')
+                return
+            entry = entries[name] = dict(sha256=digest)
+            if path.suffix not in {'.tex', '.bbl'}:
+                return
+            _, result = extract(path, name, digest)
+        except (OSError, ValueError) as error:
+            gaps.append(f'{name}: {error}')
+            return
+        stack.add(name)
+        entry['items'] = result['items']
+        for defect in result['gaps']:
+            if defect.endswith((r'no expansion of \input', r'no expansion of \include')):
+                continue
+            gaps.append(f'{name}: {defect}')
+        for item in result['items']:
+            child = item.get('include') or item.get('asset')
+            if item.get('bibliography'):
+                child = str(Path(main).with_suffix('.bbl'))
+            if not child:
+                continue
+            if not Path(child).suffix:
+                if item.get('include'):
+                    child += '.tex'
+                else:
+                    matches = [f for f in members if str(Path(f).with_suffix('')) == child]
+                    if len(matches) != 1:
+                        gaps.append(f"{name} {item['locator']}: missing or ambiguous asset {child}")
+                        continue
+                    child = matches[0]
+            item['member'] = child
+            visit(child)
+        stack.remove(name)
+    visit(main)
+    return dict(main=main, members=entries, gaps=gaps)
+
+
+if __name__ == '__main__':
+    import argparse
+    import json
+    parser = argparse.ArgumentParser(description=review_tree.__doc__)
+    parser.add_argument('main', help='relative to the project of the manuscript')
+    parser.add_argument('manifest', type=Path, help='JSON map of relative archive names to SHA-256 digests')
+    parser.add_argument('--root', required=True, type=Path, help='unpacked publisher directory')
+    args = parser.parse_args()
+    result = review_tree(args.root, args.main, json.loads(args.manifest.read_text(encoding='utf-8')))
+    print(json.dumps(result, ensure_ascii=False))
+    raise SystemExit(2 if result['gaps'] else 0)

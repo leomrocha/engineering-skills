@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS discovery_record (
   discovery_id TEXT PRIMARY KEY,
   source_id TEXT NOT NULL,
   edition_id TEXT NOT NULL,
-  source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+  source_sha256 TEXT CHECK((source_sha256 IS NOT NULL AND length(source_sha256)=64)
+    OR (source_sha256 IS NULL AND discovery_status='failed' AND text_status='metadata_only' AND content='')),
   kind TEXT NOT NULL DEFAULT 'discovery' CHECK(kind='discovery'),
   source_kind TEXT NOT NULL,
   locator TEXT NOT NULL,

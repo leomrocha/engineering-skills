@@ -1,0 +1,326 @@
+"""Install a local launcher, optional Codex project hook and verified skill deltas."""
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import stat
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from harness.state import digest, private, require, save  # noqa: E402
+
+MANIFEST = "package-manifest.json"
+MARK = b"#!/bin/sh\n# Engineering Skills local launcher v1\n"
+
+
+def direct(path):
+    require(path.is_absolute() and path.resolve() == path, f"indirect path: {path}")
+    if path.exists():
+        info = path.stat()
+        require(
+            stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1
+            and info.st_uid == os.getuid(),
+            f"expected owned regular file: {path}",
+        )
+        return path.read_bytes(), stat.S_IMODE(info.st_mode)
+    return None, None
+
+
+def package(folder):
+    data, _ = direct(folder / MANIFEST)
+    require(data is not None, f"missing manifest at {folder}")
+    manifest = json.loads(data)
+    require(manifest["skill"] == folder.name, f"skill mismatch: {folder}")
+    result = {MANIFEST: data}
+    for name, metadata in manifest["files"].items():
+        rel = Path(name)
+        require(
+            not rel.is_absolute()
+            and ".." not in rel.parts
+            and name == rel.as_posix()
+            and name != MANIFEST
+            and rel.suffix.lower() not in {".sqlite3", ".sqlite", ".db"},
+            f"invalid package path: {name}",
+        )
+        blob, _ = direct(folder / rel)
+        require(
+            blob is not None
+            and not blob.startswith(b"SQLite format 3\x00")
+            and digest(blob) == metadata["sha256"],
+            f"changed package file: {folder / rel}",
+        )
+        result[name] = blob
+    return result
+
+
+def skill_hash(files):
+    """Skills CLI local-copy format. Include the manifest alongside its files."""
+    h = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        if b"\0" not in data:
+            data = data.replace(b"\r\n", b"\n")
+        h.update(name.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
+    return h.hexdigest()
+
+
+def launcher():
+    uv = shutil.which("uv")
+    require(uv and Path(uv).is_absolute(), "uv unavailable")
+    return [
+        uv,
+        "run",
+        "--offline",
+        "--no-sync",
+        "--no-cache",
+        "--project",
+        str(ROOT),
+        "python",
+        "-B",
+        str(ROOT / "installers/native/launch.py"),
+        "harness",
+    ]
+
+
+def changes(home, project, source, stamp):
+    command = shlex.join(launcher())
+    binary = home / ".local/bin/eng_sk"
+    before, _ = direct(binary)
+    script = (
+        'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\nexec '
+        + command
+        + ' "$@"\n'
+    )
+    require(
+        before is None or before == MARK + script.encode(),
+        "unmanaged eng_sk executable",
+    )
+    yield binary, MARK + script.encode(), 0o700
+    if project:
+        require(
+            project.is_dir() and project.resolve() == project, "choose a direct project"
+        )
+        target = project / ".codex/hooks.json"
+        hook = f"cd {shlex.quote(str(project))} && {command} hook"
+        config = {
+            "hooks": {
+                "UserPromptSubmit": [{"hooks": [{"type": "command", "command": hook}]}]
+            }
+        }
+        prior, _ = direct(target)
+        data = (json.dumps(config, indent=2) + "\n").encode()
+        require(
+            prior is None or prior == data,
+            "existing hooks.json requires manual integration",
+        )
+        yield target, data, 0o600
+    if not source:
+        return
+    lock = home / ".agents/.skill-lock.json"
+    old, mode = direct(lock)
+    require(old is not None, "no local skills registry")
+    content = json.loads(old)
+    changed = False
+    packages = sorted(source.glob("*/" + MANIFEST))
+    require(packages, "no skill manifests under source")
+    for path in packages:
+        name = path.parent.name
+        live = home / ".agents/skills" / name
+        if not live.exists():
+            continue
+        row = content["skills"][name]
+        require(
+            row["sourceType"] == "local"
+            and row["installMode"] == "copy"
+            and row["source"] == str(source.parent),
+            f"other installation owner: {name}",
+        )
+        current, new = package(live), package(path.parent)
+        require(
+            row["skillFolderHash"] == skill_hash(current), f"local changes in {name}"
+        )
+        require(
+            current.keys() <= new.keys(), f"retirement requires explicit review: {name}"
+        )
+        if current == new:
+            continue
+        for key in sorted(new, key=lambda x: (x == MANIFEST, x)):
+            target = live / key
+            prior, old_mode = direct(target)
+            require(current.get(key) == prior, f"unmanaged collision: {target}")
+            yield (
+                target,
+                new[key],
+                old_mode
+                if prior is not None
+                else stat.S_IMODE((path.parent / key).stat().st_mode),
+            )
+        row.update(skillFolderHash=skill_hash(new), updatedAt=stamp)
+        changed = True
+    if changed:
+        yield (
+            lock,
+            (json.dumps(content, indent=2, ensure_ascii=False) + "\n").encode(),
+            mode,
+        )
+
+
+def preview(stage, *, project=None, source=None):
+    stage.mkdir(mode=0o700)
+    private(stage)
+    plan = dict(
+        launcher=launcher(),
+        host="local",
+        home=str(Path.home()),
+        files=[],
+        guards={},
+        stamp=datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z"),
+    )
+    for name in ("installers/native/launch.py", "scripts/eng_sk.py"):
+        plan["guards"][str(ROOT / name)] = digest((ROOT / name).read_bytes())
+    for module in (ROOT / "harness").glob("*.py"):
+        plan["guards"][str(module)] = digest(module.read_bytes())
+    for target, new, mode in changes(Path.home(), project, source, plan["stamp"]):
+        old, prior_mode = direct(target)
+        if old == new and prior_mode == mode:
+            continue
+        item = dict(path=str(target))
+        for key, data, permissions in (
+            ("after", new, mode),
+            ("before", old, prior_mode),
+        ):
+            item[key] = None
+            if data is not None:
+                sha = digest(data)
+                save(stage / sha, data)
+                item[key] = [sha, permissions]
+        plan["files"].append(item)
+    save(stage / "plan.json", (json.dumps(plan, indent=2) + "\n").encode())
+    return dict(
+        approval=digest(plan),
+        files=len(plan["files"]),
+        preview=str(stage / "plan.json"),
+    )
+
+
+def current(path):
+    data, mode = direct(path)
+    return [digest(data), mode] if data is not None else None
+
+
+def replace(path, info, stage, expected):
+    require(current(path) == expected, f"stale target: {path}")
+    if info is None:
+        path.unlink()
+    else:
+        sha, mode = info
+        data = (stage / sha).read_bytes()
+        require(digest(data) == sha, "changed staged content")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            try:
+                f.write(data)
+                f.flush()
+                os.fchmod(f.fileno(), mode)
+                os.fsync(f.fileno())
+                require(current(path) == expected, f"target changed: {path}")
+                os.replace(tmp, path)
+            finally:
+                tmp.unlink(missing_ok=True)
+    require(current(path) == info, f"result changed: {path}")
+
+
+def install(stage, approval, rollback=False):
+    private(stage)
+    plan = json.loads((stage / "plan.json").read_bytes())
+    require(
+        digest(plan) == approval and plan["home"] == str(Path.home()),
+        "wrong preview or user",
+    )
+    source, target = ("after", "before") if rollback else ("before", "after")
+    mode = "rollback" if rollback else "apply"
+    lock = (
+        private(Path.home() / ".local/state/engineering-skills-activation")
+        / "activation.lock"
+    )
+    with os.fdopen(
+        os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+"
+    ) as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        if not rollback:
+            for path, sha in plan["guards"].items():
+                require(
+                    digest(direct(Path(path))[0]) == sha, f"launcher changed: {path}"
+                )
+        pending = []
+        for item in plan["files"]:
+            path = Path(item["path"])
+            status = current(path)
+            if status == item[target]:
+                continue
+            require(status == item[source], f"changed target: {path}")
+            if item[target]:
+                sha = item[target][0]
+                require(
+                    digest((stage / sha).read_bytes()) == sha, "changed staged content"
+                )
+            pending.append(item)
+        if not rollback and pending and not (stage / "commenced.json").exists():
+            require(
+                len(pending) == len(plan["files"]),
+                "target appeared or changed since preview",
+            )
+            save(stage / "commenced.json", json.dumps({"approval": approval}).encode())
+        if rollback:
+            require((stage / "commenced.json").exists(), "no installation to reverse")
+        for item in reversed(pending) if rollback else pending:
+            replace(Path(item["path"]), item[target], stage, item[source])
+        receipt = dict(
+            action=mode,
+            approval=approval,
+            changed=len(pending),
+            verified=len(plan["files"]),
+        )
+        save(stage / f"{mode}.json", json.dumps(receipt).encode())
+        return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action", required=True)
+    cmd = subs.add_parser("preview")
+    cmd.add_argument("--hook-project", type=Path)
+    cmd.add_argument("--skills", type=Path)
+    for action in ("apply", "rollback"):
+        cmd = subs.add_parser(action)
+        cmd.add_argument("--approval", required=True)
+    parser.add_argument("--stage", type=Path, required=True)
+    args = parser.parse_args()
+    stage = args.stage.absolute()
+    try:
+        if args.action == "preview":
+            result = preview(
+                stage,
+                project=args.hook_project.absolute() if args.hook_project else None,
+                source=args.skills.absolute() if args.skills else None,
+            )
+        else:
+            result = install(stage, args.approval, args.action == "rollback")
+        print(json.dumps(result))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        parser.exit(2, f"activation: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

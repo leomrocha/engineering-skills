@@ -1884,6 +1884,8 @@ def source_batch_main(argv):
     load.add_argument('--batch', type=Path, required=True)
     load.add_argument('--db', type=Path, required=True)
     load.add_argument('--kb-revision', required=True, help='must match the manifest provenance identifier')
+    load.add_argument('--restore-missing', action='store_true',
+                      help='restore missing source, ontology or media records from a reviewed batch')
     load.add_argument('--media-root', type=Path, help='explicit root for local relative media references')
     args = parser.parse_args(argv)
     try:
@@ -1901,7 +1903,8 @@ def source_batch_main(argv):
         elif args.action == 'mark-batch-ready':
             result = load_sources.mark_batch_ready(args.batch, args.media_root)
         else:
-            result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root)
+            result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root,
+                                               restore_missing=args.restore_missing)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2

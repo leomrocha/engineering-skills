@@ -1,0 +1,709 @@
+"""Offline operator controls, provider conformance, authorization and activation tests."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr
+from io import StringIO
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from harness import dispatch, operations, policy, providers, registry
+from harness.cli import control
+from harness.state import Store, digest
+
+
+class Work(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.base = Path(workspace.name).resolve()
+        self.project = self.base / "project"
+        self.project.mkdir()
+        state = self.base / "state"
+        env = patch.dict(os.environ, XDG_STATE_HOME=str(state))
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = Store(self.project)
+
+    def cli(self, *args, data=None, expected=0, prefix=None):
+        proc = subprocess.run(
+            [sys.executable, "-B", *(prefix or [ROOT / "scripts/eng_sk.py"]), *args],
+            cwd=self.project,
+            input=json.dumps(data),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(
+            proc.returncode, expected, proc.stderr[:1000] + proc.stdout[:300]
+        )
+        return json.loads(proc.stderr if expected == 2 else proc.stdout)
+
+    def test_controls(self):
+        for name, (natural, actions) in policy.ORDERS.items():
+            for action in actions:
+                command = f"/eng_sk_{name} {action}"
+                phrase = (
+                    natural
+                    + " "
+                    + action.upper()
+                    + (" ONLY" if action in ("local", "host") else "")
+                )
+                self.assertEqual(
+                    policy.parse_control(command, origin="operator"),
+                    policy.parse_control(phrase, origin="operator"),
+                )
+        for group in policy.GROUPS:
+            for action in ("add", "enable", "disable", "list"):
+                suffix = " Host.A/model-v1" if action in ("enable", "disable") else ""
+                phrase = (
+                    "LLM " + group.upper()
+                    if action == "list"
+                    else "LLM " + action.upper() + " " + group[:-1].upper() + suffix
+                )
+                self.assertEqual(
+                    policy.parse_control(phrase, origin="operator"),
+                    policy.parse_control(
+                        f"/eng_sk_{group} {action}{suffix}", origin="operator"
+                    ),
+                )
+        for name in policy.VIEWS:
+            self.assertEqual(
+                control(self.store, "LLM " + name.upper()),
+                control(self.store, "/eng_sk_" + name),
+            )
+        for bad in (
+            "ON",
+            "OFF",
+            "/eng_sk",
+            "/eng_sk_vpn on now",
+            "'/eng_sk_llm on'",
+            "/eng_sk_llm on\n",
+        ):
+            with self.assertRaises(ValueError):
+                policy.parse_control(bad, origin="operator")
+        with self.assertRaises(ValueError):
+            policy.parse_control("/eng_sk_llm on", origin="document")
+        self.assertFalse(control(self.store, "/eng_sk_llm local")["policy"]["llm"])
+        self.assertTrue(control(self.store, "ENGINEERING LLM ON")["policy"]["llm"])
+        self.assertFalse(
+            control(self.store, "ENGINEERING HARNESS OFF")["policy"]["llm"]
+        )
+        self.assertTrue(control(self.store, "ENGINEERING HARNESS ON")["policy"]["llm"])
+        self.assertTrue(
+            control(Store(self.project), "/eng_sk_llm status")["policy"]["llm"]
+        )
+        self.assertFalse(
+            control(Store(self.base), "/eng_sk_llm status")["policy"]["llm"]
+        )
+        with patch.dict(os.environ, XDG_STATE_HOME=str(self.base / "another-user")):
+            self.assertFalse(
+                control(Store(self.project), "/eng_sk_llm status")["policy"]["llm"]
+            )
+
+    def test_scope_and_mandatory_vpn(self):
+        rules = self.base / "AGENTS.md"
+        rules.write_text("Optional VPN controls include /eng_sk_vpn on")
+        self.assertTrue(control(self.store, "VPN CHECK ON")["policy"]["vpn"])
+        self.assertFalse(control(self.store, "VPN CHECK OFF")["policy"]["vpn"])
+        rules.write_text(
+            "Remind the author to connect the VPN and obtain confirmation before web access."
+        )
+        status = control(self.store, "/eng_sk_vpn off")["policy"]
+        self.assertTrue(status["vpn"])
+        self.assertEqual(status["restrictions"][0]["source"], str(rules))
+        with self.store.transaction() as state:
+            policy.confirm(self.store, state, "one")
+            policy.require_research(self.store, state, "one")
+            with self.assertRaises(ValueError):
+                policy.require_research(self.store, state, "two")
+        rules.unlink()
+        (self.project / ".engineering-skills").mkdir()
+        (self.project / ".engineering-skills/policy.json").write_text(
+            '{"require_vpn": true,"deny_llm":true}'
+        )
+        self.assertTrue(control(self.store, "/eng_sk_vpn off")["policy"]["vpn"])
+        self.assertFalse(control(self.store, "/eng_sk_llm on")["policy"]["llm"])
+
+    def test_step_exchange_prompts(self):
+        for prompt in ("show me the next step", "STEP BY STEP", "step 3", "take a step back"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(operations.prompt_route(self.store, prompt), {})
+        for prompt in ("open part.step", "inspect SHAFT.STP", "export to STEP",
+                       "import STEP", "compare step files", "read STEP AP242"):
+            with self.subTest(prompt=prompt):
+                response = operations.prompt_route(self.store, prompt)
+                self.assertIn("cad-expert", response["hookSpecificOutput"]["additionalContext"])
+
+    def test_hooks(self):
+        for prompt in (
+            "plan a birthday",
+            "quoted EXECUTE",
+            "what?",
+            "bad answer",
+            "text /eng_sk_llm on",
+        ):
+            self.assertEqual(
+                self.cli(
+                    "hook", data=dict(prompt=prompt, hook_event_name="UserPromptSubmit")
+                ),
+                {},
+            )
+        self.assertFalse(control(self.store, "/eng_sk_llm status")["policy"]["llm"])
+        value = self.cli(
+            "hook",
+            data=dict(prompt="review CAD drawing", hook_event_name="UserPromptSubmit"),
+        )
+        self.assertIn("Knowledge", value["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(list(self.project.iterdir()), [])
+        self.assertEqual(self.cli("route", "architect")["route"]["mode"], "wait")
+
+    def provider(self):
+        exe = self.base / "respond"
+        exe.write_text(
+            "#!/usr/bin/env python3\nimport json,sys\np=json.load(sys.stdin)\n"
+            'print(json.dumps(dict(result="done",actual_model=p["model"],usage={"input_tokens":3})))'
+        )
+        exe.chmod(0o700)
+        service = dict(
+            id="cpu",
+            provider="A",
+            location="local",
+            endpoint=str(exe),
+            executable_sha256=digest(exe.read_bytes()),
+            trust="fixture",
+            available=True,
+            forwarding=False,
+        )
+        model = dict(
+            id="one",
+            name="New/Model.v1:Local",
+            service="cpu",
+            revision="R1",
+            tasks=["review"],
+            data_classes=["public"],
+            modalities=["text"],
+            max_input_bytes=512,
+            max_output_tokens=16,
+            priority=1,
+            billing="fixture-units",
+            max_charge=5,
+            qualification="fixture",
+        )
+        for group, record in (
+            ("providers", dict(id="A", protocol="json-command")),
+            ("services", service),
+            ("models", model),
+        ):
+            added = control(self.store, f"/eng_sk_{group} add", record)
+            self.assertFalse(added[record["id"]]["enabled"])
+            control(self.store, f"/eng_sk_{group} enable " + record["id"])
+        control(self.store, "/eng_sk_llm on")
+        return model, service
+
+    def request(self, key):
+        return dict(
+            request_id=key,
+            deployment="one",
+            input="feature scope",
+            task="review",
+            data_class="public",
+            purpose="compare fixtures",
+            output="finding",
+        )
+
+    def test_local_replay_off_and_revocation(self):
+        self.provider()
+        disclosure = StringIO()
+        with redirect_stderr(disclosure):
+            result = dispatch.dispatch(self.store, self.request("one"))
+            self.assertEqual(result["status"], "RESULT")
+            self.assertEqual(result["actual_model"], "New/Model.v1:Local")
+            self.assertEqual(result, dispatch.dispatch(self.store, self.request("one")))
+        self.assertEqual(len(disclosure.getvalue().splitlines()), 1)
+        self.assertNotIn("feature scope", disclosure.getvalue())
+        with patch.object(providers, "invoke") as invoke:
+            held = dispatch.dispatch(
+                self.store,
+                self.request("two"),
+                notify=lambda row: control(self.store, "/eng_sk_llm off"),
+            )
+            self.assertEqual(held["status"], "HELD")
+            control(self.store, "/eng_sk_llm on")
+            self.assertEqual(
+                dispatch.dispatch(self.store, self.request("two"))["status"], "HELD"
+            )
+            invoke.assert_not_called()
+        self.assertEqual(
+            dispatch.dispatch(
+                self.store, self.request("two"), resume=True, notify=lambda _: None
+            )["status"],
+            "RESULT",
+        )
+
+    def test_unknown_charge_and_budget(self):
+        self.provider()
+        with self.store.transaction() as state:
+            state["budget"] = {"fixture-units": 5}
+        with patch.object(providers, "invoke", side_effect=TimeoutError) as invoke:
+            one = dispatch.dispatch(
+                self.store, self.request("one"), notify=lambda _: None
+            )
+            self.assertEqual(one["status"], "UNKNOWN")
+            self.assertEqual(one["reservation"], 5)
+            self.assertEqual(
+                dispatch.dispatch(Store(self.project), self.request("one")), one
+            )
+            invoke.assert_called_once()
+        control(self.store, "/eng_sk_models enable one")
+        with self.assertRaisesRegex(ValueError, "budget"):
+            dispatch.reserve(self.store, self.request("two"))
+        stats = control(self.store, "LLM USAGE")
+        self.assertIsNone(stats["cohorts"][0]["cost_per_verified"])
+        self.assertEqual(stats["cohorts"][0]["unknown"], 1)
+
+    def test_concurrent_reservations(self):
+        self.provider()
+        with self.store.transaction() as state:
+            state["budget"] = {"fixture-units": 5}
+
+        def reserve(i):
+            try:
+                return dispatch.reserve(self.store, self.request(str(i)))[1]
+            except ValueError as exc:
+                self.assertIn("budget", str(exc))
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(reserve, [1, 2])), [False, True])
+
+    def test_deployments_and_http_adapter(self):
+        model, service = self.provider()
+        second = dict(service, id="cpu2")
+        control(self.store, "/eng_sk_services add", second)
+        control(self.store, "/eng_sk_services enable cpu2")
+        control(
+            self.store,
+            "/eng_sk_models add",
+            dict(model, id="two", service="cpu2", priority=2),
+        )
+        control(self.store, "/eng_sk_models enable two")
+        with self.assertRaises(ValueError):
+            control(self.store, "/eng_sk_models disable " + model["name"])
+        control(self.store, "/eng_sk_services disable cpu")
+        with self.assertRaisesRegex(ValueError, "ineligible"):
+            dispatch.reserve(self.store, self.request("alt"))
+        self.assertEqual(
+            dispatch.reserve(self.store, dict(self.request("alt"), deployment="two"))[
+                0
+            ]["deployment"],
+            "two",
+        )
+        control(
+            self.store,
+            "/eng_sk_providers add",
+            dict(id="B", protocol="chat-completions"),
+        )
+        network = dict(
+            id="net",
+            provider="B",
+            location="external",
+            endpoint="https://example.invalid/chat",
+            trust="test",
+            available=True,
+        )
+        control(self.store, "/eng_sk_services add", network)
+        control(
+            self.store,
+            "/eng_sk_models add",
+            dict(model, id="external", service="net", priority=3),
+        )
+        for group, key in [
+            ("providers", "B"),
+            ("services", "net"),
+            ("models", "external"),
+        ]:
+            control(self.store, f"/eng_sk_{group} enable " + key)
+        with patch("http.client.HTTPSConnection") as conn:
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = (
+                b'{"choices":[{"message":{"content":"review"}}]}'
+            )
+            result = dispatch.dispatch(
+                self.store,
+                dict(self.request("net"), deployment="external"),
+                notify=lambda _: None,
+            )
+            self.assertEqual(result["actual_model"], "UNKNOWN")
+            self.assertEqual(result["result"], "review")
+            control(self.store, "/eng_sk_llm local")
+            with self.assertRaises(ValueError):
+                dispatch.reserve(
+                    self.store, dict(self.request("net2"), deployment="external")
+                )
+
+    def test_explicit_model_and_disclosure(self):
+        self.provider()
+        missing = self.request("missing")
+        del missing["deployment"]
+        with self.assertRaises(ValueError):
+            dispatch.reserve(self.store, missing)
+        notice = []
+
+        def record(row):
+            notice.append(row)
+
+        def check(route, payload, cancelled):
+            self.assertEqual(notice[0]["attempt_id"], payload["attempt_id"])
+            self.assertEqual(notice[0]["requested_model"], payload["model"])
+            self.assertEqual(notice[0]["location"], "local")
+            self.assertNotIn("input", notice[0])
+            return dict(result="review")
+
+        with patch.object(providers, "invoke", side_effect=check):
+            dispatch.dispatch(self.store, self.request("notice"), notify=record)
+        self.assertEqual(len(notice), 1)
+        with patch.object(providers, "invoke") as invoke:
+            with self.assertRaises(OSError):
+                dispatch.dispatch(
+                    self.store,
+                    self.request("fail"),
+                    notify=lambda _: (_ for _ in ()).throw(OSError()),
+                )
+            invoke.assert_not_called()
+
+    def test_separate_charge_and_verification(self):
+        self.provider()
+        for ident, order in [("charge-first", 0), ("verify-first", 1), ("together", 2)]:
+            row = dispatch.dispatch(
+                self.store, self.request(ident), notify=lambda _: None
+            )
+            common = dict(attempt_id=row["attempt_id"], receipt=ident)
+            amount = dict(common, charge=1, billing=row["billing"])
+            verified = dict(common, result_digest=digest(row["result"]), verified=True)
+            receipts = ([amount, verified], [verified, amount], [verified | amount])[
+                order
+            ]
+            for receipt in receipts:
+                result = dispatch.reconcile(self.store, receipt)
+                self.assertEqual(result, dispatch.reconcile(self.store, receipt))
+            self.assertEqual(
+                (result["status"], result["charge"], result["reservation"]),
+                ("VERIFIED", 1, 0),
+            )
+            with self.assertRaises(ValueError):
+                dispatch.reconcile(self.store, dict(amount, charge=2))
+        summary = control(self.store, "LLM USAGE")["cohorts"][0]
+        self.assertEqual(
+            (summary["charge"], summary["verified"], summary["cost_per_verified"]),
+            (3, 3, 1),
+        )
+        dispatch.dispatch(self.store, self.request("pending"), notify=lambda _: None)
+        self.assertIsNone(
+            control(self.store, "LLM USAGE")["cohorts"][0]["cost_per_verified"]
+        )
+
+    def test_bounded_provider(self):
+        model, _ = self.provider()
+        service = dict(
+            id="http",
+            location="external",
+            provider="remote",
+            trust="test",
+            available=True,
+            endpoint="https://example.invalid/invoke",
+        )
+        for group, record in (
+            ("providers", dict(id="remote", protocol="json-http")),
+            ("services", service),
+            ("models", dict(model, id="web", service="http")),
+        ):
+            control(self.store, f"/eng_sk_{group} add", record)
+            control(self.store, f"/eng_sk_{group} enable " + record["id"])
+        self.assertEqual(providers.response_limit({"task": "cad"}), 8 * 1024 * 1024)
+        self.assertEqual(providers.response_limit({"task": "vision"}), 64 * 1024 * 1024)
+        with (
+            patch.object(providers, "response_limit", return_value=20),
+            patch("http.client.HTTPSConnection") as conn,
+        ):
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"result":"private oversized body"}'
+            for key in ("web", "one"):
+                result = dispatch.dispatch(
+                    self.store,
+                    dict(self.request(key), deployment=key),
+                    notify=lambda _: None,
+                )
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertNotIn("result", result)
+            response.read.assert_called_once_with(21)
+            self.assertNotIn(
+                "private oversized body", (self.store.base / "state.json").read_text()
+            )
+
+    def test_pinned_multimodal_request(self):
+        model, _ = self.provider()
+        net = dict(
+            id="net",
+            endpoint="https://example.invalid/chat",
+            trust="test",
+            location="external",
+            available=True,
+            provider="B",
+        )
+        for group, record in (
+            ("providers", dict(id="B", protocol="chat-completions")),
+            ("services", net),
+            (
+                "models",
+                dict(
+                    model,
+                    id="img",
+                    service="net",
+                    tasks=["vision"],
+                    modalities=["image"],
+                ),
+            ),
+        ):
+            control(self.store, f"/eng_sk_{group} add", record)
+            control(self.store, f"/eng_sk_{group} enable " + record["id"])
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image_url", "image_url": {"url": "data:fixture"}}
+                ],
+            }
+        ]
+        prompt = dict(
+            self.request("fixture"),
+            deployment="img",
+            expected_endpoint=net["endpoint"],
+            expected_model=model["name"],
+            task="vision",
+            modality="image",
+            input={"messages": messages, "max_tokens": 9999},
+        )
+        with patch("http.client.HTTPSConnection") as conn:
+            for field in ("expected_model", "expected_endpoint"):
+                with self.assertRaises(ValueError):
+                    dispatch.dispatch(self.store, dict(prompt, **{field: "wrong"}))
+            conn.assert_not_called()
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b'{"choices":[{"message":{"content":"[]"}}]}'
+            result = dispatch.dispatch(self.store, prompt, notify=lambda _: None)
+            self.assertEqual(result["actual_model"], "UNKNOWN")
+            self.assertEqual(result["result"]["choices"][0]["message"]["content"], "[]")
+            body = json.loads(conn.return_value.request.call_args.args[2])
+            self.assertEqual(body["messages"], messages)
+            self.assertEqual(body["max_tokens"], model["max_output_tokens"])
+
+    def contract(self, multiplier):
+        script = self.project / "measure.py"
+        script.write_text(
+            "import json,sys\nrecord=json.load(open(sys.argv[1]))\n"
+            f"print(json.dumps(dict(result=record['length']*{multiplier})))\n"
+        )
+        return dict(
+            operation="measure",
+            role="mechanical-engineer",
+            owner="operator",
+            entry="measure.py",
+            checks=["result"],
+            term="length",
+            source="fixture A",
+            conditions={"unit": "mm"},
+            cases=[dict(input={"length": 2}, expected={"result": 2 * multiplier})],
+        )
+
+    @patch.object(operations, "evidence", return_value={"search": {"matches": []}})
+    def test_revisions_and_recovery(self, lookup):
+        first = registry.stage(self.store, self.contract(1))["revision"]
+        registry.activate(self.store, "measure", first, None, "other")
+        other = Store(self.project)
+        request = dict(input={"length": 3}, request_id="old", conditions={"unit": "mm"})
+        job = operations.prepare(other, "measure", request)
+        self.assertEqual(job["status"], "PENDING")
+        second = registry.stage(self.store, self.contract(2))["revision"]
+        registry.activate(self.store, "measure", second, first, "other")
+        with self.assertRaises(ValueError):
+            registry.activate(self.store, "measure", first, None, "other")
+        control(other, "/eng_sk_llm off")
+        self.assertEqual(operations.run(other, "old")["result"]["result"], 3)
+        for i, client in enumerate((self.store, other)):
+            key = str(i)
+            operations.prepare(client, "measure", dict(request, request_id=key))
+            self.assertEqual(operations.run(client, key)["result"]["result"], 6)
+        registry.activate(self.store, "measure", first, second, "other", rollback=True)
+        mismatch = operations.prepare(
+            other, "measure", dict(request, request_id="bad", conditions={"unit": "cm"})
+        )
+        self.assertEqual(mismatch["status"], "BLOCKED")
+        self.assertEqual(
+            operations.prepare(other, "missing", request | {"request_id": "none"})[
+                "status"
+            ],
+            "BLOCKED",
+        )
+        self.assertTrue(lookup.called)
+        self.assertEqual(self.cli("inspect")["active"]["measure"], first)
+        with self.assertRaises(ValueError):
+            operations.prepare(
+                other, "measure", dict(request, request_id="forged", result="ok")
+            )
+        operations.prepare(
+            other,
+            "measure",
+            dict(request, request_id="test", output_path="result.json"),
+        )
+        self.assertEqual(operations.run(other, "test")["status"], "VERIFIED")
+        self.assertEqual(
+            json.loads((self.project / "result.json").read_text()), {"result": 3}
+        )
+        operations.prepare(other, "measure", dict(request, request_id="stale"))
+        control(self.store, "/eng_sk_harness off")
+        with self.assertRaises(ValueError):
+            operations.run(other, "stale")
+
+    def test_pinned_applicability(self):
+        pin = dict(id="demo", rev=1, kb="engineering", snapshot="one")
+        contract = dict(term="fixture", source="fixture", resource=pin)
+        candidate = dict(
+            id="demo", rev=1, kind="protocol", scope="review", goal="observe"
+        )
+        selected = [dict(candidate, outcome="PASS")]
+
+        def query(_, op, args):
+            if op == "list_kbs":
+                return [{"kb": "engineering"}]
+            if op == "search_kbs":
+                return {}
+            if op in ("discover", "select"):
+                self.assertNotIn("term", args)
+                self.assertEqual(args["goal"], candidate["goal"])
+                return {"result": selected if args["scope"] == "review" else []}
+            if op == "get":
+                return {"result": candidate}
+            self.assertEqual(op, "evaluate")
+            return {
+                "result": dict(
+                    candidate,
+                    outcome="PASS" if args["scope"] == "review" else "NOT_APPLICABLE",
+                )
+            }
+
+        with patch("mcp_catalog.coordinator") as coordinator:
+            coordinator.return_value.__enter__.return_value = (query, None)
+            self.assertTrue(operations.evidence(contract, {})["applicable"])
+            self.assertFalse(
+                operations.evidence(contract, {"scope": "unrelated"})["applicable"]
+            )
+            selected[0]["rev"] = 2
+            self.assertFalse(operations.evidence(contract, {})["applicable"])
+
+    def test_required_search_recheck_and_gap(self):
+        contract = dict(self.contract(1), require_search=True)
+        rev = registry.stage(self.store, contract)["revision"]
+        registry.activate(self.store, "measure", rev, None, "reviewer")
+
+        def record(outcome="complete", rev="A"):
+            return dict(
+                lookup=dict(sources=["local"]),
+                search=dict(
+                    outcome=outcome,
+                    sources=[dict(kb="local", revision=rev, outcome=outcome)],
+                    matches=[dict(id="m")],
+                ),
+            )
+
+        def prepare(key):
+            return operations.prepare(
+                self.store,
+                "measure",
+                dict(
+                    input={"length": 2},
+                    request_id=key,
+                    output_path=key + ".json",
+                    conditions={"unit": "mm"},
+                ),
+            )
+
+        for key, sequence in [
+            ("gap", [record(), record("incomplete")]),
+            ("stale", [record(), record(rev="B")]),
+            ("publish", [record(), record(), record("incomplete")]),
+        ]:
+            with patch.object(operations, "evidence", side_effect=sequence):
+                self.assertEqual(prepare(key)["status"], "PENDING")
+                self.assertEqual(operations.run(self.store, key)["status"], "FAILED")
+                self.assertFalse((self.project / (key + ".json")).exists())
+        with patch.object(operations, "evidence", return_value=record()):
+            for key in ["attempt1", "attempt2"]:
+                gap = operations.prepare(
+                    self.store,
+                    "mechanical-projection",
+                    dict(
+                        input={"length": 2}, request_id=key, conditions={"unit": "mm"}
+                    ),
+                )
+            self.assertEqual(gap["repetitions"], 2)
+            self.assertIn("contract", gap["next"])
+            self.assertEqual(gap["contract_gaps"]["input_fields"], ["length"])
+            self.assertEqual(prepare("ok")["status"], "PENDING")
+            self.assertEqual(operations.run(self.store, "ok")["status"], "VERIFIED")
+
+    def test_reject_writes_and_network(self):
+        for operation in ("open('touch','w')", "import socket; socket.socket()"):
+            spec = self.contract(1)
+            (self.project / "measure.py").write_text(operation + "\n")
+            with self.assertRaisesRegex(ValueError, "procedure failed"):
+                registry.stage(self.store, spec)
+
+    def test_installed_operator(self):
+        plugin = self.base / "marketplace"
+        self.cli(
+            "codex",
+            str(plugin),
+            "--prompt-hook",
+            "--actions",
+            prefix=[ROOT / "installers/native/build.py"],
+        )
+        hooks = json.loads(
+            (plugin / "plugins/engineering-skills/hooks/hooks.json").read_text()
+        )
+        command = hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        event = dict(hook_event_name="UserPromptSubmit", prompt="/eng_sk_vpn on")
+        reply = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=self.project,
+            input=json.dumps(event),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        hook = json.loads(reply.stdout)
+        self.assertEqual(hook["decision"], "block")
+        self.assertTrue(json.loads(hook["reason"])["policy"]["vpn"])
+        runtime = ROOT / "installers/multiclient/adapter/bind_runtime.py"
+        self.cli(
+            "--project", str(self.project), "--runtime", str(ROOT), prefix=[runtime]
+        )
+        launcher = [self.project / ".engineering-skills/run.py", "scripts/eng_sk.py"]
+        status = self.cli("control", "/eng_sk_llm status", prefix=launcher)
+        self.assertFalse(status["policy"]["llm"])
+        self.assertEqual(
+            self.cli("route", "architect", prefix=launcher)["route"]["mode"], "wait"
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

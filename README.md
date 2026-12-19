@@ -2,6 +2,10 @@
 
 This repository owns engineering personas, discipline procedures and the contracts used to request research, CAD, simulation and review. Choose a profile for the engineering question and a skill for the work you want the agent to do. Project evidence, calculations and decisions stay in the project where the work takes place.
 
+## Engineering operation launcher
+
+[Engineering harness](docs/harness.md) gives the operator commands for procedure registration, rollback, scoped VPN confirmation and optional model dispatch. Run `uv run --offline --no-sync python -B scripts/eng_sk.py inspect` for current project policy and active operations.
+
 ## TLDR Install
 
 From your project directory, run:

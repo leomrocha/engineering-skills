@@ -1,8 +1,12 @@
 """Cut a source representation into passage spans and find lexical forms in the spans.
 
-The output holds offsets, headings and SHA-256 digests. It holds no source text.
+The cut output holds offsets, headings and SHA-256 digests. The list-items command also returns list text.
 
 Commands (JSON output):
+  list-items FILE [--query TEXT]
+      Search printed list markers and item text in Docling JSON. The docling-list-v1 projection links
+      each item to its source anchor and physical pages. start, end and passage_offset refer to the
+      original normalized text. The projection preserves every original span key, offset and digest.
   terms FILE [--format F] [--min-count N] [--max-words N] [--names] [--db DB] [--document DOC] [--map MAP]
       List candidate terms of FILE for named entity recognition. Method 'parser': HTML <dfn>, <dt> and <abbr title>
       elements, and RDF/XML labels (rdfs:label, skos:prefLabel, skos:altLabel). Method 'statistical': word
@@ -280,7 +284,7 @@ def _docling_items(source):
     return [(item, page) for page, _, item in items]
 
 
-def normalize_docling(source, *, coverage=None):
+def normalize_docling(source, *, coverage=None, list_items=None):
     """Return (text, heading marks) of a DoclingDocument JSON text. One line per item (a table gives one line per
     row, cells joined by ' | '). A title starts a span of level 1; a section header of Docling level L starts a span of level L + 1. A mark has level, anchor (the document
     item reference, for example '#/texts/12'), line, locator (the reference plus ' p.N' with the page N, when the
@@ -311,6 +315,9 @@ def normalize_docling(source, *, coverage=None):
             # A text item with a locator (a paragraph of a .txt file, kb/extract.py text_document) starts a span.
             marks.append(dict(level=1, anchor=item.self_ref, line=len(lines), page=page or None, locator=locator,
                               language=language))
+        if list_items is not None and item.label.value == 'list_item' and item.marker:
+            list_items.append(dict(anchor=item.self_ref, pages=sorted({p.page_no for p in item.prov}),
+                                   marker=item.marker, first_line=len(lines), line_count=len(body)))
         if coverage is not None:
             # Heading indices start at one. Index zero covers text before the first heading.
             pages = coverage.setdefault(len(marks), set())
@@ -332,7 +339,7 @@ def spans(path, fmt=None, heading=None):
     return text, out
 
 
-def _spans(path, fmt=None, heading=None):
+def _spans(path, fmt=None, heading=None, *, list_items=None):
     """spans() plus, for each span, the index of its heading mark (0 = front matter)."""
     source = Path(path).read_text(encoding='utf-8', errors='replace')
     fmt = file_format(path, fmt)
@@ -340,7 +347,7 @@ def _spans(path, fmt=None, heading=None):
     if fmt == 'rdf':
         text, marks = normalize_rdf(source)
     elif fmt == 'docling':
-        text, marks = normalize_docling(source, coverage=coverage)
+        text, marks = normalize_docling(source, coverage=coverage, list_items=list_items)
     elif fmt == 'html':
         text, marks = normalize_html(source)
     elif fmt == 'markdown':
@@ -382,7 +389,30 @@ def _spans(path, fmt=None, heading=None):
         if mark.get('language'):
             out[-1]['language'] = mark['language']
         bound_of.append(i)
+    if list_items is not None:
+        span_index = 0
+        for row in list_items:
+            first = row.pop('first_line')
+            start = starts[first]
+            end = starts[first + row.pop('line_count')] - 1
+            while out[span_index]['end'] <= start:
+                span_index += 1
+            span = out[span_index]
+            printed = text[start:end]
+            marker = row['marker']
+            if printed != marker and not printed.startswith((marker + ' ', marker + '\n')):
+                printed = marker + ' ' + printed
+            row.update(key=span['key'], span_sha256=span['span_sha256'],
+                       start=start, end=end, passage_offset=start-span['start'],
+                       content=printed, projection='docling-list-v1')
     return text, out, bound_of
+
+
+def item_index(path):
+    """Project list markers for retrieval. Offsets and hashes name the legacy unprefixed text."""
+    items = []
+    _spans(path, 'docling', list_items=items)
+    return items
 
 
 def passage_of(mapping, item):
@@ -484,9 +514,8 @@ def _grams(text, longest=4):
                 item = grams.setdefault(key, dict(count=0, adjacent=0, offsets=[], ends=[]))
                 item['count'] += 1
                 item['adjacent'] += bool(adjacent)
-                if len(item['offsets']) < 1000:
-                    item['offsets'].append(offset + start)
-                    item['ends'].append(offset + end)
+                item['offsets'].append(offset + start)
+                item['ends'].append(offset + end)
         offset += len(line) + 1
     return grams
 
@@ -501,8 +530,7 @@ def _japanese_grams(text, longest=6):
                 term = value[start:start + size]
                 item = grams.setdefault(term, dict(count=0, offsets=[]))
                 item['count'] += 1
-                if len(item['offsets']) < 1000:
-                    item['offsets'].append(run.start() + start)
+                item['offsets'].append(run.start() + start)
     return grams
 
 
@@ -1251,6 +1279,9 @@ def main():
     parser.add_argument('--checks', type=Path, help='checks.json of the KB folder; default: checks.json in the folder '
                                                      'of --db. The code reads kb/checks.json first')
     sub = parser.add_subparsers(dest='action', required=True)
+    search = sub.add_parser('list-items', help='search printed markers and item text with legacy passage offsets')
+    search.add_argument('file', type=Path, help='Docling JSON file')
+    search.add_argument('--query', help='case-insensitive substring including any printed marker')
     for name in ('terms', 'cut', 'find', 'quote-check', 'support', 'map', 'inspect'):
         command = sub.add_parser(name)
         command.add_argument('file', type=Path)
@@ -1307,7 +1338,10 @@ def main():
     if a.action in CHECK_OPTIONS:
         values, options = check_options({name: getattr(a, name) for name in CHECK_OPTIONS[a.action]})
         as_of = values.get('as_of')
-    if a.action == 'cut':
+    if a.action == 'list-items':
+        query = ' '.join((a.query or '').casefold().split())
+        result = [row for row in item_index(a.file) if query in ' '.join(row['content'].casefold().split())]
+    elif a.action == 'cut':
         result = spans(a.file, a.format, a.heading)[1]
     elif a.action == 'map':
         result = {i['key']: a.prefix + re.sub(r'[^A-Za-z0-9.]+', '-', i['key']).strip('-') for i in spans(a.file, a.format, a.heading)[1]}
@@ -1330,7 +1364,7 @@ def main():
         else:
             result = terms(a.file, a.format, values['min_count'], None, a.language, a.heading, **extra)
         coverage = dict(**extra, min_count=values['min_count'], japanese_max_characters=6,
-                        statistical_offset_limit_per_term=1000, exhaustive=False)
+                        statistical_offset_limit_per_term=None, exhaustive=False)
         print(json.dumps(dict(options=options, scope=coverage)), file=sys.stderr)
         if a.document:
             result = candidates(result, a.document, json.loads(a.map.read_text()) if a.map else None)

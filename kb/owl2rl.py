@@ -6,7 +6,7 @@ source tables. Conditions and actions are structured fields taken from the sourc
 inconsistency produces the fact (x, kb:violates, rule ID) in place of 'false'.
 
 Not implemented: eq-ref (one sameAs fact per term; the store compares terms by identity), cls-thing,
-cls-nothing1 and prp-ap (axiomatic triples without premises), dt-type1, dt-type2, dt-eq and dt-diff
+cls-nothing1 and prp-ap (axiomatic triples without premises), dt-type1, dt-type2, dt-eq, dt-diff and dt-not-type
 (they need the value spaces of the datatypes). See kb/ONTOLOGY.md.
 """
 from reasoning import VIOLATION
@@ -14,7 +14,7 @@ from reasoning import VIOLATION
 TITLE = 'OWL 2 Web Ontology Language Profiles (Second Edition)'
 URI = 'https://www.w3.org/TR/owl2-profiles/'
 EDITION = 'W3C Recommendation 2012-12-11'
-TABLES = {4: 'equality', 5: 'axioms about properties', 6: 'classes', 7: 'class axioms', 9: 'schema vocabulary'}
+TABLES = {4: 'equality', 5: 'axioms about properties', 6: 'classes', 7: 'class axioms', 8: 'datatypes', 9: 'schema vocabulary'}
 T = 'rdf:type'
 
 
@@ -240,28 +240,28 @@ RULES = [
       [['?x', 'owl:hasValue', '?y'], ['?x', 'owl:onProperty', '?p'], ['?u', '?p', '?y']], ['?u', T, '?x']),
     P('cls-maxc1', 6, 'Restriction x allows no value for property p, u is an instance of x, and u has a value for p.',
       'Record an inconsistency on u.',
-      [['?x', 'owl:maxCardinality', '0', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y']],
+      [['?x', 'owl:maxCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y']],
       violation('cls-maxc1', '?u')),
     P('cls-maxc2', 6, 'Restriction x allows at most one value for property p, u is an instance of x, and u has values y1 and y2 for p.',
       'y1 is the same as y2.',
-      [['?x', 'owl:maxCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y1'],
+      [['?x', 'owl:maxCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?u', T, '?x'], ['?u', '?p', '?y1'],
        ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
     P('cls-maxqc1', 6, 'Restriction x allows no value of class c for property p, u is an instance of x, and u has a value '
       'y of class c for p.', 'Record an inconsistency on u.',
-      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
        ['?u', T, '?x'], ['?u', '?p', '?y'], ['?y', T, '?c']], violation('cls-maxqc1', '?u')),
     P('cls-maxqc2', 6, 'Restriction x allows no value of any class for property p, u is an instance of x, and u has a '
       'value for p.', 'Record an inconsistency on u.',
-      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+      [['?x', 'owl:maxQualifiedCardinality', '0', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
        ['?u', T, '?x'], ['?u', '?p', '?y']], violation('cls-maxqc2', '?u')),
     P('cls-maxqc3', 6, 'Restriction x allows at most one value of class c for property p, u is an instance of x, and u has '
       'values y1 and y2 of class c for p.', 'y1 is the same as y2.',
-      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
+      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', '?c'],
        ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?y1', T, '?c'], ['?u', '?p', '?y2'], ['?y2', T, '?c']],
       ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
     P('cls-maxqc4', 6, 'Restriction x allows at most one value of any class for property p, u is an instance of x, and u '
       'has values y1 and y2 for p.', 'y1 is the same as y2.',
-      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
+      [['?x', 'owl:maxQualifiedCardinality', '1', 'literal', 'xsd:nonNegativeInteger'], ['?x', 'owl:onProperty', '?p'], ['?x', 'owl:onClass', 'owl:Thing'],
        ['?u', T, '?x'], ['?u', '?p', '?y1'], ['?u', '?p', '?y2']], ['?y1', 'owl:sameAs', '?y2'], [['?y1', '<>', '?y2']]),
     S('cls-oo', 6, 'c is the enumeration of a list of individuals.', 'Each individual of the list is an instance of c.',
       list_sql('cls-oo'), T),
@@ -359,6 +359,13 @@ def records(passage_for_table):
     return out
 
 
+DATATYPE_COVERAGE = {
+    name: dict(locator=locator({'table': 8, 'name': name}), supported=False,
+               reason='The engine does not implement datatype value spaces.')
+    for name in ('dt-type1', 'dt-type2', 'dt-eq', 'dt-diff', 'dt-not-type')
+}
+
+
 def source_seed():
     """Statement-layer seed records that cite tables 4 to 9 of the source. Summaries are index texts that name the topic of each table."""
     evidence = []
@@ -369,4 +376,6 @@ def source_seed():
                                    'to a fixed point. A rule with an empty conclusion marks an inconsistency.',
                              scope='OWL 2 RL reasoning over RDF graphs', limits='Rule names and content paraphrased; '
                              'the source tables are normative.', status='active', acquisition='local reading of the publisher HTML'))
+        if number == 8:
+            evidence[-1]['limits'] = 'The engine omits datatype value-space inference for ' + ', '.join(DATATYPE_COVERAGE) + '.'
     return dict(evidence=evidence, rules=[])
