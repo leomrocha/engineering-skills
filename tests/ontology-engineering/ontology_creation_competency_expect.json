@@ -543,7 +543,7 @@
     "level": "L1",
     "answer_kind": "label_set",
     "answer": [
-      "concepts classification",
+      "concepts classification tree",
       "verbs diagram"
     ],
     "locators": [
@@ -937,7 +937,7 @@
     "answer_kind": "label_set",
     "answer": [
       "meta-ontologies",
-      "libraries of"
+      "libraries of ontologies"
     ],
     "locators": [
       {
@@ -4727,7 +4727,7 @@
     "level": "L1",
     "answer_kind": "label_set",
     "answer": [
-      "syntactic analyzer",
+      "lexical and syntactic analyzer",
       "translators",
       "editor",
       "browser",

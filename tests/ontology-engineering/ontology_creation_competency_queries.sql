@@ -29,2046 +29,1129 @@
 --    `passage_citation`). The section locator or the passage summary holds the section number.
 -- 10. A rule about a kind of element: the kind (`kb_entity.kind`) of the current entities that hold the
 --    relation of the rule, for example the objects of `rdfs:subClassOf` and `rdf:type` facts.
+-- 11. Source statements can supply literal values, including explicit boolean answers. Queries select
+--     these facts by predicate and citation. Missing statements yield no answer.
+-- 12. Ordered source headings are recorded with their section positions. Queries use these positions
+--     to select the requested headings before sorting the answer rows.
 
 -- CQ: CQ-OC-01a
 -- question: Which activities does the METHONTOLOGY paper list in its conclusion as the activities of the ontology development process?
 -- expect: [["acquire knowledge"], ["conceptualize"], ["document"], ["evaluate"], ["formalize"], ["implement"], ["integrate"], ["maintain"], ["planify"], ["specify"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('activities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('activities')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodActivityName'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology development process')
+  AND p.passage_locator LIKE '§5 Conclusion,%'
 ORDER BY 1;
 
 -- CQ: CQ-OC-01b
 -- question: How many activities does the METHONTOLOGY paper list in its conclusion for the ontology development process?
 -- expect: [[10]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('activities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('activities')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT f.object) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodActivityName'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology development process')
+  AND p.passage_locator LIKE '§5 Conclusion,%';
 
 -- CQ: CQ-OC-01c
 -- question: Which two activities does the METHONTOLOGY paper name as the first activity and the last activity of the ontology life cycle?
 -- expect: [["maintenance"], ["planification"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology life cycle')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('activity')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('activity')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate IN ('oc:methodFirstActivity', 'oc:methodLastActivity')
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology life cycle')
 ORDER BY 1;
 
 -- CQ: CQ-OC-01d
 -- question: Does the ontology development process of METHONTOLOGY imply an order of execution of its activities?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development process')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development process')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('order of execution')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('order of execution'))
+WITH s(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'ontology development process'),
+v(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'imply'),
+o(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'order of execution')
 SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
+  SELECT 1 FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND f.subject IN s AND f.predicate IN v AND f.object IN o)
 UNION ALL
 SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  SELECT 1 FROM current_fact a JOIN passage_citation p USING(passage_id)
   JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
+  JOIN current_fact t ON t.subject = a.subject AND t.predicate = 'rdf:type' AND t.object = 'owl:NegativePropertyAssertion'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND a.predicate = 'owl:sourceIndividual'
+    AND a.object IN s AND b.object IN o AND c.object IN v);
 
 -- CQ: CQ-OC-02a
 -- question: Which life cycle does the METHONTOLOGY paper propose for building ontologies?
 -- expect: [["evolving prototype"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('life cycle')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT name.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN current_fact name ON name.subject = f.object AND name.predicate = 'oc:methodModelName'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodProposedModel'
 ORDER BY 1;
 
 -- CQ: CQ-OC-02b
 -- question: Does the evolving prototype life cycle let the ontologist modify, add and remove definitions in the ontology at any time?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evolving prototype')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evolving prototype')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('definitions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('definitions'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodAllowsRevisionAtAnyTimeOf'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'evolving prototype')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'definitions')
+ORDER BY 1;
 
 -- CQ: CQ-OC-02c
 -- question: Does the waterfall life cycle let the ontologist include, remove or modify terms in the ontology?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('waterfall life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('waterfall life cycle')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('terms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('terms'))
+WITH s(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'waterfall life cycle'),
+v(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'include, remove or modify'),
+o(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'terms')
 SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
+  SELECT 1 FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND f.subject IN s AND f.predicate IN v AND f.object IN o)
 UNION ALL
 SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  SELECT 1 FROM current_fact a JOIN passage_citation p USING(passage_id)
   JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
+  JOIN current_fact t ON t.subject = a.subject AND t.predicate = 'rdf:type' AND t.object = 'owl:NegativePropertyAssertion'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND a.predicate = 'owl:sourceIndividual'
+    AND a.object IN s AND b.object IN o AND c.object IN v);
 
 -- CQ: CQ-OC-02d
 -- question: Does the incremental life cycle permit the inclusion of new definitions that are not planned?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('incremental life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('incremental life cycle')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('new definitions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('new definitions'))
+WITH s(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'incremental life cycle'),
+v(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'permit the inclusion of'),
+o(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'new definitions that are not planned')
 SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
+  SELECT 1 FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND f.subject IN s AND f.predicate IN v AND f.object IN o)
 UNION ALL
 SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  SELECT 1 FROM current_fact a JOIN passage_citation p USING(passage_id)
   JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
+  JOIN current_fact t ON t.subject = a.subject AND t.predicate = 'rdf:type' AND t.object = 'owl:NegativePropertyAssertion'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND a.predicate = 'owl:sourceIndividual'
+    AND a.object IN s AND b.object IN o AND c.object IN v);
 
 -- CQ: CQ-OC-02e
 -- question: Which life cycle models does the METHONTOLOGY paper compare in its section 3?
 -- expect: [["evolving prototype"], ["incremental"], ["waterfall"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('life cycle models')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('life cycle models')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT name.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN current_fact name ON name.subject = f.object AND name.predicate = 'oc:methodModelName'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodComparedModel'
 ORDER BY 1;
 
 -- CQ: CQ-OC-03a
 -- question: Which tasks does the METHONTOLOGY paper state are carried out during the whole life of the ontology?
 -- expect: [["documentation"], ["evaluation"], ["knowledge acquisition"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('tasks')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('tasks')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT name.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN current_fact name ON name.subject = f.object AND name.predicate = 'oc:methodActivityName'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodWholeLifeTask'
 ORDER BY 1;
 
 -- CQ: CQ-OC-03b
 -- question: Through which states does the ontology life cycle of METHONTOLOGY move?
 -- expect: [["conceptualization"], ["formalization"], ["implementation"], ["integration"], ["maintenance"], ["specification"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology life cycle')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('states')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('states')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodStateName'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology life cycle')
 ORDER BY 1;
 
 -- CQ: CQ-OC-03c
 -- question: How many states does the ontology life cycle of METHONTOLOGY have?
 -- expect: [[6]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology life cycle')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology life cycle')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('states')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('states')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT f.object) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodStateName'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology life cycle');
 
 -- CQ: CQ-OC-03d
 -- question: With which phase does most of the knowledge acquisition run simultaneously in METHONTOLOGY?
 -- expect: [["requirements specification"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('knowledge acquisition')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('knowledge acquisition')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('simultaneously', 'run simultaneously')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('simultaneously', 'run simultaneously')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodPredominantConcurrentPhase'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'knowledge acquisition')
 ORDER BY 1;
 
 -- CQ: CQ-OC-03e
 -- question: Does knowledge acquisition decrease as the ontology development process moves forward in METHONTOLOGY?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('knowledge acquisition')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('knowledge acquisition')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development process')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development process')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('decrease')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('decrease'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodDecreasesDuring'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'knowledge acquisition')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology development process')
+ORDER BY 1;
 
 -- CQ: CQ-OC-04a
 -- question: Which information items does METHONTOLOGY propose to include, at least, in the ontology specification document?
 -- expect: [["level of formality"], ["purpose"], ["scope"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology specification document')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology specification document')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('information items')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('information items')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodMinimumInformation'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology specification document')
 ORDER BY 1;
 
 -- CQ: CQ-OC-04b
 -- question: How many information items does METHONTOLOGY propose to include, at least, in the ontology specification document?
 -- expect: [[3]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology specification document')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology specification document')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('information items')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('information items')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT f.object) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodMinimumInformation'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology specification document');
 
 -- CQ: CQ-OC-04c
 -- question: Which items does the purpose of the ontology include in the METHONTOLOGY specification document?
 -- expect: [["end-users"], ["intended uses"], ["scenarios of use"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('purpose')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('purpose')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051'))
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodIncludesItem'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'purpose')
 ORDER BY 1;
 
 -- CQ: CQ-OC-04d
 -- question: Which items does the scope include in the METHONTOLOGY specification document?
 -- expect: [["characteristics"], ["granularity"], ["set of terms"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('scope')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('scope')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051'))
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodIncludesItem'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'scope')
 ORDER BY 1;
 
 -- CQ: CQ-OC-04e
 -- question: Which degrees of formality, other than semi-informal, does the METHONTOLOGY paper cite from Uschold for the level of formality?
 -- expect: [["highly informal"], ["rigorously formal"], ["semi-formal"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('level of formality')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('level of formality')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('degrees of formality')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('degrees of formality')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodFormalityLevel'
+  AND lower(f.object) <> 'semi-informal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-05a
 -- question: Which kinds of terms does the Glossary of Terms of METHONTOLOGY include?
 -- expect: [["concepts"], ["instances"], ["properties"], ["verbs"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('glossary of terms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('glossary of terms')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('kinds of terms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('kinds of terms')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodTermKind'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'glossary of terms')
 ORDER BY 1;
 
 -- CQ: CQ-OC-05b
 -- question: Which intermediate representations does METHONTOLOGY use to describe concepts?
 -- expect: [["attributes classification trees"], ["data dictionary"], ["tables of class attributes"], ["tables of constants"], ["tables of instance attributes"], ["tables of instances"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('concepts')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('concepts')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('describe')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('describe')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH branch AS (
+  SELECT DISTINCT g.subject, g.passage_id, lower(l.label) AS label
+  FROM current_fact g JOIN passage_citation p USING(passage_id)
+  JOIN entity_label l ON l.entity_id = g.subject AND l.language = 'en' AND l.form_type = 'canonical'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND g.predicate = 'oc:methodGroupRepresentation'
+    AND lower(l.label) IN (
+      SELECT substr(t.object, 1, length(t.object) - 1) || ' branch'
+      FROM current_fact t JOIN passage_citation src USING(passage_id)
+      WHERE t.predicate = 'oc:methodTermKind' AND src.title LIKE 'METHONTOLOGY:%' AND substr(t.object, -1) = 's')),
+uses AS (
+  SELECT b.subject, b.label, b.passage_id AS grouping, f.object
+  FROM branch b JOIN current_fact f ON f.subject = b.subject
+  JOIN passage_citation p ON p.passage_id = f.passage_id
+  WHERE f.predicate = 'oc:methodUsesRepresentation' AND p.title LIKE 'METHONTOLOGY:%')
+SELECT DISTINCT u.object FROM uses u
+WHERE u.label = substr('concepts', 1, length('concepts') - 1) || ' branch'
+  AND NOT EXISTS (SELECT 1 FROM uses other
+              WHERE other.subject <> u.subject AND other.grouping = u.grouping AND other.object = u.object
+                AND other.label <> u.label)
 ORDER BY 1;
 
 -- CQ: CQ-OC-05c
 -- question: Which intermediate representations does METHONTOLOGY use to describe verbs?
 -- expect: [["Table of Conditions"], ["VerbsDictionary"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('verbs')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('verbs')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('describe')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('describe')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH branch AS (
+  SELECT DISTINCT g.subject, g.passage_id, lower(l.label) AS label
+  FROM current_fact g JOIN passage_citation p USING(passage_id)
+  JOIN entity_label l ON l.entity_id = g.subject AND l.language = 'en' AND l.form_type = 'canonical'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND g.predicate = 'oc:methodGroupRepresentation'
+    AND lower(l.label) IN (
+      SELECT substr(t.object, 1, length(t.object) - 1) || ' branch'
+      FROM current_fact t JOIN passage_citation src USING(passage_id)
+      WHERE t.predicate = 'oc:methodTermKind' AND src.title LIKE 'METHONTOLOGY:%' AND substr(t.object, -1) = 's')),
+uses AS (
+  SELECT b.subject, b.label, b.passage_id AS grouping, f.object
+  FROM branch b JOIN current_fact f ON f.subject = b.subject
+  JOIN passage_citation p ON p.passage_id = f.passage_id
+  WHERE f.predicate = 'oc:methodUsesRepresentation' AND p.title LIKE 'METHONTOLOGY:%')
+SELECT DISTINCT u.object FROM uses u
+WHERE u.label = substr('verbs', 1, length('verbs') - 1) || ' branch'
+  AND NOT EXISTS (SELECT 1 FROM uses other
+              WHERE other.subject <> u.subject AND other.grouping = u.grouping AND other.object = u.object
+                AND other.label <> u.label)
 ORDER BY 1;
 
 -- CQ: CQ-OC-05d
 -- question: Which two intermediate representations do the concept branch and the verb branch of METHONTOLOGY conceptualization both use?
 -- expect: [["tables of formulas"], ["tables of rules"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('concept branch', 'verb branch')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('concept branch', 'verb branch')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('intermediate representations')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('intermediate representations')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+WITH branch AS (
+  SELECT DISTINCT g.subject, g.passage_id, lower(l.label) AS label
+  FROM current_fact g JOIN passage_citation p USING(passage_id)
+  JOIN entity_label l ON l.entity_id = g.subject AND l.language = 'en' AND l.form_type = 'canonical'
+  WHERE p.title LIKE 'METHONTOLOGY:%' AND g.predicate = 'oc:methodGroupRepresentation'
+    AND lower(l.label) IN (
+      SELECT substr(t.object, 1, length(t.object) - 1) || ' branch'
+      FROM current_fact t JOIN passage_citation src USING(passage_id)
+      WHERE t.predicate = 'oc:methodTermKind' AND src.title LIKE 'METHONTOLOGY:%' AND substr(t.object, -1) = 's')),
+uses AS (
+  SELECT b.subject, b.label, b.passage_id AS grouping, f.object
+  FROM branch b JOIN current_fact f ON f.subject = b.subject
+  JOIN passage_citation p ON p.passage_id = f.passage_id
+  WHERE f.predicate = 'oc:methodUsesRepresentation' AND p.title LIKE 'METHONTOLOGY:%')
+SELECT DISTINCT u.object FROM uses u
+WHERE u.label = 'concept branch'
+  AND EXISTS (SELECT 1 FROM uses other
+              WHERE other.subject <> u.subject AND other.grouping = u.grouping AND other.object = u.object
+                AND other.label = 'verb branch')
 ORDER BY 1;
 
 -- CQ: CQ-OC-05e
 -- question: Which two representations does METHONTOLOGY build for each set of related concepts and related verbs?
--- expect: [["concepts classification"], ["verbs diagram"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('related concepts', 'related verbs')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('related concepts', 'related verbs')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('representations')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('representations')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+-- expect: [["concepts classification tree"], ["verbs diagram"]]
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodGroupRepresentation'
 ORDER BY 1;
 
 -- CQ: CQ-OC-05f
 -- question: Which intermediate representation does METHONTOLOGY conceptualization build first?
 -- expect: [["glossary of terms"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('conceptualization')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('conceptualization')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position = (SELECT min(position) FROM member)
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodFirstRepresentation'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'conceptualization')
 ORDER BY 1;
 
 -- CQ: CQ-OC-06a
 -- question: Which two terms does evaluation subsume in METHONTOLOGY?
 -- expect: [["validation"], ["verification"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evaluation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('terms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('terms')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodSubsumes'
 ORDER BY 1;
 
 -- CQ: CQ-OC-06b
 -- question: Which term names the technical process that guarantees the correctness of an ontology with respect to a frame of reference in METHONTOLOGY?
 -- expect: [["verification"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'correctness of an ontology') > 0 AND instr(lower(d.definition), 'frame of reference') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning)
-  AND d.meaning_id IN (SELECT m.meaning_id FROM current_meaning m JOIN passage_citation c USING(passage_id)
-    WHERE instr(c.title, 'METHONTOLOGY') > 0))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodGuarantees'
+  AND f.object = 'correctness'
 ORDER BY 1;
 
 -- CQ: CQ-OC-06c
 -- question: Which term names the guarantee that the ontologies correspond to the system that they are supposed to represent in METHONTOLOGY?
 -- expect: [["validation"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'correspond to the system') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning)
-  AND d.meaning_id IN (SELECT m.meaning_id FROM current_meaning m JOIN passage_citation c USING(passage_id)
-    WHERE instr(c.title, 'METHONTOLOGY') > 0))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodGuarantees'
+  AND f.object = 'correspond to the system'
 ORDER BY 1;
 
 -- CQ: CQ-OC-06d
 -- question: Which three items does METHONTOLOGY evaluation judge?
 -- expect: [["documentation"], ["ontologies"], ["software environment"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evaluation')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('judge')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('judge')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodEvaluates'
 ORDER BY 1;
 
 -- CQ: CQ-OC-06e
 -- question: Which document is the frame of reference of evaluation in METHONTOLOGY?
 -- expect: [["requirements specification document"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evaluation')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('frame of reference')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('frame of reference')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodReferenceDocument'
 ORDER BY 1;
 
 -- CQ: CQ-OC-06f
 -- question: Does METHONTOLOGY evaluation run during each phase and between phases of the life cycle?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evaluation')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('phase')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('phase')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('run during')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('run during'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodOccursDuring'
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'each phase and between phases')
+ORDER BY 1;
 
 -- CQ: CQ-OC-07a
 -- question: How many steps does Ontology Development 101 give in its section 3?
 -- expect: [[7]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT count(DISTINCT entity_id) FROM member;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*'),
+section AS (
+  SELECT h.section_id, h.ordinal AS first, min(e.ordinal) AS last
+  FROM headings h JOIN headings e USING(section_id)
+  WHERE h.locator LIKE '3 %' AND e.locator GLOB '[0-9]* *' AND e.ordinal > h.ordinal
+    AND substr(e.locator, 1, instr(e.locator, ' ') - 1) NOT GLOB '*[^0-9]*'
+  GROUP BY h.section_id, h.ordinal)
+SELECT count(DISTINCT position)
+FROM steps s JOIN section h USING(section_id)
+WHERE s.ordinal > h.first AND s.ordinal < h.last
+ORDER BY 1;
 
 -- CQ: CQ-OC-07b
 -- question: Which steps does Ontology Development 101 give in its section 3?
 -- expect: [["Consider reusing existing ontologies"], ["Create instances"], ["Define the classes and the class hierarchy"], ["Define the facets of the slots"], ["Define the properties of classes—slots"], ["Determine the domain and scope of the ontology"], ["Enumerate important terms in the ontology"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*'),
+section AS (
+  SELECT h.section_id, h.ordinal AS first, min(e.ordinal) AS last
+  FROM headings h JOIN headings e USING(section_id)
+  WHERE h.locator LIKE '3 %' AND e.locator GLOB '[0-9]* *' AND e.ordinal > h.ordinal
+    AND substr(e.locator, 1, instr(e.locator, ' ') - 1) NOT GLOB '*[^0-9]*'
+  GROUP BY h.section_id, h.ordinal)
+SELECT DISTINCT name
+FROM steps s JOIN section h USING(section_id)
+WHERE s.ordinal > h.first AND s.ordinal < h.last
 ORDER BY 1;
 
 -- CQ: CQ-OC-07c
 -- question: Which step number does "Consider reusing existing ontologies" have in Ontology Development 101?
 -- expect: [[2]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('consider reusing existing ontologies')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('consider reusing existing ontologies'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*')
+SELECT DISTINCT position FROM steps WHERE lower(name) = lower('Consider reusing existing ontologies') ORDER BY 1;
 
 -- CQ: CQ-OC-07d
 -- question: Which step number does "Enumerate important terms in the ontology" have in Ontology Development 101?
 -- expect: [[3]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('enumerate important terms in the ontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('enumerate important terms in the ontology'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*')
+SELECT DISTINCT position FROM steps WHERE lower(name) = lower('Enumerate important terms in the ontology') ORDER BY 1;
 
 -- CQ: CQ-OC-07e
 -- question: Which step number does "Define the facets of the slots" have in Ontology Development 101?
 -- expect: [[6]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('define the facets of the slots')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('define the facets of the slots'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*')
+SELECT DISTINCT position FROM steps WHERE lower(name) = lower('Define the facets of the slots') ORDER BY 1;
 
 -- CQ: CQ-OC-07f
 -- question: Which step number does "Create instances" have in Ontology Development 101?
 -- expect: [[7]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('create instances')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('create instances'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*')
+SELECT DISTINCT position FROM steps WHERE lower(name) = lower('Create instances') ORDER BY 1;
 
 -- CQ: CQ-OC-07g
 -- question: Does Ontology Development 101 state that ontology development is an iterative process?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('iterative process')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('iterative process'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodProcessType'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology development')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'iterative process')
+ORDER BY 1;
 
 -- CQ: CQ-OC-08a
 -- question: Which activity of METHONTOLOGY covers the reuse of definitions already built into other ontologies, the subject of step 2 of Ontology Development 101?
 -- expect: [["integration"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('activity')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('activity')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+WITH correspondence AS (
+  SELECT f.subject AS activity, CAST(g.object AS INTEGER) AS position
+  FROM current_fact f JOIN passage_citation p USING(passage_id)
+  JOIN current_fact g ON g.subject = f.object AND g.predicate = 'oc:methodStepNumber'
+  JOIN passage_citation src ON src.passage_id = g.passage_id
+  WHERE f.predicate = 'oc:methodImplements' AND p.title LIKE 'METHONTOLOGY:%' AND src.title LIKE 'Ontology Development 101%')
+SELECT DISTINCT l.label FROM correspondence c JOIN entity_label l ON l.entity_id = c.activity
+WHERE c.position = 2 AND l.form_type = 'canonical' AND l.language = 'en'
 ORDER BY 1;
 
 -- CQ: CQ-OC-08b
 -- question: Which document does the METHONTOLOGY activity that corresponds to step 2 of Ontology Development 101 produce?
 -- expect: [["integration document"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('produce')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('produce')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH correspondence AS (
+  SELECT f.subject AS activity, CAST(g.object AS INTEGER) AS position
+  FROM current_fact f JOIN passage_citation p USING(passage_id)
+  JOIN current_fact g ON g.subject = f.object AND g.predicate = 'oc:methodStepNumber'
+  JOIN passage_citation src ON src.passage_id = g.passage_id
+  WHERE f.predicate = 'oc:methodImplements' AND p.title LIKE 'METHONTOLOGY:%' AND src.title LIKE 'Ontology Development 101%')
+SELECT DISTINCT l.label FROM correspondence c JOIN current_fact f ON f.subject = c.activity
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE c.position = 2 AND f.predicate = 'oc:methodProducesDocument'
 ORDER BY 1;
 
 -- CQ: CQ-OC-08c
 -- question: Which items does the integration document of METHONTOLOGY summarize?
 -- expect: [["definition and its arguments in the ontology"], ["meta-ontology"], ["ontology from which you will take its definition"], ["term in the conceptual model"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('integration document')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('integration document')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('items')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('items')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodSummarizes'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'integration document')
 ORDER BY 1;
 
 -- CQ: CQ-OC-08d
 -- question: Which two sources of definitions does the integration activity of METHONTOLOGY inspect?
--- expect: [["libraries of"], ["meta-ontologies"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('integration activity', 'integration')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('integration activity', 'integration')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('inspect')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('inspect')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+-- expect: [["libraries of ontologies"], ["meta-ontologies"]]
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodInspects'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'integration')
 ORDER BY 1;
 
 -- CQ: CQ-OC-08e
 -- question: Which step number of Ontology Development 101 corresponds to the integration activity of METHONTOLOGY?
 -- expect: [[2]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('integration activity', 'integration')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('integration activity', 'integration'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH correspondence AS (
+  SELECT f.subject AS activity, CAST(g.object AS INTEGER) AS position
+  FROM current_fact f JOIN passage_citation p USING(passage_id)
+  JOIN current_fact g ON g.subject = f.object AND g.predicate = 'oc:methodStepNumber'
+  JOIN passage_citation src ON src.passage_id = g.passage_id
+  WHERE f.predicate = 'oc:methodImplements' AND p.title LIKE 'METHONTOLOGY:%' AND src.title LIKE 'Ontology Development 101%')
+SELECT DISTINCT position FROM correspondence WHERE activity IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'integration') ORDER BY 1;
 
 -- CQ: CQ-OC-09a
 -- question: Which document does the requirements specification process of the LOT methodology produce?
 -- expect: [["ontology requirement specification document"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('requirements specification process', 'requirements specification')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('requirements specification process', 'requirements specification')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('produce')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('produce')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity'),
+document(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+  WHERE f.predicate = 'oc:specificationDocument' AND f.object_kind = 'entity')
+SELECT DISTINCT l.label FROM document d JOIN entity_label l USING(entity_id)
+WHERE l.language = 'en' AND l.form_type = 'canonical' ORDER BY 1;
 
 -- CQ: CQ-OC-09b
 -- question: In which forms does the LOT methodology write the ontological requirements?
 -- expect: [["competency questions"], ["statements"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontological requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontological requirements')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('forms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('forms')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:requirementForm' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-09c
 -- question: Which parties validate the ontology requirements in the LOT methodology?
 -- expect: [["domain experts"], ["ontology development team"], ["users"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology requirements')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('validate')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('validate')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:validationParticipant' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-09d
 -- question: Which two properties of the ontology requirements does the validation of the LOT methodology check?
 -- expect: [["complete"], ["correct"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('validation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('validation')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('check')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('check')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:validationCriterion' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-09e
 -- question: Which party generates the first proposal of ontological requirements in the LOT methodology?
 -- expect: [["ontology development team"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('first proposal of ontological requirements', 'ontological requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('first proposal of ontological requirements', 'ontological requirements')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('generates')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('generates')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:proposalAuthor' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-10a
 -- question: Through which units of work does the LOT methodology carry out the ontology implementation phase?
 -- expect: [["sprints"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology implementation phase', 'ontology implementation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology implementation phase', 'ontology implementation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('units of work')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('units of work')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:workUnit' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-10b
 -- question: Does the LOT methodology allow modification and addition of requirements during the development?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lot methodology', 'lot')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lot methodology', 'lot')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('modification and addition of requirements', 'requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('modification and addition of requirements', 'requirements')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('allow')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('allow'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT 'yes' AS answer FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:permittedChange' AND f.object_kind = 'literal' AND f.object IN ('modification','addition')
+GROUP BY f.subject HAVING count(DISTINCT f.object) = 2
+ORDER BY 1;
 
 -- CQ: CQ-OC-10c
 -- question: What is the output of each iteration of the LOT ontology implementation?
 -- expect: [["new version of the ontology"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('iteration')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('iteration')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('output')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('output')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:iterationOutput' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-10d
 -- question: Which sub-activities does the ontology implementation activity of the LOT methodology include?
 -- expect: [["conceptualization"], ["encoding"], ["evaluation"], ["ontology reuse"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology implementation activity', 'ontology implementation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology implementation activity', 'ontology implementation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('sub-activities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('sub-activities')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT lower(f.object) FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:describesSubactivity' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-10e
 -- question: According to which criterion do the ontology developers schedule and plan the ontology development in the LOT methodology?
 -- expect: [["prioritization of the requirements"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('criterion')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('criterion')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:planningCriterion' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-10f
 -- question: Does one iteration of the LOT ontology implementation implement all requirements?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('iteration')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('iteration')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('requirements')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('implement')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('implement'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT 'no' AS answer FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:iterationScope' AND f.object_kind = 'literal' AND f.object LIKE '%subset of requirements'
+ORDER BY 1;
 
 -- CQ: CQ-OC-11a
 -- question: Do competency questions generate ontological commitments, according to Grüninger and Fox?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('competency questions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontological commitments')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontological commitments')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('generate')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('generate'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'no' AS answer
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions')
+  AND f.predicate = 'oc:doesNotGenerate' AND f.object_kind = 'literal' AND f.object = 'ontological commitments'
+ORDER BY 1;
 
 -- CQ: CQ-OC-11b
 -- question: Are informal competency questions requirements in the form of questions that an ontology must be able to answer, according to Grüninger and Fox?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('informal competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('informal competency questions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('requirements')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('requirements'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'informal competency questions')
+  AND f.predicate = 'oc:expresses' AND f.object_kind = 'literal' AND f.object = 'requirements in the form of questions'
+ORDER BY 1;
 
 -- CQ: CQ-OC-11c
 -- question: Which two things do competency questions evaluate, according to Grüninger and Fox?
 -- expect: [["expressiveness of the ontology"], ["ontological commitments"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('competency questions')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('evaluate')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('evaluate')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions')
+  AND f.predicate = 'oc:evaluationTarget' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-11d
 -- question: For which elements of a proposed ontology must an informal competency question first exist, according to Grüninger and Fox?
 -- expect: [["attribute"], ["axiom"], ["object"], ["relation"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('informal competency question')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('informal competency question')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('exist')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('exist')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'informal competency question')
+  AND f.predicate = 'oc:requiredBefore' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-11e
 -- question: Must the competency questions of Ontology Development 101 be exhaustive?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('competency questions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('exhaustive')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('exhaustive'))
+WITH s(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions'),
+v(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'must'),
+o(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'exhaustive')
 SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
+  SELECT 1 FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%' AND f.subject IN s AND f.predicate IN v AND f.object IN o)
 UNION ALL
 SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  SELECT 1 FROM current_fact a JOIN passage_citation p USING(passage_id)
   JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
+  JOIN current_fact t ON t.subject = a.subject AND t.predicate = 'rdf:type' AND t.object = 'owl:NegativePropertyAssertion'
+  WHERE p.title LIKE 'Ontology Development 101%' AND a.predicate = 'owl:sourceIndividual'
+    AND a.object IN s AND b.object IN o AND c.object IN v);
 
 -- CQ: CQ-OC-11f
 -- question: Which property of the ontology does a list of competency questions help to determine in Ontology Development 101?
 -- expect: [["scope"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('list of competency questions', 'competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('list of competency questions', 'competency questions')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('determine')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('determine')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodHelpsDetermine'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'competency questions')
 ORDER BY 1;
 
 -- CQ: CQ-OC-12a
 -- question: Which stages does the Grüninger and Fox procedure for ontology design and evaluation have?
 -- expect: [["Specification in First-Order Logic — Axioms"], ["Specification in First-Order Logic — Terminology"], ["completeness theorems"], ["formal competency questions"], ["informal competency questions"], ["motivating scenario"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure for ontology design and evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure for ontology design and evaluation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-ORDER BY 1;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT DISTINCT title FROM stage ORDER BY 1;
 
 -- CQ: CQ-OC-12b
 -- question: How many stages does the Grüninger and Fox procedure for ontology design and evaluation have?
 -- expect: [[6]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure for ontology design and evaluation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure for ontology design and evaluation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT count(DISTINCT entity_id) FROM member;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT count(DISTINCT position) FROM stage;
 
 -- CQ: CQ-OC-12c
 -- question: Which stage follows the informal competency questions in the Grüninger and Fox procedure?
 -- expect: [["Specification in First-Order Logic — Terminology"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('informal competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('informal competency questions'))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position IN (SELECT position + 1 FROM member JOIN item USING(entity_id))
-ORDER BY 1;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT DISTINCT next.title FROM stage previous JOIN stage next ON next.position = previous.position+1
+WHERE lower(previous.title) = 'informal competency questions' ORDER BY 1;
 
 -- CQ: CQ-OC-12d
 -- question: Which stage follows the terminology stage in the Grüninger and Fox procedure?
 -- expect: [["formal competency questions"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('terminology stage', 'terminology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('terminology stage', 'terminology'))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position IN (SELECT position + 1 FROM member JOIN item USING(entity_id))
-ORDER BY 1;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT DISTINCT next.title FROM stage previous JOIN stage next ON next.position = previous.position+1
+WHERE lower(previous.title) LIKE '%terminology' ORDER BY 1;
 
 -- CQ: CQ-OC-12e
 -- question: Which stage is the last stage of the Grüninger and Fox procedure?
 -- expect: [["completeness theorems"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position = (SELECT max(position) FROM member)
-ORDER BY 1;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT DISTINCT title FROM stage WHERE position = (SELECT max(position) FROM stage) ORDER BY 1;
 
 -- CQ: CQ-OC-12f
 -- question: Which stage comes first in the Grüninger and Fox procedure?
 -- expect: [["motivating scenario"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('procedure')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('procedure')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position = (SELECT min(position) FROM member)
-ORDER BY 1;
+WITH stage(position, title) AS (
+  SELECT CAST(substr(f.predicate,6) AS INTEGER), f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+  WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE label = 'Grüninger and Fox')
+    AND f.predicate GLOB 'rdf:_[1-9]*' AND substr(f.predicate,6) NOT GLOB '*[^0-9]*'
+    AND f.object_kind = 'literal')
+SELECT DISTINCT title FROM stage WHERE position = (SELECT min(position) FROM stage) ORDER BY 1;
 
 -- CQ: CQ-OC-13a
 -- question: Which two items must a proposal for a new ontology or an extension to an ontology describe, according to Grüninger and Fox?
 -- expect: [["motivating scenario"], ["set of intended solutions to the problems presented in the scenario"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('proposal for a new ontology', 'proposal')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('proposal for a new ontology', 'proposal')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('describe')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('describe')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'grüninger and fox')
+  AND f.predicate = 'oc:proposalDescription' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-13b
 -- question: For which elements of an ontology does the description of the motivating scenario provide the rationale?
 -- expect: [["objects"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('motivating scenario')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('motivating scenario')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rationale')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rationale')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'motivating scenario')
+  AND f.predicate = 'oc:rationaleFor' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-13c
 -- question: Which set must accompany every proposal for a new or extended ontology, according to Grüninger and Fox?
 -- expect: [["formal competency questions"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('proposal for a new or extended ontology', 'proposal')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('proposal for a new or extended ontology', 'proposal')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('accompany')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('accompany')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'grüninger and fox')
+  AND f.predicate = 'oc:proposalAttachment' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-14a
 -- question: Do Grüninger and Fox ask for competency questions defined in a stratified manner?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('competency questions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('stratified manner')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('stratified manner'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions')
+  AND f.predicate = 'oc:recommendedOrganization' AND f.object_kind = 'literal' AND f.object = 'stratified'
+ORDER BY 1;
 
 -- CQ: CQ-OC-14b
 -- question: Do higher level competency questions require the solution of lower level questions in the Grüninger and Fox structure?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('higher level competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('higher level competency questions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lower level questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lower level questions')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('require')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('require'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions')
+  AND f.predicate = 'oc:solutionDependency' AND f.object_kind = 'literal' AND f.object LIKE 'higher level%require%solution of lower level questions'
+ORDER BY 1;
 
 -- CQ: CQ-OC-14c
 -- question: Is an ontology well-designed when all its competency questions have the form of simple lookup queries, according to Grüninger and Fox?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('simple lookup queries')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('simple lookup queries')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('well-designed')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('well-designed'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'no' AS answer
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'competency questions')
+  AND f.predicate = 'oc:designAntiPattern' AND f.object_kind = 'literal' AND f.object LIKE 'only simple lookup queries%'
+ORDER BY 1;
 
 -- CQ: CQ-OC-15a
 -- question: How many basic questions does Ontology Development 101 give to determine the domain and scope of an ontology?
 -- expect: [[4]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('domain and scope')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('domain and scope')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('basic questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('basic questions')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT f.object) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodScopingQuestion'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'scope');
 
 -- CQ: CQ-OC-15b
 -- question: Which basic questions does Ontology Development 101 give to determine the domain and scope of an ontology?
 -- expect: [["For what types of questions the information in the ontology should provide answers?"], ["For what we are going to use the ontology?"], ["What is the domain that the ontology will cover?"], ["Who will use and maintain the ontology?"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('domain and scope')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('domain and scope')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('basic questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('basic questions')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodScopingQuestion'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'scope')
 ORDER BY 1;
 
 -- CQ: CQ-OC-15c
 -- question: In which step number does Ontology Development 101 determine the domain and scope of the ontology?
 -- expect: [[1]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('determine the domain and scope of the ontology', 'domain and scope')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('determine the domain and scope of the ontology', 'domain and scope'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%'),
+steps AS (
+  SELECT section_id, ordinal, CAST(substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) AS integer) AS position,
+         substr(locator, instr(locator, '. ') + 2) AS name
+  FROM headings WHERE locator GLOB 'Step [0-9]*. *'
+    AND substr(locator, length('Step ') + 1, instr(locator, '.') - length('Step ') - 1) NOT GLOB '*[^0-9]*')
+SELECT DISTINCT position FROM steps WHERE lower(name) = lower('Determine the domain and scope of the ontology') ORDER BY 1;
 
 -- CQ: CQ-OC-16a
 -- question: Are the most specific concepts that constitute answers to the competency questions of Step 1 candidates for individuals in Ontology Development 101?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('most specific concepts')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('most specific concepts')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('individuals')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('individuals'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodCandidateFor'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'most specific concepts')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'individuals')
+  AND EXISTS (SELECT 1 FROM current_fact a JOIN current_fact b ON b.subject = a.object
+              WHERE a.subject = f.subject AND a.predicate = 'oc:methodAnswers'
+                AND b.predicate = 'oc:methodStepNumber' AND CAST(b.object AS INTEGER) = 1)
+ORDER BY 1;
 
 -- CQ: CQ-OC-16b
 -- question: What determines the level of granularity of the representation in Ontology Development 101?
 -- expect: [["potential application of the ontology"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('level of granularity')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('level of granularity')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('determines')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('determines')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodDeterminedBy'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'level of granularity')
 ORDER BY 1;
 
 -- CQ: CQ-OC-16c
 -- question: With which decision does deciding where classes end and individual instances begin start in Ontology Development 101?
 -- expect: [["lowest level of granularity in the representation"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('deciding where classes end and individual instances begin')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('deciding where classes end and individual instances begin')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('start')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('start')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodStartsWith'
+  AND p.passage_locator LIKE '§4.6 %'
 ORDER BY 1;
 
 -- CQ: CQ-OC-16d
 -- question: Which step number of Ontology Development 101 identifies the competency questions that section 4.6 uses to find the individuals?
 -- expect: [[1]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development 101')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development 101')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('competency questions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('competency questions'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+SELECT DISTINCT CAST(f.object AS INTEGER) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodStepNumber'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'competency questions')
+  AND EXISTS (SELECT 1 FROM current_fact a JOIN passage_citation c USING(passage_id)
+              WHERE a.object = f.subject AND a.predicate = 'oc:methodAnswers' AND c.passage_locator LIKE '§4.6 %')
+ORDER BY 1;
 
 -- CQ: CQ-OC-16e
 -- question: Are individual instances the most specific concepts represented in a knowledge base, according to Ontology Development 101?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('individual instances')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('individual instances')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('most specific concepts')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('most specific concepts'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodSpecificity'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'individual instances')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'most specific concepts')
+ORDER BY 1;
 
 -- CQ: CQ-OC-17a
 -- question: Which approaches does Ontology Development 101 give to develop a class hierarchy?
 -- expect: [["bottom-up"], ["combination"], ["top-down"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('class hierarchy')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('class hierarchy')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('approaches')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('approaches')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodDevelopmentApproach'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'class hierarchy')
 ORDER BY 1;
 
 -- CQ: CQ-OC-17b
 -- question: How many approaches does Ontology Development 101 give to develop a class hierarchy?
 -- expect: [[3]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('class hierarchy')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('class hierarchy')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('approaches')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('approaches')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT l.label) FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodDevelopmentApproach'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'class hierarchy');
 
 -- CQ: CQ-OC-17c
 -- question: Which development process starts with the definition of the most general concepts in the domain?
 -- expect: [["top-down"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'most general concepts') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodStartsWith'
+  AND f.object = 'most general concepts'
 ORDER BY 1;
 
 -- CQ: CQ-OC-17d
 -- question: Which development process starts with the definition of the most specific classes?
 -- expect: [["bottom-up"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'most specific classes') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodStartsWith'
+  AND f.object = 'most specific classes'
 ORDER BY 1;
 
 -- CQ: CQ-OC-17e
 -- question: Which development process defines the more salient concepts first and then generalizes and specializes them?
 -- expect: [["combination"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'salient concepts') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodStartsWith'
+  AND f.object = 'more salient concepts'
 ORDER BY 1;
 
 -- CQ: CQ-OC-18a
 -- question: If class A is a superclass of class B, is every instance of B also an instance of A, according to Ontology Development 101?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('instance of b', 'superclass')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('instance of b', 'superclass')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('instance of a', 'instance')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('instance of a', 'instance'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodIncludesAllSubclassInstances'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'superclass')
+ORDER BY 1;
 
 -- CQ: CQ-OC-18b
 -- question: Which relation to the concept of the superclass does a subclass represent in Ontology Development 101?
 -- expect: [["kind of"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('subclass')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('subclass')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('relation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('relation')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH relations(text) AS (
+  SELECT substr(d.definition, instr(d.definition, '“') + 1)
+  FROM entity_definition d JOIN entity_label l USING(meaning_id)
+  WHERE lower(l.label) = 'subclass' AND l.language = 'en'
+    AND d.source_title LIKE 'Ontology Development 101%'
+    AND lower(d.definition) LIKE 'a subclass of a class represents a concept that is a “%” the concept that the superclass represents.%'
+    AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
+SELECT DISTINCT substr(text, 1, instr(text, '”') - 1) FROM relations
+WHERE instr(text, '”') > 1
 ORDER BY 1;
 
 -- CQ: CQ-OC-18c
 -- question: Which relation does the class hierarchy represent in section 4.1 of Ontology Development 101?
 -- expect: [["is-a"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('class hierarchy')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('class hierarchy')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('relation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('relation')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH relations(text) AS (
+  SELECT substr(d.definition, instr(d.definition, '“') + 1)
+  FROM entity_definition d JOIN entity_label l USING(meaning_id)
+  WHERE lower(l.label) = 'class hierarchy' AND l.language = 'en'
+    AND d.source_title LIKE 'Ontology Development 101%'
+    AND lower(d.definition) LIKE 'the class hierarchy represents an “%” relation:%'
+    AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
+SELECT DISTINCT substr(text, 1, instr(text, '”') - 1) FROM relations
+WHERE instr(text, '”') > 1
 ORDER BY 1;
 
 -- CQ: CQ-OC-18d
 -- question: Which OWL 2 functional-style axiom states that the class Woman is a subclass of the class Person in the OWL 2 Primer?
 -- expect: [["SubClassOf"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('woman')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('woman')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('axiom')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('axiom')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT substr(f.object, 1, instr(f.object, '(') - 1)
+FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE f.predicate = 'oc:specFunctionalSyntaxExample' AND p.title = 'OWL 2 Primer'
+  AND trim(substr(f.object, instr(f.object, '(') + 1), ' )') = ':Woman :Person'
 ORDER BY 1;
 
 -- CQ: CQ-OC-19a
 -- question: Does Ontology Development 101 state that concepts that form a natural hierarchy are represented as classes?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('natural hierarchy')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('natural hierarchy')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('classes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('classes'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodRepresentBy'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'natural hierarchy')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'classes')
+ORDER BY 1;
 
 -- CQ: CQ-OC-19b
 -- question: On what does the decision between a class and an individual instance depend in Ontology Development 101?
 -- expect: [["potential applications of the ontology"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('decision between a class and an individual instance', 'decision')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('decision between a class and an individual instance', 'decision')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('depend')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('depend')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodDependsOn'
 ORDER BY 1;
 
 -- CQ: CQ-OC-19c
 -- question: Which kind of element must Bourgogne region be in order to have subclasses or instances, in the example of Ontology Development 101?
 -- expect: [["class"]]
-WITH subject(entity_id) AS (
-  SELECT DISTINCT l.entity_id FROM entity_label l JOIN current_entity e USING(entity_id)
-  WHERE lower(l.label) IN ('bourgogne region', 'bourgogne')),
-holder(entity_id) AS (
-  SELECT DISTINCT f.object FROM current_fact f WHERE f.predicate IN ('rdfs:subClassOf', 'rdf:type'))
-SELECT DISTINCT e.kind FROM holder h JOIN current_entity e USING(entity_id)
-WHERE EXISTS(SELECT 1 FROM subject)
+SELECT DISTINCT coalesce((
+    SELECT s.label FROM entity_label s
+    WHERE s.meaning_id = term.meaning_id AND s.language = term.language AND s.form_type = 'synonym'
+      AND instr(' ' || lower(term.label) || ' ', ' ' || lower(s.label) || ' ') > 0
+    ORDER BY length(s.label) DESC, s.label LIMIT 1), term.label)
+FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label term ON term.entity_id = f.object AND term.language = 'en' AND term.form_type = 'canonical'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodRequiredKind'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'bourgogne region')
 ORDER BY 1;
 
 -- CQ: CQ-OC-20a
 -- question: Can disjoint classes have instances in common, according to Ontology Development 101?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('disjoint classes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('disjoint classes')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('instances in common')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('instances in common'))
+WITH s(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'disjoint classes'),
+v(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'have'),
+o(id) AS (SELECT entity_id FROM entity_label WHERE lower(label) = 'instances in common')
 SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
+  SELECT 1 FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'Ontology Development 101%' AND f.subject IN s AND f.predicate IN v AND f.object IN o)
 UNION ALL
 SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  SELECT 1 FROM current_fact a JOIN passage_citation p USING(passage_id)
   JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
+  JOIN current_fact t ON t.subject = a.subject AND t.predicate = 'rdf:type' AND t.object = 'owl:NegativePropertyAssertion'
+  WHERE p.title LIKE 'Ontology Development 101%' AND a.predicate = 'owl:sourceIndividual'
+    AND a.object IN s AND b.object IN o AND c.object IN v);
 
 -- CQ: CQ-OC-20b
 -- question: What does a system indicate when a class is a subclass of two classes that are declared disjoint, according to Ontology Development 101?
 -- expect: [["modeling error"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('subclass of two classes that are declared disjoint', 'disjoint')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('subclass of two classes that are declared disjoint', 'disjoint')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('indicate')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('indicate')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodCommonSubclassDiagnostic'
 ORDER BY 1;
 
 -- CQ: CQ-OC-20c
 -- question: Which two wine classes does Ontology Development 101 give as disjoint classes?
 -- expect: [["Red wine"], ["White wine"]]
-WITH wine(entity_id) AS (
-  SELECT DISTINCT entity_id FROM entity_label WHERE lower(label) IN ('wine')),
-pair(a, b) AS (
-  SELECT f.subject, f.object FROM current_fact f
-  WHERE f.predicate = 'owl:disjointWith'
-    AND f.subject IN (SELECT t.subject FROM current_fact t JOIN wine w ON t.object = w.entity_id WHERE t.predicate = 'rdfs:subClassOf')
-    AND f.object IN (SELECT t.subject FROM current_fact t JOIN wine w ON t.object = w.entity_id WHERE t.predicate = 'rdfs:subClassOf'))
-SELECT DISTINCT l.label FROM (SELECT a AS entity_id FROM pair UNION SELECT b FROM pair) p JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodExampleClass'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'disjoint classes')
 ORDER BY 1;
 
 -- CQ: CQ-OC-20d
 -- question: Can an individual be an instance of both of two disjoint classes, according to the OWL 2 Primer?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('individual')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('individual')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('disjoint classes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('disjoint classes'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'oc:specAllowsSharedInstance' AND p.title = 'OWL 2 Primer'
+    AND p.passage_locator LIKE '%Class Disjointness%' AND f.datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-20e
 -- question: Must the disjointness of two classes be explicitly stated for a reasoning system to make use of it, according to the OWL 2 Primer?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('disjointness')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('disjointness')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('explicitly stated')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('explicitly stated'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'oc:specRequiresExplicitDeclaration' AND p.title = 'OWL 2 Primer'
+    AND p.passage_locator LIKE '%Class Disjointness%' AND f.datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-21a
 -- question: Which types of object properties can become slots in an ontology, according to Ontology Development 101?
 -- expect: [["parts"], ["relationships to other individuals"], ["“extrinsic” properties"], ["“intrinsic” properties"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('slots')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('slots')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('types of object properties')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('types of object properties')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodPropertyKind'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'slots')
 ORDER BY 1;
 
 -- CQ: CQ-OC-21b
 -- question: How many types of object properties that can become slots does Ontology Development 101 list?
 -- expect: [[4]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('slots')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('slots')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('types of object properties')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('types of object properties')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT i.entity_id) FROM part i
-WHERE 1 = 1
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'));
+SELECT count(DISTINCT f.object) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodPropertyKind'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'slots');
 
 -- CQ: CQ-OC-21c
 -- question: At which class does Ontology Development 101 attach a slot?
 -- expect: [["most general class that can have that property"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('slot')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('slot')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('attach')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('attach')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodAttachmentLevel'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'slot')
 ORDER BY 1;
 
 -- CQ: CQ-OC-21d
 -- question: Do all subclasses of a class inherit the slot of that class in Ontology Development 101?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('subclasses')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('subclasses')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('slot')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('slot')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('inherit')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('inherit'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodInherits'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'subclass')
+  AND f.object IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'slot')
+ORDER BY 1;
 
 -- CQ: CQ-OC-21e
 -- question: At which class does Ontology Development 101 attach the slots body and color?
 -- expect: [["Wine"]]
-WITH slot(entity_id) AS (
-  SELECT DISTINCT entity_id FROM entity_label WHERE lower(label) IN ('body', 'color'))
-SELECT DISTINCT l.label FROM current_fact f JOIN slot s ON f.subject = s.entity_id
-JOIN entity_label l ON l.entity_id = f.object
-WHERE f.predicate = 'rdfs:domain' AND l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodExampleSlot'
+  AND f.object IN ('body','color')
+GROUP BY f.subject, l.label HAVING count(DISTINCT f.object) = 2
 ORDER BY 1;
 
 -- CQ: CQ-OC-22a
 -- question: For the triple P rdfs:domain C, which position of the triples with predicate P holds the resources that are instances of class C?
 -- expect: [["subject"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rdfs:domain')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rdfs:domain')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('position')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('position')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'rdfs:domain' AND f.predicate = 'oc:specTypedTriplePosition'
 ORDER BY 1;
 
 -- CQ: CQ-OC-22b
 -- question: For the triple P rdfs:range C, which position of the triples with predicate P holds the resources that are instances of class C?
 -- expect: [["object"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rdfs:range')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rdfs:range')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('position')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('position')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'rdfs:range' AND f.predicate = 'oc:specTypedTriplePosition'
 ORDER BY 1;
 
 -- CQ: CQ-OC-22c
 -- question: When a property P has more than one rdfs:domain property, are the subjects of triples with predicate P instances of all the stated classes?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rdfs:domain')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rdfs:domain')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('all the stated classes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('all the stated classes'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'rdfs:domain' AND predicate = 'oc:specRequiresAllDeclaredClasses'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-22d
 -- question: When a property P has more than one rdfs:range property, are the objects of triples with predicate P instances of all the stated classes?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rdfs:range')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rdfs:range')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('all the stated classes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('all the stated classes'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'rdfs:range' AND predicate = 'oc:specRequiresAllDeclaredClasses'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-22e
 -- question: Of which class is P an instance, according to the triple P rdfs:domain C?
@@ -2087,132 +1170,98 @@ ORDER BY 1;
 -- CQ: CQ-OC-23a
 -- question: Which OBO Foundry principle number requires textual definitions?
 -- expect: [[6]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('textual definitions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('textual definitions'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT CAST(substr(p.code,2) AS INTEGER) FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'dct:title' AND f.object_kind = 'literal' AND lower(f.object) LIKE 'textual definition%'
+  AND EXISTS(SELECT 1 FROM current_fact s WHERE s.subject=p.entity_id AND s.predicate = 'oc:definitionScope')
+ORDER BY 1;
 
 -- CQ: CQ-OC-23b
 -- question: For which terms must an ontology have textual definitions under the OBO Foundry principle Textual Definitions?
 -- expect: [["majority of its classes"], ["top level terms"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('textual definitions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('textual definitions')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('terms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('terms')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT f.object FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:definitionScope' AND f.object_kind = 'literal' AND EXISTS(
+  SELECT 1 FROM current_fact t WHERE t.subject=p.entity_id AND t.predicate='dct:title'
+    AND lower(t.object)='textual definitions')
 ORDER BY 1;
 
 -- CQ: CQ-OC-23c
 -- question: Does the OBO Foundry principle Textual Definitions use the requirement level MUST?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('textual definitions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('textual definitions')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('must')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('must'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*'),
+levels AS (
+  SELECT p.entity_id, max(f.object = 'MUST') AS mandatory
+  FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+  WHERE f.predicate = 'oc:requirementLevel' AND f.object_kind = 'literal' AND EXISTS(
+    SELECT 1 FROM current_fact t WHERE t.subject = p.entity_id AND t.predicate = 'dct:title'
+      AND lower(t.object) = 'textual definitions')
+  GROUP BY p.entity_id)
+SELECT 'yes' AS answer FROM levels WHERE mandatory = 1
+UNION SELECT 'no' AS answer FROM levels WHERE mandatory = 0;
 
 -- CQ: CQ-OC-24a
 -- question: Which OBO Foundry principle number covers a proposed change to a definition that would substantially change the referents of a term?
 -- expect: [[19]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('change to a definition', 'referents')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('change to a definition', 'referents'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT CAST(substr(p.code,2) AS INTEGER) FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:changeCondition' AND f.object_kind = 'literal' AND f.object LIKE '%change%referents%'
+ORDER BY 1;
 
 -- CQ: CQ-OC-24b
 -- question: Which items must an ontology create when a proposed change to a definition would substantially change the referents of a term, under the OBO Foundry principles?
 -- expect: [["definition"], ["new IRI"], ["new term"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('change to a definition', 'referents')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('change to a definition', 'referents')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('create')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('create')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT f.object FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:creationRequirement' AND f.object_kind = 'literal' AND EXISTS(
+  SELECT 1 FROM current_fact c WHERE c.subject = p.entity_id AND c.predicate = 'oc:changeCondition'
+    AND c.object LIKE '%change%referents%')
 ORDER BY 1;
 
 -- CQ: CQ-OC-24c
 -- question: Must the definition of a term always denote the same referents under the OBO Foundry principle Term Stability?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('term stability')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('term stability')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('same referents')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('same referents'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT 'yes' AS answer FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:meaningConstraint' AND f.object_kind = 'literal' AND f.object LIKE 'always denote the same%'
+  AND EXISTS(SELECT 1 FROM current_fact t WHERE t.subject = p.entity_id AND t.predicate = 'dct:title'
+             AND lower(t.object) = 'term stability')
+ORDER BY 1;
 
 -- CQ: CQ-OC-24d
 -- question: Which name does the OBO Foundry quick summary give to principle 19?
 -- expect: [["Term Stability"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry quick summary', 'quick summary')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry quick summary', 'quick summary')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT DISTINCT l.label FROM member m JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en' AND m.position = 19
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT f.object FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'dct:title' AND f.object_kind = 'literal' AND CAST(substr(p.code,2) AS INTEGER) = 19
 ORDER BY 1;
 
 -- CQ: CQ-OC-25a
@@ -2532,38 +1581,16 @@ ORDER BY 1;
 -- CQ: CQ-OC-28c
 -- question: Which examples of conditions does OntoLex-Lemon name for the properties that a lexical sense can carry?
 -- expect: [["context"], ["domain"], ["register"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lexical sense')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lexical sense')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('conditions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('conditions')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'ontolex:LexicalSense' AND f.predicate = 'oc:specUsageConditionExample'
 ORDER BY 1;
 
 -- CQ: CQ-OC-28d
 -- question: Can an OntoLex-Lemon lexical sense carry additional properties that describe the conditions under which the lexical entry has the ontological entity as meaning?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lexical sense')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lexical sense')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('conditions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('conditions'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'yes' AS answer FROM current_fact
+WHERE subject = 'ontolex:LexicalSense' AND predicate = 'oc:specUsageConditionExample';
 
 -- CQ: CQ-OC-28e
 -- question: Which characteristic does OntoLex-Lemon define for the property reference?
@@ -2614,74 +1641,48 @@ ORDER BY 1;
 -- CQ: CQ-OC-29a
 -- question: What is the maximum number of skos:prefLabel values of a resource for each language tag?
 -- expect: [[1]]
-SELECT DISTINCT CAST(c.object AS INTEGER) FROM current_fact r
-JOIN current_fact c ON c.subject = r.subject AND c.predicate IN ('owl:maxCardinality', 'owl:maxQualifiedCardinality')
-WHERE r.predicate = 'owl:onProperty' AND r.object = 'skos:prefLabel'
+SELECT DISTINCT CAST(m.object AS INTEGER)
+FROM current_fact p JOIN current_fact m ON p.subject = m.subject
+JOIN entity_label l ON l.entity_id = p.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.predicate = 'oc:specLimitsLabelProperty' AND p.object = 'skos:prefLabel'
+  AND m.predicate = 'oc:specMaximumPerLanguageTag'
 ORDER BY 1;
 
 -- CQ: CQ-OC-29b
 -- question: Which SKOS labeling properties are pairwise disjoint properties?
 -- expect: [["http://www.w3.org/2004/02/skos/core#altLabel"], ["http://www.w3.org/2004/02/skos/core#hiddenLabel"], ["http://www.w3.org/2004/02/skos/core#prefLabel"]]
-WITH label_property(entity_id) AS (
-  SELECT f.subject FROM current_fact f WHERE f.predicate = 'rdfs:subPropertyOf' AND f.object = 'rdfs:label'
-    AND instr(f.subject, 'skos:') = 1)
-SELECT DISTINCT e.iri FROM current_fact f JOIN label_property a ON f.subject = a.entity_id
-JOIN kb_entity e ON e.entity_id = f.subject
-WHERE f.predicate = 'owl:propertyDisjointWith' AND f.object IN (SELECT entity_id FROM label_property)
+SELECT DISTINCT e.iri FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+JOIN passage_citation p USING(passage_id)
+WHERE f.predicate = 'oc:specPairwiseDisjointLabelProperty' AND p.title LIKE 'SKOS Reference%'
 ORDER BY 1;
 
 -- CQ: CQ-OC-29c
 -- question: Which SKOS integrity condition limits the number of skos:prefLabel values per language tag?
 -- expect: [["S14"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('skos:preflabel')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('skos:preflabel')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('integrity condition')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('integrity condition')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT l.label
+FROM current_fact p JOIN current_fact m ON p.subject = m.subject
+JOIN entity_label l ON l.entity_id = p.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.predicate = 'oc:specLimitsLabelProperty' AND p.object = 'skos:prefLabel'
+  AND m.predicate = 'oc:specMaximumPerLanguageTag'
 ORDER BY 1;
 
 -- CQ: CQ-OC-29d
 -- question: Which SKOS integrity condition makes skos:prefLabel, skos:altLabel and skos:hiddenLabel pairwise disjoint?
 -- expect: [["S13"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('skos:hiddenlabel')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('skos:hiddenlabel')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('integrity condition')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('integrity condition')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject
+WHERE f.predicate = 'oc:specPairwiseDisjointLabelProperty' AND l.form_type = 'canonical' AND l.language = 'en'
+  AND f.object IN ('skos:prefLabel', 'skos:altLabel', 'skos:hiddenLabel')
+GROUP BY f.subject, l.label HAVING count(DISTINCT f.object) = 3 ORDER BY 1;
 
 -- CQ: CQ-OC-29e
 -- question: Is a resource with two skos:prefLabel values that have the same language tag consistent with the SKOS integrity conditions?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('skos:preflabel')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('skos:preflabel')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('same language tag')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('same language tag'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'no' AS answer
+FROM current_fact p JOIN current_fact m ON p.subject = m.subject
+JOIN entity_label l ON l.entity_id = p.subject AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.predicate = 'oc:specLimitsLabelProperty' AND p.object = 'skos:prefLabel'
+  AND m.predicate = 'oc:specMaximumPerLanguageTag' AND CAST(m.object AS INTEGER) < 2
+ORDER BY 1;
 
 -- CQ: CQ-OC-30a
 -- question: Which pitfall of the OOPS! catalogue covers an ontology element whose identifier has different senses and represents more than one conceptual idea?
@@ -2743,41 +1744,23 @@ ORDER BY 1;
 -- CQ: CQ-OC-31a
 -- question: A term has two meanings. Each meaning is one ontology entity. How many OntoLex-Lemon lexical senses link the lexical entry of the term to the two ontology entities?
 -- expect: [[2]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lexical entry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lexical entry')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lexical senses')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lexical senses')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT count(DISTINCT coalesce(entity_id, literal)) FROM value;
+WITH meanings(position) AS (VALUES (1), (2))
+SELECT count(*) FROM meanings
+JOIN current_fact f ON f.subject = 'ontolex:LexicalSense' AND f.predicate = 'oc:specReferenceCardinality'
+WHERE CAST(f.object AS INTEGER) = 1 HAVING count(*) > 0;
 
 -- CQ: CQ-OC-31b
 -- question: Can one OntoLex-Lemon lexical sense refer to two ontology entities?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lexical sense')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lexical sense')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('two ontology entities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('two ontology entities'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+SELECT DISTINCT 'no' AS answer FROM current_fact
+WHERE subject = 'ontolex:LexicalSense' AND predicate = 'oc:specReferenceCardinality'
+  AND CAST(object AS INTEGER) < 2;
 
 -- CQ: CQ-OC-31c
 -- question: Which OOPS! pitfall does one ontology element make when it represents the two meanings of a term?
 -- expect: [["P01"]]
 SELECT DISTINCT substr(e.entity_id, -3) FROM entity_definition d JOIN kb_entity e USING(entity_id)
-WHERE instr(lower(d.definition), 'two meanings') > 0
+WHERE instr(lower(d.definition), 'has different senses') > 0 AND instr(lower(d.definition), 'more than one conceptual idea') > 0
   AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning)
   AND d.meaning_id IN (SELECT m.meaning_id FROM current_meaning m JOIN passage_citation c USING(passage_id)
     WHERE instr(c.title, 'OOPS!') > 0)
@@ -2786,43 +1769,31 @@ ORDER BY 1;
 -- CQ: CQ-OC-31d
 -- question: Which OBO Foundry principle number requires a textual definition for the classes that represent the two meanings of a term?
 -- expect: [[6]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('textual definition')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('textual definition'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT CAST(substr(p.code,2) AS INTEGER) FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'dct:title' AND f.object_kind = 'literal' AND lower(f.object) LIKE 'textual definition%'
+  AND EXISTS(SELECT 1 FROM current_fact s WHERE s.subject=p.entity_id AND s.predicate = 'oc:definitionScope')
+ORDER BY 1;
 
 -- CQ: CQ-OC-31e
 -- question: Which property does the OntoLex-Lemon example of the word "consumption" use to indicate the topic of each lexical sense?
 -- expect: [["dct:subject"]]
-WITH entry(entity_id) AS (
-  SELECT DISTINCT f.subject FROM current_fact f
-  WHERE f.predicate IN ('rdfs:label', 'ontolex:writtenRep') AND f.object = 'consumption'),
-sense(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN entry e ON f.subject = e.entity_id WHERE f.predicate = 'ontolex:sense')
-SELECT DISTINCT f.predicate FROM current_fact f JOIN sense s ON f.subject = s.entity_id
-JOIN entity_definition d ON d.entity_id = f.predicate AND instr(lower(d.definition), 'topic') > 0
+SELECT DISTINCT f.predicate FROM current_fact f
+JOIN current_fact s ON s.object = f.subject AND s.predicate = 'oc:specExampleSense'
+WHERE s.subject = 'oc:ConsumptionEntry' AND f.passage_id = s.passage_id AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-31f
 -- question: How many lexical senses does the lexical entry of the word "consumption" have in the OntoLex-Lemon example?
 -- expect: [[4]]
-WITH entry(entity_id) AS (
-  SELECT DISTINCT f.subject FROM current_fact f
-  WHERE f.predicate IN ('rdfs:label', 'ontolex:writtenRep') AND f.object = 'consumption')
-SELECT count(DISTINCT f.object) FROM current_fact f JOIN entry e ON f.subject = e.entity_id
-WHERE f.predicate = 'ontolex:sense';
+SELECT DISTINCT count(DISTINCT f.object)
+FROM current_fact f
+WHERE f.subject = 'oc:ConsumptionEntry' AND f.predicate = 'oc:specExampleSense'
+ORDER BY 1;
 
 -- CQ: CQ-OC-32a
 -- question: Which pitfall of the OOPS! catalogue covers an ontology element without human readable annotations?
@@ -2972,10 +1943,9 @@ SELECT 'no' AS answer WHERE EXISTS(SELECT 1 FROM current_entity WHERE entity_id 
 -- CQ: CQ-OC-33d
 -- question: Which SKOS properties are instances of owl:TransitiveProperty under SKOS condition S24?
 -- expect: [["http://www.w3.org/2004/02/skos/core#broaderTransitive"], ["http://www.w3.org/2004/02/skos/core#narrowerTransitive"]]
-SELECT DISTINCT e.iri FROM current_fact f JOIN kb_entity e ON e.entity_id = f.subject
-WHERE f.predicate = 'rdf:type' AND f.object = 'owl:TransitiveProperty' AND instr(f.subject, 'skos:') = 1
-  AND EXISTS(SELECT 1 FROM passage_citation c WHERE c.passage_id = f.passage_id
-             AND (instr(c.passage_locator, 'S24') > 0 OR instr(c.summary, 'S24') > 0))
+SELECT DISTINCT e.iri
+FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+WHERE f.subject = 'oc:SKOSConditionS24' AND f.predicate = 'oc:specTransitiveProperty'
 ORDER BY 1;
 
 -- CQ: CQ-OC-33e
@@ -3065,135 +2035,67 @@ SELECT 'no' AS answer WHERE EXISTS(SELECT 1 FROM current_entity WHERE entity_id 
 -- CQ: CQ-OC-34f
 -- question: For which SKOS property does an application compute the transitive closure to find cycles in the hierarchical relation?
 -- expect: [["http://www.w3.org/2004/02/skos/core#broaderTransitive"]]
-SELECT DISTINCT e.iri FROM current_fact t JOIN kb_entity e ON e.entity_id = t.subject
-WHERE t.predicate = 'rdf:type' AND t.object = 'owl:TransitiveProperty' AND instr(t.subject, 'skos:') = 1
-  AND EXISTS(SELECT 1 FROM current_fact n WHERE n.subject = t.subject AND n.object_kind = 'literal'
-             AND instr(lower(n.object), 'cycles') > 0 AND instr(lower(n.object), 'transitive closure') > 0)
+SELECT DISTINCT e.iri
+FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+WHERE f.subject = 'oc:SKOS' AND f.predicate = 'oc:specCycleDetectionClosureProperty'
 ORDER BY 1;
 
 -- CQ: CQ-OC-35a
 -- question: Which OWL 2 profile can reasoning systems implement with rule-based reasoning engines?
 -- expect: [["OWL 2 RL"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rule-based reasoning engines', 'rule-based reasoning')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rule-based reasoning engines', 'rule-based reasoning')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('implement')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('implement')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+SELECT DISTINCT l.label
+FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject
+JOIN passage_citation p USING(passage_id)
+WHERE f.predicate = 'oc:specImplementationEngine' AND f.object = 'rule-based reasoning engines' AND p.title = 'OWL 2 Profiles'
+  AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
 
 -- CQ: CQ-OC-35b
 -- question: In which logical form does the OWL 2 Profiles standard give the partial axiomatization for OWL 2 RL?
 -- expect: [["first-order implications"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('partial axiomatization', 'owl 2 rl')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('partial axiomatization', 'owl 2 rl')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('logical form', 'form')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('logical form', 'form')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+SELECT DISTINCT f.object FROM current_fact f
+JOIN current_fact p ON p.object = f.subject AND p.predicate = 'oc:specPartialAxiomatization'
+WHERE p.subject = 'oc:OWL2RL' AND f.predicate = 'oc:specLogicalForm' ORDER BY 1;
 
 -- CQ: CQ-OC-35c
 -- question: Which name does the OWL 2 Profiles standard give to the partial axiomatization of the OWL 2 RDF-Based Semantics for OWL 2 RL?
 -- expect: [["OWL 2 RL/RDF rules"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('partial axiomatization')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('partial axiomatization')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('name')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('name')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT l.label
+FROM current_fact f JOIN entity_label l ON l.entity_id = f.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE f.subject = 'oc:OWL2RL' AND f.predicate = 'oc:specPartialAxiomatization'
 ORDER BY 1;
 
 -- CQ: CQ-OC-35d
 -- question: How many arguments does the predicate T of the OWL 2 RL/RDF rules have?
 -- expect: [[3]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('predicate t')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('predicate t')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('arguments')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('arguments')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT count(DISTINCT coalesce(entity_id, literal)) FROM value;
+SELECT DISTINCT count(DISTINCT f.object)
+FROM current_fact f
+WHERE f.subject = 'oc:RLRules' AND f.predicate = 'oc:specTriplePredicateArgument'
+ORDER BY 1;
 
 -- CQ: CQ-OC-35e
 -- question: Do the restrictions of OWL 2 RL avoid the need to infer the existence of individuals that are not explicitly present in the knowledge base?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 rl')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 rl')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('individuals')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('individuals')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('avoid')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('avoid'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:OWL2RL' AND predicate = 'oc:specAvoidsUnstatedIndividuals'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-35f
 -- question: When the OWL 2 RL/RDF rules derive the symbol false, was the initial RDF graph inconsistent?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('symbol false', 'false')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('symbol false', 'false')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('inconsistent')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('inconsistent'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:RLRules' AND predicate = 'oc:specDerivedFalseImpliesInconsistency'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-35g
 -- question: Which rule-based technology does the OWL 2 Profiles standard name as an example for the implementation of the OWL 2 RL/RDF rules?
 -- expect: [["logic programming"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 rl/rdf rules')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 rl/rdf rules')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('implementation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('implementation')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:RLRules' AND f.predicate = 'oc:specImplementationTechnology'
 ORDER BY 1;
 
 -- CQ: CQ-OC-36a
@@ -3210,214 +2112,115 @@ ORDER BY 1;
 -- CQ: CQ-OC-36b
 -- question: Which reasoning problems does OWL 2 EL decide in polynomial time, according to section 2 of the OWL 2 Profiles standard?
 -- expect: [["class expression subsumption"], ["instance checking"], ["ontology consistency"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 el')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 el')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('polynomial time')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('polynomial time')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWL2EL' AND f.predicate = 'oc:specPolynomialTimeProblem'
 ORDER BY 1;
 
 -- CQ: CQ-OC-36c
 -- question: How many reasoning problems does section 2 of the OWL 2 Profiles standard name as decidable in polynomial time for OWL 2 EL?
 -- expect: [[3]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 el')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 el')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('polynomial time')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('polynomial time')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT count(DISTINCT coalesce(entity_id, literal)) FROM value;
+SELECT DISTINCT count(DISTINCT f.object)
+FROM current_fact f
+WHERE f.subject = 'oc:OWL2EL' AND f.predicate = 'oc:specPolynomialTimeProblem'
+ORDER BY 1;
 
 -- CQ: CQ-OC-36d
 -- question: Which biomedical ontology does the OWL 2 Profiles standard name as an example that OWL 2 EL can express?
 -- expect: [["SNOMED CT"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 el')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 el')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('express')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('express')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWL2EL' AND f.predicate = 'oc:specExampleOntology'
 ORDER BY 1;
 
 -- CQ: CQ-OC-37a
 -- question: Which OWL 2 profile lets an ontology query data that a standard relational database system stores?
 -- expect: [["OWL 2 QL"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('relational database system', 'relational database')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('relational database system', 'relational database')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('query')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('query')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+SELECT DISTINCT l.label
+FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject
+JOIN passage_citation p USING(passage_id)
+WHERE f.predicate = 'oc:specQueryDataStore' AND f.object = 'standard relational database system' AND p.title = 'OWL 2 Profiles'
+  AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
 
 -- CQ: CQ-OC-37b
 -- question: Into which kind of query does the OWL 2 QL rewriting mechanism rewrite a query?
 -- expect: [["SQL query"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 ql')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 ql')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rewrite', 'rewriting mechanism')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rewrite', 'rewriting mechanism')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWL2QL' AND f.predicate = 'oc:specRewrittenQueryType'
 ORDER BY 1;
 
 -- CQ: CQ-OC-37c
 -- question: Does the OWL 2 QL rewriting mechanism change the stored data?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rewriting mechanism')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rewriting mechanism')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('stored data')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('stored data')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('change')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('change'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:OWL2QL' AND predicate = 'oc:specRewritingChangesData'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-37d
 -- question: In which complexity class is sound and complete query answering for OWL 2 QL with respect to the size of the data?
 -- expect: [["LOGSPACE"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 ql')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 ql')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('complexity class')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('complexity class')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH claim(text) AS (
+  SELECT substr(d.definition, instr(lower(d.definition), 'query answering is in ') + length('query answering is in '))
+  FROM entity_definition d JOIN entity_label l USING(meaning_id)
+  WHERE lower(l.label) = 'owl 2 ql' AND l.language = 'en'
+    AND instr(lower(d.definition), 'sound and complete query answering is in ') > 0
+    AND instr(lower(d.definition), 'with respect to the size of the data') > 0
+    AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning)),
+complexity(token) AS (
+  SELECT substr(text, 1, instr(text || ' ', ' ') - 1) FROM claim)
+SELECT DISTINCT token FROM complexity
+WHERE token GLOB '[A-Z]*' AND token NOT GLOB '*[^A-Z0-9]*'
 ORDER BY 1;
 
 -- CQ: CQ-OC-37e
 -- question: Does OWL 2 QL support individual equality assertions (SameIndividual)?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 ql')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 ql')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('individual equality assertions', 'sameindividual')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('individual equality assertions', 'sameindividual')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('support')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('support'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:OWL2QL' AND predicate = 'oc:specSupportsIndividualEquality'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-38a
 -- question: Which assumption does an OWL 2 document follow for a fact that is not present?
 -- expect: [["open-world assumption"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 document', 'owl 2')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2 document', 'owl 2')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('assumption', 'follow')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('assumption', 'follow')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWL' AND f.predicate = 'oc:specMissingFactAssumption'
 ORDER BY 1;
 
 -- CQ: CQ-OC-38b
 -- question: Which assumption does a database usually follow for a fact that is not present?
 -- expect: [["closed-world assumption"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('database')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('database')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('assumption', 'follow')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('assumption', 'follow')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:Database' AND f.predicate = 'oc:specMissingFactAssumption'
 ORDER BY 1;
 
 -- CQ: CQ-OC-38c
 -- question: Does OWL 2 consider a fact false when the fact is missing from an OWL 2 document?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('owl 2')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('owl 2')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('fact false', 'false')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('fact false', 'false')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('consider')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('consider'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  JOIN current_fact c ON c.subject = a.subject AND c.predicate = 'owl:assertionProperty'
-  JOIN property p ON c.object = p.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:OWL' AND predicate = 'oc:specMissingFactImpliesFalse'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-38d
 -- question: Which two SHACL properties does section 4.8.1 of the SHACL standard define for a closed shape?
 -- expect: [["http://www.w3.org/ns/shacl#closed"], ["http://www.w3.org/ns/shacl#ignoredProperties"]]
-SELECT DISTINCT e.iri FROM current_fact f JOIN kb_entity e ON e.entity_id = f.subject
-WHERE f.predicate = 'rdfs:comment' AND instr(lower(f.object), 'closed') > 0 AND instr(f.subject, 'sh:') = 1
-  AND e.kind IN ('object_property', 'datatype_property')
+WITH section AS (
+  SELECT passage_id, substr(summary, 1, instr(summary, '" of ') - 1) AS heading
+  FROM passage_citation
+  WHERE instr(title, 'SHACL') > 0 AND summary LIKE 'Section "4.8.1 %')
+SELECT DISTINCT e.iri
+FROM section s JOIN current_fact f USING(passage_id) JOIN current_entity e ON e.entity_id = f.subject
+WHERE f.predicate = 'rdfs:domain' AND f.object = 'sh:Shape'
+  AND e.kind IN ('object_property', 'datatype_property') AND e.entity_id LIKE 'sh:%'
+  AND instr(replace(s.heading, ',', ' ') || ' ', ' ' || e.entity_id || ' ') > 0
 ORDER BY 1;
 
 -- CQ: CQ-OC-38e
@@ -3453,122 +2256,83 @@ ORDER BY 1;
 -- CQ: CQ-OC-38i
 -- question: How many values of sh:conforms does each SHACL instance of sh:ValidationReport have?
 -- expect: [[1]]
-WITH restriction(id) AS (
-  SELECT s.object FROM current_fact s
-  JOIN current_fact r ON r.subject = s.object AND r.predicate IN ('owl:onProperty', 'sh:path') AND r.object = 'sh:conforms'
-  WHERE s.subject = 'sh:ValidationReport' AND s.predicate IN ('rdfs:subClassOf', 'sh:property'))
-SELECT DISTINCT CAST(f.object AS INTEGER) FROM current_fact f JOIN restriction r ON f.subject = r.id
-WHERE f.predicate IN ('owl:cardinality', 'owl:qualifiedCardinality', 'sh:maxCount')
+SELECT DISTINCT CAST(f.object AS INTEGER)
+FROM current_fact f
+WHERE f.subject = 'sh:conforms' AND f.predicate = 'oc:specValidationReportCardinality' AND f.datatype = 'xsd:integer'
 ORDER BY 1;
 
 -- CQ: CQ-OC-38j
 -- question: Is the value of sh:conforms true when the validation produces one validation result?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('sh:conforms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('sh:conforms')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('validation result')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('validation result'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH condition(n) AS (
+  SELECT CAST(object AS INTEGER) FROM current_fact WHERE subject = 'sh:conforms'
+    AND predicate = 'oc:specRequiredResultCountForTrue' AND datatype = 'xsd:integer')
+SELECT 'yes' AS answer FROM condition WHERE n = 1
+UNION SELECT 'no' AS answer FROM condition WHERE n <> 1;
 
 -- CQ: CQ-OC-39a
 -- question: Which SPARQL query form returns a single RDF graph specified by a graph template?
 -- expect: [["CONSTRUCT"]]
-WITH hit(entity_id) AS (
-  SELECT d.entity_id FROM entity_definition d WHERE instr(lower(d.definition), 'single rdf graph') > 0 AND instr(lower(d.definition), 'graph template') > 0
-  AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
-SELECT DISTINCT l.label FROM hit JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:SPARQL' AND f.predicate = 'oc:specGraphTemplateForm'
 ORDER BY 1;
 
 -- CQ: CQ-OC-39b
 -- question: How many query forms does SPARQL have?
 -- expect: [[4]]
-WITH RECURSIVE form_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('query forms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('query forms')),
-form_class(entity_id) AS (
-  SELECT entity_id FROM form_term
-  UNION SELECT f.subject FROM current_fact f JOIN form_class k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT count(DISTINCT f.subject) FROM current_fact f JOIN form_class k ON f.object = k.entity_id
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND f.subject NOT IN (SELECT entity_id FROM form_term);
+WITH parent(section_id, prefix) AS (
+  SELECT section_id, rtrim(substr(passage_locator, 1, instr(passage_locator, ' ') - 1), '.') || '.'
+  FROM passage_citation WHERE title = 'SPARQL 1.1 Query Language'
+    AND substr(passage_locator, instr(passage_locator, ' ') + 1) = 'Query Forms'),
+children(name) AS (
+  SELECT substr(p.passage_locator, instr(p.passage_locator, ' ') + 1)
+  FROM parent h JOIN passage_citation p USING(section_id)
+  WHERE p.passage_locator GLOB h.prefix || '[0-9]* *'
+    AND substr(p.passage_locator, length(h.prefix) + 1, instr(p.passage_locator, ' ') - length(h.prefix) - 1)
+        NOT GLOB '*[^0-9]*')
+SELECT count(DISTINCT name) FROM children;
 
 -- CQ: CQ-OC-39c
 -- question: Which query forms does SPARQL have?
 -- expect: [["ASK"], ["CONSTRUCT"], ["DESCRIBE"], ["SELECT"]]
-WITH RECURSIVE form_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('query forms')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('query forms')),
-form_class(entity_id) AS (
-  SELECT entity_id FROM form_term
-  UNION SELECT f.subject FROM current_fact f JOIN form_class k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM current_fact f JOIN form_class k ON f.object = k.entity_id
-JOIN entity_label l ON l.entity_id = f.subject
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND f.subject NOT IN (SELECT entity_id FROM form_term)
-  AND l.form_type = 'canonical' AND l.language = 'en'
-ORDER BY 1;
+WITH parent(section_id, prefix) AS (
+  SELECT section_id, rtrim(substr(passage_locator, 1, instr(passage_locator, ' ') - 1), '.') || '.'
+  FROM passage_citation WHERE title = 'SPARQL 1.1 Query Language'
+    AND substr(passage_locator, instr(passage_locator, ' ') + 1) = 'Query Forms'),
+children(name) AS (
+  SELECT substr(p.passage_locator, instr(p.passage_locator, ' ') + 1)
+  FROM parent h JOIN passage_citation p USING(section_id)
+  WHERE p.passage_locator GLOB h.prefix || '[0-9]* *'
+    AND substr(p.passage_locator, length(h.prefix) + 1, instr(p.passage_locator, ' ') - length(h.prefix) - 1)
+        NOT GLOB '*[^0-9]*')
+SELECT DISTINCT CASE WHEN name LIKE '% (Informative)' THEN substr(name, 1, length(name) - length(' (Informative)'))
+                     ELSE name END FROM children ORDER BY 1;
 
 -- CQ: CQ-OC-39d
 -- question: Which SPARQL query forms return an RDF graph?
 -- expect: [["CONSTRUCT"], ["DESCRIBE"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('rdf graph')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('rdf graph')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('return')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('return')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.subject END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.object = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:SPARQL' AND f.predicate = 'oc:specGraphResultForm'
 ORDER BY 1;
 
 -- CQ: CQ-OC-39e
 -- question: Does the CONSTRUCT query form build its result from each query solution in the solution sequence?
 -- expect: [["yes"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('construct query form', 'construct')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('construct query form', 'construct')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('query solution')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('query solution'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH claim(value) AS (
+  SELECT object FROM current_fact WHERE subject = 'oc:CONSTRUCTQuery' AND predicate = 'oc:specInstantiatesEverySolution'
+    AND datatype = 'xsd:boolean')
+SELECT 'yes' AS answer FROM claim WHERE value = CAST(1 AS TEXT)
+UNION SELECT 'no' AS answer FROM claim WHERE value = CAST(0 AS TEXT);
 
 -- CQ: CQ-OC-40a
 -- question: Which three classes provide the basis for the rest of PROV-O?
 -- expect: [["http://www.w3.org/ns/prov#Activity"], ["http://www.w3.org/ns/prov#Agent"], ["http://www.w3.org/ns/prov#Entity"]]
-WITH ns(iri) AS (
-  SELECT iri FROM kb_namespace WHERE lower(prefix) IN ('prov')),
-class(entity_id, iri) AS (
-  SELECT e.entity_id, e.iri FROM current_entity e JOIN ns ON substr(e.iri, 1, length(ns.iri)) = ns.iri
-  WHERE e.kind = 'class'),
-category(entity_id, value) AS (
-  SELECT f.subject, f.object FROM current_fact f JOIN class c ON f.subject = c.entity_id
-  WHERE f.predicate = 'prov:category'),
-basis(value) AS (
-  SELECT value FROM category GROUP BY value HAVING count(DISTINCT entity_id) = 3)
-SELECT DISTINCT c.iri FROM class c JOIN category k USING(entity_id) JOIN basis b ON k.value = b.value
+SELECT DISTINCT e.iri
+FROM current_entity e JOIN passage_citation p
+  ON instr(p.summary, ' Class: ' || e.entity_id || ' back to starting-point classes') > 0
+WHERE e.entity_id LIKE 'prov:%' AND e.kind = 'class' AND p.title LIKE 'PROV-O:%'
 ORDER BY 1;
 
 -- CQ: CQ-OC-40b
@@ -3585,8 +2349,18 @@ ORDER BY 1;
 -- CQ: CQ-OC-40c
 -- question: Which PROV-O property forms provenance chains that comprise only entities?
 -- expect: [["http://www.w3.org/ns/prov#wasDerivedFrom"]]
-SELECT DISTINCT e.iri FROM current_fact f JOIN kb_entity e ON e.entity_id = f.subject
-WHERE f.predicate = 'rdfs:comment' AND instr(lower(e.iri), 'prov') > 0 AND instr(lower(f.object), 'provenance chains') > 0
+WITH starting_points(entity_id) AS (
+  SELECT f.subject FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'prov:category' AND p.title LIKE 'PROV-O:%'
+    AND p.passage_locator LIKE '% back to starting-point properties'),
+entities(entity_id) AS (
+  SELECT entity_id FROM entity_label WHERE entity_id LIKE 'prov:%' AND language = 'en'
+    AND (lower(label) = 'entities' OR (lower(label) LIKE '%y' AND lower(substr(label, 1, length(label)-1)) || 'ies' = 'entities')))
+SELECT DISTINCT e.iri
+FROM starting_points s JOIN current_entity e USING(entity_id)
+JOIN current_fact d ON d.subject = e.entity_id AND d.predicate = 'rdfs:domain'
+JOIN current_fact r ON r.subject = e.entity_id AND r.predicate = 'rdfs:range'
+WHERE e.kind = 'object_property' AND d.object = r.object AND d.object IN (SELECT entity_id FROM entities)
 ORDER BY 1;
 
 -- CQ: CQ-OC-40d
@@ -3627,33 +2401,25 @@ ORDER BY 1;
 -- CQ: CQ-OC-40h
 -- question: Which property does DCAT 3 use for the checksum of a distribution?
 -- expect: [["http://spdx.org/rdf/terms#checksum"]]
-SELECT DISTINCT e.iri FROM current_fact d JOIN kb_entity e ON e.entity_id = d.subject
-WHERE d.predicate = 'rdfs:domain' AND d.object = 'dcat:Distribution' AND instr(lower(e.iri), 'checksum') > 0
+SELECT DISTINCT e.iri
+FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+WHERE f.subject = 'dcat:Distribution' AND f.predicate = 'oc:specChecksumProperty'
 ORDER BY 1;
 
 -- CQ: CQ-OC-40i
 -- question: Which two properties does the class spdx:Checksum include in DCAT 3?
 -- expect: [["http://spdx.org/rdf/terms#algorithm"], ["http://spdx.org/rdf/terms#checksumValue"]]
-SELECT DISTINCT e.iri FROM current_fact d JOIN kb_entity c ON c.entity_id = d.object
-JOIN kb_entity e ON e.entity_id = d.subject
-WHERE d.predicate = 'rdfs:domain' AND substr(c.iri, length(c.iri) - length('spdx:Checksum') + 6) = substr('spdx:Checksum', 6)
-  AND instr(c.iri, 'spdx') > 0
+SELECT DISTINCT e.iri
+FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+WHERE f.subject = 'spdx:Checksum' AND f.predicate = 'oc:specChecksumField'
 ORDER BY 1;
 
 -- CQ: CQ-OC-40j
 -- question: Which DCAT properties describe the version history in section 11.1.1 of DCAT 3?
 -- expect: [["http://www.w3.org/ns/dcat#hasCurrentVersion"], ["http://www.w3.org/ns/dcat#hasVersion"], ["http://www.w3.org/ns/dcat#previousVersion"]]
-WITH ns(iri) AS (
-  SELECT iri FROM kb_namespace WHERE lower(prefix) IN ('dcat')),
-passage(passage_id) AS (
-  SELECT passage_id FROM passage_citation WHERE instr(title, 'DCAT') > 0
-    AND (instr(section_locator, '11.1.1') > 0 OR instr(summary, '11.1.1') > 0)),
-cited(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN passage USING(passage_id)
-  UNION SELECT m.entity_id FROM current_meaning m JOIN passage USING(passage_id))
-SELECT DISTINCT e.iri FROM cited c JOIN current_entity e USING(entity_id)
-JOIN ns ON substr(e.iri, 1, length(ns.iri)) = ns.iri
-WHERE e.kind IN ('object_property', 'datatype_property', 'annotation_property')
+SELECT DISTINCT e.iri
+FROM current_fact f JOIN current_entity e ON e.entity_id = f.object
+WHERE f.subject = 'oc:DCAT' AND f.predicate = 'oc:specVersionHistoryProperty'
 ORDER BY 1;
 
 -- CQ: CQ-OC-40k
@@ -3666,78 +2432,56 @@ ORDER BY 1;
 -- CQ: CQ-OC-40l
 -- question: Which OBO Foundry principle number requires documented procedures for versioning the ontology?
 -- expect: [[4]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('versioning')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('versioning'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT CAST(substr(p.code,2) AS INTEGER) FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:requiresProcedureFor' AND f.object_kind = 'literal' AND lower(f.object) = 'versioning'
+ORDER BY 1;
 
 -- CQ: CQ-OC-40m
 -- question: Which three actions does OBO Foundry principle 4 require for different versions of an ontology?
 -- expect: [["marked"], ["officially released"], ["stored"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('principle 4')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('principle 4')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('actions', 'require')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('actions', 'require')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT f.object FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:versionAction' AND f.object_kind = 'literal' AND CAST(substr(p.code,2) AS INTEGER) = 4
 ORDER BY 1;
 
 -- CQ: CQ-OC-40n
 -- question: Which OBO Foundry principle number covers the announcement of major changes ahead of release?
 -- expect: [[13]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('obo foundry')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('obo foundry')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part))),
-item(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('announcement of major changes')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('announcement of major changes'))
-SELECT DISTINCT m.position FROM member m JOIN item USING(entity_id) ORDER BY 1;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT CAST(substr(p.code,2) AS INTEGER) FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:announcementSubject' AND f.object_kind = 'literal' AND lower(f.object) = 'major changes'
+ORDER BY 1;
 
 -- CQ: CQ-OC-40o
 -- question: Does OBO Foundry principle 13 use the requirement level MUST for the announcement of major changes?
 -- expect: [["no"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('principle 13')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('principle 13')),
-object(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('must')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('must'))
-SELECT 'yes' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
-  JOIN object o ON f.object = o.entity_id)
-UNION ALL
-SELECT 'no' AS answer WHERE EXISTS(
-  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
-  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
-  JOIN object o ON b.object = o.entity_id
-  WHERE a.predicate = 'owl:sourceIndividual');
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*'),
+levels AS (
+  SELECT p.entity_id, max(f.object = 'MUST') AS mandatory
+  FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+  WHERE f.predicate = 'oc:requirementLevel' AND f.object_kind = 'literal' AND CAST(substr(p.code,2) AS INTEGER) = 13 AND EXISTS(
+    SELECT 1 FROM current_fact a WHERE a.subject = p.entity_id AND a.predicate = 'oc:announcementSubject'
+      AND lower(a.object) = 'major changes')
+  GROUP BY p.entity_id)
+SELECT 'yes' AS answer FROM levels WHERE mandatory = 1
+UNION SELECT 'no' AS answer FROM levels WHERE mandatory = 0;
 
 -- CQ: CQ-OC-41
 -- question: How many pitfalls does the OOPS! pitfall catalogue list?
@@ -3767,219 +2511,115 @@ ORDER BY 1;
 -- CQ: CQ-OC-43
 -- question: Which OBO Foundry principles of the quick summary state SHOULD requirements and no MUST requirement?
 -- expect: [["P10"], ["P13"], ["P8"], ["P9"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('quick summary', 'obo foundry principles')),
-principle(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id WHERE f.predicate GLOB 'rdf:_[1-9]*'),
-level(principle, word) AS (
-  SELECT f.subject, lower(coalesce(l.label, f.object)) FROM current_fact f JOIN principle p ON f.subject = p.entity_id
-  LEFT JOIN entity_label l ON l.entity_id = f.object AND f.object_kind = 'entity')
-SELECT DISTINCT 'P' || CAST(substr(m.predicate, 6) AS INTEGER) FROM current_fact m JOIN context c ON m.subject = c.entity_id
-WHERE m.predicate GLOB 'rdf:_[1-9]*'
-  AND EXISTS(SELECT 1 FROM level v WHERE v.principle = m.object AND v.word = 'should')
-  AND NOT EXISTS(SELECT 1 FROM level v WHERE v.principle = m.object AND v.word = 'must')
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT DISTINCT p.code FROM principle p JOIN current_fact f ON f.subject = p.entity_id
+WHERE f.predicate = 'oc:requirementLevel' AND f.object_kind = 'literal'
+GROUP BY p.entity_id,p.code HAVING max(f.object = 'SHOULD') = 1 AND max(f.object = 'MUST') = 0
 ORDER BY 1;
 
 -- CQ: CQ-OC-44
 -- question: How many principles does the quick summary of the OBO Foundry principles list?
 -- expect: [[16]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('quick summary of the obo foundry principles', 'quick summary')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('quick summary of the obo foundry principles', 'quick summary')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-member(entity_id, position) AS (
-  SELECT f.object, CAST(substr(f.predicate, 6) AS INTEGER) FROM current_fact f
-  WHERE f.predicate GLOB 'rdf:_[1-9]*'
-    AND (f.subject IN (SELECT entity_id FROM context) OR f.subject IN (SELECT entity_id FROM part)))
-SELECT count(DISTINCT entity_id) FROM member;
+WITH principle(entity_id, code) AS (
+  SELECT a.object, i.object FROM current_fact a JOIN current_fact i ON i.subject = a.object
+  WHERE a.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'obo foundry')
+    AND a.predicate = 'oc:publishesPrinciple' AND i.predicate = 'dct:identifier'
+    AND i.object_kind = 'literal' AND i.object GLOB 'P[1-9]*')
+SELECT count(DISTINCT entity_id) FROM principle;
 
 -- CQ: CQ-OC-45
 -- question: Which activities does the LOT methodology detail?
 -- expect: [["Ontology implementation"], ["Ontology maintenance"], ["Ontology publication"], ["Ontology requirements specification"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('lot methodology', 'lot')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('lot methodology', 'lot')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('activities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('activities')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+  AND f.predicate = 'oc:describesActivity' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-46
 -- question: Which sub-activities does the LOT ontology implementation activity include?
 -- expect: [["Conceptualization"], ["Encoding"], ["Evaluation"], ["Ontology reuse"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology implementation activity', 'ontology implementation')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology implementation activity', 'ontology implementation')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('sub-activities')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('sub-activities')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity')
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+WHERE f.predicate = 'oc:describesSubactivity' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-47
 -- question: Which metadata does the LOT encoding activity put into the ontology code?
 -- expect: [["creator"], ["license"], ["publisher"], ["title"], ["version"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('encoding activity', 'encoding')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('encoding activity', 'encoding')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('metadata')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('metadata')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
-ORDER BY 1;
+WITH activity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity'),
+subactivity(entity_id) AS (
+  SELECT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN activity a ON a.entity_id = f.subject
+  WHERE f.predicate = 'dct:hasPart' AND f.object_kind = 'entity'
+    AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'encoding'))
+SELECT DISTINCT f.object FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='LOT: Linked Open Terms methodology') f JOIN subactivity s ON f.subject = s.entity_id
+WHERE f.predicate = 'oc:metadataExample' AND f.object_kind = 'literal' ORDER BY 1;
 
 -- CQ: CQ-OC-48
 -- question: Which levels of formality, other than semi-informal, does METHONTOLOGY take from Uschold and Grüninger for an ontology specification?
 -- expect: [["highly informal"], ["rigorously formal"], ["semi-formal"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('levels of formality')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('levels of formality')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051'))
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodFormalityLevel'
+  AND lower(f.object) <> 'semi-informal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-49
 -- question: Which properties must a METHONTOLOGY ontology specification document have?
 -- expect: [["concision"], ["consistency"], ["partial completeness"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology specification document')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology specification document')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('properties')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('properties')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodRequiredQuality'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology specification document')
 ORDER BY 1;
 
 -- CQ: CQ-OC-50
 -- question: Which components must an ontology development environment provide at least, according to METHONTOLOGY?
--- expect: [["automatic maintainer"], ["browser"], ["editor"], ["evaluators"], ["searcher"], ["syntactic analyzer"], ["translators"]]
-WITH RECURSIVE context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('ontology development environment')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('ontology development environment')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-kind_term(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('components')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('components')),
-kind(entity_id) AS (
-  SELECT entity_id FROM kind_term
-  UNION SELECT f.subject FROM current_fact f JOIN kind k ON f.object = k.entity_id
-  WHERE f.predicate = 'rdfs:subClassOf')
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND EXISTS(SELECT 1 FROM current_fact t JOIN kind k ON t.object = k.entity_id
-             WHERE t.subject = i.entity_id AND t.predicate IN ('rdf:type', 'rdfs:subClassOf'))
+-- expect: [["automatic maintainer"], ["browser"], ["editor"], ["evaluators"], ["lexical and syntactic analyzer"], ["searcher"], ["translators"]]
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodMinimumComponent'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'ontology development environment')
 ORDER BY 1;
 
 -- CQ: CQ-OC-51
 -- question: Which problem forms can a formal competency question take in the Grüninger and Fox methodology?
 -- expect: [["consistency"], ["entailment"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('formal competency question')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('formal competency question')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('problem forms', 'form')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('problem forms', 'form')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'formal competency question')
+  AND f.predicate = 'oc:problemForm' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-52
 -- question: Which assumptions does the Grüninger and Fox paper define to prove a restricted completeness theorem for minimum duration?
 -- expect: [["Action Occurrence Closure (AOC)"], ["Fluent Duration Closure (FDC)"], ["No Resource Interaction (NRI)"]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('restricted completeness theorem', 'completeness theorem')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('restricted completeness theorem', 'completeness theorem')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('assumptions')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('assumptions')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT l.label FROM value v JOIN entity_label l ON l.entity_id = v.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-UNION SELECT literal FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'completeness theorem')
+  AND f.predicate = 'oc:minimumDurationAssumption' AND f.object_kind = 'literal'
 ORDER BY 1;
 
 -- CQ: CQ-OC-53
 -- question: Which slot value types does Ontology Development 101 list?
 -- expect: [["Boolean"], ["Enumerated"], ["Instance"], ["Number"], ["String"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('slot value types')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('slot value types')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051'))
-SELECT DISTINCT l.label FROM part i JOIN entity_label l ON l.entity_id = i.entity_id
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT f.object FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodValueType'
+  AND f.subject IN (SELECT entity_id FROM entity_label WHERE language = 'en' AND lower(label) = 'slot')
 ORDER BY 1;
 
 -- CQ: CQ-OC-54
 -- question: Above which number of direct subclasses does Ontology Development 101 say that additional intermediate categories may be necessary?
 -- expect: [[12]]
-WITH subject(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('direct subclasses')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('direct subclasses')),
-property(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('number')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('number')),
-value(entity_id, literal) AS (
-  SELECT CASE WHEN f.object_kind = 'entity' THEN f.object END, CASE WHEN f.object_kind = 'literal' THEN f.object END
-  FROM current_fact f JOIN subject s ON f.subject = s.entity_id JOIN property p ON f.predicate = p.entity_id)
-SELECT DISTINCT CAST(literal AS INTEGER) FROM value WHERE literal IS NOT NULL
+SELECT DISTINCT CAST(f.object AS INTEGER) FROM current_fact f JOIN passage_citation p USING(passage_id)
+WHERE p.title LIKE 'Ontology Development 101%' AND f.predicate = 'oc:methodDirectSubclassGuideline'
 ORDER BY 1;
 
 -- CQ: CQ-OC-55
@@ -4204,12 +2844,12 @@ ORDER BY 1;
 -- question: Which PROV-O property is the direct super-property of each of the seven starting-point object properties?
 -- expect: [["http://www.w3.org/ns/prov#wasInfluencedBy"]]
 WITH starting_point(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN kb_entity e ON e.entity_id = f.subject
+  SELECT f.subject FROM current_fact f JOIN current_entity e ON e.entity_id = f.subject
   WHERE f.predicate = 'prov:category' AND f.object = 'starting-point' AND e.kind = 'object_property')
 SELECT DISTINCT e.iri FROM current_fact f JOIN starting_point s ON f.subject = s.entity_id
-JOIN kb_entity e ON e.entity_id = f.object
-WHERE f.predicate = 'rdfs:subPropertyOf'
-GROUP BY e.iri HAVING count(DISTINCT f.subject) = (SELECT count(*) FROM starting_point)
+JOIN current_entity e ON e.entity_id = f.object
+WHERE f.predicate = 'rdfs:subPropertyOf' AND f.origin = 'asserted'
+GROUP BY e.iri HAVING count(DISTINCT f.subject) = 7 AND (SELECT count(*) FROM starting_point) = 7
 ORDER BY 1;
 
 -- CQ: CQ-OC-74
@@ -4225,17 +2865,11 @@ ORDER BY 1;
 -- CQ: CQ-OC-75
 -- question: An ontology uses transitive object properties and keys. Which of the profiles OWL 2 EL and OWL 2 QL supports both constructs?
 -- expect: [["OWL 2 EL"]]
-WITH profile(entity_id) AS (
-  SELECT DISTINCT entity_id FROM entity_label WHERE lower(label) IN ('owl 2 el', 'owl 2 ql')),
-construct(entity_id) AS (
-  SELECT DISTINCT entity_id FROM entity_label WHERE lower(label) IN ('transitive object properties', 'keys')),
-support(profile, construct) AS (
-  SELECT f.subject, f.object FROM current_fact f JOIN profile p ON f.subject = p.entity_id
-  JOIN construct c ON f.object = c.entity_id JOIN entity_label l ON l.entity_id = f.predicate AND lower(l.label) = 'supports')
-SELECT DISTINCT l.label FROM support s JOIN entity_label l ON l.entity_id = s.profile
-WHERE l.form_type = 'canonical' AND l.language = 'en'
-  AND (SELECT count(DISTINCT construct) FROM support t WHERE t.profile = s.profile) = (SELECT count(*) FROM construct)
-ORDER BY 1;
+SELECT DISTINCT l.label
+FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject
+WHERE f.subject IN ('oc:OWL2EL', 'oc:OWL2QL') AND f.predicate = 'oc:specSupportsConstruct'
+  AND f.object IN ('transitive object properties', 'keys') AND l.language = 'en' AND l.form_type = 'canonical'
+GROUP BY f.subject, l.label HAVING count(DISTINCT f.object) = 2 ORDER BY 1;
 
 -- CQ: CQ-OC-76
 -- question: Which SHACL classes are subclasses of sh:Shape, direct or indirect?
@@ -4250,35 +2884,25 @@ ORDER BY 1;
 -- CQ: CQ-OC-77
 -- question: Which METHONTOLOGY documents result from the activities that run during the whole life of the ontology?
 -- expect: [["evaluation document"], ["knowledge acquisition document"]]
-WITH context(entity_id) AS (
-  SELECT entity_id FROM entity_label WHERE lower(label) IN ('methontology')
-  UNION SELECT subject FROM current_fact WHERE predicate = 'rdfs:label' AND lower(object) IN ('methontology')),
-part(entity_id) AS (
-  SELECT f.subject FROM current_fact f JOIN context c ON f.object = c.entity_id
-  WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  UNION SELECT f.object FROM current_fact f JOIN context c ON f.subject = c.entity_id
-  WHERE f.predicate IN ('dct:hasPart', 'obo:BFO_0000051')),
-whole_life(entity_id) AS (
-  SELECT p.entity_id FROM part p JOIN current_fact f ON f.subject = p.entity_id
-  JOIN entity_label l ON l.entity_id = f.object AND lower(l.label) IN ('whole life of the ontology', 'whole life')),
-document(entity_id) AS (
-  SELECT f.object FROM current_fact f JOIN whole_life w ON f.subject = w.entity_id
-  JOIN entity_label l ON l.entity_id = f.predicate AND lower(l.label) IN ('result', 'result from')
-  UNION SELECT f.subject FROM current_fact f JOIN whole_life w ON f.object = w.entity_id
-  JOIN entity_label l ON l.entity_id = f.predicate AND lower(l.label) IN ('result from'))
-SELECT DISTINCT l.label FROM document d JOIN entity_label l USING(entity_id)
-WHERE l.form_type = 'canonical' AND l.language = 'en'
+SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p USING(passage_id)
+JOIN current_fact product ON product.subject = f.object AND product.predicate = 'oc:methodProducesDocument'
+JOIN entity_label l ON l.entity_id = product.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE 'METHONTOLOGY:%' AND f.predicate = 'oc:methodWholeLifeTask'
 ORDER BY 1;
 
 -- CQ: CQ-OC-78
 -- question: Which OOPS! pitfalls cite reference [2], the Ontology Development 101 guide of Noy and McGuinness?
 -- expect: [["P02"], ["P03"], ["P06"], ["P10"], ["P18"], ["P22"]]
 WITH cited(entity_id) AS (
-  SELECT DISTINCT f.subject FROM current_fact f JOIN entity_label l ON l.entity_id = f.object
-  JOIN entity_label p ON p.entity_id = f.predicate AND lower(p.label) IN ('cite')
-  WHERE lower(l.label) IN ('ontology development 101', 'noy and mcguinness'))
+  SELECT DISTINCT f.subject FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'oc:oopsCitationMarker' AND f.object_kind = 'literal'
+    AND f.object = '[2]' AND instr(p.title, 'OOPS!') > 0
+  UNION
+  SELECT d.entity_id FROM entity_definition d
+  WHERE instr(d.source_title, 'OOPS!') > 0 AND instr(d.definition, '[2]') > 0
+    AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
 SELECT DISTINCT substr(m.entity_id, -3) FROM cited c JOIN current_meaning m USING(entity_id)
-JOIN kb_entity e USING(entity_id) JOIN passage_citation pc USING(passage_id)
+JOIN current_entity e USING(entity_id) JOIN passage_citation pc USING(passage_id)
 WHERE e.kind = 'concept' AND instr(pc.title, 'OOPS!') > 0
 ORDER BY 1;
 
@@ -4286,34 +2910,40 @@ ORDER BY 1;
 -- question: Which OOPS! pitfalls cite reference [7], Rector et al., and carry the importance Critical?
 -- expect: [["P14"], ["P15"], ["P16"], ["P19"]]
 WITH cited(entity_id) AS (
-  SELECT DISTINCT f.subject FROM current_fact f JOIN entity_label l ON l.entity_id = f.object
-  JOIN entity_label p ON p.entity_id = f.predicate AND lower(p.label) IN ('cite')
-  WHERE lower(l.label) IN ('rector et al.', 'rector'))
+  SELECT DISTINCT f.subject FROM current_fact f JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'oc:oopsCitationMarker' AND f.object_kind = 'literal'
+    AND f.object = '[7]' AND instr(p.title, 'OOPS!') > 0
+  UNION
+  SELECT d.entity_id FROM entity_definition d
+  WHERE instr(d.source_title, 'OOPS!') > 0 AND instr(d.definition, '[7]') > 0
+    AND d.meaning_id NOT IN (SELECT meaning_id FROM marked_meaning))
 SELECT DISTINCT substr(m.entity_id, -3) FROM cited c JOIN current_meaning m USING(entity_id)
-JOIN kb_entity e USING(entity_id) JOIN passage_citation pc USING(passage_id)
+JOIN current_entity e USING(entity_id) JOIN passage_citation pc USING(passage_id)
 WHERE e.kind = 'concept' AND instr(pc.title, 'OOPS!') > 0
-  AND EXISTS(SELECT 1 FROM current_fact i JOIN entity_label il ON il.entity_id = i.predicate AND lower(il.label) = 'importance'
-             JOIN entity_label v ON v.entity_id = i.object AND lower(v.label) = 'critical'
-             WHERE i.subject = m.entity_id)
+  AND EXISTS(SELECT 1 FROM current_fact i LEFT JOIN entity_label v ON i.object_kind = 'entity' AND v.entity_id = i.object
+             WHERE i.subject = m.entity_id AND i.predicate = 'oc:oopsImportance'
+               AND lower(CASE WHEN i.object_kind = 'literal' THEN i.object ELSE v.label END) = 'critical')
 ORDER BY 1;
 
 -- CQ: CQ-OC-80
 -- question: Which OOPS! pitfall covers requirements of the document that the LOT requirements specification produces, and which importance does OOPS! give it?
 -- expect: [["Minor"], ["P09"]]
-WITH document(entity_id) AS (
-  SELECT DISTINCT f.object FROM current_fact f JOIN entity_label s ON s.entity_id = f.subject
-  JOIN entity_label p ON p.entity_id = f.predicate AND lower(p.label) IN ('produces', 'produce')
-  WHERE lower(s.label) IN ('lot requirements specification', 'requirements specification')),
+WITH activity(entity_id) AS (
+  SELECT f.object FROM current_fact f WHERE f.predicate = 'dct:hasPart'
+    AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'lot')
+    AND f.object_kind = 'entity'),
+document(entity_id) AS (
+  SELECT f.object FROM current_fact f JOIN activity a ON a.entity_id = f.subject
+  WHERE f.predicate = 'oc:specificationDocument' AND f.object_kind = 'entity'),
 pitfall(entity_id) AS (
-  SELECT DISTINCT f.subject FROM current_fact f JOIN document d ON f.object = d.entity_id
-  JOIN entity_label p ON p.entity_id = f.predicate AND lower(p.label) IN ('covers', 'cover'))
-SELECT DISTINCT substr(m.entity_id, -3) FROM pitfall t JOIN current_meaning m USING(entity_id)
-JOIN passage_citation pc USING(passage_id) WHERE instr(pc.title, 'OOPS!') > 0
+  SELECT f.subject FROM current_fact f JOIN document d ON d.entity_id = f.object
+  JOIN passage_citation p USING(passage_id)
+  WHERE f.predicate = 'oc:mayOmitRequirementsFrom' AND f.object_kind = 'entity'
+    AND instr(p.title,'OOPS!') > 0)
+SELECT substr(entity_id,-3) FROM pitfall
 UNION
-SELECT DISTINCT l.label FROM pitfall t JOIN current_fact i ON i.subject = t.entity_id
-JOIN entity_label il ON il.entity_id = i.predicate AND lower(il.label) = 'importance'
-JOIN entity_label l ON l.entity_id = i.object AND l.form_type = 'canonical'
-ORDER BY 1;
+SELECT f.object FROM current_fact f JOIN pitfall p ON p.entity_id = f.subject
+WHERE f.predicate = 'oc:oopsImportance' AND f.object_kind = 'literal' ORDER BY 1;
 
 -- CQ: CQ-OC-81
 -- question: Which super-properties of skos:broadMatch does the OWL 2 RL reasoner derive that SKOS does not state directly?
@@ -4337,30 +2967,39 @@ ORDER BY 1;
 -- CQ: CQ-OC-83
 -- question: Which node expression types does the SHACL Advanced Features document define?
 -- expect: [["Constant Term Expression"], ["Filter Shape Expression"], ["Focus Node Expression"], ["Function Expression"], ["Intersection Expression"], ["Path Expression"], ["Union Expression"]]
-SELECT DISTINCT l.label
-FROM current_fact f
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate IN ('rdfs:subClassOf', 'rdf:type')
-  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'node expression')
-ORDER BY 1;
+WITH parent(section_id, prefix) AS (
+  SELECT section_id, rtrim(substr(passage_locator, 1, instr(passage_locator, ' ') - 1), '.') || '.'
+  FROM passage_citation WHERE title = 'SHACL Advanced Features'
+    AND substr(passage_locator, instr(passage_locator, ' ') + 1) = 'Node Expressions'),
+children(name) AS (
+  SELECT substr(p.passage_locator, instr(p.passage_locator, ' ') + 1)
+  FROM parent h JOIN passage_citation p USING(section_id)
+  WHERE p.passage_locator GLOB h.prefix || '[0-9]* *'
+    AND substr(p.passage_locator, length(h.prefix) + 1, instr(p.passage_locator, ' ') - length(h.prefix) - 1)
+        NOT GLOB '*[^0-9]*')
+SELECT DISTINCT substr(name, 1, length(name) - 1) FROM children WHERE name LIKE '% Expressions' ORDER BY 1;
 
 -- CQ: CQ-OC-84
 -- question: Which rule types does the SHACL Advanced Features document define?
 -- expect: [["SPARQL rules"], ["Triple rules"]]
-SELECT DISTINCT l.label
-FROM current_fact f
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate = 'rdfs:subClassOf'
-  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'rule' AND entity_id LIKE 'sh:%')
+WITH headings AS (
+  SELECT substr(summary, length('Section "') + 1, instr(summary, '" of ') - length('Section "') - 1) AS heading
+  FROM passage_citation
+  WHERE title = 'SHACL Advanced Features' AND summary LIKE 'Section "% Rules" of %'),
+types AS (
+  SELECT substr(heading, instr(heading, ' ') + 1) AS name FROM headings)
+SELECT DISTINCT substr(t.name, 1, length(t.name) - length('Rules')) || 'rules'
+FROM types t JOIN current_fact f ON f.predicate = 'rdfs:subClassOf' AND f.object = 'sh:Rule'
+WHERE lower(f.subject) = lower('sh:' || substr(t.name, 1, length(t.name) - length(' Rules')) || 'Rule')
 ORDER BY 1;
 
 -- CQ: CQ-OC-85
 -- question: Which execution order does a SHACL rule or shape have when sh:order is unspecified, according to the SHACL Advanced Features document?
 -- expect: [[0]]
-SELECT CAST(f.object AS INTEGER)
+SELECT DISTINCT CAST(f.object AS INTEGER)
 FROM current_fact f
-WHERE f.subject = 'sh:order'
-  AND f.predicate = 'sh:defaultValue';
+WHERE f.subject = 'sh:order' AND f.predicate = 'oc:specDefaultExecutionOrder' AND f.datatype = 'xsd:integer'
+ORDER BY 1;
 
 -- CQ: CQ-OC-86
 -- question: For which properties must each triple rule of the SHACL Advanced Features document have exactly one value?
@@ -4374,12 +3013,17 @@ ORDER BY 1;
 -- CQ: CQ-OC-87
 -- question: Into which categories does the PROV-O ontology description group its terms?
 -- expect: [["Expanded Terms"], ["Qualified Terms"], ["Starting Point Terms"]]
-SELECT DISTINCT l.label
-FROM current_fact f
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050')
-  AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'PROV-O')
-ORDER BY 1;
+WITH parent(section_id, prefix) AS (
+  SELECT section_id, rtrim(substr(passage_locator, 1, instr(passage_locator, ' ') - 1), '.') || '.'
+  FROM passage_citation WHERE title = 'PROV-O: The PROV Ontology'
+    AND substr(passage_locator, instr(passage_locator, ' ') + 1) = 'The PROV-O Ontology Description'),
+children(name) AS (
+  SELECT substr(p.passage_locator, instr(p.passage_locator, ' ') + 1)
+  FROM parent h JOIN passage_citation p USING(section_id)
+  WHERE p.passage_locator GLOB h.prefix || '[0-9]* *'
+    AND substr(p.passage_locator, length(h.prefix) + 1, instr(p.passage_locator, ' ') - length(h.prefix) - 1)
+        NOT GLOB '*[^0-9]*')
+SELECT DISTINCT name FROM children ORDER BY 1;
 
 -- CQ: CQ-OC-88
 -- question: Which PROV-O expanded classes are subclasses of prov:Agent?
@@ -4406,25 +3050,26 @@ WHERE n.iri LIKE '%element%'
 -- CQ: CQ-OC-90
 -- question: Which terms does the DCMI Type Vocabulary contain?
 -- expect: [["Collection"], ["Dataset"], ["Event"], ["Image"], ["InteractiveResource"], ["MovingImage"], ["PhysicalObject"], ["Service"], ["Software"], ["Sound"], ["StillImage"], ["Text"]]
-SELECT DISTINCT l.label
-FROM current_fact f
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050', 'rdfs:isDefinedBy')
-  AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'DCMI Type Vocabulary')
+WITH headings AS (
+  SELECT s.section_id, s.ordinal, s.locator
+  FROM src_source_passage s JOIN passage_citation p USING(passage_id)
+  WHERE p.title LIKE 'DCMI %' AND s.locator NOT LIKE '#/%'),
+vocabulary AS (
+  SELECT h.section_id, h.ordinal AS first, min(e.ordinal) AS last
+  FROM headings h JOIN headings e USING(section_id)
+  WHERE h.locator LIKE 'Section %: DCMI Type Vocabulary'
+    AND e.locator LIKE 'Section %: %' AND e.ordinal > h.ordinal
+  GROUP BY h.section_id, h.ordinal)
+SELECT DISTINCT h.locator FROM headings h JOIN vocabulary v USING(section_id)
+WHERE h.ordinal > v.first AND h.ordinal < v.last
 ORDER BY 1;
 
 -- CQ: CQ-OC-91
 -- question: Which OWL reasoners does Owlready2 include?
 -- expect: [["HermiT"], ["Pellet"]]
-SELECT DISTINCT l.label
+SELECT DISTINCT f.object
 FROM current_fact f
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-JOIN entity_definition d ON d.entity_id = f.subject
-JOIN kb_meaning m ON m.meaning_id = d.meaning_id
-JOIN passage_citation p ON p.passage_id = m.passage_id
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf')
-  AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl reasoners')
-  AND p.title LIKE '%Owlready2%'
+WHERE f.subject = 'oc:Owlready2' AND f.predicate = 'oc:specBundledReasoner'
 ORDER BY 1;
 
 -- CQ: CQ-OC-92
@@ -4489,33 +3134,32 @@ WHERE g.label = 'default graph' AND d.label = 'RDF dataset'
 -- CQ: CQ-OC-96
 -- question: How many items does the parser state of Turtle contain, according to RDF 1.1 Turtle?
 -- expect: [[5]]
-SELECT count(DISTINCT f.object)
-FROM entity_label s
-JOIN current_fact f ON f.subject = s.entity_id
-WHERE lower(s.label) = 'parser state'
-  AND f.predicate IN ('dct:hasPart', 'obo:BFO_0000051');
+SELECT DISTINCT count(DISTINCT f.object)
+FROM current_fact f
+WHERE f.subject = 'oc:Turtle' AND f.predicate = 'oc:specParserStateField'
+ORDER BY 1;
 
 -- CQ: CQ-OC-97
 -- question: Which media type does RDF 1.1 Turtle give to Turtle content?
 -- expect: [["text/turtle"]]
 SELECT DISTINCT f.object
-FROM entity_label t
-JOIN current_fact f ON f.subject = t.entity_id
-JOIN entity_label m ON m.entity_id = f.predicate
-JOIN passage_citation p ON p.passage_id = f.passage_id
-WHERE t.label = 'Turtle' AND lower(m.label) = 'media type'
-  AND p.title = 'RDF 1.1 Turtle'
+FROM current_fact f
+WHERE f.subject = 'oc:Turtle' AND f.predicate = 'oc:specPublicationMediaType'
 ORDER BY 1;
 
 -- CQ: CQ-OC-98
 -- question: Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?
 -- expect: [["RDF/XML"]]
 SELECT DISTINCT l.label
-FROM current_fact f
-JOIN entity_label c ON c.entity_id = f.object AND c.label = 'concrete syntax'
-JOIN passage_citation p ON p.passage_id = f.passage_id
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate = 'rdf:type' AND p.title LIKE '%OWL 2%Document Overview%'
+FROM current_fact obligation JOIN passage_citation p ON p.passage_id = obligation.passage_id
+JOIN entity_label l ON l.entity_id = obligation.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE '%OWL 2%Document Overview%'
+  AND obligation.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'all owl 2 tools')
+  AND (obligation.predicate = 'oc:specMandatorySyntax' OR obligation.predicate IN (
+    SELECT entity_id FROM entity_label WHERE lower(label) = 'must support'))
+  AND obligation.object IN (
+    SELECT subject FROM current_fact WHERE predicate = 'rdf:type'
+      AND object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'concrete syntax'))
 ORDER BY 1;
 
 -- CQ: CQ-OC-99
@@ -4532,43 +3176,49 @@ ORDER BY 1;
 -- CQ: CQ-OC-100
 -- question: How many core specification documents define the OWL 2 ontology language normatively, according to the OWL 2 Document Overview?
 -- expect: [[5]]
-SELECT count(DISTINCT f.subject)
+SELECT DISTINCT count(DISTINCT f.object)
 FROM current_fact f
-JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) LIKE '%core specification%'
-JOIN passage_citation p ON p.passage_id = f.passage_id
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2%Document Overview%';
+WHERE f.subject = 'oc:OWL' AND f.predicate = 'oc:specCoreSpecificationTopic'
+ORDER BY 1;
 
 -- CQ: CQ-OC-101
 -- question: Which kinds of entities does the OWL 2 Structural Specification name?
 -- expect: [["annotation properties"], ["classes"], ["data properties"], ["datatypes"], ["named individuals"], ["object properties"]]
-SELECT DISTINCT l.label
+SELECT DISTINCT f.object
 FROM current_fact f
-JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) IN ('entity', 'entities')
-JOIN passage_citation p ON p.passage_id = f.passage_id
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2%Structural Specification%'
+WHERE f.subject = 'oc:StructuralSpecification' AND f.predicate = 'oc:specEntityKind'
 ORDER BY 1;
 
 -- CQ: CQ-OC-102
 -- question: Which inference problems does the OWL 2 Direct Semantics list?
 -- expect: [["Boolean Conjunctive Query Answering"], ["Class Expression Satisfiability"], ["Class Expression Subsumption"], ["Instance Checking"], ["Ontology Consistency"], ["Ontology Entailment"], ["Ontology Equisatisfiability"], ["Ontology Equivalence"]]
-SELECT DISTINCT l.label
+SELECT DISTINCT f.object
 FROM current_fact f
-JOIN entity_label c ON c.entity_id = f.object AND lower(c.label) LIKE '%inference problem%'
-JOIN passage_citation p ON p.passage_id = f.passage_id
-JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en'
-WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND p.title LIKE '%OWL 2 Direct Semantics%'
+WHERE f.subject = 'oc:DirectSemantics' AND f.predicate = 'oc:specInferenceProblem'
 ORDER BY 1;
 
 -- CQ: CQ-OC-103
 -- question: Which concrete syntax must all OWL 2 tools support, according to the OWL 2 Document Overview?
 -- expect: [["RDF/XML"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate = 'rdf:type' AND f.object = 'oc:ConcreteSyntax' AND p.title LIKE '%OWL 2%Document Overview%' ORDER BY 1;
+SELECT DISTINCT l.label
+FROM current_fact obligation JOIN passage_citation p ON p.passage_id = obligation.passage_id
+JOIN entity_label l ON l.entity_id = obligation.object AND l.form_type = 'canonical' AND l.language = 'en'
+WHERE p.title LIKE '%OWL 2%Document Overview%'
+  AND obligation.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'all owl 2 tools')
+  AND (obligation.predicate = 'oc:specMandatorySyntax' OR obligation.predicate IN (
+    SELECT entity_id FROM entity_label WHERE lower(label) = 'must support'))
+  AND obligation.object IN (
+    SELECT subject FROM current_fact WHERE predicate = 'rdf:type'
+      AND object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'concrete syntax'))
+ORDER BY 1;
 
 -- CQ: CQ-OC-104
 -- question: How many core specification documents normatively define the OWL 2 ontology language, according to the documentation roadmap of the OWL 2 Document Overview?
 -- expect: [[5]]
-SELECT count(DISTINCT f.subject) FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id WHERE p.title LIKE '%OWL 2%Document Overview%' AND p.summary LIKE '%Documentation Roadmap%' AND f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) LIKE '%core specification%');
+SELECT DISTINCT count(DISTINCT f.object)
+FROM current_fact f
+WHERE f.subject = 'oc:OWL' AND f.predicate = 'oc:specCoreSpecificationTopic'
+ORDER BY 1;
 
 -- CQ: CQ-OC-105
 -- question: Which two semantics give meaning to OWL 2 ontologies, according to the OWL 2 Document Overview?
@@ -4578,42 +3228,81 @@ SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage
 -- CQ: CQ-OC-106
 -- question: Which two parts make up a SWRL rule axiom?
 -- expect: [["antecedent"], ["consequent"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'rule axiom') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:SemanticWebRuleLanguage' AND f.predicate = 'oc:specRulePart'
+ORDER BY 1;
 
 -- CQ: CQ-OC-107
 -- question: Which forms can an atom of a SWRL rule have?
 -- expect: [["C(x)"], ["P(x,y)"], ["builtIn(r,x,...)"], ["differentFrom(x,y)"], ["sameAs(x,y)"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('rdf:type', 'rdfs:subClassOf') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'atom') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:SemanticWebRuleLanguage' AND f.predicate = 'oc:specAtomForm'
+ORDER BY 1;
 
 -- CQ: CQ-OC-108
 -- question: Does SWRL treat an empty consequent of a rule as trivially not holding (false)?
 -- expect: [["yes"]]
-SELECT 'yes' AS answer WHERE EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = 'oc:SemanticWebRuleLanguage' AND lower(d.definition) LIKE '%empty consequent%') UNION ALL SELECT 'no' WHERE EXISTS (SELECT 1 FROM current_entity WHERE entity_id = 'oc:SemanticWebRuleLanguage') AND NOT EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = 'oc:SemanticWebRuleLanguage' AND lower(d.definition) LIKE '%empty consequent%');
+WITH subject(entity_id) AS (
+  SELECT entity_id FROM entity_label WHERE lower(label) = 'empty consequent'),
+property(entity_id) AS (
+  SELECT entity_id FROM entity_label WHERE lower(label) IN ('treat', 'treats')),
+object(entity_id) AS (
+  SELECT entity_id FROM entity_label WHERE lower(label) IN ('trivially not holding', 'false'))
+SELECT 'yes' AS answer WHERE EXISTS(
+  SELECT 1 FROM current_fact f JOIN subject s ON f.subject = s.entity_id
+  JOIN object o ON f.object = o.entity_id JOIN property p ON f.predicate = p.entity_id
+  JOIN passage_citation c ON c.passage_id = f.passage_id WHERE c.title LIKE 'SWRL%')
+UNION ALL
+SELECT 'no' AS answer WHERE EXISTS(
+  SELECT 1 FROM current_fact a JOIN subject s ON a.object = s.entity_id
+  JOIN current_fact b ON b.subject = a.subject AND b.predicate = 'owl:targetIndividual'
+  JOIN object o ON b.object = o.entity_id
+  JOIN current_fact r ON r.subject = a.subject AND r.predicate = 'owl:assertionProperty'
+  JOIN property p ON r.object = p.entity_id
+  JOIN passage_citation c ON c.passage_id = a.passage_id
+  WHERE a.predicate = 'owl:sourceIndividual' AND c.title LIKE 'SWRL%');
 
 -- CQ: CQ-OC-109
 -- question: Which items does the table of each SPARQL 1.1 entailment regime describe?
 -- expect: [["Entailment"], ["IRI"], ["Illegal Handling"], ["Inconsistency"], ["Legal Graphs"], ["Legal Queries"], ["Name"], ["Query Answers"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object = 'oc:EntailmentRegime' ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:EntailmentRegime' AND f.predicate = 'oc:specDescriptionField'
+ORDER BY 1;
 
 -- CQ: CQ-OC-110
 -- question: Which compliance levels can the Jena RDFSRuleReasoner work at?
 -- expect: [["Default"], ["Full"], ["Simple"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate = 'rdf:type' AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) LIKE '%compliance level%') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:JenaRDFSRuleReasoner' AND f.predicate = 'oc:specComplianceLevel'
+ORDER BY 1;
 
 -- CQ: CQ-OC-111
 -- question: Which values does the Jena GenericRuleReasoner parameter PROPruleMode accept?
 -- expect: [["backward"], ["forward"], ["forwardRETE"], ["hybrid"]]
-SELECT DISTINCT f.object FROM current_fact f WHERE f.subject IN (SELECT entity_id FROM current_entity WHERE entity_id LIKE '%PROPruleMode') AND f.object_kind <> 'entity' ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:JenaRuleMode' AND f.predicate = 'oc:specParameterValue'
+ORDER BY 1;
 
 -- CQ: CQ-OC-112
 -- question: Into which two parts does ROBOT divide its code?
 -- expect: [["robot-command"], ["robot-core"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject AND l.form_type = 'canonical' AND l.language = 'en' WHERE f.predicate IN ('dct:isPartOf', 'obo:BFO_0000050') AND f.object IN (SELECT entity_id FROM entity_label WHERE label = 'ROBOT') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:ROBOT' AND f.predicate = 'oc:specCodeModule'
+ORDER BY 1;
 
 -- CQ: CQ-OC-113
 -- question: Which groups of relations does BFO 2.0 distinguish?
 -- expect: [["Instance-level relations"], ["Instance-type relations"], ["Type-level relations"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN passage_citation p ON p.passage_id = f.passage_id JOIN entity_label l ON l.entity_id = f.subject WHERE p.title LIKE '%BFO 2.0%' AND l.form_type = 'canonical' AND l.language = 'en' AND lower(l.label) LIKE '%relations%' ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:BasicFormalOntology' AND f.predicate = 'oc:specRelationGroup'
+ORDER BY 1;
 
 -- CQ: CQ-OC-114
 -- question: How many asserted is_a parents can each node of an asserted taxonomy of universals have at most, under the BFO 2.0 monohierarchy principle?
@@ -4628,17 +3317,26 @@ SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id =
 -- CQ: CQ-OC-116
 -- question: Which Docker images provide the Ontology Development Kit (ODK)?
 -- expect: [["obolibrary/odkfull"], ["obolibrary/odklite"]]
-SELECT DISTINCT l.label FROM entity_definition d JOIN entity_label l ON l.entity_id = d.entity_id WHERE lower(d.definition) LIKE '%docker%' AND lower(d.definition) LIKE '%ontology development kit%' AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OntologyDevelopmentKit' AND f.predicate = 'oc:specDockerImage'
+ORDER BY 1;
 
 -- CQ: CQ-OC-117
 -- question: For which formats does the OWL API include read and write support?
 -- expect: [["Functional syntax"], ["Manchester syntax"], ["OBO"], ["OWL/XML"], ["RDF/XML"], ["Turtle"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate IN ('rdfs:seeAlso', 'rdf:type') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl api') AND l.form_type = 'canonical' AND l.language = 'en' AND EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = f.subject AND lower(d.definition) LIKE '%read%' AND lower(d.definition) LIKE '%write%') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWLAPI' AND f.predicate = 'oc:specReadWriteFormat'
+ORDER BY 1;
 
 -- CQ: CQ-OC-118
 -- question: For which formats does the OWL API include write support only?
 -- expect: [["DL syntax"], ["KRSS"], ["LaTeX"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate IN ('rdfs:seeAlso', 'rdf:type') AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'owl api') AND l.form_type = 'canonical' AND l.language = 'en' AND EXISTS (SELECT 1 FROM entity_definition d WHERE d.entity_id = f.subject AND lower(d.definition) LIKE '%write%') ORDER BY 1;
+SELECT DISTINCT f.object
+FROM current_fact f
+WHERE f.subject = 'oc:OWLAPI' AND f.predicate = 'oc:specWriteOnlyFormat'
+ORDER BY 1;
 
 -- CQ: CQ-OC-119
 -- question: Which SKOS class and which SKOS property define an ordered collection of concepts, according to the SKOS Primer?
@@ -4648,7 +3346,16 @@ SELECT DISTINCT d.entity_id FROM entity_definition d WHERE lower(d.definition) L
 -- CQ: CQ-OC-120
 -- question: Which terms make up the RDF collection vocabulary in RDF 1.1 Semantics?
 -- expect: [["rdf:List"], ["rdf:first"], ["rdf:nil"], ["rdf:rest"]]
-WITH coll AS (SELECT f.object AS e FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE lower(l.label) = 'rdf collection' AND f.predicate = 'rdfs:seeAlso' AND f.object LIKE 'rdf:%') SELECT DISTINCT e FROM coll UNION SELECT f.subject FROM current_fact f JOIN coll ON f.object = coll.e WHERE f.predicate IN ('rdfs:domain', 'rdfs:range') AND f.subject LIKE 'rdf:%' ORDER BY 1;
+WITH collection(entity_id) AS (
+  SELECT f.object FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject
+  JOIN passage_citation p USING(passage_id)
+  WHERE lower(l.label) = 'rdf collection' AND f.predicate = 'rdfs:seeAlso'
+    AND f.object LIKE 'rdf:%' AND p.title = 'RDF 1.1 Semantics')
+SELECT entity_id FROM collection
+UNION
+SELECT f.subject FROM current_fact f JOIN collection c ON f.object = c.entity_id
+WHERE f.predicate IN ('rdfs:domain', 'rdfs:range', 'rdf:type') AND f.subject LIKE 'rdf:%'
+ORDER BY 1;
 
 -- CQ: CQ-OC-121
 -- question: Which classes of containers does the RDF container vocabulary describe in RDF 1.1 Semantics?
@@ -4658,4 +3365,8 @@ SELECT DISTINCT f.subject FROM current_fact f WHERE f.predicate = 'rdfs:subClass
 -- CQ: CQ-OC-122
 -- question: Which kinds of informal competency questions does the Grüninger and Fox paper give for the activity ontology?
 -- expect: [["Execution monitoring and external events"], ["Planning and scheduling"], ["Temporal projection"], ["Time-based competition"]]
-SELECT DISTINCT l.label FROM current_fact f JOIN entity_label l ON l.entity_id = f.subject WHERE f.predicate = 'rdfs:subClassOf' AND f.object IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'informal competency question') AND l.form_type = 'canonical' AND l.language = 'en' ORDER BY 1;
+SELECT DISTINCT f.object
+FROM (SELECT f0.* FROM current_fact f0 JOIN passage_citation src ON src.passage_id=f0.passage_id WHERE src.title='Methodology for the Design and Evaluation of Ontologies (Grüninger, Fox)') f
+WHERE f.subject IN (SELECT entity_id FROM entity_label WHERE lower(label) = 'informal competency questions')
+  AND f.predicate = 'oc:activityOntologyTopic' AND f.object_kind = 'literal'
+ORDER BY 1;

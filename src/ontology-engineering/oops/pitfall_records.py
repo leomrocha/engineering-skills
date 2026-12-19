@@ -19,12 +19,16 @@ under the key without_passage. The script writes no record to the database: `kb/
 
 Records of each pitfall: entity oc:OOPSPitfallPnn (kind concept), meaning m-oc-oops-pitfall-pnn-1 in the domain
 ontology-engineering, canonical form: the title of the pitfall (language en).
+For entries with a matching page passage, add annotations from catalogue page badges, citation markers and
+explicit lists of examples. Each annotation keeps its pitfall passage and page line. Missing importance stays
+unknown. The loader marks property meanings that lack source definitions.
 
 Run: uv run python -B src/ontology-engineering/oops/pitfall_records.py --catalogue FILE --extraction FILE --db FILE
      --out FILE --list-out FILE
 """
 import argparse
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -34,6 +38,79 @@ PAGE = 'OC-S035.html'
 DOMAIN = 'ontology-engineering'
 REFERENCE_TITLE = 'OOPS! pitfall catalogue'
 REFERENCE_URI = 'https://oops.linkeddata.es/catalogue.jsp'
+
+# The annotations describe the text of the catalogue, including the identifiers it prints as examples.
+# They make no OWL property declarations about the examples themselves.
+FIELDS = {
+    'oc:oopsImportance': ('importance',),
+    'oc:oopsCitationMarker': ('citation marker',),
+    'oc:oopsElementKind': ('ontology element',),
+    'oc:oopsLabelExample': ('label example', 'label'),
+    'oc:oopsDefinitionExample': ('definition example', 'define'),
+    'oc:oopsFileExtension': ('file extension',),
+}
+
+
+def examples(description):
+    """Extract the lists the page introduces with these phrases. Keep identifiers as printed."""
+    for group in re.findall(r'\bontology elements? \(([^()]+)\)', description, flags=re.I):
+        for item in re.split(r',\s*|\s+(?:or|and)\s+', group):
+            term = re.sub(r'^an? ', '', item.strip())
+            if term:
+                yield 'oc:oopsElementKind', term
+    for verb, group in re.findall(r'\b(label|define) them \(e\.g\. ([^()]+)\)', description):
+        for name in re.findall(r'\b[\w-]+:[\w-]+\b', group):
+            yield ('oc:oopsLabelExample' if verb == 'label' else 'oc:oopsDefinitionExample'), name
+    for group in re.findall(r'\bfile extensions such as (.*?) are included', description):
+        for extension in re.findall(r'"(\.\w+)"', group):
+            yield 'oc:oopsFileExtension', extension
+
+
+def annotations(catalogue, passage_by_pitfall):
+    """Use only the page evidence for each entry. Return a standalone load file for existing pitfall entities."""
+    levels = {}
+    for level in catalogue.get('importance_levels') or []:
+        if level.get('java') and level.get('page_label'):
+            levels.setdefault(level['java'], set()).add(level['page_label'])
+    data = dict(entities=[], meanings=[], forms=[], facts=[])
+    definitions = {}
+    for pitfall in catalogue['pitfalls']:
+        pid = pitfall['id']
+        passage = passage_by_pitfall.get(pid)
+        if not passage:
+            continue
+        locations = pitfall.get('locators', {}).get(PAGE, {})
+        description = pitfall.get('texts', {}).get(PAGE, {}).get('description')
+        items = []
+        labels = levels.get(pitfall.get('importance'), set())
+        if len(labels) == 1 and not pitfall.get('importance_conflict'):
+            items.append(('oc:oopsImportance', next(iter(labels)), 'importance'))
+        if description:
+            items.extend((field, value, 'description') for field, value in examples(description))
+            for citation in pitfall.get('references') or []:
+                token = f"[{citation.get('ref')}]"
+                if citation.get('source_file') == PAGE and isinstance(citation.get('ref'), int) and token in description:
+                    items.append(('oc:oopsCitationMarker', token, 'description'))
+        for field, value, key in dict.fromkeys(items):
+            location = locations.get(key) or {}
+            line = location.get('line')
+            if location.get('file') != PAGE or type(line) is not int or line < 1:
+                continue
+            definitions.setdefault(field, passage)
+            fact = dict(triple=[entity_id(pid), field, value], object_kind='literal', passage_id=passage,
+                        annotations={'catalogue_locator': f'{PAGE}:{line}'})
+            if field in ('oc:oopsImportance', 'oc:oopsElementKind'):
+                fact['language'] = 'en'
+            data['facts'].append(fact)
+    for field, passage in definitions.items():
+        mid = f"m-oc-{field.split(':')[1].lower()}-1"
+        data['entities'].append(dict(entity_id=field, kind='annotation_property'))
+        data['meanings'].append(dict(meaning_id=mid, entity_id=field, domain_id=DOMAIN, definition='',
+                                     authority='domain_passage', passage_id=passage))
+        for i, label in enumerate(FIELDS[field]):
+            data['forms'].append(dict(meaning_id=mid, written_form=label, language='en',
+                                      form_type='synonym' if i else 'canonical', passage_id=passage))
+    return data
 
 
 def entity_id(pitfall_id):
@@ -112,6 +189,9 @@ def records(catalogue, extraction, passage_of):
         forms.append(form)
         items.append(dict(item_id=pid, entity_id=entity_id(pid), term=title))
     data = dict(entities=entities, meanings=meanings, forms=forms)
+    passages = {p['id']: m.get('passage_id') for p, m in zip(catalogue['pitfalls'], meanings)}
+    for key, rows in annotations(catalogue, passages).items():
+        data.setdefault(key, []).extend(rows)
     return data, dict(source=DOCUMENT, items=items), without
 
 
@@ -130,7 +210,7 @@ def main(argv=None):
     data, definition_list, without = records(catalogue, extraction, passage_of)
     a.out.write_text(json.dumps(data, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     a.list_out.write_text(json.dumps(definition_list, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
-    print(json.dumps(dict(pitfalls=len(data['entities']), without_passage=without, out=str(a.out),
+    print(json.dumps(dict(pitfalls=len(definition_list['items']), without_passage=without, out=str(a.out),
                           list_out=str(a.list_out)), indent=1))
 
 
