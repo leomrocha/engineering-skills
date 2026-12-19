@@ -131,6 +131,61 @@ def _merge_evidence(previous, incoming, path=''):
     return result
 
 
+def _entry_digest(entry):
+    return hashlib.sha256(_json(entry).encode('utf-8')).hexdigest()
+
+
+def _checked_selection_digest(item):
+    entry = item.get('entry')
+    if not isinstance(entry, dict) or _entry_digest(entry) != item.get('entry_sha256'):
+        raise ValueError('selected entry differs from its stored SHA-256')
+    return _entry_digest(_source_entry(entry))
+
+
+def _archive_identity(previous, incoming, manifest):
+    """Reconcile only an exactly reproducible legacy entry with extraction:null."""
+    before, after = previous.get('source_entry_sha256'), incoming.get('source_entry_sha256')
+    entry = manifest.get('archive_registration')
+    if before and after and before != after and entry:
+        canonical = _entry_digest(entry)
+        legacy = _entry_digest(dict(entry, extraction=None))
+        if (entry.get('archive') and 'extraction' not in entry and entry.get('id') == manifest['source_id']
+                and entry.get('sha256') == manifest['source_sha256'] and manifest['source_sha256']
+                and after == manifest['source_entry_sha256'] and {before, after} == {canonical, legacy}):
+            history = {'source_entry_history': {legacy: {'extraction': None}}}
+            previous = _merge_evidence(previous, history)
+            previous['source_entry_sha256'] = canonical
+            incoming = dict(incoming, source_entry_sha256=canonical)
+    return previous, incoming
+
+
+def _merge_source_evidence(previous, incoming, digest):
+    """Retain the unsupported-reader result when the same member gains a line reader."""
+    prior = previous.get('extraction', {})
+    current = incoming.get('extraction', {})
+    if isinstance(current, dict) and isinstance(prior, dict):
+        if (digest and prior.get('method') == 'kb/extract.py' and prior.get('status') == 'partial'
+                and prior.get('extraction_class') == 'unsupported' and current.get('method') == 'utf8-lines'
+                and prior.get('source_sha256') == current.get('source_sha256') == digest):
+            # Reject conflicting declarations even when changing reader.
+            for field in prior.keys() & current.keys() - {'method', 'reason', 'status', 'extraction_class'}:
+                if prior[field] != current[field]:
+                    raise ValueError(f'conflicting discovery evidence at extraction.{field}')
+            key = hashlib.sha256(_json(prior).encode()).hexdigest()
+            previous = _merge_evidence(previous, {'extraction_history': {key: prior}})
+            previous.pop('extraction')
+    result = _merge_evidence(previous, incoming)
+    archive = result.get('archive_member_provenance', {})
+    extraction = result.get('extraction', {})
+    if isinstance(archive, dict) and isinstance(extraction, dict):
+        for old, new in (('archive_source_id', 'archive'), ('archive_member_path', 'member_path'),
+                         ('archive_sha256', 'archive_sha256'), ('archive_member_sha256', 'member_sha256'),
+                         ('repository_tag', 'tag'), ('repository_commit', 'commit')):
+            if old in archive and new in extraction and archive[old] != extraction[new]:
+                raise ValueError(f'conflicting archive provenance at {old}')
+    return result
+
+
 def _aliases(content, evidence):
     aliases = evidence.get('reviewed_aliases', [])
     if not isinstance(aliases, list):
@@ -228,6 +283,9 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
                               'partial_bytes': entry.get('bytes')}
                              if discovery_status == 'failed' else {}) | (evidence or {}),
                 'source_entry_sha256': entry_sha256}
+    # Keep the registration in the local batch only. The database receives the two hashes.
+    if entry.get('archive') and entry.get('sha256') and not Path(entry['path']).is_absolute():
+        identity['archive_registration'] = _source_entry(entry)
     if discovery_status == 'failed':
         attempt = identity['evidence']
         identity['evidence'] = {'acquisition_attempts': [attempt]}
@@ -239,7 +297,7 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
         # Preserve stable identity and merge newly measured page coverage into earlier evidence.
         identity = {**old, **identity,
                     'metadata': {**old.get('metadata', {}), **identity.get('metadata', {})},
-                    'evidence': _merge_evidence(old.get('evidence', {}), identity.get('evidence', {}))}
+                    'evidence': _merge_source_evidence(old.get('evidence', {}), identity.get('evidence', {}), digest)}
     rows_path = batch / 'discovery-records.jsonl'
     rows = {}
     if rows_path.exists():
@@ -458,10 +516,79 @@ def _register_selection(rows, offset, limit, source_kinds=None):
     return candidates[offset:offset + limit], conflicts
 
 
+def _bind_archive_parents(rows, items):
+    """Pin only portable archive provenance. A parent can fall outside the selected window."""
+    wanted = {str(item['entry']['archive']) for item in items if item['entry'].get('archive')}
+    if not wanted:
+        return
+    parents = {}
+    for row in rows:
+        entry = row['entry']
+        if str(entry['id']) not in wanted:
+            continue
+        pin = {key: entry[key] for key in ('sha256', 'edition', 'tag', 'commit', 'repository_tag',
+                                           'repository_commit', 'status') if entry.get(key)}
+        parents.setdefault(str(entry['id']), {})[_json(pin)] = pin
+    for item in items:
+        archive = item['entry'].get('archive')
+        if not archive:
+            continue
+        choices = parents.get(str(archive), {})
+        pins = [choices[key] for key in sorted(choices)]
+        if 'archive_parents' in item and item['archive_parents'] != pins:
+            raise ValueError(f'archive parent {archive} changed or disappeared since selection')
+        item['archive_parents'] = pins
+
+
+def _member_evidence(item, digest):
+    """Resolve the member and repository pins for both line and derivative readers."""
+    entry = item['entry']
+    parents = item.get('archive_parents', [])
+    if len(parents) > 1:
+        raise ValueError('conflicting archive parent registrations')
+    parent = parents[0] if parents else {}
+    if parent.get('status') == acquire.INVALID_SOURCE:
+        raise ValueError('invalid archive parent registration')
+    proof = {}
+
+    def pin(key, value):
+        if value is None or value == '':
+            return
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f'invalid archive {key}')
+        if key.endswith('_sha256') and not re.fullmatch(r'[0-9a-f]{64}', value):
+            raise ValueError(f'invalid archive {key}')
+        if proof.setdefault(key, value) != value:
+            raise ValueError(f'conflicting archive {key}')
+
+    pin('archive', entry.get('archive'))
+    for alias in ('member_path', 'member', 'archive_member'):
+        pin('member_path', entry.get(alias))
+    pin('archive_sha256', parent.get('sha256'))
+    pin('archive_sha256', entry.get('archive_sha256'))
+    pin('member_sha256', digest)
+    for alias in ('member_sha256', 'archive_member_sha256', 'sha256'):
+        pin('member_sha256', entry.get(alias))
+    for source in (parent, entry):
+        for key in ('tag', 'commit'):
+            pin(key, source.get(key))
+            pin(key, source.get('repository_' + key))
+        # Recognize the explicit Git edition syntax. Do not infer a revision from a file name.
+        match = re.search(r'\bGit tag ([^\s;]+) (?:peeled )?commit ([0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?)\b',
+                          str(source.get('edition', '')))
+        if match:
+            pin('tag', match[1])
+            pin('commit', match[2])
+    return proof
+
+
 def _verify_resume_rows(source_list, selection):
-    expected = {item['entry_sha256'] for item in selection.get('items', [])}
+    # Retain the original receipt key but compare the register without derivative pointers.
+    expected = {_checked_selection_digest(item) for item in selection.get('items', [])}
     found = set()
-    for row in _read_register(source_list):
+    rows = _read_register(source_list)
+    _bind_archive_parents(rows, selection['items'])
+    for row in rows:
         if row['entry_sha256'] in expected:
             found.add(row['entry_sha256'])
     missing = expected - found
@@ -811,6 +938,7 @@ def prepare_many(source_list, out, *, limit=100, offset=0, source_kinds=None,
             raise ValueError('selection already exists; use --resume or choose another output directory')
         rows = _read_register(source_list)
         items, conflicts = _register_selection(rows, offset, limit, set(source_kinds or []))
+        _bind_archive_parents(rows, items)
         selection = {'schema': 'engineering-skills-discovery-selection/1', 'source_list': str(source_list),
                      'offset': offset, 'limit': limit, 'source_kinds': sorted(source_kinds or []),
                      'items': items, 'conflicts': conflicts, 'prepared': {}}
@@ -909,6 +1037,13 @@ def prepare_many(source_list, out, *, limit=100, offset=0, source_kinds=None,
                 source_ocr_status = 'pending' if kind == 'image' else 'not_applicable'
             else:
                 page_rows, extraction = _extract_records(entry, source_list, batch, kind)
+                if any(entry.get(key) for key in ('archive', 'archive_sha256', 'member', 'member_path',
+                                                   'archive_member', 'member_sha256', 'archive_member_sha256')):
+                    digest = extraction.get('source_sha256') or _digest(source_path)
+                    proof = _member_evidence(item, digest)
+                    extraction = _merge_evidence(extraction, proof)
+                    for row in page_rows or ():
+                        row['evidence'] = _merge_evidence(row.get('evidence', {}), proof)
                 generated_evidence.update({'extraction': extraction})
                 status = 'partial' if extraction.get('status') == 'partial' else 'ready'
                 source_text_status = ('extracted_text' if any(r.get('content', '').strip() for r in page_rows or ())
@@ -1347,7 +1482,8 @@ def _import_validated_batch(db, manifest, rows):
                 raise ValueError('source ID and edition already name another digest; register another edition')
             if previous_digest is None and prior_source[4] != 'failed' and digest is not None:
                 raise ValueError('cannot replace a non-failed source with unknown digest')
-            source_evidence = _merge_evidence(json.loads(prior_source[0]), source_evidence)
+            previous, source_evidence = _archive_identity(json.loads(prior_source[0]), source_evidence, manifest)
+            source_evidence = _merge_source_evidence(previous, source_evidence, digest)
             old, new = json.loads(prior_source[1]), json.loads(metadata)
             if previous_digest is None or digest is None:
                 # The verified registration takes precedence. Preserve failed metadata independently.
@@ -1376,6 +1512,14 @@ def _import_validated_batch(db, manifest, rows):
                                    'WHERE discovery_id=?', (row['discovery_id'],)).fetchone()
             if prior and row['locator'] != 'source metadata':
                 prior_evidence = json.loads(prior[4])
+                incoming = row.get('evidence', {})
+                pins = {'archive', 'archive_sha256', 'member_sha256', 'member_path', 'tag', 'commit'}
+                if (row['source_sha256'] and incoming.get('member_sha256') == row['source_sha256']
+                        and incoming.get('member_path')
+                        and prior_evidence.keys() - pins == incoming.keys() - pins):
+                    merged = _merge_evidence(prior_evidence, incoming)
+                    row = dict(row, evidence=merged)
+                    prior = (*prior[:4], _json(merged))
                 if 'reviewed_aliases' in row.get('evidence', {}) or 'reviewed_aliases' in prior_evidence:
                     merged = _merge_evidence(prior_evidence, row.get('evidence', {}))
                     labels = _aliases(row['content'], merged)
@@ -1473,6 +1617,10 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     selection = json.loads(selection_path.read_text(encoding='utf-8'))
     if selection.get('schema') != 'engineering-skills-discovery-selection/1':
         raise ValueError('unsupported discovery selection schema')
+    for item in selection.get('items', []):
+        # A standalone index can use opaque keys and only an ID. Full register rows must match.
+        if 'source_list' in selection or set(item.get('entry', {})) != {'id'}:
+            _checked_selection_digest(item)
     prepared = selection.get('prepared', {})
     candidates = [(item, prepared.get(item['entry_sha256'], {})) for item in selection.get('items', [])]
     results, attempted = [], 0
@@ -1501,6 +1649,9 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
                 try:
                     batch_sha = _digest(Path(result['batch']) / 'discovery-batch.json')
                     manifest, rows = _validated_batch(result['batch'])
+                    if (manifest['source_id'] != item['entry']['id'] or manifest['edition_id'] != item['edition_id']
+                            or ('source_list' in selection and manifest['source_entry_sha256'] != key)):
+                        raise ValueError('batch differs from selected source identity')
                     if completed:
                         problem = _receipt_issue(db, receipt, manifest, rows)
                         if problem and not (restore_missing and problem[0] == 'target_missing'):

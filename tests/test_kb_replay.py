@@ -213,6 +213,146 @@ class Replay(unittest.TestCase):
                 match = discovery.search_discoveries(db, {'term': 'unique_identifier'})[0]
                 self.assertEqual(match[0]['locator'], 'package0/module.py:2')
 
+    def test_archive_pins_outside_selection_and_resume(self):
+        commit = 'a' * 40
+        edition = f'Git tag v1.2.3 peeled commit {commit}; tag date 2026-01-01'
+        parent = dict(id='package', path='package.zip', sha256='b' * 64, edition=edition)
+        children = []
+        for name in ('helper.py', 'guide.md', 'notice.txt'):
+            path = self.root / name
+            path.write_text(f'Example text {name}\n')
+            children.append(dict(id=name, path=name, edition=edition, archive=parent['id'],
+                                 member='project/' + name, sha256=discovery._digest(path)))
+
+        def register(entries):
+            self.register.write_text(''.join(json.dumps(row) + '\n' for row in entries))
+
+        register([parent, *children])
+        out = self.root / 'members'
+        result = discovery.prepare_many(self.register, out, offset=1, limit=3)
+        self.assertEqual(result['prepared'], 3, result['items'])
+        for item, entry in zip(result['items'], children):
+            manifest, rows = discovery._validated_batch(item['batch'])
+            expected = dict(archive='package', archive_sha256=parent['sha256'], member_path=entry['member'],
+                            member_sha256=entry['sha256'], tag='v1.2.3', commit=commit)
+            content = [row for row in rows if row['content'].strip()]
+            self.assertTrue(content)
+            for evidence in [manifest['evidence']['extraction'], *(row['evidence'] for row in content)]:
+                self.assertEqual({key: evidence[key] for key in expected}, expected)
+                self.assertNotIn(str(self.root), json.dumps(evidence))
+            self.assertEqual(manifest['metadata']['edition'], edition)
+            if entry['id'].endswith('.py'):
+                self.assertEqual(content[0]['locator'], 'project/helper.py:1')
+            else:
+                self.assertIn('span_sha256', content[0]['evidence'])
+        register([dict(parent, extraction='different.json'), *children, self.entry])
+        self.assertEqual(discovery.prepare_many(self.register, out, resume=True)['prepared'], 3)
+        for replacement in ([dict(parent, sha256='c' * 64)], [dict(parent, edition='new')], []):
+            register([*replacement, *children])
+            with self.assertRaisesRegex(ValueError, 'archive parent'):
+                discovery.prepare_many(self.register, out, resume=True)
+
+        pinned = dict(children[2], archive_sha256=parent['sha256'], member_sha256=children[2]['sha256'],
+                      tag='v1.2.3', commit=commit)
+        register([pinned])
+        self.assertEqual(discovery.prepare_many(self.register, self.root / 'standalone')['prepared'], 1)
+        for i, changes in enumerate([dict(tag='wrong'), dict(archive_sha256='e' * 64),
+                                     dict(member_sha256='d' * 64), dict(repository_commit='f' * 40)]):
+            register([parent, dict(pinned, **changes), children[0]])
+            result = discovery.prepare_many(self.register, self.root / f'conflict{i}', offset=1)
+            self.assertEqual((result['prepared'], result['failed']), (1, 1))
+            self.assertIn('conflicting archive', result['items'][0]['reason'])
+
+    def test_legacy_archive_replay_keeps_history_and_adds_pins(self):
+        from unittest.mock import patch
+        code = self.root / 'reader.py'
+        code.write_text('reading = True\n')
+        parent = dict(id='parent', path='package.zip', sha256='d' * 64)
+        entries = [dict(id=p.name, path=p.name, archive='parent', member='src/' + p.name,
+                        sha256=discovery._digest(p), extraction=None) for p in (code, self.source)]
+        self.register.write_text(''.join(json.dumps(row) + '\n' for row in [parent, *entries]))
+        out = self.root / 'legacy'
+        original = discovery._extract_records
+        legacy = dict(method='kb/extract.py', extraction_class='unsupported', status='partial',
+                      source_sha256=entries[0]['sha256'], reason='unsupported source')
+
+        def old_reader(entry, *args):
+            if entry['id'] == code.name:
+                return None, legacy
+            return original(entry, *args)
+
+        def old_evidence(item, digest):
+            item.pop('archive_parents', None)
+            return {}
+
+        with patch.object(discovery, '_source_entry', side_effect=lambda entry: entry), \
+                patch.object(discovery, '_extract_records', side_effect=old_reader), \
+                patch.object(discovery, '_member_evidence', side_effect=old_evidence):
+            first = discovery.prepare_many(self.register, out, offset=1)
+        self.assertEqual(first['prepared'], 2, first)
+        path = Path(first['items'][0]['batch']) / 'discovery-batch.json'
+        data = json.loads(path.read_text())
+        archive = dict(archive_sha256=parent['sha256'], archive_member_path=entries[0]['member'])
+        data['evidence']['archive_member_provenance'] = archive
+        path.write_text(json.dumps(data))
+        self.assertEqual(discovery.import_many(self.db, first['selection'])['imported'], 2)
+        with closing(self.connection()) as db:
+            prior_ids = {row[0] for row in db.execute('SELECT discovery_id FROM discovery_record')}
+        fresh = discovery.prepare_many(self.register, self.root / 'fresh', offset=1)
+        self.assertEqual(fresh['prepared'], 2, fresh)
+        updated = discovery.import_many(self.db, fresh['selection'])
+        self.assertEqual(updated['imported'], 2, updated)
+        for item in fresh['items']:
+            discovery.import_batch(self.db, item['batch'])
+        self.assertEqual(discovery.import_many(self.db, fresh['selection'])['attempted'], 0)
+        resumed = discovery.prepare_many(self.register, out, resume=True)
+        self.assertEqual(resumed['prepared'], 2, resumed)
+        imported = discovery.import_many(self.db, first['selection'])
+        self.assertEqual(imported['imported'], 2, imported)
+        with closing(self.connection()) as db:
+            stored_ids = {row[0] for row in db.execute('SELECT discovery_id FROM discovery_record')}
+            self.assertTrue(prior_ids < stored_ids)
+            for entry in entries:
+                proof = discovery.get_discovery(db, entry['id'])['evidence']
+                self.assertEqual(proof['source_entry_sha256'], discovery._entry_digest(discovery._source_entry(entry)))
+                self.assertEqual(proof['source_entry_history'], {discovery._entry_digest(entry): {'extraction': None}})
+            source = discovery.get_discovery(db, code.name)
+            self.assertEqual(source['evidence']['archive_member_provenance'], archive)
+            self.assertEqual(list(source['evidence']['extraction_history'].values()), [legacy])
+            self.assertEqual(source['evidence']['extraction']['method'], 'utf8-lines')
+            self.assertEqual(source['text_status'], 'extracted_text')
+            rows = db.execute("SELECT evidence_json FROM discovery_record WHERE locator!='source metadata'").fetchall()
+            self.assertEqual(len(rows), 2)
+            for row in rows:
+                self.assertEqual(json.loads(row[0])['archive_sha256'], parent['sha256'])
+        for changes in (dict(source_sha256='e' * 64), dict(method='another-reader')):
+            with self.assertRaisesRegex(ValueError, 'conflicting'):
+                discovery._merge_source_evidence({'extraction': legacy},
+                    {'extraction': {**source['evidence']['extraction'], **changes}}, legacy['source_sha256'])
+
+        changed = dict(entries[0], title='different registration')
+        self.register.write_text(json.dumps(parent) + '\n' + json.dumps(changed))
+        mismatch = discovery.prepare_many(self.register, self.root / 'mismatch', offset=1)
+        with self.assertRaisesRegex(ValueError, 'source_entry_sha256'):
+            discovery.import_batch(self.db, mismatch['items'][0]['batch'])
+
+    def test_selection_rejects_modified_entry(self):
+        for index, derivative in enumerate(({}, {'extraction': None})):
+            out = self.root / f'entry-{index}'
+            result = discovery.prepare_many(self.register, out)
+            path = Path(result['selection'])
+            selection = json.loads(path.read_text())
+            item = selection['items'][0]
+            item['entry'].update(derivative)
+            item['entry_sha256'] = discovery._entry_digest(item['entry'])
+            item['entry']['title'] = 'edited after selection'
+            path.write_text(json.dumps(selection))
+            with self.assertRaisesRegex(ValueError, 'stored SHA-256'):
+                discovery.prepare_many(self.register, out, resume=True)
+            with self.assertRaisesRegex(ValueError, 'stored SHA-256'):
+                discovery.import_many(self.db, path)
+            self.assertEqual(self.db.stat().st_size, 0)
+
     def test_exact_cross_span_term_counts(self):
         self.source.write_text('# One\n' + 'cognitive architecture\n' * 1001 +
                                '# Two\n' + 'cognitive architecture\n' * 20)
