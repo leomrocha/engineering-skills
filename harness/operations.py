@@ -38,64 +38,311 @@ def route(role, mode):
     )
 
 
-def evidence(contract, data):
-    from mcp_catalog import coordinator
-    from resources import query
+def has_phrase(value, phrase):
+    words = " ".join(re.findall(r"[^\W_]+", value.casefold()))
+    needle = " ".join(re.findall(r"[^\W_]+", phrase.casefold()))
+    return bool(needle and f" {needle} " in f" {words} ")
 
-    with coordinator(None, query) as (call, _):
-        aliases = call(None, "list_kbs", {})
-        lookup = dict(
-            term=contract["term"],
-            sources=contract.get("aliases", ["engineering"]),
-            page_size=10,
-        )
-        require(
-            lookup["sources"] and set(lookup["sources"]) <= {a["kb"] for a in aliases},
-            "unknown knowledge source",
-        )
-        search = call(None, "search_kbs", lookup)
-        result = dict(
-            aliases=aliases, lookup=lookup, search=search, source=contract["source"]
-        )
-        if contract.get("resource"):
-            pin = contract["resource"]
-            args = dict(
-                kb=pin["kb"], id=pin["id"], rev=pin["rev"], snapshot=pin["snapshot"]
-            )
-            resource = call(None, "get", args)["result"]
-            facts = data.get("facts", {})
-            scope = data.get("scope", pin.get("scope", resource["scope"]))
-            criteria = dict(
-                kb=pin["kb"],
-                snapshot=pin["snapshot"],
-                kind=resource["kind"],
-                scope=text(scope),
-                goal=resource["goal"],
-            )
-            result.update(resource=resource, criteria=criteria)
-            result["discover"] = call(None, "discover", criteria)["result"]
+
+CATALOGUE_ERRORS = (ValueError, KeyError, TypeError, sqlite3.Error, OSError)
+
+
+def resource_decision(call, args, resource, scope, facts, *, active=False):
+    criteria = dict(
+        kb=args["kb"], kind=resource["kind"], scope=text(scope), goal=resource["goal"]
+    )
+    if active:
+        criteria["history"] = False
+    if "snapshot" in args:
+        criteria["snapshot"] = args["snapshot"]
+
+    def matches(row):
+        return row["id"] == args["id"] and row["rev"] == args["rev"]
+
+    result = dict(criteria=criteria, discover=[], select=[], applicable=False)
+    decision = dict(id=args["id"], rev=args["rev"], outcome="NOT_APPLICABLE")
+    if scope == "unknown":
+        decision.update(outcome="UNKNOWN", missing_facts=["scope"])
+    elif scope == resource["scope"] and matches(resource):
+        result["discover"] = call(None, "discover", criteria)["result"]
+        if any(matches(row) for row in result["discover"]):
             result["select"] = call(None, "select", dict(criteria, facts=facts))[
                 "result"
             ]
-            result["evaluation"] = call(
-                None, "evaluate", dict(args, scope=scope, facts=facts)
-            )["result"]
+            selected = [row for row in result["select"] if matches(row)]
+            if len(selected) == 1:
+                decision = selected[0]
+                if decision["outcome"] == "PASS":
+                    decision = call(
+                        None, "evaluate", dict(args, scope=scope, facts=facts)
+                    )["result"]
+                    result["applicable"] = (
+                        matches(decision) and decision["outcome"] == "PASS"
+                    )
+    result["evaluation"] = decision
+    return result
 
-            def pinned(row):
-                return row["id"] == pin["id"] and row["rev"] == pin["rev"]
 
-            selected = [row for row in result["select"] if pinned(row)]
-            result["applicable"] = (
-                scope == resource["scope"]
-                and scope == pin.get("scope", scope)
-                and pinned(resource)
-                and pinned(result["evaluation"])
-                and any(pinned(r) for r in result["discover"])
-                and len(selected) == 1
-                and selected[0]["outcome"] == "PASS"
-                and result["evaluation"]["outcome"] == "PASS"
+def catalogue_evidence(call, contract, data, result):
+    aliases = call(None, "list_kbs", {})
+    lookup = result["lookup"]
+    result["aliases"] = aliases
+    known = {a["kb"] for a in aliases}
+    retrieval = contract.get("retrieval")
+    if retrieval:
+        for alias in dict.fromkeys(lookup["sources"]):
+            if alias not in known:
+                result["catalog_gaps"].append(f"unknown knowledge source: {alias}")
+        available = dict(
+            lookup, sources=[alias for alias in lookup["sources"] if alias in known]
+        )
+    else:
+        require(
+            lookup["sources"] and set(lookup["sources"]) <= known,
+            "unknown knowledge source",
+        )
+        available = lookup
+    if available["sources"]:
+        try:
+            result["search"] = call(None, "search_kbs", available)
+        except CATALOGUE_ERRORS as exc:
+            if not retrieval:
+                raise
+            if contract.get("require_search"):
+                result["catalog_gaps"].append(str(exc))
+        if retrieval:
+            inspect_pages(call, result, retrieval, available, data)
+    if contract.get("resource"):
+        pin = contract["resource"]
+        args = dict(
+            kb=pin["kb"], id=pin["id"], rev=pin["rev"], snapshot=pin["snapshot"]
+        )
+        resource = call(None, "get", args)["result"]
+        scope = data.get("scope", pin.get("scope", resource["scope"]))
+        result["resource"] = resource
+        if retrieval:
+            result["resource_source"] = call(None, "source", args)["result"]
+        if scope == "unknown" or scope == pin.get("scope", scope):
+            result.update(
+                resource_decision(call, args, resource, scope, data.get("facts", {}))
             )
-        return result
+        else:
+            result.update(
+                applicable=False,
+                evaluation=dict(id=pin["id"], rev=pin["rev"], outcome="NOT_APPLICABLE"),
+            )
+
+
+def catalogue_method(call, hit, scope, data):
+    args = dict(kb=hit["kb"], id=hit["id"], rev=hit["revision"])
+    resource = call(None, "get", args)["result"]
+    searched = hit["record"]
+    if (
+        any(
+            resource[key] != searched[key] for key in ("kind", "scope", "goal", "title")
+        )
+        or not (resource.get("steps") or resource.get("checklist"))
+        or resource.get("citation", {}).get("status") in {"withdrawn", "superseded"}
+    ):
+        return None, None
+    decision = resource_decision(
+        call,
+        args,
+        resource,
+        data.get("scope", scope),
+        data.get("facts", {}),
+        active=True,
+    )
+    if not decision["applicable"]:
+        return None, decision["evaluation"]
+    source = call(None, "source", args)["result"]
+    citation = source["citation"]
+    require(
+        citation.get("edition_id") and citation.get("locator"),
+        "procedure source lacks edition or locator",
+    )
+    return dict(
+        source, steps=resource.get("steps", []), checklist=resource.get("checklist", [])
+    ), decision["evaluation"]
+
+
+def inspect_pages(call, result, retrieval, available, data):
+    subject = text(retrieval["subject"])
+    scope = text(retrieval["scope"])
+    subjects = [subject, *retrieval.get("subject_aliases", [])]
+    decisions = retrieval.get("decision_terms", [])
+    kinds = retrieval.get("kinds", ["process", "procedure", "protocol", "checklist"])
+    inspected = set()
+    lookups = (
+        dict(available, term=text(term), sources=[alias])
+        for alias in dict.fromkeys(available["sources"])
+        for term in dict.fromkeys([result["lookup"]["term"], *subjects, *decisions])
+    )
+    for lookup in lookups:
+        receipt = dict(query=lookup, pages=[], complete=False)
+        result["coverage"].append(receipt)
+        offset, snapshot = 0, None
+        while True:
+            args = dict(lookup, offset=offset)
+            if snapshot:
+                args["snapshot"] = snapshot
+            try:
+                reply = (
+                    result["search"]
+                    if offset == 0
+                    and lookup == available
+                    and result["search"].get("page")
+                    else call(None, "search_kbs", args)
+                )
+            except CATALOGUE_ERRORS as exc:
+                receipt["gap"] = str(exc)
+                break
+            page = reply.get("page") or {}
+            receipt["pages"].append(
+                dict(
+                    query=reply.get("query", args),
+                    page=page,
+                    outcome=reply["outcome"],
+                    sources=reply["sources"],
+                    gaps=reply.get("gaps", []),
+                )
+            )
+            stable = (
+                reply["outcome"] == "complete"
+                and page.get("offset") == offset
+                and page.get("snapshot")
+                and (snapshot is None or page["snapshot"] == snapshot)
+            )
+            if stable:
+                for hit in reply.get("matches", []):
+                    record = hit.get("record", {})
+                    description = " ".join(
+                        str(record.get(key, "")) for key in ("title", "goal")
+                    )
+                    matched = next(
+                        (name for name in subjects if has_phrase(description, name)),
+                        None,
+                    )
+                    method = next(
+                        (name for name in decisions if has_phrase(description, name)),
+                        None,
+                    )
+                    if (
+                        hit.get("kind") == "resource"
+                        and record.get("kind") in kinds
+                        and record.get("scope") == scope
+                        and (matched or method)
+                    ):
+                        identity = (hit["kb"], hit["id"], hit["revision"])
+                        if identity in inspected:
+                            continue
+                        inspected.add(identity)
+                        try:
+                            source, evaluation = catalogue_method(
+                                call, hit, scope, data
+                            )
+                        except CATALOGUE_ERRORS as exc:
+                            result["catalog_gaps"].append(f"{identity}: {exc}")
+                            continue
+                        if evaluation and not source:
+                            result["relevance"]["decisions"].append(
+                                dict(kb=hit["kb"], evaluation=evaluation)
+                            )
+                        if not source:
+                            continue
+                        result["relevance"]["records"].append(
+                            dict(
+                                source="catalogue",
+                                kb=hit["kb"],
+                                id=hit["id"],
+                                rev=hit["revision"],
+                                search_snapshot=page["snapshot"],
+                                citation=source["citation"],
+                                procedure_source=source,
+                                evaluation=evaluation,
+                                record_kind=record["kind"],
+                                subject_match=matched,
+                                method_match=method,
+                                scope=record["scope"],
+                                finding=record.get("goal") or record.get("title"),
+                                query=lookup,
+                                page_offset=offset,
+                            )
+                        )
+            if not stable:
+                receipt["gap"] = "page incomplete or missing a stable snapshot"
+                break
+            if page.get("has_more") is False:
+                receipt["complete"] = True
+                break
+            following = page.get("next_offset")
+            if type(following) is not int or not offset < following <= 400:
+                receipt["gap"] = (
+                    "catalogue offset limit reached or continuation unavailable"
+                )
+                break
+            offset, snapshot = following, page["snapshot"]
+
+
+def evidence(contract, data, *, project=None):
+    from mcp_catalog import coordinator
+    from resources import query
+
+    retrieval = contract.get("retrieval")
+    lookup = dict(
+        term=contract["term"],
+        sources=contract.get("aliases", ["engineering"]),
+        page_size=10,
+    )
+    result = dict(
+        aliases=[],
+        lookup=lookup,
+        search=dict(outcome="incomplete", sources=[], matches=[]),
+        source=contract["source"],
+    )
+    if retrieval:
+        from .procedure import project_documents
+
+        result.update(coverage=[], catalog_gaps=[])
+        result["relevance"] = dict(
+            subject=text(retrieval["subject"]),
+            scope=text(retrieval["scope"]),
+            records=[],
+            decisions=[],
+            applicable=False,
+        )
+        docs, gaps = project_documents(project, retrieval)
+        result.update(project_documents=docs, project_gaps=gaps)
+        result["relevance"]["records"].extend(
+            dict(source="project", **doc) for doc in docs if doc["passages"]
+        )
+    try:
+        with coordinator(None, query) as (call, _):
+            catalogue_evidence(call, contract, data, result)
+    except CATALOGUE_ERRORS as exc:
+        if not retrieval:
+            raise
+        result["catalog_gaps"].append(str(exc))
+    if retrieval:
+        result["coverage_complete"] = bool(
+            result["coverage"]
+            and all(row["complete"] for row in result["coverage"])
+            and not result["catalog_gaps"]
+            and not result["project_gaps"]
+        )
+        result["relevance"]["applicable"] = bool(result["relevance"]["records"])
+        result["relevance"]["outcome"] = (
+            "applicable"
+            if result["relevance"]["applicable"]
+            else "absent"
+            if result["coverage_complete"]
+            and all(
+                row["evaluation"]["outcome"] not in {"UNKNOWN", "CONFLICT"}
+                for row in result["relevance"]["decisions"]
+            )
+            else "unresolved"
+        )
+    return result
 
 
 def required_pins(contract, result):
@@ -131,12 +378,38 @@ def required_pins(contract, result):
             linked=search.get("linked"),
             page=search.get("page"),
         )
+    retrieval = contract.get("retrieval")
+    if retrieval or contract.get("require_method"):
+        require(retrieval, "method requirements need a subject and scope")
+        relevance = result["relevance"]
+        require(
+            not contract.get("require_method") or relevance["applicable"],
+            "no applicable method for the requested subject and scope",
+        )
+        coverage = result["coverage"]
+        if retrieval.get("require_full_coverage"):
+            require(
+                result["coverage_complete"],
+                "retrieval coverage is incomplete",
+            )
+        pins["retrieval"] = dict(
+            relevance=relevance,
+            coverage=coverage,
+            project_documents=result["project_documents"],
+            project_gaps=result["project_gaps"],
+            catalog_gaps=result["catalog_gaps"],
+        )
+        if result.get("resource_source"):
+            pins["retrieval"]["resource_source"] = result["resource_source"]
     return digest(pins)
 
 
-def revalidate(job, contract):
-    if contract.get("resource") or contract.get("require_search"):
-        current = evidence(contract, job["request"]["input"])
+def revalidate(job, contract, *, project=None):
+    if any(
+        contract.get(key)
+        for key in ("resource", "require_search", "retrieval", "require_method")
+    ):
+        current = evidence(contract, job["request"]["input"], project=project)
         require(
             required_pins(contract, current) == job["evidence_digest"],
             "required knowledge changed",
@@ -160,11 +433,47 @@ def evaluate_resource(store, pin, data):
     )
 
 
-def discipline(prompt):
+ARCHIVE_REQUEST = re.compile(
+    r"\b(?:mcp\s+)?(?:archive|archives|catalogue|catalog)\b", re.I
+)
+CONTINUATION = re.compile(
+    r"\b(?:continue|resume|revisit|revise|return to|back to|next step|carry on)\b", re.I
+)
+
+
+def discipline(prompt, context=None):
     roles = [r for r in package.manifest()["components"] if r["kind"] == "profile"]
     for role in roles:
         if role["id"] in prompt.lower() or role["name"].lower() in prompt.lower():
             return role["id"]
+    for label, role in (
+        ("mechanical", "mechanical-engineer"),
+        ("electrical", "electrical-engineer"),
+        ("structural", "structural-engineer"),
+        ("architectural", "architect"),
+    ):
+        if re.search(
+            r"\b" + label + r" (?:design|engineering|discipline)\b", prompt, re.I
+        ):
+            return role
+    if re.search(
+        r"\b(?:tractor|product|machine)\b.*\bdesign\b|\bdesign(?:ing)?\b.*\b(?:tractor|product|machine)\b",
+        prompt,
+        re.I | re.S,
+    ):
+        return "mechanical-engineer"
+    if re.search(
+        r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b", prompt, re.I | re.S
+    ):
+        return "cad-expert"
+    if isinstance(context, dict) and CONTINUATION.search(prompt):
+        prior_role = context.get("discipline")
+        if prior_role in {role["id"] for role in roles}:
+            return prior_role
+        if isinstance(context.get("subject"), str):
+            prior_role = discipline(context["subject"])
+            if prior_role:
+                return prior_role
     # Match the STEP exchange format through an extension, format label or
     # transfer operation. Ordinary sequence words provide no discipline cue.
     if re.search(
@@ -189,17 +498,32 @@ def discipline(prompt):
     return None
 
 
-def prompt_route(store, prompt):
+def prompt_route(store, prompt, context=None):
     # Plain text can select instructions. It cannot grant an operation or change controls.
-    role = discipline(prompt)
-    if not role:
+    role = discipline(prompt, context)
+    archive_only = role is None and ARCHIVE_REQUEST.search(prompt)
+    if not role and not archive_only:
         return {}
     with store.transaction() as state:
         if not resolve(store, state)["harness"]:
             return {}
+    if archive_only:
+        return dict(
+            hookSpecificOutput=dict(
+                hookEventName="UserPromptSubmit",
+                additionalContext="Engineering Router selected local-retrieval mode. "
+                "Use Knowledge Search with list_kbs and the applicable alias to retrieve evidence.",
+            )
+        )
     wait = prompt.strip().lower().replace("-", " ") in (
         role.replace("-", " "),
         "load " + role.replace("-", " "),
+    )
+    wait = wait or any(
+        item["id"] == role
+        and prompt.strip().casefold().removeprefix("load ") == item["name"].casefold()
+        for item in package.manifest()["components"]
+        if item["kind"] == "profile"
     )
     mode = "wait" if wait else "local-retrieval"
     result = route(role, mode)
@@ -305,6 +629,8 @@ def prepare(store, op, request):
                 == request.get("conditions", {})
                 and state["stages"][rev]["contract"]["role"] == contract["role"]
             ]
+            if "retrieval" in data:
+                contract["retrieval"] = data["retrieval"]
             job["next"] = "resolve catalogue access and retry this request"
         else:
             _, snapshot = registry.snapshot_for(state, op, revision)
@@ -312,24 +638,42 @@ def prepare(store, op, request):
     job["revision"] = revision
     job["route"] = route(contract["role"], "local-retrieval")
     try:
-        job["evidence"] = evidence(contract, data)
+        job["evidence"] = evidence(contract, data, project=store.project)
         if revision is None:
             search = job["evidence"]["search"]
-            job["knowledge_gaps"] = [
-                s
-                for s in search.get("sources", [])
-                if not s.get("outcome", "").startswith("complete") or s.get("has_more")
-            ]
-            if search.get("outcome") != "complete" or job["knowledge_gaps"]:
-                job["next"] = (
-                    "review remaining pages and incomplete sources before selecting a helper"
-                )
-            elif search.get("matches"):
-                job["next"] = (
-                    "inspect cited matches and evaluate any pinned protocol with the evaluate command"
-                )
+            if "retrieval" in contract:
+                found = job["evidence"]
+                job["knowledge_gaps"] = [
+                    *found["project_gaps"],
+                    *found["catalog_gaps"],
+                    *[row for row in found["coverage"] if not row["complete"]],
+                ]
+                outcome = found["relevance"]["outcome"]
+                if outcome == "applicable":
+                    job["next"] = "inspect the cited procedures for this decision"
+                elif outcome == "unresolved":
+                    job["next"] = (
+                        "resolve the retrieval gaps and missing applicability facts"
+                    )
+                else:
+                    job["next"] = "curate the missing source for " + contract["term"]
             else:
-                job["next"] = "curate the missing source for " + contract["term"]
+                job["knowledge_gaps"] = [
+                    source
+                    for source in search.get("sources", [])
+                    if not source.get("outcome", "").startswith("complete")
+                    or source.get("has_more")
+                ]
+                if search.get("outcome") != "complete" or job["knowledge_gaps"]:
+                    job["next"] = (
+                        "review remaining pages and incomplete sources before selecting a helper"
+                    )
+                elif search.get("matches"):
+                    job["next"] = (
+                        "inspect cited matches and evaluate any pinned protocol with the evaluate command"
+                    )
+                else:
+                    job["next"] = "curate the missing source for " + contract["term"]
             if job["repetitions"] > 1:
                 job["next"] += (
                     ". Compare candidate scripts and extend a matching contract or stage a new one"
@@ -355,7 +699,7 @@ def prepare(store, op, request):
                 "stale output approval",
             )
         job["status"] = "PENDING"
-    except (ValueError, KeyError, TypeError, sqlite3.Error, OSError) as exc:
+    except CATALOGUE_ERRORS as exc:
         job["gap"] = str(exc)
     with store.transaction() as state:
         require(
@@ -403,7 +747,7 @@ def run(store, ident, resume=False):
         )
     request = job["request"]
     try:
-        revalidate(job, snapshot["contract"])
+        revalidate(job, snapshot["contract"], project=store.project)
         with store.transaction() as state:
             active = state["jobs"][ident]
             require(
@@ -414,7 +758,7 @@ def run(store, ident, resume=False):
         output = registry.invoke(snapshot, request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if "output_path" in request:
-            revalidate(job, snapshot["contract"])
+            revalidate(job, snapshot["contract"], project=store.project)
         with store.transaction() as state:
             active = state["jobs"][ident]
             require(

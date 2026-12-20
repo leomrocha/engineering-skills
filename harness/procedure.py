@@ -2,6 +2,8 @@
 
 import ast
 import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
 from .policy import resolve
@@ -83,6 +85,205 @@ def local_helpers(project, operation):
     return result, errors
 
 
+MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]]+)\]\(<?([^\s)>]+)>?(?:\s+"[^"]*")?\)')
+
+
+MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$")
+MARKDOWN_STEP = re.compile(r"^\s*\d+[.)]\s+(\S.*)")
+PROCEDURE_SECTION = re.compile(
+    r"\b(?:procedures?|workflows?|protocols?|work order|stages?\s+\d+)\b", re.I
+)
+
+
+REFERENCE_SECTION = re.compile(r"\b(?:references?|inputs?|sources?|basis)\b", re.I)
+
+
+def procedure_section(ancestors):
+    for _, title in reversed(ancestors):
+        if REFERENCE_SECTION.search(title):
+            return False
+        if PROCEDURE_SECTION.search(title):
+            return True
+    return False
+
+
+def reference_item(item):
+    label, separator, _ = item.partition(":")
+    return bool(
+        separator and len(label.split()) <= 5 and REFERENCE_SECTION.search(label)
+    )
+
+
+def markdown_sections(lines):
+    headings, slugs, counts = {}, {}, {}
+    fenced = set()
+    fence = None
+    for number, line in enumerate(lines, 1):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if marker:
+            token = marker[1]
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = None
+            fenced.add(number)
+            continue
+        if fence:
+            fenced.add(number)
+            continue
+        match = MARKDOWN_HEADING.match(line)
+        if match:
+            title = match[2]
+            slug = re.sub(r"[^\w -]", "", title.casefold()).replace(" ", "-")
+            occurrence = counts.get(slug, 0)
+            counts[slug] = occurrence + 1
+            if occurrence:
+                slug = f"{slug}-{occurrence}"
+            slugs[slug] = number
+            headings[number] = (len(match[1]), title)
+    return headings, slugs, fenced
+
+
+def passage_bounds(fragment, lines, headings, slugs):
+    if not fragment:
+        return 1, len(lines)
+    line_range = re.fullmatch(r"L([1-9]\d*)(?:-L([1-9]\d*))?", fragment)
+    if line_range:
+        first = int(line_range[1])
+        last = int(line_range[2] or first)
+        require(first <= last <= len(lines), "line anchor outside document")
+        return first, last
+    require(fragment in slugs, "Markdown heading anchor unavailable")
+    first = slugs[fragment]
+    level = headings[first][0]
+    following = next(
+        (
+            number
+            for number, (depth, _) in headings.items()
+            if number > first and depth <= level
+        ),
+        len(lines) + 1,
+    )
+    return first, following - 1
+
+
+def project_documents(project, retrieval):
+    """Read declared Markdown indexes and their local links within the project."""
+    indexes = retrieval.get("project_indexes", [])
+    if not indexes:
+        return [], []
+    if project is None:
+        return [], [{"reason": "project root unavailable"}]
+    root = Path(project).resolve()
+    subjects = [retrieval["subject"], *retrieval.get("subject_aliases", [])]
+    terms = [retrieval["scope"], *retrieval.get("decision_terms", [])]
+    pending = [(root / text(name), None, "", 0) for name in indexes]
+    documents, gaps, seen = [], [], set()
+    while pending and len(seen) < 100:
+        path, origin, fragment, depth = pending.pop(0)
+        try:
+            path = path.resolve()
+            require(
+                path.is_relative_to(root), "link leaves the authorized project root"
+            )
+            require(
+                path.suffix.lower() == ".md" and path.is_file(),
+                "Markdown document unavailable",
+            )
+            ident = (path, fragment)
+            if ident in seen:
+                continue
+            seen.add(ident)
+            require(path.stat().st_size <= 2_000_000, "Markdown document exceeds 2 MB")
+            raw = path.read_bytes()
+            lines = raw.decode("utf-8").splitlines()
+            headings, slugs, fenced = markdown_sections(lines)
+            first, last = passage_bounds(fragment, lines, headings, slugs)
+        except (ValueError, OSError, RuntimeError) as exc:
+            gaps.append(
+                dict(
+                    path=path.relative_to(root).as_posix()
+                    if path.is_relative_to(root)
+                    else None,
+                    index=origin,
+                    fragment=fragment,
+                    reason=str(exc),
+                )
+            )
+            continue
+        name = path.relative_to(root).as_posix()
+        passages = []
+        ancestors = []
+        for number, line in enumerate(lines[:last], 1):
+            if number in headings:
+                level, title = headings[number]
+                while ancestors and ancestors[-1][0] >= level:
+                    ancestors.pop()
+                ancestors.append((level, title))
+            if number < first or number in fenced:
+                continue
+            locator = f"L{number}"
+            context = " ".join(title for _, title in ancestors)
+            subject = any(
+                operations.has_phrase(f"{name} {context} {line}", token)
+                for token in subjects
+            )
+            passage = MARKDOWN_LINK.sub(lambda match: match[1], line)
+            scope = operations.has_phrase(f"{context} {passage}", terms[0])
+            decision = any(
+                operations.has_phrase(f"{context} {passage}", token)
+                for token in terms[1:]
+            )
+            step = MARKDOWN_STEP.match(passage)
+            if (
+                subject
+                and scope
+                and (decision or not terms[1:])
+                and procedure_section(ancestors)
+                and step
+                and not reference_item(step[1])
+            ):
+                passages.append(dict(locator=locator, finding=line.strip()))
+            for _, href in MARKDOWN_LINK.findall(line):
+                link = urlsplit(href)
+                if (
+                    link.scheme
+                    or link.netloc
+                    or (link.path and not link.path.lower().endswith(".md"))
+                    or (not link.path and not link.fragment)
+                ):
+                    continue
+                if depth < 4 and (depth == 0 or subject or decision):
+                    pending.append(
+                        (
+                            path.parent / unquote(link.path) if link.path else path,
+                            name,
+                            unquote(link.fragment),
+                            depth + 1,
+                        )
+                    )
+                elif depth == 4 and (subject or decision):
+                    gaps.append(
+                        dict(
+                            path=name,
+                            locator=locator,
+                            reason="project index depth limit reached",
+                        )
+                    )
+        documents.append(
+            dict(
+                path=name,
+                index=origin,
+                fragment=fragment,
+                sha256=digest(raw),
+                passages=passages,
+            )
+        )
+    if pending:
+        gaps.append(dict(reason="project index document limit reached"))
+    return documents, gaps
+
+
 def inspect(store, request_id):
     job = operations.job_action(store, "status", request_id)
     with store.transaction() as state:
@@ -104,6 +305,10 @@ def inspect(store, request_id):
         candidates=helpers,
         errors=errors,
         search=job.get("evidence", {}).get("lookup"),
+        relevance=job.get("evidence", {}).get("relevance"),
+        coverage=job.get("evidence", {}).get("coverage", []),
+        project_gaps=job.get("evidence", {}).get("project_gaps", []),
+        catalog_gaps=job.get("evidence", {}).get("catalog_gaps", []),
         gap=job.get("gap"),
         gaps=job.get("knowledge_gaps", []),
         next="execute" if active else "review helper" if helpers else "review source",

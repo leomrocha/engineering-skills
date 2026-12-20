@@ -56,7 +56,7 @@ def invoke(store, args):
                 return dict(
                     decision="block", reason="unknown control or invalid arguments"
                 )
-            return operations.prompt_route(store, prompt)
+            return operations.prompt_route(store, prompt, event.get("task_context"))
         return dict(
             decision="block",
             reason=json.dumps(control(store, prompt), ensure_ascii=False),

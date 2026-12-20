@@ -315,7 +315,7 @@ class LegacyTransition(unittest.TestCase):
         entries = json.loads(response.stdout.splitlines()[-1])['result']['structuredContent']['result']
         statuses = {row['kb']: row for row in entries}
         self.assertIn('statements', statuses['owner']['tools'])
-        self.assertIn('error', statuses['engineering-resources'])
+        self.assertIn('error', statuses['engineering'])
         self.apply('rollback')
         self.assertEqual(before, [p.read_bytes() for p in (self.binding, self.config)])
         self.assertEqual(st.st_atime_ns, self.local.stat().st_atime_ns)
@@ -346,7 +346,8 @@ class LegacyTransition(unittest.TestCase):
         self.preview(error='symlink')
         self.config.unlink()
         self.preview(root=self.old, error='outside installed runtime')
-        canonical = self.data/'kb/engineering/ontology.sqlite3'
+        canonical = self.data/'kb/engineering/engineering.sqlite3'
+        canonical.unlink()
         canonical.hardlink_to(self.local)
         self.preview(error='shares the retained legacy file')
         canonical.unlink()

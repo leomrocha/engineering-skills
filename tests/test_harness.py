@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -132,14 +133,285 @@ class Work(unittest.TestCase):
         self.assertFalse(control(self.store, "/eng_sk_llm on")["policy"]["llm"])
 
     def test_step_exchange_prompts(self):
-        for prompt in ("show me the next step", "STEP BY STEP", "step 3", "take a step back"):
+        for prompt in (
+            "show me the next step",
+            "STEP BY STEP",
+            "step 3",
+            "take a step back",
+        ):
             with self.subTest(prompt=prompt):
                 self.assertEqual(operations.prompt_route(self.store, prompt), {})
-        for prompt in ("open part.step", "inspect SHAFT.STP", "export to STEP",
-                       "import STEP", "compare step files", "read STEP AP242"):
+        for prompt in (
+            "open part.step",
+            "inspect SHAFT.STP",
+            "export to STEP",
+            "import STEP",
+            "compare step files",
+            "read STEP AP242",
+        ):
             with self.subTest(prompt=prompt):
                 response = operations.prompt_route(self.store, prompt)
-                self.assertIn("cad-expert", response["hookSpecificOutput"]["additionalContext"])
+                self.assertIn(
+                    "cad-expert", response["hookSpecificOutput"]["additionalContext"]
+                )
+
+    def test_design_and_archive_routing(self):
+        for prompt, context, expected in (
+            (
+                "We are back to tractor design. Check MCP archives.",
+                None,
+                "mechanical-engineer",
+            ),
+            ("tractor design", None, "mechanical-engineer"),
+            ("mechanical design", None, "mechanical-engineer"),
+            (
+                "Use the electrical engineer role for tractor design",
+                None,
+                "electrical-engineer",
+            ),
+            (
+                "Continue with the next decision",
+                {"subject": "tractor design", "revision": "A"},
+                "mechanical-engineer",
+            ),
+            ("Revise the model", None, "cad-expert"),
+            ("check MCP archives", None, "selected local-retrieval"),
+            ("Load Mechanical Engineer", None, "in wait mode"),
+        ):
+            with self.subTest(prompt=prompt):
+                result = self.cli(
+                    "hook",
+                    data=dict(
+                        hook_event_name="UserPromptSubmit",
+                        prompt=prompt,
+                        task_context=context,
+                    ),
+                )
+                content = result["hookSpecificOutput"]["additionalContext"]
+                self.assertIn(expected, content)
+                if expected == "in wait mode":
+                    self.assertNotIn("list_kbs", content)
+
+    def test_subject_relevance_and_page_coverage(self):
+        contract = dict(
+            term="tractor",
+            source="fixture",
+            require_method=True,
+            retrieval=dict(subject="tractor", scope="mechanical design"),
+        )
+        distractors = [
+            dict(
+                kb="engineering",
+                kind="resource",
+                id=str(n),
+                revision=1,
+                record=dict(
+                    kind="protocol",
+                    title="Contractor review",
+                    scope="mechanical design",
+                ),
+            )
+            for n in range(10)
+        ]
+        definition = dict(
+            kb="engineering",
+            kind="statement",
+            id="field",
+            revision=1,
+            record=dict(
+                kind="definition", title="Tractor field traffic", scope="agriculture"
+            ),
+        )
+        procedure = dict(
+            id="method",
+            rev=1,
+            kind="protocol",
+            title="Tractor layout",
+            scope="mechanical design",
+            goal="Review tractor layout",
+            steps=[dict(action="Compare component arrangements")],
+        )
+        candidate = dict(
+            kb="engineering",
+            kind="resource",
+            id="method",
+            revision=1,
+            record=procedure,
+        )
+        citation = dict(edition_id="edition-1", locator="4.1")
+        for case in (
+            "later",
+            "stale",
+            "empty",
+            "interrupted",
+            "distractors",
+            "historical",
+            "no steps",
+            "unknown",
+            "missing alias",
+        ):
+
+            def query(_, name, args):
+                decision = dict(id="method", rev=1, outcome="PASS")
+                if name == "list_kbs":
+                    return [{"kb": "engineering"}]
+                if name == "get":
+                    return {
+                        "result": dict(
+                            procedure,
+                            steps=[] if case == "no steps" else procedure["steps"],
+                        )
+                    }
+                if name == "source":
+                    return {"result": {"citation": citation}}
+                if name in {"discover", "select"}:
+                    self.assertIs(args["history"], False)
+                    if case == "historical":
+                        self.assertEqual(name, "discover")
+                        return {"result": [dict(decision, rev=2)]}
+                    if case == "unknown" and name == "select":
+                        self.assertEqual(args["facts"], {"extra": "unknown"})
+                        decision.update(
+                            outcome="UNKNOWN", unmodeled_constraints=["extra"]
+                        )
+                    return {"result": [decision]}
+                if name == "evaluate":
+                    self.assertNotIn(case, ("historical", "no steps", "unknown"))
+                    return {"result": decision}
+                self.assertEqual(args["sources"], ["engineering"])
+                offset = args.get("offset", 0)
+                latter = case in ("later", "interrupted") and offset == 0
+                if offset:
+                    self.assertEqual(args["snapshot"], "page-token")
+                    self.assertEqual(offset, 10)
+                    if case == "interrupted":
+                        raise sqlite3.OperationalError("interrupted")
+                matches = (
+                    distractors
+                    if latter or case == "distractors"
+                    else [definition, candidate]
+                    if case
+                    in (
+                        "later",
+                        "stale",
+                        "historical",
+                        "no steps",
+                        "unknown",
+                        "missing alias",
+                    )
+                    else []
+                )
+                state = dict(kb="engineering", revision="R1", outcome="complete")
+                if case == "stale":
+                    state.update(index="bounded-readonly-fallback", index_cause="stale")
+                return dict(
+                    outcome="complete",
+                    matches=matches,
+                    sources=[state],
+                    page=dict(
+                        offset=offset,
+                        next_offset=10 if latter else None,
+                        has_more=latter,
+                        snapshot="page-token",
+                    ),
+                )
+
+            with (
+                self.subTest(case=case),
+                patch("mcp_catalog.coordinator") as coordinator,
+            ):
+                coordinator.return_value.__enter__.return_value = (query, None)
+                current = (
+                    dict(contract, aliases=["missing", "engineering"])
+                    if case == "missing alias"
+                    else contract
+                )
+                facts = {"extra": "unknown"} if case == "unknown" else {}
+                result = operations.evidence(current, {"facts": facts})
+                coverage = result["coverage"][0]
+                self.assertEqual(
+                    result["coverage_complete"],
+                    case not in ("interrupted", "missing alias"),
+                )
+                if case == "missing alias":
+                    self.assertEqual(
+                        result["catalog_gaps"], ["unknown knowledge source: missing"]
+                    )
+                if case == "unknown":
+                    self.assertEqual(result["relevance"]["outcome"], "unresolved")
+                    self.assertEqual(
+                        result["relevance"]["decisions"][0]["evaluation"][
+                            "unmodeled_constraints"
+                        ],
+                        ["extra"],
+                    )
+                self.assertEqual(coverage["complete"], case != "interrupted")
+                self.assertEqual(
+                    result["relevance"]["applicable"],
+                    case in ("later", "stale", "missing alias"),
+                )
+                if case in ("later", "stale", "missing alias"):
+                    self.assertEqual(
+                        [x["id"] for x in result["relevance"]["records"]], ["method"]
+                    )
+                    self.assertTrue(operations.required_pins(contract, result))
+                else:
+                    with self.assertRaisesRegex(ValueError, "no applicable method"):
+                        operations.required_pins(contract, result)
+                if case == "stale":
+                    self.assertEqual(
+                        coverage["pages"][0]["sources"][0]["index_cause"], "stale"
+                    )
+                if case == "later":
+                    self.assertEqual(
+                        [page["page"]["offset"] for page in coverage["pages"]], [0, 10]
+                    )
+
+    def test_blocked_advice_uses_completed_pages(self):
+        def query(_, name, args):
+            if name == "list_kbs":
+                return [{"kb": "engineering"}]
+            offset = args.get("offset", 0)
+            return dict(
+                outcome="complete",
+                sources=[
+                    dict(
+                        kb="engineering",
+                        revision="R1",
+                        outcome="complete",
+                        has_more=not offset,
+                    )
+                ],
+                matches=[],
+                page=dict(
+                    offset=offset,
+                    next_offset=10,
+                    has_more=not offset,
+                    snapshot="page-token",
+                ),
+            )
+
+        with patch("mcp_catalog.coordinator") as coordinator:
+            coordinator.return_value.__enter__.return_value = (query, None)
+            job = operations.prepare(
+                self.store,
+                "layout",
+                dict(
+                    request_id="layout",
+                    input=dict(retrieval=dict(subject="tractor", scope="layout")),
+                ),
+            )
+        self.assertEqual(job["status"], "BLOCKED")
+        self.assertEqual(job["knowledge_gaps"], [])
+        self.assertEqual(job["next"], "curate the missing source for layout")
+
+    def test_archive_hook_supplies_instructions(self):
+        with patch.object(operations, "evidence") as evidence:
+            reply = operations.prompt_route(self.store, "check MCP archives")
+        evidence.assert_not_called()
+        self.assertIn(
+            "Use Knowledge Search", reply["hookSpecificOutput"]["additionalContext"]
+        )
 
     def test_hooks(self):
         for prompt in (
@@ -581,6 +853,7 @@ class Work(unittest.TestCase):
             id="demo", rev=1, kind="protocol", scope="review", goal="observe"
         )
         selected = [dict(candidate, outcome="PASS")]
+        evaluations = []
 
         def query(_, op, args):
             if op == "list_kbs":
@@ -594,6 +867,7 @@ class Work(unittest.TestCase):
             if op == "get":
                 return {"result": candidate}
             self.assertEqual(op, "evaluate")
+            evaluations.append(args)
             return {
                 "result": dict(
                     candidate,
@@ -607,8 +881,13 @@ class Work(unittest.TestCase):
             self.assertFalse(
                 operations.evidence(contract, {"scope": "unrelated"})["applicable"]
             )
+            selected[0].update(outcome="UNKNOWN", missing_facts=["width"])
+            unknown = operations.evidence(contract, {})
+            self.assertFalse(unknown["applicable"])
+            self.assertEqual(unknown["evaluation"]["missing_facts"], ["width"])
             selected[0]["rev"] = 2
             self.assertFalse(operations.evidence(contract, {})["applicable"])
+            self.assertEqual(len(evaluations), 1)
 
     def test_required_search_recheck_and_gap(self):
         contract = dict(self.contract(1), require_search=True)

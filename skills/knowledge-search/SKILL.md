@@ -40,6 +40,16 @@ For acquisition and page-text discovery, pass `kinds: ["discovery"]` and `page_s
 {"kb":"SELECTED_ALIAS","source_id":"SOURCE_ID","edition_id":"EDITION_ID","page":94}
 ```
 
+## Retrieve methods for a project decision
+
+Record the current subject, its aliases, the decision terms and the scope. Treat a catalogue match as a candidate. Check the resource kind and the scope before using it as a method. Use complete words for this check. Preserve deliberate `substring` queries for the literal search interface.
+
+Read each bounded page and retain the query, source revision, search snapshot, offset and fallback reason. Follow `page.next_offset` with the same `page.snapshot` and query. Record a complete search with zero applicable methods as an absent method. Record an interrupted, unavailable or limited search as unresolved when no applicable method survives.
+
+Read declared project Markdown indexes independently. Resolve local links relative to the containing file and require the resolved path to remain inside the project. Preserve the document digest and passage locator. Link the selected common method to its resource ID and revision. For a pinned resource use `discover`, `get`, `source` and `select` with its exact snapshot. Evaluate the selected resource against observations for its applicable scope. Preserve the surviving source results if another source fails.
+
+A stage that requires a method uses an applicable record. A claim of full search coverage needs every selected query and index traversal to complete. Recheck pinned evidence before reuse.
+
 ## Use bounded indexed search
 
 For interactive search, pass `page_size` from 1 to 100. Pass `offset` from 0 to 400 for later pages; the response `page.next_offset` supplies the next value. Select one or more aliases from `list_kbs` with `sources` when the task names its sources. Filter by `kind` or `kinds`, `language`, and `subject` as needed. `auto` is the default lexical mode; use `exact` for an identifier or authored alias, `phrase` for an ordered phrase, `prefix` for token prefixes, `substring` for literal substrings, `wildcard` for `*` and `?` patterns, or `typo` for bounded spelling correction. `semantic` and `hybrid` are unavailable in this runtime. Do not train or request an embedding model.

@@ -41,6 +41,208 @@ class Procedure(unittest.TestCase):
         )
         return json.loads(result.stderr if code == 2 else result.stdout)
 
+    def test_project_index_resolution_and_revalidation(self):
+        (self.project / "indexes").mkdir()
+        (self.project / "work").mkdir()
+        index = self.project / "indexes/design.md"
+        source = self.project / "work/tractor-workflow.md"
+        outside = self.project.parent / "other.md"
+        outside.write_text("Tractor layout workflow\n")
+        index.write_text(
+            "# Tractor index\n[workflow](../work/tractor-workflow.md#layout-procedure)\n"
+            "[outside](../../other.md)\n"
+        )
+        source.write_text(
+            "# Layout procedure\n1. Review the layout before constructing parts.\n"
+        )
+        contract = dict(
+            term="tractor",
+            source="project index",
+            require_method=True,
+            retrieval=dict(
+                subject="tractor", scope="layout", project_indexes=["indexes/design.md"]
+            ),
+        )
+        data = {}
+        with patch("mcp_catalog.coordinator", side_effect=OSError("catalogue offline")):
+            result = operations.evidence(contract, data, project=self.project)
+            self.assertEqual(result["catalog_gaps"], ["catalogue offline"])
+            self.assertEqual(len(result["project_gaps"]), 1)
+            (doc,) = result["relevance"]["records"]
+            self.assertEqual(doc["path"], "work/tractor-workflow.md")
+            self.assertEqual(doc["passages"][0]["locator"], "L2")
+            self.assertEqual(doc["sha256"], digest(source.read_bytes()))
+            job = dict(
+                request=dict(input=data),
+                evidence_digest=operations.required_pins(contract, result),
+            )
+            operations.revalidate(job, contract, project=self.project)
+            source.write_text(
+                "# Layout procedure\n1. Issue the layout after reviewing candidate arrangements.\n"
+            )
+            with self.assertRaisesRegex(ValueError, "required knowledge changed"):
+                operations.revalidate(job, contract, project=self.project)
+
+    def test_project_passages_resolve_nested_sections_and_line_ranges(self):
+        (self.project / "index.md").write_text(
+            "[section](tractor.md#layout-procedure)\n"
+            "[range](tractor.md#L10-L14)\n"
+            "[missing](tractor.md#missing)\n"
+            "[out of bounds](tractor.md#L10-L40)\n"
+            "[discussion](notes/tractor.md#layout)\n"
+        )
+        source = self.project / "tractor.md"
+        source.write_text(
+            "# Tractor\n"
+            "## Layout procedure\n"
+            "### Layout comparison\n"
+            "1. Compare layouts.\n"
+            "### Layout check\n"
+            "1. Check layout axle spacing.\n"
+            "## Work order\n"
+            "1. Compare layout clearances.\n"
+            "2. Review layout envelopes.\n"
+            "3. Check layout wheel positions.\n"
+            "4. Check layout service space.\n"
+            "5. Review the layout drawing.\n"
+            "6. Record the layout checks.\n"
+            "7. Record layout alternatives.\n"
+            "8. Issue the layout for review.\n"
+        )
+        (self.project / "notes").mkdir()
+        (self.project / "notes/tractor.md").write_text(
+            "# Layout\nNo workflow exists.\n"
+        )
+        contract = dict(
+            term="tractor",
+            source="fixture",
+            require_method=True,
+            retrieval=dict(
+                subject="tractor", scope="layout", project_indexes=["index.md"]
+            ),
+        )
+        with patch("mcp_catalog.coordinator", side_effect=OSError("catalogue offline")):
+            result = operations.evidence(contract, {}, project=self.project)
+            records = {
+                doc["fragment"]: [passage["locator"] for passage in doc["passages"]]
+                for doc in result["relevance"]["records"]
+            }
+            self.assertEqual(
+                records,
+                {
+                    "layout-procedure": ["L4", "L6"],
+                    "L10-L14": ["L10", "L11", "L12", "L13", "L14"],
+                },
+            )
+            self.assertEqual(
+                [gap["fragment"] for gap in result["project_gaps"]],
+                ["missing", "L10-L40"],
+            )
+            (self.project / "index.md").write_text(
+                "[discussion](notes/tractor.md#layout)\n"
+            )
+            result = operations.evidence(contract, {}, project=self.project)
+            self.assertFalse(result["relevance"]["applicable"])
+            with self.assertRaisesRegex(ValueError, "no applicable method"):
+                operations.required_pins(contract, result)
+
+    def test_numbered_layout_reference_requires_a_procedure_section(self):
+        index = self.project / "index.md"
+        source = self.project / "tractor-workflow.md"
+        source.write_text(
+            "# Tractor workflow\n"
+            "## Existing inputs and modeling basis\n"
+            "7. **Existing layout references:** the tyre outside diameter is 466 mm.\n"
+            "## Sequential workflow\n"
+            "### Stage 1 — Lay out the tractor wheel axes\n"
+            "1. Compare layout clearances with the tyre dimensions.\n"
+            "2. **Existing layout references:** the tread width is 222 mm.\n"
+        )
+        contract = dict(
+            term="tractor",
+            source="fixture",
+            require_method=True,
+            retrieval=dict(
+                subject="tractor", scope="layout", project_indexes=["index.md"]
+            ),
+        )
+        with patch("mcp_catalog.coordinator", side_effect=OSError("catalogue offline")):
+            index.write_text("[Existing layout](tractor-workflow.md#L3)\n")
+            result = operations.evidence(contract, {}, project=self.project)
+            self.assertEqual(result["project_gaps"], [])
+            self.assertEqual(result["project_documents"][1]["passages"], [])
+            with self.assertRaisesRegex(ValueError, "no applicable method"):
+                operations.required_pins(contract, result)
+            index.write_text(
+                "[Layout procedure](tractor-workflow.md#sequential-workflow)\n"
+            )
+            result = operations.evidence(contract, {}, project=self.project)
+            (document,) = result["relevance"]["records"]
+            self.assertEqual([row["locator"] for row in document["passages"]], ["L6"])
+            self.assertTrue(operations.required_pins(contract, result))
+
+    def test_common_method_survives_missing_project_index(self):
+        contract = dict(
+            term="tractor",
+            source="fixture",
+            require_method=True,
+            retrieval=dict(
+                subject="tractor",
+                scope="layout",
+                decision_terms=["product breakdown"],
+                project_indexes=["missing.md"],
+            ),
+        )
+
+        record = dict(
+            id="product-layout",
+            rev=1,
+            kind="protocol",
+            title="Product breakdown",
+            scope="layout",
+            goal="Compare product layouts",
+            steps=[dict(action="List product functions")],
+        )
+
+        def query(_, name, args):
+            if name == "list_kbs":
+                return [{"kb": "engineering"}]
+            if name == "get":
+                return {"result": record}
+            if name == "source":
+                return {"result": {"citation": dict(edition_id="E1", locator="P2")}}
+            if name in {"discover", "select", "evaluate"}:
+                decision = dict(id=record["id"], rev=record["rev"], outcome="PASS")
+                return {"result": decision if name == "evaluate" else [decision]}
+            matches = []
+            if args["term"] == "product breakdown":
+                matches.append(
+                    dict(
+                        kb="engineering",
+                        kind="resource",
+                        id="product-layout",
+                        revision=1,
+                        record=record,
+                    )
+                )
+            return dict(
+                outcome="complete",
+                sources=[dict(kb="engineering", revision="one")],
+                matches=matches,
+                page=dict(offset=0, has_more=False, snapshot="S"),
+            )
+
+        with patch("mcp_catalog.coordinator") as catalogue:
+            catalogue.return_value.__enter__.return_value = (query, None)
+            result = operations.evidence(contract, {}, project=self.project)
+        self.assertEqual(len(result["project_gaps"]), 1)
+        self.assertTrue(result["relevance"]["applicable"])
+        self.assertEqual(result["relevance"]["records"][0]["source"], "catalogue")
+        self.assertTrue(operations.required_pins(contract, result))
+        contract["retrieval"]["require_full_coverage"] = True
+        with self.assertRaisesRegex(ValueError, "coverage is incomplete"):
+            operations.required_pins(contract, result)
+
     def test_discovery_and_existing_helper(self):
         folder = self.project / "scripts"
         folder.mkdir()
@@ -123,7 +325,7 @@ class Procedure(unittest.TestCase):
             ),
         )
 
-        def evidence(contract, data):
+        def evidence(contract, data, *, project=None):
             if "resource" not in contract:
                 return dict(search=dict(sources=[], outcome="complete"))
             from resource_model import evaluate

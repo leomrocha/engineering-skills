@@ -35,6 +35,14 @@ def save(path, obj):
 class InstallerRecordTests(unittest.TestCase):
     """Check that the installer records state no database checksum."""
 
+    def test_scoped_retrieval_runtime_files(self):
+        manifest = json.loads((ROOT / "engineering-package.json").read_text())
+        self.assertIn("harness/operations.py", manifest["files"])
+        self.assertIn("harness/procedure.py", manifest["files"])
+        self.assertIn("kb/mcp_catalog.py", manifest["files"])
+        self.assertIn("skills/knowledge-search/SKILL.md", manifest["files"])
+        self.assertTrue(all(not name.endswith((".sqlite", ".sqlite3", ".db")) for name in manifest["files"]))
+
     def test_records_state_no_database_checksum(self):
         for folder in sorted((ROOT / 'installers').iterdir()):
             candidate = folder / 'CANDIDATE.json'

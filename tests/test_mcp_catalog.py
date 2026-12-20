@@ -12,7 +12,7 @@ import unittest
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path.insert(0, str(KB))
-from mcp_catalog import (catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
+from mcp_catalog import (CATALOG_TOOLS, catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
                          read_config, records)
 
 
@@ -69,6 +69,12 @@ class Catalog(unittest.TestCase):
             return result
         self.assertEqual(result['kb'], args['kb'])
         return result['result']
+
+    def test_search_tool_advertises_page_continuation(self):
+        description, keys, _ = CATALOG_TOOLS['search_kbs']
+        self.assertIn('page.next_offset', description)
+        self.assertIn('page.snapshot', description)
+        self.assertTrue({'offset', 'snapshot', 'mode'} <= set(keys.split()))
 
     def test_fact_search_without_form_tables_keeps_matching_fact_fields(self):
         with closing(sqlite3.connect(':memory:')) as db:
