@@ -16,7 +16,9 @@ from resource_store import ROOT, applicability_dates, dbopen, discover, get, imp
 
 
 def checked_args(args,allowed):
-    require(isinstance(args,dict) and set(args)<=set(allowed.split()),'unknown query input')
+    unknown=sorted(set(args)-set(allowed.split())) if isinstance(args,dict) else []
+    require(isinstance(args,dict) and not unknown,
+            'unknown query input'+(': '+', '.join(unknown) if unknown else '')+'; accepted arguments: '+', '.join(allowed.split()))
 
 
 def decision(db,resource,args):

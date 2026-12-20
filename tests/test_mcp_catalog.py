@@ -467,3 +467,112 @@ class Catalog(unittest.TestCase):
             reply = send('tools/call', dict(name='source', arguments=dict(id='R-FHWA-METHOD')))
             self.assertTrue(reply['structuredContent']['result']['citation']['locator'])
         self.assertEqual(before, digest(path))
+
+
+TOOL_REQUIRED = {
+    'list_kbs': [], 'search_kbs': [], 'search_autocomplete': ['term'], 'discover': ['kb'],
+    'select': ['kb', 'kind', 'goal', 'scope'], 'get': ['kb', 'id'], 'evaluate': ['kb', 'id'], 'source': ['kb', 'id'],
+    'statements': ['kb'], 'passages': ['kb'], 'facts': ['kb'], 'meanings': ['kb', 'term'], 'private_records': ['kb'],
+    'media_record': ['kb', 'id'], 'discovery_record': ['kb', 'source_id'], 'statement_source': ['kb', 'id'],
+    'passage_source': ['kb', 'id'], 'impact': ['kb', 'kind', 'id'],
+}
+
+
+def statement_source(path, statements):
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript((KB/'schema.sql').read_text())
+        db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Fixture document')")
+        db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                   "VALUES('edition','doc','1','fixture','urn:fixture')")
+        db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('section','edition','1')")
+        db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,"
+                       "status,acquisition) VALUES(?,'section','definition',?,'fixture','','active','fixture')",
+                       statements)
+        db.commit()
+    reader = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)
+    reader.row_factory = sqlite3.Row
+    reader.execute('PRAGMA query_only=ON')
+    return reader
+
+
+class ToolTexts(unittest.TestCase):
+    def test_tool_list_keeps_names_and_required_lists_and_describes_each_argument(self):
+        from resource_mcp import tools_list
+        tools = tools_list(CATALOG_TOOLS)
+        self.assertEqual({tool['name']: tool['inputSchema']['required'] for tool in tools}, TOOL_REQUIRED)
+        for tool in tools:
+            with self.subTest(tool=tool['name']):
+                self.assertTrue(tool['description'])
+                for key, prop in tool['inputSchema']['properties'].items():
+                    self.assertIn('Example:', prop.get('description', ''), key)
+
+    def test_unknown_argument_error_names_the_accepted_arguments(self):
+        import io
+        from resource_mcp import serve, validate_arguments
+        with self.assertRaises(ValueError) as caught:
+            validate_arguments('meanings', {'kb': 'engineering', 'form': 'ontology'}, CATALOG_TOOLS)
+        text = str(caught.exception)
+        self.assertIn('unknown argument: form', text)
+        self.assertIn('missing argument: term', text)
+        self.assertIn('accepted arguments: kb, term, language, as_of, limit, offset', text)
+        self.assertIn('required arguments: kb, term', text)
+        requests = [dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
+                    dict(jsonrpc='2.0', method='notifications/initialized'),
+                    dict(jsonrpc='2.0', id=2, method='tools/call',
+                         params=dict(name='meanings', arguments={'kb': 'engineering', 'form': 'ontology'}))]
+        output = io.StringIO()
+        serve(None, lambda *_: self.fail('query must not run'),
+              io.StringIO(''.join(json.dumps(r) + '\n' for r in requests)), output, CATALOG_TOOLS)
+        reply = json.loads(output.getvalue().splitlines()[-1])['result']
+        self.assertTrue(reply['isError'])
+        self.assertIn('accepted arguments: kb, term', reply['content'][0]['text'])
+        from resources import checked_args
+        with self.assertRaisesRegex(ValueError, 'unknown query input: form; accepted arguments: id, rev, snapshot'):
+            checked_args({'form': 'x'}, 'id rev snapshot')
+
+    def test_unknown_alias_error_names_the_available_aliases(self):
+        catalog = {'engineering': {'kb': 'engineering', 'tools': ['statements']},
+                   'broken': {'kb': 'broken', 'error': 'missing file or not a regular file', 'tools': []}}
+        dispatch = catalog_dispatch(catalog, lambda *_: self.fail('query must not run'))
+        with self.assertRaises(ValueError) as caught:
+            dispatch({}, 'statements', {'kb': 'engineering-resources'})
+        self.assertEqual(str(caught.exception),
+                         'unknown KB alias: engineering-resources; available aliases: engineering')
+
+    def test_search_reply_names_the_action_for_a_missing_search_index_file(self):
+        import os
+        from unittest.mock import patch
+        from catalog_search import search_kbs
+        from search_index import build_index, _cache_path
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_CACHE_HOME=str(Path(folder)/'cache')):
+            root = Path(folder)
+            with ExitStack() as stack:
+                missing = stack.enter_context(closing(statement_source(root/'missing.sqlite3', [('M-1', 'bearing seal')])))
+                indexed = stack.enter_context(closing(statement_source(root/'indexed.sqlite3', [('I-1', 'bearing cage')])))
+                build_index(root/'indexed.sqlite3')
+                self.assertFalse(_cache_path(root/'missing.sqlite3').exists())
+                files = sorted(path.relative_to(root) for path in root.rglob('*'))
+                tools = ['statements', 'statement_source']
+                catalog = {'missing': {'kb': 'missing', 'tools': tools}, 'indexed': {'kb': 'indexed', 'tools': tools}}
+                databases = {'missing': missing, 'indexed': indexed}
+                dispatch = catalog_dispatch(catalog, lambda *_: {'result': []})
+                result = search_kbs(databases, catalog, {'term': 'bearing', 'page_size': 10}, dispatch, records)
+                states = {state['kb']: state for state in result['sources']}
+                self.assertEqual(states['missing']['index_cause'], 'missing')
+                self.assertIn('kb/search_index.py build --db "$KB_PATH"', states['missing']['action'])
+                self.assertIn('alias missing', states['missing']['action'])
+                self.assertEqual(states['indexed']['index'], 'ready')
+                self.assertNotIn('action', states['indexed'])
+                self.assertEqual(list(result)[:4], ['requested', 'selected', 'sources', 'matches'])
+                self.assertIn(('indexed', 'I-1'), {(row['kb'], row['id']) for row in result['matches']})
+                self.assertEqual(files, sorted(path.relative_to(root) for path in root.rglob('*')))
+                Path(str(_cache_path(root/'indexed.sqlite3')) + '-wal').touch()
+                filtered = search_kbs(databases, catalog, {'term': '', 'page_size': 10,
+                                                           'annotation_filters': {'unresolved': True}}, dispatch, records)
+                states = {state['kb']: state for state in filtered['sources']}
+                self.assertEqual(states['missing']['index'], 'missing')
+                self.assertEqual(states['indexed']['index'], 'unavailable')
+                for alias in ('missing', 'indexed'):
+                    self.assertEqual(states[alias]['outcome'], 'incomplete')
+                    self.assertIn('kb/search_index.py build --db "$KB_PATH"', states[alias]['action'])
+                    self.assertIn('alias ' + alias, states[alias]['action'])

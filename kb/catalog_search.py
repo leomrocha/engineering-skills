@@ -271,6 +271,39 @@ def media_record(db,identifier):
     return record
 
 
+INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering-skills/run.py" '
+               'kb/search_index.py build --db "$KB_PATH"')
+INDEX_ACTIONS = {
+    'cancelled': 'Repeat the same query.',
+    'deadline-exceeded': 'Repeat the query with one alias in sources, or follow page.next_offset.',
+    'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
+    'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
+    'unsupported-mode': 'Repeat the discovery query with mode auto, exact, phrase, substring or prefix.',
+    'annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
+    'media-annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
+    'private-annotation-filter-unsupported': 'Repeat the query with no annotation_filters to read private records.',
+    'private-filter-unsupported': 'Repeat the query with no language and no subject to read private records.',
+    'bounded-private-scan': 'Follow page.next_offset with the same page.snapshot while has_more is true.',
+}
+
+
+def index_action(state):
+    """Return the next step for a source state whose index differs from ready, or None."""
+    index = state.get('index')
+    if index is None or index == 'ready':
+        return None
+    causes = state.get('index_causes') or ([state['index_cause']] if state.get('index_cause') else [])
+    unbuilt = {'missing', 'stale', 'unavailable'}
+    if index in {'missing', 'stale'} or set(causes) & unbuilt or set(state.get('indexes', [])) & unbuilt:
+        return ('Build the search index file offline after authorization, then repeat the query: ' + INDEX_BUILD +
+                ' with $KB_PATH set to the SQLite file of the alias ' + str(state.get('kb')) +
+                '. The MCP server builds no file.')
+    for value in [index, *state.get('indexes', [])]:
+        if value in INDEX_ACTIONS:
+            return INDEX_ACTIONS[value]
+    return 'Read reason, correct the cause that reason names, and repeat the query.'
+
+
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Search with a bounded page, then hydrate and expand only that page."""
     from search_index import MAX_PAGE, bounded_fallback, search as indexed_search, validate_annotation_filters
@@ -572,6 +605,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                             max_edges=500,deadline=deadline,cancel_event=cancel_event)
     complete=not (cancel_event is not None and cancel_event.is_set()) and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
+    for state in states:
+        action=index_action(state)
+        if action:
+            state['action']=action
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,has_more=has_more,
