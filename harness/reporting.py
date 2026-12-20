@@ -401,6 +401,69 @@ def completion(data):
     )
 
 
+def planning(data):
+    from .planning import plan
+
+    result = plan(data)
+    alternatives = {row["id"]: row for row in result["alternatives"]}
+    blocks = [result["request"]["decision"]]
+    for group in result["comparison_groups"]:
+        blocks.append(f"**{group['outcome']}** · {group['scope']}")
+        rows = []
+        for ident in group["alternatives"]:
+            row = alternatives[ident]
+            stages = "; ".join(
+                f"{s['method']} ({s['protocol']})" for s in row["stages"]
+            )
+            cost = row["cost"]
+            rows.append(
+                [
+                    ident,
+                    row["first_useful_output"],
+                    stages,
+                    ", ".join(row["source_refs"]) or "Project procedure contract",
+                    "Unknown"
+                    if cost is None
+                    else f"{cost['amount']} {cost['unit']} ({cost['basis']})",
+                    row["uncertainty"] or "Unknown",
+                    row["rework_risk"] or "Unknown",
+                    row["stop_condition"],
+                ]
+            )
+        blocks.append(
+            table(
+                [
+                    "Route",
+                    "First output",
+                    "Methods and protocols",
+                    "Evidence",
+                    "Cost",
+                    "Uncertainty",
+                    "Rework risk",
+                    "Stop condition",
+                ],
+                rows,
+            )
+        )
+    for unavailable in result["unavailable"]:
+        blocks.append(
+            f"**{unavailable['id']}** requires {unavailable['prerequisite']}."
+        )
+    recommendation = result["recommendation"]
+    if recommendation["route_id"]:
+        blocks.append(
+            f"**Recommendation** · {recommendation['route_id']}. "
+            f"{recommendation['reason']} Recheck if {recommendation['change_condition']}"
+        )
+    else:
+        blocks.append(recommendation["reason"])
+    if result["revision_conflict"]:
+        blocks.append(f"**Route revision conflict** · {result['revision_conflict']}.")
+    if result["proposed_method"]:
+        blocks.append(result["proposed_method"]["method"])
+    return dict(markdown="\n\n".join(blocks), plan=result, complete=bool(alternatives))
+
+
 RENDERERS = {
     fn.__name__: fn
     for fn in (
@@ -415,6 +478,7 @@ RENDERERS = {
         action,
         claim,
         completion,
+        planning,
     )
 }
 

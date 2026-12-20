@@ -38,17 +38,52 @@ def read():
     return value
 
 
+def plan_request(store, value):
+    from .planning import case_request, plan
+
+    with store.transaction() as state:
+        require(policy.resolve(store, state)["harness"], "harness off")
+    return plan(case_request(store.project, value))
+
+
 def invoke(store, args):
     action = args.action
     if action == "control":
         return control(store, args.command, read() if args.record else None)
+    if action == "plan":
+        return plan_request(store, read() if args.case is None else args.case)
     if action == "hook":
+        from .planning import COMMAND, prompt_argument
+
         event = read()
         require(
             event["hook_event_name"] == "UserPromptSubmit",
             "expected direct prompt hook",
         )
         prompt = event["prompt"]
+        if prompt == COMMAND or (
+            prompt.startswith(COMMAND)
+            and prompt[len(COMMAND) : len(COMMAND) + 1].isspace()
+        ):
+            try:
+                argument = prompt_argument(prompt)
+                if isinstance(argument, str) and not argument.endswith(".json"):
+                    return dict(
+                        hookSpecificOutput=dict(
+                            hookEventName="UserPromptSubmit",
+                            additionalContext=(
+                                "Use Engineering Discussion to prepare a version 1 planning case. "
+                                "Identify the decision, purpose, current revision, intended result and stop condition. "
+                                "Retrieve applicable project procedures and evidence before asking for a missing input. "
+                                "If the decision remains unclear, ask which decision the result must support. "
+                                "Run eng_sk plan with the case once those fields are available."
+                            ),
+                        )
+                    )
+                result = plan_request(store, argument)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                result = dict(status="BLOCKED", reason=str(exc))
+            return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
         try:
             policy.parse_control(prompt, origin="operator")
         except ValueError:
@@ -75,6 +110,7 @@ def invoke(store, args):
         )
     if action == "report":
         from .reporting import report
+
         with store.transaction() as state:
             require(policy.resolve(store, state)["harness"], "harness off")
         return report(read())
@@ -139,6 +175,9 @@ def main(argv=None):
     for action in ("hook", "budget", "reconcile", "inspect", "stage", "mcp"):
         commands.add_parser(action)
     commands.add_parser("report", help="check and render supplied evidence on stdin")
+    commands.add_parser(
+        "plan", help="compare decision routes from JSON on stdin"
+    ).add_argument("case", nargs="?", help="project-relative JSON case")
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("resource")
     evaluate.add_argument("--kb", default="engineering")

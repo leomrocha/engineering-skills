@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -77,6 +78,46 @@ class LocalActivation(unittest.TestCase):
         )
         self.assertFalse(self.binary.exists())
         self.assertFalse(self.hook.exists())
+
+    def test_plan_wrapper_replaces_exact_legacy_wrapper(self):
+        from harness.planning import plan
+        from test_planning import pump
+
+        self.binary.parent.mkdir(parents=True)
+        command = shlex.join(local.launcher())
+        old = (
+            local.MARK
+            + (
+                'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\nexec '
+                + command
+                + ' "$@"\n'
+            ).encode()
+        )
+        self.binary.write_bytes(old)
+        self.binary.chmod(0o700)
+        preview = self.cli("preview")
+        self.assertEqual(
+            self.cli("apply", "--approval", preview["approval"])["changed"], 1
+        )
+        request = pump()
+        case_file = self.project / "pump case.json"
+        case_file.write_text(json.dumps(request))
+        for args, content in (
+            (["plan"], json.dumps(request).encode()),
+            (["/eng_sk_plan"], json.dumps(request).encode()),
+            (["/eng_sk_plan", case_file.name], None),
+        ):
+            actual = subprocess.check_output(
+                [self.binary, *args], input=content, cwd=self.project
+            )
+            self.assertEqual(json.loads(actual), plan(request))
+        self.assertEqual(
+            self.cli("rollback", "--approval", preview["approval"])["changed"], 1
+        )
+        self.assertEqual(self.binary.read_bytes(), old)
+        self.binary.write_bytes(old + b"# owner edit\n")
+        with self.assertRaisesRegex(ValueError, "unmanaged eng_sk executable"):
+            local.preview(self.root / "unmanaged")
 
     def test_preserve_edits(self):
         receipt = local.preview(self.stage, project=self.project)

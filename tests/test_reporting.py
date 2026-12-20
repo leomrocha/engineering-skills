@@ -28,6 +28,18 @@ def report(*items):
 
 
 class Reports(unittest.TestCase):
+    def test_planning_report_uses_canonical_planner(self):
+        from harness.planning import plan
+        from test_planning import pump
+
+        case = pump()
+        rendered = report(section("planning", **case))
+        self.assertFalse(rendered["gaps"])
+        self.assertEqual(rendered["sections"][0]["plan"], plan(case))
+        self.assertIn("Compare sections", rendered["markdown"])
+        self.assertIn("Compare solids", rendered["markdown"])
+        self.assertIn("Unknown", rendered["markdown"])
+
     def test_dictionary_before_statistics(self):
         payload = dict(
             request_id="brief",

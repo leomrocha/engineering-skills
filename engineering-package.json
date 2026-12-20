@@ -1,6 +1,6 @@
 {
   "id": "engineering-skills",
-  "version": "0.5.25",
+  "version": "0.5.26",
   "format_version": 1,
   "files": [
     ".env",
@@ -20,6 +20,7 @@
     "contracts/catalogue-lookup.json",
     "contracts/config.example.json",
     "contracts/config.json",
+    "contracts/engineering-plan.json",
     "contracts/package.md",
     "docs/controlled-language.md",
     "docs/external-catalog-sources.md",
@@ -36,6 +37,7 @@
     "harness/cli.py",
     "harness/dispatch.py",
     "harness/operations.py",
+    "harness/planning.py",
     "harness/policy.py",
     "harness/providers.py",
     "harness/registry.py",
@@ -46,6 +48,7 @@
     "scripts/eng_sk.py",
     "scripts/eng_sk_procedure.py",
     "tests/test_harness.py",
+    "tests/test_planning.py",
     "tests/test_reporting.py",
     "tests/test_procedure.py",
     "installers/codex-cli/CANDIDATE.json",
@@ -2615,6 +2618,14 @@
       "kind": "skill",
       "owner": "engineering-skills",
       "path": "skills/feature-tolerances/SKILL.md"
+    },
+    {
+      "id": "engineering-plan",
+      "name": "Engineering planning exchange contract",
+      "kind": "contract",
+      "owner": "engineering-skills",
+      "path": "contracts/engineering-plan.json",
+      "contract_version": 1
     },
     {
       "id": "catalogue-lookup",

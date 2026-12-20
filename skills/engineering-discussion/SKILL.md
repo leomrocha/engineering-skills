@@ -43,6 +43,14 @@ For an architect’s building brief or program release, follow the [building pro
 
 For an architect’s building-energy question, use the [thermal review procedure](references/thermal-review.md) to agree on the model inputs, benchmark case, output units and evidence the simulation specialist must return.
 
+## Compare routes for an engineering decision
+
+Identify the decision, purpose, artifact revision, intended result and stop condition. Look for applicable project evidence and procedures before asking for a missing input. If the decision remains unclear, ask the project owner which decision the result must support.
+
+Use `eng_sk plan` with the [planning exchange contract](../../contracts/engineering-plan.json). Supply project criteria, current evidence references, procedures and any mandatory approvals. The planner builds routes from procedure outputs and prerequisites. A project can also supply an already assembled route. Compare routes that reach the same decision, scope and outcome. Show the first useful output, procedure, protocol, cost basis, risk and stop condition. Keep records checks and test proposals distinct when they reach different outcomes.
+
+For a requested change, use the existing route ID and revision. Recheck stage dependencies, source revisions and approval rules. Preserve the prior proposal when the change cannot satisfy the decision.
+
 ## General engineering practice
 
 1. **Establish the decision and its purpose.** Identify what the system must do, for whom, under which conditions and how success will be recognized. Determine whether the discussion concerns a present deficiency, a future requirement, an opportunity, a suspected cause or a choice between designs. These require different evidence. Trace a consequential requirement to its source. Distinguish requirements, preferences, constraints and proposed solutions. If the proposed requirement itself imposes cost or rules out a viable design, examine its rationale with the person who owns it.

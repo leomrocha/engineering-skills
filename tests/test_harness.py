@@ -46,6 +46,51 @@ class Work(unittest.TestCase):
         )
         return json.loads(proc.stderr if expected == 2 else proc.stdout)
 
+    def test_plan_input_paths_and_no_effects(self):
+        from test_planning import pump
+
+        request = pump()
+        path = self.project / "pump case.json"
+        path.write_text(json.dumps(request))
+        baseline = self.cli("inspect")
+        with self.store.transaction() as state:
+            before = digest(state)
+
+        def hook(prompt):
+            return self.cli(
+                "hook", data=dict(hook_event_name="UserPromptSubmit", prompt=prompt)
+            )
+
+        expected = self.cli("plan", data=request)
+        self.assertEqual(self.cli("plan", data={"case": path.name}), expected)
+        self.assertEqual(self.cli("plan", path.name), expected)
+        self.assertEqual(
+            json.loads(hook("/eng_sk_plan " + path.name)["reason"]), expected
+        )
+        self.assertEqual(
+            json.loads(hook("/eng_sk_plan " + json.dumps(request))["reason"]), expected
+        )
+        self.assertEqual(
+            json.loads(hook("/eng_sk_plan {")["reason"])["status"], "BLOCKED"
+        )
+        self.assertEqual(
+            json.loads(hook("/eng_sk_plan ../escaped.json")["reason"])["status"],
+            "BLOCKED",
+        )
+        self.assertIn("unknown control", hook("/eng_sk_planner " + path.name)["reason"])
+        self.assertEqual(hook("Example: `/eng_sk_plan pump.json`"), {})
+        free_text = hook("/eng_sk_plan compare the pump methods")
+        guidance = free_text["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Retrieve applicable project procedures", guidance)
+        self.assertIn("which decision the result must support", guidance)
+        request.pop("decision")
+        self.assertEqual(
+            self.cli("plan", data=request, expected=2)["reason"], "missing decision"
+        )
+        self.assertEqual(self.cli("inspect"), baseline)
+        with self.store.transaction() as state:
+            self.assertEqual(digest(state), before)
+
     def test_controls(self):
         for name, (natural, actions) in policy.ORDERS.items():
             for action in actions:

@@ -1,0 +1,663 @@
+"""Build decision routes from supplied evidence and procedure contracts."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+from .state import digest, require, text
+
+VERSION = 1
+COMMAND = "/eng_sk_plan"
+REQUIRED = "project request_id revision purpose decision intended_result stop_condition"
+STAGE_TEXT = "id method output protocol approval_rule failure_action stop_condition"
+ROUTE_TEXT = "id kind scope outcome rationale first_useful_output stop_condition"
+KINDS = {
+    "reuse",
+    "concept_comparison",
+    "local_check",
+    "direct_detail",
+    "records_check",
+    "test_proposal",
+    "procedure",
+}
+
+
+def identifiers(values):
+    require(type(values) is list, "expected an array of identifiers")
+    result = [text(value) for value in values]
+    require(len(set(result)) == len(result), "duplicate identifier")
+    return result
+
+
+def records(values):
+    require(
+        type(values) is list and all(type(value) is dict for value in values),
+        "expected an array of records",
+    )
+    result = {}
+    for value in values:
+        key = text(value["id"])
+        require(key not in result, f"duplicate identifier {key}")
+        result[key] = value
+    return result
+
+
+def positive(value):
+    require(type(value) is int and value > 0, "expected a positive integer revision")
+    return value
+
+
+def stage_graph(stages, targets):
+    """Trace all dependencies from the requested outputs in dependency order."""
+    ordered, visiting = {}, set()
+
+    def visit(ident):
+        require(ident in stages, f"missing stage {ident}")
+        require(ident not in visiting, f"stage dependency cycle at {ident}")
+        if ident in ordered:
+            return
+        visiting.add(ident)
+        for previous in stages[ident]["prerequisites"]:
+            visit(previous)
+        visiting.remove(ident)
+        ordered[ident] = stages[ident]
+
+    for target in targets:
+        visit(target)
+    return ordered
+
+
+def purpose_applies(record, purpose, default):
+    return record.get("purpose", default) == purpose or purpose in record.get(
+        "supported_purposes", []
+    )
+
+
+def evidence_current(pin, request, scope, original_purpose):
+    return (
+        pin is not None
+        and pin.get("applicable") is True
+        and pin.get("artifact_revision", request["revision"]) == request["revision"]
+        and pin.get("scope", scope) == scope
+        and purpose_applies(pin, request["purpose"], original_purpose)
+    )
+
+
+def stage_record(raw, request):
+    stage = dict(raw)
+    for field in STAGE_TEXT.split():
+        text(stage[field])
+    for field in ("prerequisites", "required_observations", "reviewer_roles"):
+        stage[field] = identifiers(stage.get(field, []))
+    require(
+        stage.get("artifact_revision", request["revision"]) == request["revision"],
+        f"stage {stage['id']} uses an incompatible artifact revision",
+    )
+    stage["artifact_revision"] = request["revision"]
+    return stage
+
+
+def bind_versions(known, incoming):
+    for name, revision in incoming.items():
+        text(name)
+        text(revision)
+        require(
+            known.get(name, revision) == revision, f"incompatible revision for {name}"
+        )
+        known[name] = revision
+
+
+def require_review(stages, targets, route, request):
+    policy = request.get("review")
+    if route["outcome"] != request["intended_result"] or not policy:
+        return targets
+    ident = text(policy["id"])
+    roles = identifiers(policy["reviewer_roles"])
+    require(roles, "review requires named reviewer roles")
+    existing = stages.get(ident)
+    prerequisites = existing["prerequisites"] if existing else targets[-1:]
+    review = stage_record(
+        dict(
+            id=ident,
+            method=policy["method"],
+            prerequisites=prerequisites,
+            output=route["outcome"],
+            protocol=policy["protocol"],
+            reviewer_roles=roles,
+            approval_rule=policy["approval_rule"],
+            failure_action=policy["failure_action"],
+            stop_condition=request["stop_condition"],
+            required_observations=policy.get("required_observations", []),
+        ),
+        request,
+    )
+    if existing is not None:
+        require(
+            targets[-1] == ident
+            and all(existing[key] == value for key, value in review.items())
+            and any(stages[key]["output"] == route["outcome"] for key in prerequisites),
+            "route review does not satisfy the requested review policy",
+        )
+        return targets
+    stages[ident] = review
+    return [*targets[:-1], ident]
+
+
+def route_record(raw, request, evidence, common, mandatory, *, original_purpose=None):
+    route = dict(raw)
+    if original_purpose is None:
+        original_purpose = request["purpose"]
+    for field in ROUTE_TEXT.split():
+        text(route[field])
+    require(route["kind"] in KINDS, f"unknown route kind {route['kind']}")
+    require(
+        route["stop_condition"] == request["stop_condition"]
+        or route["kind"] == "test_proposal",
+        "route has a different stopping condition",
+    )
+    require(
+        route["outcome"] == request["intended_result"]
+        or route["kind"] == "test_proposal",
+        "route does not deliver the intended result",
+    )
+    require(
+        route["kind"] != "test_proposal"
+        or route["outcome"] != request["intended_result"],
+        "a test proposal must declare its separate outcome",
+    )
+    require(
+        route.get("artifact_revision", request["revision"]) == request["revision"],
+        "route uses an incompatible artifact revision",
+    )
+    require(
+        route.get("purpose", request["purpose"]) == request["purpose"],
+        "route serves a different purpose",
+    )
+    require(route.get("applicable", True) is True, "procedure is inapplicable")
+    if request.get("required_route_kind"):
+        require(
+            route["kind"] == request["required_route_kind"],
+            "route uses a different method",
+        )
+    expected = request.get("conditions", {})
+    require(
+        all(
+            expected.get(key) == value
+            for key, value in route.get("conditions", {}).items()
+        ),
+        "route operating conditions differ",
+    )
+    own = records(route["stages"])
+    require(not own.keys() & common.keys(), "route replaces a shared stage")
+    stages = {
+        key: stage_record(value, request) for key, value in (common | own).items()
+    }
+    targets = identifiers(route["targets"])
+    require(targets, "route needs a target stage")
+    require(
+        stages.get(targets[-1], {}).get("output") == route["outcome"],
+        "target stage output differs from route outcome",
+    )
+    stage_graph(stages, own)
+    original_target = targets[-1]
+    targets = require_review(stages, targets, route, request)
+    traced = stage_graph(stages, targets)
+    primary = stage_graph(stages, targets[-1:])
+    required = mandatory if route["kind"] != "test_proposal" else set()
+    require(
+        required <= primary.keys(),
+        "route omits mandatory stages: " + ", ".join(sorted(required - primary.keys())),
+    )
+    if request.get("required_method"):
+        require(
+            any(
+                stage["method"] == request["required_method"]
+                for stage in traced.values()
+            ),
+            "route omits the requested method",
+        )
+    versions = dict(route.get("input_versions", {}))
+    for stage in traced.values():
+        require(
+            purpose_applies(stage, request["purpose"], request["purpose"]),
+            f"stage {stage['id']} serves a different purpose",
+        )
+        bind_versions(versions, stage.get("input_versions", {}))
+    current = request.get("input_versions", {})
+    require(
+        all(current.get(pin, version) == version for pin, version in versions.items()),
+        "route has stale input revisions",
+    )
+    order = route.get("order")
+    if order is not None:
+        order = identifiers(order)
+        if targets[-1] != original_target and targets[-1] not in order:
+            order.append(targets[-1])
+        require(
+            set(order) == traced.keys(), "stage order must include the complete route"
+        )
+        preceding = set()
+        for key in order:
+            require(
+                set(traced[key]["prerequisites"]) <= preceding,
+                f"stage {key} must follow its prerequisites",
+            )
+            preceding.add(key)
+        traced = {key: traced[key] for key in order}
+    pins = sorted(
+        set(identifiers(route.get("source_refs", [])))
+        | {pin for stage in traced.values() for pin in stage["required_observations"]}
+    )
+    missing = [
+        key
+        for key in pins
+        if not evidence_current(
+            evidence.get(key), request, route["scope"], original_purpose
+        )
+    ]
+    require(not missing, "missing or inapplicable evidence: " + ", ".join(missing))
+    cost = route.get("cost")
+    if cost is not None:
+        require(
+            type(cost) is dict
+            and type(cost["amount"]) in (int, float)
+            and 0 <= cost["amount"] < float("inf"),
+            "invalid cost amount",
+        )
+        for field in ("unit", "basis", "source"):
+            text(cost[field])
+        require(cost["source"] in pins, "cost needs an applicable source reference")
+        cost_source = evidence[cost["source"]]
+        require(
+            purpose_applies(cost, request["purpose"], original_purpose)
+            and cost_source.get("basis", cost["basis"]) == cost["basis"],
+            "cost basis does not apply to the requested purpose",
+        )
+    route.update(
+        targets=targets,
+        revision=positive(route.get("revision", 1)),
+        artifact_revision=request["revision"],
+        purpose=request["purpose"],
+        source_refs=pins,
+        input_versions=versions,
+        declared_omissions=identifiers(route.get("declared_omissions", [])),
+        stages=list(traced.values()),
+        cost=cost,
+        uncertainty=route.get("uncertainty"),
+        rework_risk=route.get("rework_risk"),
+    )
+    route["digest"] = digest(route)
+    return route
+
+
+def revise(edit, available, raw_routes, request, evidence, common, mandatory):
+    key = text(edit["route_id"])
+    original = available[key]
+    require(original["revision"] == edit["previous_revision"], "stale route revision")
+    require(
+        not edit.keys()
+        - {"route_id", "previous_revision", "merge", "omit", "order", "purpose"},
+        "unknown route edit field",
+    )
+    parent = deepcopy(raw_routes[key])
+    parent["revision"] = original["revision"] + 1
+    stages = records(parent["stages"])
+    for other in identifiers(edit.get("merge", [])):
+        require(other != key, "cannot merge a route with itself")
+        require(other in available, f"merge route {other} is unavailable")
+        candidate = available[other]
+        versions = dict(parent.get("input_versions", {}))
+        bind_versions(versions, candidate["input_versions"])
+        parent["input_versions"] = versions
+        for field in (
+            "scope",
+            "outcome",
+            "artifact_revision",
+            "purpose",
+            "stop_condition",
+        ):
+            require(
+                original[field] == candidate[field], f"merge has incompatible {field}"
+            )
+        for ident, stage in records(raw_routes[other]["stages"]).items():
+            require(
+                ident not in stages or stages[ident] == stage,
+                f"merge has incompatible stage {ident}",
+            )
+            stages[ident] = stage
+        parent["targets"] = list(
+            dict.fromkeys([*parent["targets"], *raw_routes[other]["targets"]])
+        )
+        for field in ("source_refs", "declared_omissions"):
+            parent[field] = sorted(set(parent.get(field, [])) | set(candidate[field]))
+        parent["cost"] = None
+    omitted = identifiers(edit.get("omit", []))
+    for ident in omitted:
+        require(
+            ident in stages and ident not in mandatory, f"cannot omit stage {ident}"
+        )
+        require(ident != parent["targets"][-1], f"cannot omit outcome stage {ident}")
+        del stages[ident]
+    parent["targets"] = [ident for ident in parent["targets"] if ident not in omitted]
+    if "order" in parent:
+        parent["order"] = [ident for ident in parent["order"] if ident not in omitted]
+    parent["declared_omissions"] = sorted(
+        set(parent.get("declared_omissions", [])) | set(omitted)
+    )
+    parent["stages"] = list(stages.values())
+    if "order" in edit:
+        parent["order"] = edit["order"]
+    original_purpose = request["purpose"]
+    if "purpose" in edit:
+        purpose = text(edit["purpose"])
+        require(
+            purpose == request["purpose"]
+            or all(
+                purpose in raw_routes[name].get("supported_purposes", [])
+                for name in [key, *edit.get("merge", [])]
+            ),
+            "source procedures do not establish applicability for the changed purpose",
+        )
+        request = dict(request, purpose=purpose)
+        parent["purpose"] = purpose
+    return route_record(
+        parent, request, evidence, common, mandatory, original_purpose=original_purpose
+    )
+
+
+def procedure_routes(request, evidence):
+    """Trace project procedure contracts backwards from each available deliverable."""
+    procedures = records(request.get("procedures", []))
+    for ident, pin in evidence.items():
+        if "procedure" in pin:
+            procedure = dict(pin["procedure"])
+            key = text(procedure.setdefault("id", ident))
+            require(key not in procedures, f"duplicate procedure {key}")
+            procedure["source_refs"] = list(
+                dict.fromkeys([ident, *procedure.get("source_refs", [])])
+            )
+            procedures[key] = procedure
+
+    stages, unavailable = {}, []
+    for ident, procedure in procedures.items():
+        refs = identifiers(procedure.get("source_refs", []))
+        if not refs:
+            unavailable.append(
+                dict(
+                    id=ident,
+                    prerequisite="Procedure needs an applicable source reference.",
+                )
+            )
+            continue
+        if procedure.get("purpose", request["purpose"]) != request["purpose"]:
+            continue
+        row = dict(procedure)
+        row["method"] = procedure.get("method", procedure.get("title", ident))
+        row["required_observations"] = list(
+            dict.fromkeys(
+                [
+                    *refs,
+                    *procedure.get("required_observations", []),
+                ]
+            )
+        )
+        try:
+            stages[ident] = stage_record(row, request)
+        except (ValueError, KeyError, TypeError) as error:
+            unavailable.append(dict(id=ident, prerequisite=str(error)))
+
+    routes = []
+    for ident, stage in stages.items():
+        procedure = procedures[ident]
+        kind = procedure.get("route_kind", "procedure")
+        outcome = stage["output"]
+        final = outcome == request["intended_result"]
+        if not final and kind != "test_proposal":
+            continue
+        try:
+            trace = stage_graph(stages, [ident])
+            for step in trace.values():
+                source = procedures[step["id"]]
+                require(
+                    source["scope"] == procedure["scope"],
+                    f"procedure {step['id']} serves a different scope",
+                )
+                require(
+                    source.get("applicable", True) is True,
+                    f"procedure {step['id']} is inapplicable",
+                )
+                require(
+                    all(
+                        request.get("conditions", {}).get(key) == value
+                        for key, value in source.get("conditions", {}).items()
+                    ),
+                    f"procedure {step['id']} uses different operating conditions",
+                )
+            stage_list = list(trace.values())
+            routes.append(
+                dict(
+                    id=ident,
+                    kind=kind,
+                    scope=text(procedure["scope"]),
+                    outcome=outcome,
+                    rationale=procedure.get(
+                        "rationale", f"Use the {stage['method']} procedure."
+                    ),
+                    first_useful_output=stage_list[0]["output"],
+                    stop_condition=procedure.get(
+                        "route_stop_condition", request["stop_condition"]
+                    ),
+                    stages=stage_list,
+                    targets=[ident],
+                    uncertainty=procedure.get("uncertainty"),
+                    rework_risk=procedure.get("rework_risk"),
+                    cost=procedure.get("cost"),
+                    conditions=procedure.get("conditions", {}),
+                    declared_omissions=procedure.get("declared_omissions", []),
+                )
+            )
+        except (ValueError, KeyError, TypeError) as error:
+            unavailable.append(dict(id=ident, prerequisite=str(error)))
+    return routes, unavailable
+
+
+def compare(request, alternatives):
+    groups = {}
+    for route in alternatives:
+        key = (route["purpose"], route["scope"], route["outcome"])
+        groups.setdefault(key, []).append(route)
+    comparisons = []
+    for (purpose, scope, outcome), routes in groups.items():
+        bases = {
+            (row["cost"]["unit"], row["cost"]["basis"]) for row in routes if row["cost"]
+        }
+        comparable_cost = len(bases) == 1 and all(
+            row["cost"] is not None for row in routes
+        )
+        comparisons.append(
+            dict(
+                decision=request["decision"],
+                purpose=purpose,
+                scope=scope,
+                outcome=outcome,
+                alternatives=[row["id"] for row in routes],
+                comparable_cost=comparable_cost,
+            )
+        )
+    applicable = [row for row in alternatives if row["purpose"] == request["purpose"]]
+    primary = [
+        row for row in applicable if row["outcome"] == request["intended_result"]
+    ]
+    primary_groups = [
+        group
+        for group in comparisons
+        if group["purpose"] == request["purpose"]
+        and group["outcome"] == request["intended_result"]
+    ]
+    selected = None
+    if len(primary) == 1 or (not primary and len(applicable) == 1):
+        selected = (primary or applicable)[0]
+        reason = "Only one applicable route for this outcome."
+        condition = (
+            "Another procedure supplies the same outcome with applicable evidence."
+        )
+    elif (
+        len(primary) > 1
+        and "lower_cost" in request.get("criteria", [])
+        and len(primary_groups) == 1
+    ):
+        if primary_groups[0]["comparable_cost"]:
+            ranked = sorted(primary, key=lambda row: row["cost"]["amount"])
+            if ranked[0]["cost"]["amount"] < ranked[1]["cost"]["amount"]:
+                selected = ranked[0]
+                reason = "Lowest cost on the project's comparison basis."
+                condition = "A cost observation or the comparison basis changes."
+    recommendation = (
+        dict(route_id=selected["id"], reason=reason, change_condition=condition)
+        if selected
+        else dict(
+            route_id=None, reason="Project decision or comparable evidence required."
+        )
+    )
+    return comparisons, recommendation
+
+
+def plan(request):
+    """Return a versioned proposal from the request. Perform no downstream work."""
+    require(
+        type(request) is dict
+        and type(request.get("version")) is int
+        and request["version"] == VERSION,
+        "expected planning request version 1",
+    )
+    for field in REQUIRED.split():
+        require(field in request, f"missing {field}")
+        text(request[field])
+    request = deepcopy(request)
+    criteria = identifiers(request.get("criteria", []))
+    evidence = records(request.get("evidence", []))
+    for pin in evidence.values():
+        require(
+            type(pin.get("revision")) in (str, int) or pin.get("sha256"),
+            f"evidence {pin['id']} requires a revision or digest",
+        )
+    common = records(request.get("shared_stages", []))
+    mandatory = set(identifiers(request.get("mandatory_stages", [])))
+    raw = records(request.get("routes", []))
+    generated, unavailable = procedure_routes(request, evidence)
+    for proposal in generated:
+        raw.setdefault(proposal["id"], proposal)
+    available = {}
+    for key, candidate in raw.items():
+        try:
+            available[key] = route_record(
+                candidate, request, evidence, common, mandatory
+            )
+        except (ValueError, KeyError, TypeError) as error:
+            unavailable.append(dict(id=key, prerequisite=str(error)))
+    conflict = None
+    prior_route = None
+    if "edit" in request:
+        try:
+            revised = revise(
+                request["edit"], available, raw, request, evidence, common, mandatory
+            )
+            prior_route = available[revised["id"]]
+            available[revised["id"]] = revised
+        except (ValueError, KeyError, TypeError) as error:
+            conflict = str(error)
+    alternatives, seen = [], set()
+    for route in available.values():
+        key = digest(
+            {
+                k: route[k]
+                for k in (
+                    "scope",
+                    "outcome",
+                    "stages",
+                    "source_refs",
+                    "stop_condition",
+                    "declared_omissions",
+                    "cost",
+                    "uncertainty",
+                    "rework_risk",
+                    "purpose",
+                )
+            }
+        )
+        if key in seen and route["id"] != request.get("edit", {}).get("route_id"):
+            continue
+        seen.add(key)
+        alternatives.append(route)
+    groups, recommendation = compare(request, alternatives)
+    proposal = (
+        None
+        if alternatives
+        else dict(
+            status="proposal",
+            method=request.get(
+                "proposed_method",
+                "Establish the missing observations and review a method for the requested decision.",
+            ),
+            stop_condition=request["stop_condition"],
+        )
+    )
+    result = dict(
+        version=VERSION,
+        request=request,
+        alternatives=alternatives,
+        comparison_groups=groups,
+        criteria=criteria,
+        recommendation=recommendation,
+        unavailable=unavailable,
+        revision_conflict=conflict,
+        prior_route=prior_route,
+        proposed_method=proposal,
+        source_guidance=[
+            dict(
+                id="R-SEH-NTRS-DECISION-CRITERIA",
+                revision=1,
+                snapshot="nasa-sections-02",
+                scope="Decision criteria guidance",
+                locator="§6.8.1.2.1, p. 197",
+            )
+        ],
+    )
+    if "architect" in request.get("roles", []):
+        result["source_guidance"].append(
+            dict(
+                id="R-ARCH-WBDG-HANDOFF",
+                revision=1,
+                snapshot="building-program-01",
+                scope="Building program release for design",
+            )
+        )
+    return dict(result, digest=digest(result))
+
+
+def case_request(project, value):
+    """Load a portable project case reference or accept an inline request."""
+    if type(value) is dict and value.keys() == {"case"}:
+        value = value["case"]
+    if type(value) is str:
+        relative = Path(text(value))
+        path = (project / relative).resolve()
+        require(
+            not relative.is_absolute()
+            and path.is_relative_to(project)
+            and path.suffix == ".json"
+            and path.is_file(),
+            "invalid project case reference",
+        )
+        return json.loads(path.read_bytes())
+    return value
+
+
+def prompt_argument(prompt):
+    """Return the exact planning command's argument. Other text stays in normal routing."""
+    parts = prompt.split(maxsplit=1)
+    if not parts or parts[0] != COMMAND or not prompt.startswith(COMMAND):
+        return None
+    require(len(parts) == 2, "supply a planning request or project case reference")
+    raw = parts[1].strip()
+    return json.loads(raw) if raw.startswith("{") else raw

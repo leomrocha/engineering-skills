@@ -1,0 +1,123 @@
+{
+  "id": "engineering-plan",
+  "version": 1,
+  "entry": "eng_sk plan",
+  "prompt": "/eng_sk_plan",
+  "request": {
+    "required": [
+      "version",
+      "project",
+      "request_id",
+      "revision",
+      "purpose",
+      "decision",
+      "intended_result",
+      "stop_condition"
+    ],
+    "optional": [
+      "owner",
+      "subject",
+      "stakeholder",
+      "stage",
+      "roles",
+      "conditions",
+      "constraints",
+      "criteria",
+      "prior_choices",
+      "evidence",
+      "procedures",
+      "review",
+      "input_versions",
+      "shared_stages",
+      "mandatory_stages",
+      "routes",
+      "required_route_kind",
+      "required_method",
+      "proposed_method",
+      "edit"
+    ],
+    "revision": "Exact artifact revision as a string.",
+    "evidence": "Records with id, applicable and revision or sha256. Optional scope and artifact_revision limit use. Retain the source locator with the pin.",
+    "edit": "route_id and previous_revision with optional merge, omit, order or purpose."
+  },
+  "procedure": {
+    "source": "Supply as a request procedure with source_refs, or as the procedure field of an evidence record.",
+    "record": "Use the stage fields plus scope, title or method, and optional route_kind, purpose, rationale, cost, uncertainty and rework_risk. The planner uses output to find target procedures and follows prerequisites by procedure ID.",
+    "review": "An optional project review provides id, method, protocol, reviewer_roles, approval_rule, failure_action and optional required_observations. The planner adds it after each procedure that reaches the requested outcome."
+  },
+  "route": {
+    "required": [
+      "id",
+      "kind",
+      "scope",
+      "outcome",
+      "rationale",
+      "first_useful_output",
+      "stop_condition",
+      "stages",
+      "targets"
+    ],
+    "optional": [
+      "revision",
+      "artifact_revision",
+      "purpose",
+      "supported_purposes",
+      "conditions",
+      "source_refs",
+      "input_versions",
+      "declared_omissions",
+      "uncertainty",
+      "rework_risk",
+      "cost",
+      "order",
+      "applicable"
+    ],
+    "kinds": [
+      "reuse",
+      "concept_comparison",
+      "local_check",
+      "direct_detail",
+      "records_check",
+      "test_proposal",
+      "procedure"
+    ],
+    "targets": "Stage IDs for the deliverables. The last target must produce the route outcome.",
+    "cost": "Null or amount, unit, basis and source. The source must reference applicable evidence."
+  },
+  "stage": {
+    "required": [
+      "id",
+      "method",
+      "output",
+      "protocol",
+      "approval_rule",
+      "failure_action",
+      "stop_condition"
+    ],
+    "optional": [
+      "artifact_revision",
+      "input_versions",
+      "prerequisites",
+      "required_observations",
+      "reviewer_roles"
+    ],
+    "references": "Prerequisites reference stage IDs. Required observations reference evidence IDs. Reviewer roles describe the project approval rule."
+  },
+  "response": {
+    "fields": [
+      "version",
+      "request",
+      "alternatives",
+      "comparison_groups",
+      "criteria",
+      "recommendation",
+      "unavailable",
+      "revision_conflict",
+      "prior_route",
+      "proposed_method",
+      "source_guidance",
+      "digest"
+    ],
+    "authority": "A proposal grants no approval or execution authority."
+  }
+}

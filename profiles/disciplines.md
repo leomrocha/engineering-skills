@@ -2,6 +2,8 @@
 
 Each profile selects a specialty from the question under discussion. Each row describes a proposed skill, the evidence it takes, the result it produces and a check on that result. The discipline owns the interpretation. For example, a simulation expert can supply a load history and a CAD expert can supply the geometry revision, while the mechanical engineer explains what those results imply for the machine.
 
+For a requested route comparison, use [Engineering Discussion](../skills/engineering-discussion/SKILL.md) with the current artifact revision and required decision. The discipline owns the operating conditions, criteria and required reviewers. In building concept work, record the architect and occupants' same-revision approval in the general-model review stage. In controller work, separate a compatibility finding from a proposed test.
+
 ## 1. Mechanical engineer
 
 For an intermittent conveyor stop, compare shaft, pulley and belt motion against the drive event. If the shaft and pulley turn while the belt stops, investigate slip first. Obtain synchronized speed, load and trip records before recommending a motor change.

@@ -2,6 +2,8 @@
 
 These profiles specify the specialist decisions, skill inputs, handoffs and checks for the engineering skillset. The CAD links identify existing repository procedures. Simulation operations and review cases below describe proposed capabilities and qualification cases.
 
+For a requested route comparison, use [Engineering Discussion](../skills/engineering-discussion/SKILL.md) and supply the source revisions and applicability conditions for each specialist method. For an installed fit, section and solid comparisons share a scope only when each source establishes the complete limiting boundary at the named pose.
+
 ## CAD expert
 
 Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.

@@ -27,6 +27,12 @@ The launcher stores versioned project state under the user’s `XDG_STATE_HOME/e
 | `/eng_sk_providers`, `/eng_sk_services`, `/eng_sk_models` | `LLM PROVIDERS`, `LLM SERVICES`, `LLM MODELS` | Append `list`, `add`, `enable ID` or `disable ID`. Natural forms include `LLM ADD PROVIDER`, `LLM ENABLE SERVICE ID` and `LLM DISABLE MODEL ID`. |
 | `/eng_sk_refresh`, `/eng_sk_routing`, `/eng_sk_usage` | `LLM REFRESH`, `LLM ROUTING`, `LLM USAGE` | Recheck availability, explain exclusions or inspect attempts and cost by task. |
 
+## Compare engineering procedures
+
+Send a version 1 [planning request](../contracts/engineering-plan.json) to `eng_sk plan` on standard input. Pass a project-relative JSON file as a positional argument to read an existing case. Use `/eng_sk_plan CASE.json` or `/eng_sk_plan JSON` in the project prompt hook. The installed wrapper accepts `eng_sk /eng_sk_plan` on standard input and `eng_sk /eng_sk_plan CASE.json`.
+
+Supply procedure contracts with outputs and prerequisites. The planner builds candidate routes by tracing backward from the requested output. A project review record adds the same required approval to each route for that output. For a free-text `/eng_sk_plan` prompt, use Engineering Discussion to identify the decision and evidence before calling the canonical planner. A report section with `kind: planning` accepts the same request under `data`. The output groups options by decision, scope and outcome. Each option records its method, protocol, evidence, approval rule, omitted work and stop condition. The planner records a cost only when the project supplies the amount, unit, comparison basis and applicable source. It proposes a revised route under the same ID when the edited stages meet the goal and prerequisites.
+
 ## Register a project procedure
 
 An operator selects a Python helper and its direct dependencies in the project. The helper takes one JSON input file and prints one JSON object. The following fixture assumes `measure.py` returns the input length in the `result` field. The operator supplies the source, checks and regression observations. The worker requires Linux Landlock, `setpriv` and `libseccomp.so.2`. It receives read access to the staged files, Python libraries and system libraries, no project writes and no sockets. Use reviewed code only.

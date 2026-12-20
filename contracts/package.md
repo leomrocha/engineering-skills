@@ -10,6 +10,8 @@ The package root contains engineering-package.json. Use Python 3.9 or later for 
 
 The Engineering operation launcher supports optional scoped method retrieval in version 0.5.25. The package exports the existing `hook`, `prepare`, `execute` and procedure inspection entry points with the fields documented in [Engineering operation launcher](../docs/harness.md). The catalogue exports bounded continuation using `page.next_offset` and `page.snapshot`. Legacy clients can still request literal substring search.
 
+Version 0.5.26 exports the [engineering planning contract](engineering-plan.json) through `eng_sk plan` and the exact `/eng_sk_plan` prompt command. Both accept the same project case. The planning report uses the same canonical decision, options, source pins, stages and recommendation. The planning command proposes work and carries no execution authority.
+
 The project README and source profile citations use the sibling checkout layout for browsing. Runtime component and operation lookup uses the manifest and the selected local bindings.
 
 ### Review a selection or handoff

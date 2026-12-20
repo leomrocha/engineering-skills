@@ -94,16 +94,20 @@ def changes(home, project, source, stamp):
     command = shlex.join(launcher())
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
+    old_script = 'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\n'
     script = (
-        'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\nexec '
-        + command
-        + ' "$@"\n'
+        'case "${1-}" in\n'
+        '    /eng_sk_plan) shift; set -- plan "$@" ;;\n'
+        '    /eng_sk_*) set -- control "$*" ;;\n'
+        "esac\n"
     )
+    previous = MARK + (old_script + "exec " + command + ' "$@"\n').encode()
+    current = MARK + (script + "exec " + command + ' "$@"\n').encode()
     require(
-        before is None or before == MARK + script.encode(),
+        before is None or before in (previous, current),
         "unmanaged eng_sk executable",
     )
-    yield binary, MARK + script.encode(), 0o700
+    yield binary, current, 0o700
     if project:
         require(
             project.is_dir() and project.resolve() == project, "choose a direct project"
