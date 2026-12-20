@@ -2548,6 +2548,7 @@
     "tests/test_search_index.py",
     "tests/test_discovery.py",
     "tests/test_extract.py",
+    "tests/test_extract_inventory.py",
     "tests/fixtures/extract_fixture.html",
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py"

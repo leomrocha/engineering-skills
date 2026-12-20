@@ -1,4 +1,4 @@
-"""Section "Creating a knowledge base" of skills/knowledge-curation/SKILL.md: the 10 items, the 3 JSON examples with
+"""Section "Creating a knowledge base" of skills/knowledge-curation/SKILL.md: the 11 items, the 3 JSON examples with
 the readers of the code, a local file as a source, the licence sentence, the licence condition of the section
 "Observe an existing source in place", and the file list of kb/ONTOLOGY.md. Section "Build inputs", item 1: the
 suffixes and classes of kb/extract.py, the rule that Docling reads no structured source and the row locator of a
@@ -58,13 +58,13 @@ class CreatingKnowledgeBaseSectionTests(unittest.TestCase):
         self.text = SKILL.read_text(encoding='utf-8')
         self.items = items(self.text)
 
-    def test_section_stands_before_the_build_section_with_10_items(self):
+    def test_section_stands_before_the_build_section_with_11_items(self):
         lines = self.text.splitlines()
         self.assertEqual(lines.count(HEADING), 1)
         self.assertLess(lines.index(HEADING), lines.index('## Building an ontology'))
         numbers = [int(m.group(1)) for line in section(self.text, HEADING)
                    for m in [re.match(r'(\d+)\. \*\*', line)] if m]
-        self.assertEqual(numbers, list(range(1, 11)))
+        self.assertEqual(numbers, list(range(1, 12)))
         joined = '\n'.join(self.items.values())
         for text in ('kb.json', 'checks.json', 'sources.jsonl', 'kb/acquire.py', 'domains.json', '--licence',
                      'local file: ', 'Building an ontology'):
