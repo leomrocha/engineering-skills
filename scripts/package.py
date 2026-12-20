@@ -138,6 +138,11 @@ def route(m, role, mode):
         raise ValueError(f"unknown profile {role}")
     profile = resolve(m, role, None, include_procedure=False)
     result = {'role': role, 'mode': mode, 'profile': profile['content']}
+    if role == 'software-engineer':
+        if mode == 'wait':
+            result['profile'] = profile['content'].splitlines()[0]
+        else:
+            result['specialist'] = resolve(m, 'software-engineering', None)
     if mode == 'discussion':
         entry = next((e for e in m['components'] if e['kind'] == 'skill'
                       and e['path'] == m['profile_procedure']), None)
@@ -365,7 +370,10 @@ def main():
             from harness.operations import route as project_route
             from harness.state import Store
 
-            result = project_route(args.role, args.mode, store=Store())['route']
+            selection = project_route(args.role, args.mode, store=Store())
+            result = selection['route']
+            if 'specialist' in result:
+                result['skill_digests'] = selection['skill_digests']
         elif args.action == 'location':
             path, _ = mapping(args.config, args.group, args.id)
             result = {'id':args.id, 'path':str(path)}

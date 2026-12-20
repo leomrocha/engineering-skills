@@ -351,3 +351,23 @@ db.close()
         entry['heading'] = 'Missing section'
         save(path,self.manifest)
         invoke(self.install,self.work,'resolve',entry['id'],error='expected one heading')
+
+    def test_software_engineer_profile_route_and_catalogue_row(self):
+        result = invoke(self.install, self.work, 'route', 'software-engineer')
+        self.assertEqual((result['role'], result['mode']), ('software-engineer', 'wait'))
+        self.assertEqual(result['profile'].splitlines()[0], '## 8. Software engineer')
+        self.assertNotIn('specialist', result)
+        from harness.state import digest
+        for mode in ('discussion','local-retrieval'):
+            active = invoke(self.install, self.work, 'route', 'software-engineer', '--mode', mode)
+            self.assertEqual(active['specialist']['id'], 'software-engineering')
+            self.assertEqual(active['skill_digests']['software-engineering'], digest(active['specialist']['content']))
+        self.assertEqual(result['profile'].count('\n## '), 0)
+        catalogue = (self.install / 'profiles/README.md').read_text()
+        rows = re.findall(r'^\| (\d+) \| \[', catalogue, re.M)
+        self.assertEqual(rows, [str(n) for n in range(1, 14)])
+        self.assertIn('| 13 | [Software engineer](disciplines.md) |', catalogue)
+        profiles = [e for e in self.manifest['components'] if e['kind'] == 'profile']
+        self.assertEqual(len(profiles), 13)
+        for name in ('README.md', 'docs/index.md'):
+            self.assertIn('[13-profile catalogue]', (ROOT / name).read_text())

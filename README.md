@@ -41,7 +41,7 @@ Replace `.claude/skills` with the skill directory of the selected agent. `PACKAG
 
 ## Profiles
 
-Choose a role from the [12-profile catalogue](profiles/README.md).
+Choose a role from the [13-profile catalogue](profiles/README.md).
 
 1. **Load a role.** “Load the mechanical engineer profile and wait.”
 2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
@@ -61,6 +61,7 @@ For direct profile routing from the repository root, use `uv run python -B scrip
 
 8. [Engineering controlled language](skills/engineering-controlled-language/SKILL.md) reviews authored English, runs located checks and inventories release review. See the [controlled-language operator guide](docs/controlled-language.md).
 9. [Engineering router](skills/engineering-router/SKILL.md) loads before the other skills of the package and selects them for the request.
+10. [Software engineering](skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
 
 The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 

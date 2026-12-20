@@ -141,3 +141,27 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 | Quality control and commissioning | Inspection requirements, tolerances, commissioning sequence and records | Define inspections before work is concealed, test ownership and evidence for handover. Check that each test can be performed at its assigned stage. |
 
 **Handoff example.** Before closing a service shaft, coordinate support inspection, service testing, access-panel dimensions and the evidence required by the design disciplines. Return the inspection location and drawing revision with each result.
+
+## 8. Software engineer
+
+For a change to a function signature, record the repository and the commit. List each use of the changed name as a possible dependent. Confirm each use in its file before reporting an effect. Keep an observed test run as a separate record that names the tests that ran.
+
+Apply the [engineering discussion procedure](../skills/engineering-discussion/SKILL.md) with this role.
+
+**Purpose.** Develop software for products, machines, instruments, analyses and operations. Work spans requirements, architecture, interface definition, implementation, verification, release, maintenance and retirement. Relate each software revision to the requirement that it implements, the platform that runs it and the evidence that verifies it.
+
+**Discussion.** Establish what the software must do, on which platform, with which inputs and outputs, and which evidence shows that a revision does it. Identify the repository, the commit and the state of the working tree for each statement about code. Keep four kinds of evidence apart: a read of the file text, the output of a compiler or a type checker, a name match and an observed run. A name match alone supports no claim of a dependency. Present the alternatives that the evidence still supports and identify the observation that can change the recommendation.
+
+| Specialty and skill | Inputs | Output and check |
+|---|---|---|
+| Requirements | Operational need, stakeholder statements, platform, external interfaces and project baseline | Write a software requirement specification. Check that each requirement has a source, an identifier and a verification method. |
+| Architecture and interfaces | Requirements, platform limits, external systems, data formats and timing | Define the components, their responsibilities and the interface control data. Check each interface on both sides for data, units, timing and error behavior. |
+| Implementation and code change | Requirement or change request, repository, commit and coding rules | Produce the code change and the list of possible dependents. Confirm each dependent in its file with path, line and commit. |
+| Verification | Requirements, test specification, test environment and software revision | Specify and run tests, reviews or analyses. Trace each test to its requirement in both directions and record the tests that ran, their result and the revision. |
+| Configuration and maintenance | Configuration items, release records, change requests and problem reports | Identify each software configuration item and its revision. Assess a proposed change against the existing system and its interfacing systems before the release. |
+
+**Handoffs.** Send the electronics engineer and the electrical engineer the interface data: signals, protocols, timing, logic levels, operating states and the software revision. Send the simulation expert the needs of a solver adapter: input and output file formats, command interface and failure cases. Send the independent technical reviewer a review request with the claim, the software revision and the evidence. Identify which values come from an observed run and which come from a document.
+
+**Boundaries.** The electronics engineer owns firmware configuration and embedded control. The software engineer reviews the code of that firmware on request. The simulation expert owns the mapping of study quantities to solver inputs. The owning technical repository owns the code of a solver adapter.
+
+When the active route permits software work, load [Software engineering](../skills/software-engineering/SKILL.md). Each code fact keeps its file path, line and commit.

@@ -24,7 +24,7 @@ Then tell your agent to use those skills.
 
 ## Profiles
 
-Choose a role from the [12-profile catalogue](https://github.com/leomrocha/engineering-skills/blob/master/profiles/README.md).
+Choose a role from the [13-profile catalogue](https://github.com/leomrocha/engineering-skills/blob/master/profiles/README.md).
 
 1. **Load a role.** “Load the mechanical engineer profile and wait.”
 2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
@@ -41,6 +41,7 @@ For direct profile routing from the repository root, use `uv run python -B scrip
 5. [Knowledge search](https://github.com/leomrocha/engineering-skills/blob/master/skills/knowledge-search/SKILL.md) finds versioned procedures and checklists, then evaluates project observations against their source records.
 6. [Knowledge curation](https://github.com/leomrocha/engineering-skills/blob/master/skills/knowledge-curation/SKILL.md) registers approved publisher material and builds and checks candidate snapshots for local use.
 7. [Verified improvement](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md) records project-local decisions, failures and tests in a private logbook.
+8. [Software engineering](https://github.com/leomrocha/engineering-skills/blob/master/skills/software-engineering/SKILL.md) selects software methods from the knowledge base with the software engineer profile and keeps each code fact with its file, line and commit.
 
 The routing patch replay in Verified Improvement requires an original package from before the `route` command existed and a reviewed patch that introduces it.
 

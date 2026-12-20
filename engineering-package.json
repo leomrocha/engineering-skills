@@ -2421,6 +2421,7 @@
     "skills/engineering-controlled-language/check.py",
     "skills/engineering-discussion/SKILL.md",
     "skills/engineering-discussion/references/building-programming.md",
+    "skills/engineering-discussion/references/change-impact.md",
     "skills/engineering-discussion/references/practice.md",
     "skills/engineering-discussion/references/thermal-review.md",
     "skills/engineering-format/SKILL.md",
@@ -2462,6 +2463,7 @@
     "skills/knowledge-search/c4_review.py",
     "skills/knowledge-search/references/systems-review.md",
     "skills/knowledge-search/scripts/bind_runtime.py",
+    "skills/software-engineering/SKILL.md",
     "skills/verified-improvement/SKILL.md",
     "skills/verified-improvement/check.py",
     "skills/verified-improvement/logbook.py",
@@ -2549,6 +2551,7 @@
     "tests/test_discovery.py",
     "tests/test_extract.py",
     "tests/test_extract_inventory.py",
+    "tests/test_software_engineering_skill.py",
     "tests/fixtures/extract_fixture.html",
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py"
@@ -2610,6 +2613,14 @@
       "owner": "engineering-skills",
       "path": "profiles/disciplines.md",
       "heading": "7. Building construction engineer"
+    },
+    {
+      "id": "software-engineer",
+      "name": "Software engineer",
+      "kind": "profile",
+      "owner": "engineering-skills",
+      "path": "profiles/disciplines.md",
+      "heading": "8. Software engineer"
     },
     {
       "id": "cad-expert",
@@ -2742,6 +2753,13 @@
       "kind": "skill",
       "owner": "engineering-skills",
       "path": "skills/engineering-router/SKILL.md"
+    },
+    {
+      "id": "software-engineering",
+      "name": "Software engineering",
+      "kind": "skill",
+      "owner": "engineering-skills",
+      "path": "skills/software-engineering/SKILL.md"
     }
   ],
   "profile_procedure": "skills/engineering-discussion/SKILL.md"

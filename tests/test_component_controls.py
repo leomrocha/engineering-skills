@@ -116,6 +116,34 @@ class ComponentControls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown skills component"):
             control(self.store, "/eng_sk_skills disable missing-skill")
 
+    def test_software_routes_obey_component_access(self):
+        role, skill = "software-engineer", "software-engineering"
+        event = dict(hook_event_name="UserPromptSubmit",prompt="Review software architecture")
+        for enabled in (True,False,True):
+            control(self.store,"/eng_sk_skills " + ("enable " if enabled else "disable ") + skill)
+            wait = operations.route(role,"wait",store=self.store)
+            self.assertNotIn(skill,wait["skill_digests"])
+            self.assertNotIn("load [Software engineering]",wait["route"]["profile"])
+            for mode in ("discussion","local-retrieval"):
+                if enabled:
+                    result = operations.route(role,mode,store=self.store)
+                    specialist = result["route"]["specialist"]
+                    self.assertEqual(specialist["id"],skill)
+                    self.assertEqual(result["skill_digests"][skill],operations.digest(specialist["content"]))
+                else:
+                    with patch.object(operations.package,"resolve",wraps=operations.package.resolve) as resolver:
+                        with self.assertRaisesRegex(ValueError,"software-engineer.*disabled: software-engineering"):
+                            operations.route(role,mode,store=self.store)
+                        self.assertNotIn(skill,[call.args[1] for call in resolver.call_args_list])
+            reply = prompt_hook(self.store,event)
+            if enabled:
+                self.assertIn(skill,reply["hookSpecificOutput"]["additionalContext"])
+            else:
+                self.assertIn("disabled: software-engineering",reply["reason"])
+                self.assertNotIn("load [Software engineering]",reply["reason"])
+            other = operations.route("mechanical-engineer","discussion",store=self.store)
+            self.assertNotIn(skill,other["skill_digests"])
+
     def test_invalid_cad_registry_does_not_block_engineering_controls(self):
         lock = self.project / "skills-lock.json"
         for content in ("{", '{"skills": []}', '{"skills": {"cad-test": []}}'):

@@ -509,3 +509,50 @@ class Planning(unittest.TestCase):
         self.assertIn(
             "cannot omit outcome stage sections", plan(request)["revision_conflict"]
         )
+
+
+class DisciplineSelectionTest(unittest.TestCase):
+    def test_subject_takes_precedence_over_the_tool(self):
+        from harness.operations import discipline
+        for prompt, expected in (
+            ("Check bearing clearance using the supplier software", "mechanical-engineer"),
+            ("Check the power supply with the test software", "electrical-engineer"),
+            ("Check the structural load case using the analysis software", "structural-engineer"),
+            ("Check wall thickness with the building software", "architect"),
+            ("Check the tractor design using the supplier software", "mechanical-engineer"),
+            ("Review software architecture", "software-engineer"),
+            ("Review the API change", "software-engineer"),
+            ("Review the Python implementation", "software-engineer"),
+            ("Review the code change", "software-engineer"),
+            ("Review the source code of the geometry parser", "software-engineer"),
+            ("Review the source code of the simulation adapter", "software-engineer"),
+            ("Review the power supply software architecture", "software-engineer"),
+            ("Review software for tractor design", "software-engineer"),
+            ("Review architecture", "architect"),
+        ):
+            self.assertEqual(discipline(prompt), expected, prompt)
+        context = {"discipline":"mechanical-engineer"}
+        self.assertEqual(discipline("continue software architecture",context),"mechanical-engineer")
+        self.assertEqual(discipline("continue software architecture",{}),"software-engineer")
+        self.assertEqual(discipline("continue as architect on software",context),"architect")
+        self.assertEqual(discipline("continue as software-engineer on geometry",context),"software-engineer")
+
+    def test_software_prompt_selects_software_engineer(self):
+        from harness.operations import discipline
+
+        self.assertEqual(discipline("design a software product"), "software-engineer")
+        self.assertEqual(discipline("review this source code"), "software-engineer")
+
+    def test_software_word_keeps_the_role_of_a_later_rule(self):
+        from harness.operations import discipline
+
+        for prompt, context, role in (
+            ("check the output of the simulation software", None, "simulation-expert"),
+            ("export a STEP file from the CAD software", None, "cad-expert"),
+            ("revise the model in the CAD software", None, "cad-expert"),
+            ("build the knowledge base with the extraction software", None, "knowledge-base-curator"),
+            ("continue with the software check", {"discipline": "mechanical-engineer"}, "mechanical-engineer"),
+            ("continue with the software check", {}, "software-engineer"),
+        ):
+            self.assertEqual(discipline(prompt, context), role, prompt)
+        self.assertEqual(discipline("design a product"), "mechanical-engineer")

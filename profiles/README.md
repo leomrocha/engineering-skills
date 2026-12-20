@@ -18,6 +18,7 @@ Working design, 23 November 2026. The first development objective is a mechanica
 | 10 | [Electrical engineer](disciplines.md) | How should power be supplied, distributed, protected and controlled through the operating cycle? |
 | 11 | [Electronics engineer](disciplines.md) | How will the circuit acquire, process or deliver the required signal or power? |
 | 12 | [Building construction engineer](disciplines.md) | How can the works be constructed, inspected and commissioned in sequence? |
+| 13 | [Software engineer](disciplines.md) | What must the software do, on which platform, and which evidence shows that a revision does it? |
 
 ## How profiles and skills load
 

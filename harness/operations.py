@@ -23,8 +23,15 @@ def route(role, mode, *, store=None, state=None):
         components.require_skills(store, state, components.ROUTER)
     manifest = package.manifest()
     router = package.resolve(manifest, "engineering-router", None)
+    if role == "software-engineer" and mode != "wait" and store is not None:
+        try:
+            components.require_skills(store, state, "software-engineering")
+        except ValueError as error:
+            raise ValueError(f"{role} {mode} requires software-engineering: {error}") from error
     selected = package.route(manifest, role, mode)
     skills = [router]
+    if "specialist" in selected:
+        skills.append(selected["specialist"])
     if mode != "wait":
         skills.extend(
             [
@@ -451,12 +458,35 @@ CONTINUATION = re.compile(
     r"\b(?:continue|resume|revisit|revise|return to|back to|next step|carry on)\b", re.I
 )
 
+SOFTWARE = "software|source code"
+SOFTWARE_SUBJECT = re.compile(
+    r"\b(?:source code|code (?:review|change|implementation)|api (?:change|design|review)|"
+    r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
+    r"maintenance|verification)|^(?:please )?(?:review|develop|design|implement|test) (?:the |this |a )?software)\b", re.I
+)
+MODEL_REVISION = r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b"
+STEP_FORMAT = (
+    r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
+    r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b"
+)
+
 
 def discipline(prompt, context=None):
     roles = [r for r in package.manifest()["components"] if r["kind"] == "profile"]
     for role in roles:
-        if role["id"] in prompt.lower() or role["name"].lower() in prompt.lower():
+        if any(re.search(r"\b" + re.escape(value) + r"\b", prompt, re.I)
+               for value in (role["id"], role["name"])):
             return role["id"]
+    if isinstance(context, dict) and CONTINUATION.search(prompt):
+        prior_role = context.get("discipline")
+        if prior_role in {role["id"] for role in roles}:
+            return prior_role
+        if isinstance(context.get("subject"), str):
+            prior_role = discipline(context["subject"])
+            if prior_role:
+                return prior_role
+    if SOFTWARE_SUBJECT.search(prompt):
+        return "software-engineer"
     for label, role in (
         ("mechanical", "mechanical-engineer"),
         ("electrical", "electrical-engineer"),
@@ -473,26 +503,11 @@ def discipline(prompt, context=None):
         re.I | re.S,
     ):
         return "mechanical-engineer"
-    if re.search(
-        r"\b(?:revise|update)\b.*\bmodel\b|\bmodel revision\b", prompt, re.I | re.S
-    ):
+    if re.search(MODEL_REVISION, prompt, re.I | re.S):
         return "cad-expert"
-    if isinstance(context, dict) and CONTINUATION.search(prompt):
-        prior_role = context.get("discipline")
-        if prior_role in {role["id"] for role in roles}:
-            return prior_role
-        if isinstance(context.get("subject"), str):
-            prior_role = discipline(context["subject"])
-            if prior_role:
-                return prior_role
     # Match the STEP exchange format through an extension, format label or
     # transfer operation. Ordinary sequence words provide no discipline cue.
-    if re.search(
-        r"\.(?:stp|step)\b|\bstep[- ]+(?:files?|format|models?|import|export|ap(?:203|214|242))\b"
-        r"|\b(?:export|import|convert|save)(?:\s+(?:to|as|from))?\s+step\b",
-        prompt,
-        re.I,
-    ):
+    if re.search(STEP_FORMAT, prompt, re.I):
         return "cad-expert"
     for keywords, role in (
         ("cad|ifc|drawing|geometry|projection|3d", "cad-expert"),
@@ -502,6 +517,7 @@ def discipline(prompt, context=None):
         ("structural|load case", "structural-engineer"),
         ("simulation", "simulation-expert"),
         ("knowledge base|ontology", "knowledge-base-curator"),
+        (SOFTWARE, "software-engineer"),
         ("engineering", "independent-technical-reviewer"),
     ):
         if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):
