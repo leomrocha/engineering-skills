@@ -407,8 +407,92 @@ def edition_records(request, units):
         return None
 
 
+def numbered_title_spacing(text):
+    """Check raw Markdown blank lines around numbered bold-title items."""
+    lines = text.splitlines()
+    findings = []
+    fence = None
+    title_pattern = re.compile(r"^ {0,3}\d+[.)]\s+\*\*.+\*\*\s*$")
+    fence_pattern = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+    for index, line in enumerate(lines):
+        fence_match = fence_pattern.match(line)
+        if fence is not None:
+            if (
+                fence_match
+                and fence_match[1][0] == fence[0]
+                and len(fence_match[1]) >= len(fence)
+            ):
+                fence = None
+            continue
+        if fence_match:
+            fence = fence_match[1]
+            continue
+        if not title_pattern.match(line):
+            continue
+
+        line_number = index + 1
+        blank_before = 0
+        cursor = index - 1
+        while cursor >= 0 and not lines[cursor].strip():
+            blank_before += 1
+            cursor -= 1
+        if cursor >= 0 and blank_before != 2:
+            findings.append(
+                {
+                    "line": line_number,
+                    "issue": "before_title",
+                    "expected": 2,
+                    "actual": blank_before,
+                }
+            )
+
+        blank_after = 0
+        cursor = index + 1
+        while cursor < len(lines) and not lines[cursor].strip():
+            blank_after += 1
+            cursor += 1
+        if blank_after != 1 or cursor >= len(lines):
+            findings.append(
+                {
+                    "line": line_number,
+                    "issue": "after_title",
+                    "expected": 1,
+                    "actual": blank_after,
+                }
+            )
+
+    return findings
+
+
 def assess(request, inv):
     checks = []
+    if request.get("format", "markdown") == "markdown":
+        spacing = numbered_title_spacing(request["text"])
+        if spacing:
+            for item in spacing:
+                checks.append(
+                    verdict(
+                        "format.numbered_title_spacing",
+                        f"line-{item['line']}",
+                        "ran",
+                        "confirmed",
+                        "applicable",
+                        f"{item['issue']}: expected {item['expected']} empty lines; "
+                        f"found {item['actual']}",
+                    )
+                )
+        else:
+            checks.append(
+                verdict(
+                    "format.numbered_title_spacing",
+                    "document",
+                    "ran",
+                    "none_within_checked_scope",
+                    "applicable",
+                    "raw Markdown spacing around numbered bold-title items",
+                )
+            )
     for reg in inv["regions"]:
         text = "".join(
             " " if lock else ch for ch, lock in zip(reg["rendered"], reg["immutable"])

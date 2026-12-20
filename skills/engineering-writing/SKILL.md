@@ -25,7 +25,7 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 4. The outer skill owns the request and deliverable revision. Writing, Discussion and Format reuse that owner. A persona-only selection waits without a review. The owner performs one bounded review of the rendered answer. For a routine reply, perform that review in context. Nested skills contribute to the same review.
    1. Match each requested deliverable to the passage that supplies it. When reconciling records, tell the reader where to record the source location for each unmatched item. For a verification, compare the value and unit with the cited requirement and state which result fails. When assessing an unmeasured process, identify the start and end events, the record used for each total and the event counted once per cycle. A request limited to scope or one recorded value receives that scope or value.
    2. Trace each consequential claim to evidence covering the same component, operation and conditions. Supply the source locator for each discrepancy that needs verification. Describe each component’s permitted actions and limits when these determine how a procedure works. Distinguish the duration of a measured command from the duration of the entire process. For an audit, report the finding from the artifact and its source. State an approval requirement only when its governing source applies to the request.
-   3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. Use the existing checker for explicit structure or protected text when needed.
+   3. Compare the rendered structure with the requested numbering, item boundaries, field order and units. The Markdown draft checker reports raw spacing around numbered bold-title items as `format.numbered_title_spacing`. Use the existing checker for explicit structure or protected text when needed.
 5. Check each sentence, title, heading, label and list item against these wording rules. The project owner is the person who requests the work and makes its decisions.
    1. Write active sentences. Name the actor first. A past participle after a noun, for example "the file extracted by the script", is a passive form: write "the file that the script extracted".
    2. State a fact with a measurement, a condition or a source. Use an evaluative adjective or adverb, for example "main", "good", "large" or "clearly", only with a cited source or a stated comparison.
@@ -39,7 +39,7 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 ## Format the content
 
-1. Give each subject a numbered heading when several subjects need explanation.
+1. Give each subject a numbered heading when several subjects need explanation. Put the number and bold title on one line. Leave exactly two empty lines before every numbered title, including the first title after a Markdown heading, and exactly one empty line between the numbered title and its body.
 2. Put each enumerated fact, action or option on its own list line. Nest details under the point they support.
 3. Split enumerations buried in sentences, paragraphs or table cells into visible lists. Use short prose for a single explanation.
 4. Use tables only when requested. Use cells for comparable fields and put detailed reasoning with its own numbered item.
@@ -51,7 +51,7 @@ Apply coherence checks during live composition. Use a bounded check for drafts a
 
 ## Write a plan or proposal
 
-Give each proposal subject a numbered heading. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave a blank line before and after each field heading. Leave a field empty when no content exists for it.
+Give each proposal subject a numbered heading using the two-empty-line rule in “Format the content”. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave one blank line before and after each unnumbered field heading. Do not apply numbered-title spacing to unnumbered field headings. Leave a field empty when no content exists for it.
 
 **What**
 
