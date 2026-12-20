@@ -62,6 +62,22 @@ The command writes `OUT/pdf/<id>/plan.json` for each PDF of the manifest: `sourc
 
 The step reads the DoclingDocument files. It reads no row file. The locator of a span is the value of the meta key `source__locator` of its section header or title when the header holds it. A DoclingDocument file of a database source of an earlier version of `kb/extract.py` holds the key, for example `part {"part_id":7}`. `kb/extract.py` now writes a row file for a database source. Else the locator is the document item reference of the header plus the page, for example `#/texts/12 p.3`. The span key and the anchor stay the document item reference.
 
+## Inventory of a source list
+
+`uv run python -B kb/extract.py inventory --source-list FILE [--sources DIR]`
+
+The action reports the entries of the source list before `extract` converts a file. It needs no `--out`. It converts nothing, writes no file, changes no entry of the source list and excludes no source. It prints one JSON object with these keys:
+
+- `entries`: the count of entries of the source list.
+- `classes`: the count and the byte total of each class (`docling`, `structured`, `unsupported`) for each entry whose file code can read. The class comes from `entry_class`. A database file without the SQLite header gets class `unsupported`.
+- `unsupported`: `id`, `file` and `reason` of each entry of class `unsupported`.
+- `invalid`: `id`, `path` and `reason` of each entry with the invalid source mark, a missing file, an empty file (`read_reason`) or a file that code cannot read, a PDF file included. The action continues after such an entry.
+- `duplicates`: `sha256` and `ids` of each group of entries whose files have equal bytes.
+- `pdf_pages`: the page total of the PDF files that pypdfium2 reads.
+- `unnamed_files`: `count` and `paths` (relative to the source folder) of each file under the source folder that no entry names. The source folder is `--sources DIR`, or the common parent folder of the entry paths. The action leaves the source list out of `unnamed_files`.
+
+The class of a table source (`.csv`, `.tsv`, `.xml`, `.json` and the other `TABLE_SUFFIXES`) comes from the suffix only. The action does not run `table_class`, so an `.xml` file without the ClaML root element and a `.json` file without a table show as `structured` here and get class `unsupported` in `extract`.
+
 ## Output format
 
 `DoclingDocument` (`docling_core.types.doc.DoclingDocument`, docling-core 2.110.0) is the output format of the extraction of a text document, an image document and a PDF file. A structured source gets no DoclingDocument file. Text, tables and pictures of a PDF go into this format:

@@ -134,6 +134,14 @@ Commands (the first argument; the default is extract):
       table or table without a row key of a database source.
       The metadata of the entry wins. A field that the entry leaves empty comes from the file: HTML head, PDF
       metadata (pypdfium2), owl:Ontology annotations (rdflib), Markdown front matter or first heading.
+  inventory  --source-list FILE [--sources DIR]
+      Prints one JSON object that reports the source list before extraction: entries (count), classes (count and
+      bytes for each class docling, structured and unsupported), unsupported (id, file, reason), invalid (id, path,
+      reason: invalid source mark, missing file, empty file, unreadable file), duplicates (ids with one sha256),
+      pdf_pages (page total of the PDF files) and unnamed_files (count and paths of the files under the source
+      folder that no entry names). --sources DIR: the source folder; default: the common parent folder of the entry
+      paths. The command converts nothing, writes no file, changes no entry and
+      excludes no source (inventory). It needs no --out.
   plan  --out DIR [--short-pdf-pages N]
       Reads OUT/manifest.json and writes OUT/pdf/<id>/plan.json for each PDF: {source_id, pdf, pages,
       short_pdf_pages, sequences: [{sequence, start_page, end_page}]}. A PDF with at most N pages (default
@@ -1715,6 +1723,94 @@ def copy_missing(source_list, item):
     return not location or not (Path(source_list).absolute().parent / location).is_file()
 
 
+def pdf_page_count(pdf):
+    """Page count of the PDF file pdf (pypdfium2). The function reads no text."""
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        return len(document)
+    finally:
+        document.close()
+
+
+def unnamed_files(source_list, named, sources=None):
+    """Sorted paths, relative to the source folder, of each file under the source folder that is not in the set
+    named (resolved paths) and is not the source list itself. The source folder is sources, or the common parent
+    folder of the paths in named. Without entry paths and without sources the result is empty."""
+    if sources is not None:
+        folder = Path(sources).absolute().resolve()
+    elif named:
+        folder = Path(os.path.commonpath([str(path.parent) for path in named]))
+    else:
+        return []
+    own = Path(source_list).absolute().resolve()
+    found = []
+    for base, names, files in os.walk(folder):
+        names.sort()
+        for name in sorted(files):
+            path = Path(base) / name
+            resolved = path.resolve()
+            if resolved != own and resolved not in named:
+                found.append(path.relative_to(folder).as_posix())
+    return sorted(found)
+
+
+def inventory(source_list, sources=None):
+    """Report the entries of the source list source_list before extraction. The function converts nothing, writes no
+    file and changes no entry. Result: {entries, classes, unsupported, invalid, duplicates, pdf_pages, unnamed_files}.
+    classes: {class: {count, bytes}} for each entry whose file code can read (entry_class; a database file without the
+    SQLite header is unsupported). unsupported: [{id, file, reason}]. invalid: [{id, path, reason}] for each entry
+    with the invalid source mark, a missing file, an empty file or a file that code cannot read (read_reason); the
+    function continues after such an entry. duplicates: [{sha256, ids}] for each group of ids with one sha256.
+    pdf_pages: the page total of the readable PDF files; a PDF file that pypdfium2 cannot read goes to invalid.
+    unnamed_files: {count, paths} of the files under the source folder that no entry names. The source folder is
+    sources (--sources), or the common parent folder of the entry paths."""
+    entries = acquire.read_source_list(source_list)
+    classes, unsupported, invalid, by_digest, named = {}, [], [], {}, set()
+    pdf_pages = 0
+    for item in entries:
+        src = acquire.entry_path(source_list, item).resolve(strict=False)
+        named.add(src)
+        if item.get("status") == acquire.INVALID_SOURCE:
+            invalid.append({"id": item["id"], "path": str(src), "reason": item.get("reason") or "invalid source mark"})
+            continue
+        if not src.is_file():
+            invalid.append({"id": item["id"], "path": str(src), "reason": "file missing"})
+            continue
+        reason, digest = read_reason(src)
+        if reason is not None:
+            invalid.append({"id": item["id"], "path": str(src), "reason": reason})
+            continue
+        kind, class_reason = entry_class(src), None
+        suffix = src.suffix.lower()
+        if kind == "unsupported":
+            class_reason = f"suffix {suffix or 'none'} has no reader"
+        elif suffix in DATABASE_SUFFIXES:
+            try:
+                if not has_database_header(src):
+                    kind, class_reason = "unsupported", "no SQLite header"
+            except OSError as error:
+                invalid.append({"id": item["id"], "path": str(src), "reason": f"read failed: {error_text(error)}"})
+                continue
+        if suffix == ".pdf":
+            try:
+                pdf_pages += pdf_page_count(src)
+            except Exception as error:  # pypdfium2 raises errors of several classes
+                invalid.append({"id": item["id"], "path": str(src), "reason": f"read failed: {error_text(error)}"})
+                continue
+        counter = classes.setdefault(kind, {"count": 0, "bytes": 0})
+        counter["count"] += 1
+        counter["bytes"] += src.stat().st_size
+        if kind == "unsupported":
+            unsupported.append({"id": item["id"], "file": src.name, "reason": class_reason})
+        by_digest.setdefault(digest, []).append(item["id"])
+    duplicates = [{"sha256": digest, "ids": ids} for digest, ids in sorted(by_digest.items()) if len(ids) > 1]
+    unnamed = unnamed_files(source_list, named, sources)
+    return {"entries": len(entries), "classes": classes, "unsupported": unsupported, "invalid": invalid,
+            "duplicates": duplicates, "pdf_pages": pdf_pages,
+            "unnamed_files": {"count": len(unnamed), "paths": unnamed}}
+
+
 def main(source_list, out_dir, extractions=None):
     """Extract each entry of source_list to out_dir and write manifest.json. With extractions (a folder), copy each
     DoclingDocument file that the run writes to that folder and write its location into the source list
@@ -2967,12 +3063,16 @@ def assemble(out_dir, source_id, source_list=None, extractions=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", nargs="?", choices=["extract", "plan", "review-pdf"], default="extract")
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("action", nargs="?", choices=["extract", "plan", "review-pdf", "inventory"],
+                        default="extract")
+    parser.add_argument("--out", type=Path, help="extract, plan, review-pdf: output folder of the extraction run")
     parser.add_argument("--checks", type=Path,
                         help="review-pdf: JSON array of {page, anchor?, label?, text} or {page, source_limit}")
     parser.add_argument("--source-id", help="review-pdf: source in the extraction manifest")
-    parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract: JSON Lines source list")
+    parser.add_argument("--source-list", type=Path, metavar="FILE", help="extract, inventory: JSON Lines source list")
+    parser.add_argument("--sources", type=Path, metavar="DIR",
+                        help="inventory: folder of the source files; default: the common parent folder of the "
+                             "entry paths")
     parser.add_argument("--extractions", type=Path, metavar="DIR",
                         help="extract: folder of the Docling extractions of the knowledge base; the command copies "
                              "each DoclingDocument file there and writes its location into the source list; "
@@ -2981,8 +3081,14 @@ if __name__ == "__main__":
     parser.add_argument("--short-pdf-pages", type=int, default=SHORT_PDF_PAGES, metavar="N",
                         help="plan: page count of a short PDF and maximum page count of a window")
     args = parser.parse_args()
+    if args.action != "inventory" and args.out is None:
+        parser.error("the following arguments are required: --out")
     try:
-        if args.action == "review-pdf":
+        if args.action == "inventory":
+            if not args.source_list:
+                parser.error("inventory requires --source-list")
+            print(json.dumps(inventory(args.source_list, args.sources), ensure_ascii=False))
+        elif args.action == "review-pdf":
             if not args.checks or not args.source_id:
                 parser.error("review-pdf requires --checks and --source-id")
             records = [e for e in read_manifest(args.out)["files"] if e["id"] == args.source_id]
