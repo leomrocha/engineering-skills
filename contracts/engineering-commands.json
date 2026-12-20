@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "id": "harness",
+      "slash": "/eng_sk_harness",
+      "handler": "policy",
+      "description": "Inspect or change the engineering harness setting.",
+      "scopes": ["project", "session"],
+      "result_fields": ["policy", "outstanding"],
+      "recovery": "/eng_sk_harness status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HARNESS ON"], "effect": "write"},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HARNESS OFF"], "effect": "write"},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HARNESS STATUS"]}
+      ]
+    },
+    {
+      "id": "llm",
+      "slash": "/eng_sk_llm",
+      "handler": "policy",
+      "description": "Inspect, restrict, enable, disable or stop additional model requests.",
+      "scopes": ["project", "session"],
+      "result_fields": ["policy", "outstanding"],
+      "recovery": "/eng_sk_llm status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING LLM ON"], "effect": "write"},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING LLM OFF"], "effect": "write"},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING LLM STATUS"]},
+        {"action": "local", "suffix": "local", "aliases": ["ENGINEERING LLM LOCAL ONLY"], "effect": "write"},
+        {"action": "host", "suffix": "host", "aliases": ["ENGINEERING LLM HOST ONLY"], "effect": "write"},
+        {"action": "stop", "suffix": "stop", "aliases": ["ENGINEERING LLM STOP"], "effect": "write"}
+      ]
+    },
+    {
+      "id": "vpn",
+      "slash": "/eng_sk_vpn",
+      "handler": "policy",
+      "description": "Inspect or change the VPN confirmation setting.",
+      "scopes": ["project", "session"],
+      "result_fields": ["policy", "outstanding"],
+      "recovery": "/eng_sk_vpn status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write"},
+        {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write"},
+        {"action": "status", "suffix": "status", "aliases": ["VPN CHECK STATUS"]}
+      ]
+    },
+    {
+      "id": "providers",
+      "slash": "/eng_sk_providers",
+      "handler": "registry",
+      "description": "List, add, enable or disable providers.",
+      "scopes": ["project"],
+      "result_fields": [],
+      "result_id_map": true,
+      "record_form_fields": ["form", "required"],
+      "recovery": "/eng_sk_providers list",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "list", "aliases": ["LLM PROVIDERS"]},
+        {"action": "list", "suffix": "list"},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD PROVIDER"], "effect": "write", "record": true},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE PROVIDER"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+      ]
+    },
+    {
+      "id": "services",
+      "slash": "/eng_sk_services",
+      "handler": "registry",
+      "description": "List, add, enable or disable services.",
+      "scopes": ["project"],
+      "result_fields": [],
+      "result_id_map": true,
+      "record_form_fields": ["form", "required"],
+      "recovery": "/eng_sk_services list",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "list", "aliases": ["LLM SERVICES"]},
+        {"action": "list", "suffix": "list"},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD SERVICE"], "effect": "write", "record": true},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE SERVICE"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+      ]
+    },
+    {
+      "id": "models",
+      "slash": "/eng_sk_models",
+      "handler": "registry",
+      "description": "List, add, enable or disable models.",
+      "scopes": ["project"],
+      "result_fields": [],
+      "result_id_map": true,
+      "record_form_fields": ["form", "required"],
+      "recovery": "/eng_sk_models list",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "list", "aliases": ["LLM MODELS"]},
+        {"action": "list", "suffix": "list"},
+        {"action": "add", "suffix": "add", "aliases": ["LLM ADD MODEL"], "effect": "write", "record": true},
+        {"action": "enable", "suffix": "enable", "aliases": ["LLM ENABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write"},
+        {"action": "disable", "suffix": "disable", "aliases": ["LLM DISABLE MODEL"], "argument": "registry_key", "example": "Example.ID", "effect": "write"}
+      ]
+    },
+    {
+      "id": "refresh",
+      "slash": "/eng_sk_refresh",
+      "handler": "refresh",
+      "description": "Refresh saved route availability.",
+      "scopes": ["project"],
+      "result_fields": ["changed", "routes"],
+      "recovery": "/eng_sk_routing",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "show", "aliases": ["LLM REFRESH"], "effect": "write"}
+      ]
+    },
+    {
+      "id": "routing",
+      "slash": "/eng_sk_routing",
+      "handler": "routing",
+      "description": "Show route eligibility and exclusions.",
+      "scopes": ["project"],
+      "result_fields": [],
+      "result_id_map": true,
+      "recovery": "/eng_sk_routing",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Local read access",
+      "routes": [
+        {"action": "show", "aliases": ["LLM ROUTING"]}
+      ]
+    },
+    {
+      "id": "usage",
+      "slash": "/eng_sk_usage",
+      "handler": "usage",
+      "description": "Show recorded model usage by task and billing unit.",
+      "scopes": ["project"],
+      "result_fields": ["cohorts", "attempts"],
+      "recovery": "/eng_sk_routing",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Local read access",
+      "routes": [
+        {"action": "show", "aliases": ["LLM USAGE"]}
+      ]
+    },
+    {
+      "id": "plan",
+      "slash": "/eng_sk_plan",
+      "handler": "plan",
+      "description": "Compare procedure routes using a planning case or a decision description.",
+      "scopes": ["project"],
+      "result_fields": ["version", "request", "alternatives", "comparison_groups", "criteria", "recommendation", "unavailable", "revision_conflict", "prior_route", "proposed_method", "source_guidance", "digest"],
+      "recovery": "eng_sk plan < CASE.json",
+      "host_routes": ["terminal", "prompt-hook"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Local read access",
+      "routes": [
+        {"action": "plan", "argument": "planning", "example": "CASE.json"}
+      ]
+    },
+    {
+      "id": "help",
+      "slash": "/eng_sk_help",
+      "handler": "help",
+      "description": "Show all command families or one family with examples.",
+      "scopes": ["project", "session"],
+      "result_fields": ["families"],
+      "recovery": "/eng_sk_help",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Local read access",
+      "routes": [
+        {"action": "show", "aliases": ["ENGINEERING HELP"]},
+        {"action": "show", "aliases": ["ENGINEERING HELP"], "argument": "family", "example": "harness"}
+      ]
+    },
+    {
+      "id": "status",
+      "slash": "/eng_sk_status",
+      "handler": "system_status",
+      "description": "Show the engineering control settings and handler observations.",
+      "scopes": ["project", "session"],
+      "result_fields": ["project", "scope", "preferences", "effective", "restrictions", "handlers", "disabled", "active_readers", "service_observations"],
+      "recovery": "/eng_sk_help status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Local read access",
+      "routes": [
+        {"action": "show", "aliases": ["ENGINEERING STATUS"]}
+      ]
+    },
+    {
+      "id": "skills",
+      "slash": "/eng_sk_skills",
+      "handler": "component",
+      "description": "List and inspect skills or request a preference change.",
+      "scopes": ["project", "session"],
+      "result_fields": ["status", "component", "action", "id", "reason"],
+      "recovery": "/eng_sk_skills list",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING SKILLS LIST"]},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING SKILLS STATUS"], "argument": "id", "example": "engineering-router"},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING SKILLS ENABLE"], "argument": "id", "example": "engineering-router", "effect": "write"},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING SKILLS DISABLE"], "argument": "id", "example": "engineering-router", "effect": "write"}
+      ]
+    },
+    {
+      "id": "mcp",
+      "slash": "/eng_sk_mcp",
+      "handler": "component",
+      "description": "List and inspect mcp or request a preference change.",
+      "scopes": ["project", "session"],
+      "result_fields": ["status", "component", "action", "id", "reason"],
+      "recovery": "/eng_sk_mcp list",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "list", "suffix": "list", "aliases": ["ENGINEERING MCP LIST"]},
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING MCP STATUS"], "argument": "id", "example": "engineering-actions"},
+        {"action": "enable", "suffix": "enable", "aliases": ["ENGINEERING MCP ENABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"},
+        {"action": "disable", "suffix": "disable", "aliases": ["ENGINEERING MCP DISABLE"], "argument": "id", "example": "engineering-actions", "effect": "write"}
+      ]
+    },
+    {
+      "id": "hook",
+      "slash": "/eng_sk_hook",
+      "handler": "component",
+      "description": "Inspect the prompt hook or request a preference change.",
+      "scopes": ["project", "session"],
+      "result_fields": ["status", "component", "action", "id", "reason"],
+      "recovery": "/eng_sk_hook status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "authority": "Operator CLI for writes",
+      "routes": [
+        {"action": "status", "suffix": "status", "aliases": ["ENGINEERING HOOK STATUS"]},
+        {"action": "on", "suffix": "on", "aliases": ["ENGINEERING HOOK ON"], "effect": "write"},
+        {"action": "off", "suffix": "off", "aliases": ["ENGINEERING HOOK OFF"], "effect": "write"}
+      ]
+    }
+  ]
+}

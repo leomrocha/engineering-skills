@@ -4,10 +4,11 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
+from .commands import slash
 from .state import digest, require, text
 
 VERSION = 1
-COMMAND = "/eng_sk_plan"
+COMMAND = slash("plan")
 REQUIRED = "project request_id revision purpose decision intended_result stop_condition"
 STAGE_TEXT = "id method output protocol approval_rule failure_action stop_condition"
 ROUTE_TEXT = "id kind scope outcome rationale first_useful_output stop_condition"
@@ -655,9 +656,13 @@ def case_request(project, value):
 
 def prompt_argument(prompt):
     """Return the exact planning command's argument. Other text stays in normal routing."""
-    parts = prompt.split(maxsplit=1)
-    if not parts or parts[0] != COMMAND or not prompt.startswith(COMMAND):
+    from .commands import parse, recognized_family
+
+    if recognized_family(prompt) != "plan":
         return None
+    parts = prompt.split(maxsplit=1)
     require(len(parts) == 2, "supply a planning request or project case reference")
-    raw = parts[1].strip()
-    return json.loads(raw) if raw.startswith("{") else raw
+    argument = parts[1]
+    if argument.startswith("{"):
+        return json.loads(argument)
+    return parse(prompt).argument

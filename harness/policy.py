@@ -6,46 +6,22 @@ from pathlib import Path
 import re
 from .state import digest, require, text
 
+from . import commands
+
+# These views preserve the public policy parser's existing family groupings.
 ORDERS = {
-    "harness": ("ENGINEERING HARNESS", ["on", "off", "status"]),
-    "llm": ("ENGINEERING LLM", ["on", "off", "status", "local", "host", "stop"]),
-    "vpn": ("VPN CHECK", ["on", "off", "status"]),
+    name: (family["routes"][0]["aliases"][0].rsplit(" ", 1)[0],
+           [route["action"] for route in family["routes"]])
+    for name, family in commands.FAMILIES.items() if family["handler"] == "policy"
 }
-GROUPS = ("providers", "services", "models")
-VIEWS = ("routing", "usage", "refresh")
+GROUPS = tuple(name for name, family in commands.FAMILIES.items() if family["handler"] == "registry")
+VIEWS = tuple(name for name in commands.FAMILIES if name in {"routing", "usage", "refresh"})
 
 
 def parse_control(line, *, origin):
     require(origin == "operator", "only a direct operator may change controls")
-    text(line)
-    for name, (prefix, actions) in ORDERS.items():
-        for action in actions:
-            natural = action.upper() + (" ONLY" if action in ("local", "host") else "")
-            if (
-                line == f"/eng_sk_{name} {action}"
-                or line.upper() == f"{prefix} {natural}"
-            ):
-                return name, action, None
-    for name in VIEWS:
-        if line == f"/eng_sk_{name}" or line.upper() == "LLM " + name.upper():
-            return name, "show", None
-    for name in GROUPS:
-        if (
-            line in (f"/eng_sk_{name}", f"/eng_sk_{name} list")
-            or line.upper() == "LLM " + name.upper()
-        ):
-            return name, "list", None
-        for action in ("add", "enable", "disable"):
-            for prefix in (
-                f"/eng_sk_{name} {action}",
-                f"LLM {action.upper()} {name[:-1].upper()}",
-            ):
-                source = line if prefix.startswith("/") else line.upper()
-                if action == "add" and source == prefix:
-                    return name, action, None
-                if action != "add" and source.startswith(prefix + " "):
-                    return name, action, text(line[len(prefix) + 1 :])
-    raise ValueError("unknown engineering control or arguments")
+    command = commands.parse(line)
+    return command.family, command.action, command.argument
 
 
 def resolve(store, state):

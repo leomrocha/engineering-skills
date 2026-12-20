@@ -79,6 +79,32 @@ class LocalActivation(unittest.TestCase):
         self.assertFalse(self.binary.exists())
         self.assertFalse(self.hook.exists())
 
+    def test_wrapper_preserves_session_and_recognizes_prior_managed_launcher(self):
+        self.binary.parent.mkdir(parents=True)
+        self.binary.write_bytes(local.MARK + (
+            'case "${1-}" in\n'
+            '    /eng_sk_plan) shift; set -- plan "$@" ;;\n'
+            '    /eng_sk_*) set -- control "$*" ;;\n'
+            'esac\n'
+            "exec " + shlex.join(local.launcher()) + ' "$@"\n'
+        ).encode())
+        self.binary.chmod(0o700)
+        preview = self.cli("preview")
+        self.cli("apply", "--approval", preview["approval"])
+        slash = subprocess.check_output(
+            [self.binary, "--session", "demo", "/eng_sk_harness", "status"], cwd=self.project
+        )
+        direct = subprocess.check_output(
+            [self.binary, "--session", "demo", "control", "/eng_sk_harness status"], cwd=self.project
+        )
+        self.assertEqual(json.loads(slash), json.loads(direct))
+        self.assertEqual(json.loads(slash)["policy"]["session"], "demo")
+        request = subprocess.run(
+            [self.binary, "--session", "/eng_sk_harness", "status"], cwd=self.project, capture_output=True
+        )
+        self.assertEqual(request.returncode, 2)
+        self.assertIn(b"supply a session ID", request.stderr)
+
     def test_plan_wrapper_replaces_exact_legacy_wrapper(self):
         from harness.planning import plan
         from test_planning import pump
@@ -106,6 +132,7 @@ class LocalActivation(unittest.TestCase):
             (["plan"], json.dumps(request).encode()),
             (["/eng_sk_plan"], json.dumps(request).encode()),
             (["/eng_sk_plan", case_file.name], None),
+            (["--session", "demo", "/eng_sk_plan", case_file.name], None),
         ):
             actual = subprocess.check_output(
                 [self.binary, *args], input=content, cwd=self.project

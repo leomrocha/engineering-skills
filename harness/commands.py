@@ -1,0 +1,166 @@
+"""Shared engineering command catalogue and exact-line parser."""
+
+from dataclasses import dataclass
+from difflib import get_close_matches
+import json
+from pathlib import Path
+import re
+import shlex
+
+from .state import require, text
+
+
+PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.json"
+IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
+FAMILY_ID = re.compile(r"[a-z][a-z0-9_]*")
+HANDLERS = {
+    "policy", "registry", "refresh", "routing", "usage", "plan", "help",
+    "system_status", "component",
+}
+ARGUMENTS = {None, "id", "registry_key", "family", "planning"}
+
+
+@dataclass(frozen=True)
+class Command:
+    family: str
+    action: str
+    argument: str | None
+    handler: str
+    effect: str
+    accepts_record: bool
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, f"duplicate catalogue field: {key}")
+        result[key] = value
+    return result
+
+
+def load(path=PATH):
+    catalogue = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+    require(catalogue["version"] == 1, "unsupported command catalogue")
+    families = {}
+    forms = set()
+    for family in catalogue["families"]:
+        name = family["id"]
+        require(FAMILY_ID.fullmatch(name) and name not in families, "invalid or duplicate family ID")
+        require(family["slash"] == f"/eng_sk_{name}", "invalid engineering slash name")
+        require(family["handler"] in HANDLERS, "missing command handler")
+        require(family["routes"], "missing command forms")
+        for route in family["routes"]:
+            argument = route.get("argument")
+            require(argument in ARGUMENTS, "unsupported command argument")
+            require(bool(route.get("example")) == bool(argument), "missing command example")
+            require(route.get("effect", "read") in ("read", "write"), "invalid command effect")
+            for alias in route.get("aliases", []):
+                require(alias == alias.upper() and not alias.startswith("/"),
+                        "invalid engineering alias")
+            for form in spellings(family, route):
+                key = (form.casefold(), bool(argument))
+                require(key not in forms, "duplicate or case-ambiguous command form")
+                forms.add(key)
+        families[name] = family
+    return families
+
+
+def spellings(family, route):
+    suffix = route.get("suffix")
+    return (family["slash"] + (f" {suffix}" if suffix else ""), *route.get("aliases", ()))
+
+
+FAMILIES = load()
+FORMS = sorted(
+    ((form, family, route) for family in FAMILIES.values()
+     for route in family["routes"] for form in spellings(family, route)),
+    key=lambda row: len(row[0]), reverse=True,
+)
+
+
+def slash(name):
+    return FAMILIES[name]["slash"]
+
+
+def argument_for(line, form, kind):
+    prefix = line[:len(form)]
+    if not form.startswith("/"):
+        prefix = prefix.upper()
+    if prefix != form:
+        return None
+    tail = line[len(form):]
+    if not kind:
+        return "" if not tail else None
+    if not tail.startswith(" ") or not tail[1:] or tail[1:] != tail[1:].strip():
+        return None
+    value = tail[1:]
+    if kind == "id" and not IDENTIFIER.fullmatch(value):
+        return None
+    if kind == "family" and value.removeprefix("/eng_sk_") not in FAMILIES:
+        return None
+    return value
+
+
+def parse(line):
+    text(line)
+    for form, family, route in FORMS:
+        argument = argument_for(line, form, route.get("argument"))
+        if argument is not None:
+            return Command(family["id"], route["action"], argument or None,
+                           family["handler"], route.get("effect", "read"), route.get("record", False))
+    raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
+
+
+def recognized_family(line):
+    if not isinstance(line, str):
+        return None
+    token = line.split(maxsplit=1)
+    if token and line.startswith(token[0]) and token[0].startswith("/eng_sk_"):
+        name = token[0].removeprefix("/eng_sk_")
+        if name in FAMILIES:
+            return name
+    return None
+
+
+def examples(name):
+    family = FAMILIES[name]
+    for route in family["routes"]:
+        for form in spellings(family, route):
+            argument = route.get("example")
+            line = f"{form} {argument}" if argument else form
+            terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
+                        ["eng_sk", *form.split(), *([argument] if argument else [])]
+                        if form.startswith("/") else ["eng_sk", "control", line])
+            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument)
+
+
+def help_result(name=None):
+    if name:
+        name = name.removeprefix("/eng_sk_")
+        family = FAMILIES[name]
+        entry = {key: value for key, value in family.items() if key != "routes"}
+        return {"families": [{**entry, "examples": list(examples(name))}]}
+    return {"families": [
+        {"id": name, "command": family["slash"], "description": family["description"],
+         "example": next(examples(name))["line"]}
+        for name, family in FAMILIES.items()
+    ]}
+
+
+def recovery(line):
+    name = recognized_family(line)
+    if name is None and line.startswith("/eng_sk_"):
+        token = line.split(maxsplit=1)[0].removeprefix("/eng_sk_")
+        matches = get_close_matches(token, FAMILIES, n=1)
+        name = matches[0] if matches else None
+    return f"Use {slash('help')}" + (f" {name}." if name else ".")
+
+
+def terminal_examples(name, *, session=None):
+    session_args = []
+    if session and "session" in FAMILIES[name]["scopes"]:
+        session_args = ["--session", session]
+    return [
+        shlex.join(["eng_sk", *session_args, *example["terminal"][1:]])
+        for example in examples(name)
+    ]

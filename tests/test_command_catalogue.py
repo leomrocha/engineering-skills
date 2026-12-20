@@ -1,0 +1,214 @@
+"""Verify command metadata, parsing, launcher argument translation, and journal behavior."""
+
+import json
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from harness import commands, policy
+from harness.cli import control, menu
+from harness.state import Store
+from installers.native import activate_local
+
+
+class CommandCatalogue(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.store = Store(self.root)
+        self.store.base = self.root / "state"
+
+    def test_every_example_round_trips_through_the_terminal_wrapper(self):
+        alias = "import json,sys; print(json.dumps(sys.argv[1:]))"
+        with patch.object(activate_local, "launcher", return_value=[sys.executable, "-c", alias]):
+            (wrapper, body, mode), = activate_local.changes(self.root, None, None, None)
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_bytes(body)
+        wrapper.chmod(mode)
+        self.assertEqual(len(commands.FAMILIES), 15)
+        for family in commands.FAMILIES:
+            for example in commands.examples(family):
+                with self.subTest(example=example["line"]):
+                    parsed = commands.parse(example["line"])
+                    self.assertEqual((parsed.family, parsed.action, parsed.argument),
+                                     (family, example["action"], example["argument"]))
+                    args = json.loads(subprocess.check_output(
+                        [wrapper, "--session", "demo", *example["terminal"][1:]],
+                        cwd=self.root, text=True,
+                    ))
+                    self.assertEqual(args[:2], ["--session", "demo"])
+                    if family == "plan":
+                        self.assertEqual(args[2:], ["plan", example["argument"]])
+                    else:
+                        self.assertEqual(args[2], "control")
+                        self.assertEqual(commands.parse(args[3]), parsed)
+
+    def test_duplicate_invalid_prefix_and_unknown_handler_fail_validation(self):
+        good = json.loads(commands.PATH.read_bytes())
+        path = self.root / "catalogue.json"
+        path.write_text(json.dumps({**good, "families": [*good["families"], good["families"][0]]}),
+                        encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            commands.load(path)
+        for key, value, message in (
+            ("slash", "/eng_help", "invalid engineering slash name"),
+            ("handler", "missing", "missing command handler"),
+        ):
+            with self.subTest(key=key):
+                path.write_text(json.dumps({**good, "families": [
+                    {**good["families"][0], key: value}, *good["families"][1:],
+                ]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    commands.load(path)
+        case_conflict = good["families"][0]["routes"][0].copy()
+        case_conflict["suffix"] = "ON"
+        good["families"][0]["routes"].append(case_conflict)
+        path.write_text(json.dumps(good), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "case-ambiguous"):
+            commands.load(path)
+
+    def test_help_and_status_preserve_absent_and_legacy_journals(self):
+        self.assertEqual(len(control(self.store, "/eng_sk_help")["families"]), 15)
+        control(self.store, "/eng_sk_status")
+        self.assertFalse(self.store.base.exists())
+        self.store.base.mkdir(mode=0o700)
+        journal = self.store.base / "state.json"
+        state = self.store.empty()
+        state["services"]["NodeA"] = dict(enabled=False, endpoint="https://private.example", available=True)
+        state["active"]["cad-projection"] = "fixture-r1"
+        journal.write_text(json.dumps(state, indent=4) + "\n", encoding="utf-8")
+        journal.chmod(0o600)
+        before = journal.read_bytes()
+        control(self.store, "/eng_sk_help")
+        status = control(self.store, "/eng_sk_status")
+        self.assertEqual(status["active_readers"], {"cad-projection": "fixture-r1"})
+        self.assertEqual(status["disabled"]["services"], ["NodeA"])
+        self.assertEqual(status["service_observations"]["NodeA"]["observed"], "UNKNOWN")
+        self.assertNotIn("private.example", json.dumps(status))
+        self.assertEqual(journal.read_bytes(), before)
+        self.assertFalse((journal.parent / "state.lock").exists())
+
+    def test_status_returns_only_boolean_declarations_or_unknown(self):
+        observations = {
+            "TrueNode": (True, True),
+            "FalseNode": (False, False),
+            "UnknownNode": (None, "UNKNOWN"),
+            "MalformedNode": ({"endpoint": "private-observation"}, "UNKNOWN"),
+            "TextNode": ("private-text", "UNKNOWN"),
+            "NumericNode": (1, "UNKNOWN"),
+        }
+        with self.store.transaction() as state:
+            for node, (available, _) in observations.items():
+                state["services"][node] = {
+                    "enabled": True, "available": available,
+                    "endpoint": "private-endpoint", "credential_ref": "private-credential",
+                }
+            state["services"]["AbsentNode"] = {"enabled": False}
+        status = control(self.store, "/eng_sk_status")
+        for node, (_, expected) in observations.items():
+            with self.subTest(node=node):
+                actual = status["service_observations"][node]
+                self.assertEqual(actual, {
+                    "declared_available": expected, "enabled": True, "observed": "UNKNOWN",
+                })
+                if type(expected) is bool:
+                    self.assertIs(actual["declared_available"], expected)
+        self.assertEqual(status["service_observations"]["AbsentNode"], {
+            "declared_available": "UNKNOWN", "enabled": False, "observed": "UNKNOWN",
+        })
+        self.assertEqual(status["effective"]["locations"], ["external", "host", "lan", "local"])
+        self.assertNotIn("private-", json.dumps(status))
+
+    def test_menu_terminal_equivalents_preserve_only_applicable_session(self):
+        session = "demo $(literal)"
+        store = Store(self.root, session=session)
+        store.base = self.store.base
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):
+            with patch("builtins.input", return_value="exit"), patch("builtins.print") as output:
+                self.assertEqual(menu(store), 0)
+        printed = [args[0] for args, _ in output.call_args_list]
+        for name, family in commands.FAMILIES.items():
+            rendered = commands.terminal_examples(name, session=session)
+            self.assertIn("  " + "  ".join(rendered), printed)
+            scope = ["--session", session] if "session" in family["scopes"] else []
+            expected = [
+                ["eng_sk", *scope, *example["terminal"][1:]]
+                for example in commands.examples(name)
+            ]
+            self.assertEqual([shlex.split(line) for line in rendered], expected)
+
+    def test_result_metadata_matches_command_handlers(self):
+        with self.store.transaction() as state:
+            state["providers"]["provider"] = dict(id="provider", protocol="json-http", enabled=False)
+            state["services"]["service"] = dict(
+                id="service", provider="provider", endpoint="https://example.test",
+                location="external", trust="test", enabled=False,
+            )
+            state["models"]["deployment"] = dict(id="deployment", service="service", enabled=False)
+
+        case = {
+            "version": 1, "project": "test", "request_id": "test-plan",
+            "revision": "1", "purpose": "test", "decision": "fixture",
+            "intended_result": "test the output", "stop_condition": "output exists",
+        }
+        (self.root / "CASE.json").write_text(json.dumps(case), encoding="utf-8")
+        registry_ids = {"providers": "provider", "services": "service", "models": "deployment"}
+        for name, family in commands.FAMILIES.items():
+            with self.subTest(name=name):
+                slash = family["slash"]
+                if name in registry_ids:
+                    self.assertTrue(family["result_id_map"])
+                    result = control(self.store, f"{slash} list")
+                    self.assertEqual(set(result), {registry_ids[name]})
+                    self.assertEqual(set(control(self.store, f"{slash} add")),
+                                     set(family["record_form_fields"]))
+                elif name == "routing":
+                    self.assertTrue(family["result_id_map"])
+                    self.assertEqual(set(control(self.store, slash)), {"deployment"})
+                else:
+                    line = {
+                        "harness": f"{slash} status", "llm": f"{slash} status",
+                        "vpn": f"{slash} status", "plan": f"{slash} CASE.json",
+                        "skills": f"{slash} list", "mcp": f"{slash} list", "hook": f"{slash} status",
+                    }.get(name, slash)
+                    self.assertEqual(set(control(self.store, line)), set(family["result_fields"]))
+
+    def test_menu_previews_and_only_applies_after_explicit_confirmation(self):
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):
+            with patch("builtins.input", side_effect=["/eng_sk_harness off", "apply", "exit"]), patch("builtins.print"):
+                self.assertEqual(menu(self.store), 0)
+            self.assertFalse(self.store.base.exists())
+            with patch("harness.cli.secrets.token_hex", return_value="1357abcd"):
+                with patch("builtins.input", side_effect=["/eng_sk_harness off\napply 1357abcd", "exit"]), patch("builtins.print"):
+                    self.assertEqual(menu(self.store), 0)
+                self.assertFalse(self.store.base.exists())
+                with patch("builtins.input", side_effect=["/eng_sk_harness off", "apply 1357abcd", "exit"]), patch("builtins.print"):
+                    self.assertEqual(menu(self.store), 0)
+        self.assertFalse(control(self.store, "/eng_sk_harness status")["policy"]["harness"])
+
+    def test_menu_rejects_shell_syntax_and_noninteractive_runs_exit(self):
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):
+            with patch("builtins.input", side_effect=["/eng_sk_models enable Example;ID", "exit"]), patch("builtins.print") as output:
+                self.assertEqual(menu(self.store), 0)
+                output.assert_any_call("paste a command without shell syntax")
+        with patch("sys.stdin.isatty", return_value=False), patch("builtins.input") as prompt, patch("builtins.print") as output:
+            self.assertEqual(menu(self.store), 0)
+            self.assertEqual(output.call_count, 15)
+            prompt.assert_not_called()
+        self.assertFalse(self.store.base.exists())
+
+    def test_aliases_preserve_argument_case_and_require_whole_lines(self):
+        self.assertEqual(policy.parse_control("engineering mcp Disable Open.AI", origin="operator"),
+                         ("mcp", "disable", "Open.AI"))
+        for line in (
+            '"ENGINEERING HELP"', "text ENGINEERING HELP", "ENGINEERING HELP\n",
+            "ENGINEERING HOOK OFF NOW", "ENGINEERING MCP ENABLE A B",
+            "/eng_sk_skills status -wrong", "/eng_sk_plan",
+        ):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                commands.parse(line)

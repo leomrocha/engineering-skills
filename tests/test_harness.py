@@ -73,6 +73,15 @@ class Work(unittest.TestCase):
         self.assertEqual(
             json.loads(hook("/eng_sk_plan {")["reason"])["status"], "BLOCKED"
         )
+        formatted = "/eng_sk_plan\n" + json.dumps(request, indent=2) + "\n"
+        self.assertEqual(json.loads(hook(formatted)["reason"]), expected)
+        for suffix in ("/eng_sk_harness off", "extra text", "{}"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(json.loads(hook(formatted + suffix)["reason"])["status"], "BLOCKED")
+        self.assertEqual(
+            json.loads(hook("/eng_sk_plan compare methods\n/eng_sk_harness off")["reason"])["status"],
+            "BLOCKED",
+        )
         self.assertEqual(
             json.loads(hook("/eng_sk_plan ../escaped.json")["reason"])["status"],
             "BLOCKED",
@@ -90,6 +99,35 @@ class Work(unittest.TestCase):
         self.assertEqual(self.cli("inspect"), baseline)
         with self.store.transaction() as state:
             self.assertEqual(digest(state), before)
+
+    def test_exact_help_status_and_invalid_prompt_controls(self):
+        def hook(prompt, **extra):
+            return self.cli("hook", data=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **extra))
+
+        help_result = json.loads(hook("ENGINEERING HELP harness")["reason"])
+        self.assertEqual(help_result, self.cli("control", "/eng_sk_help harness"))
+        status = json.loads(hook("/eng_sk_status")["reason"])
+        self.assertEqual(status, self.cli("control", "ENGINEERING STATUS"))
+        self.assertEqual(status["scope"], "project")
+        self.assertFalse(self.store.base.exists())
+        for prompt in (
+            "/eng_sk_skills enable ID extra",
+            "/eng_sk_skills enable BAD;ID",
+            "/eng_sk_help\n/eng_sk_llm on",
+            "/eng_sk_plan",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(hook(prompt)["decision"], "block")
+        for prompt in (
+            '"/eng_sk_help"',
+            "Use the example `/eng_sk_llm on`.",
+            "Example follows.\n/eng_sk_help",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(hook(prompt), {})
+        change = json.loads(hook("ENGINEERING SKILLS DISABLE engineering-router")["reason"])
+        self.assertEqual(change["status"], "UNAVAILABLE")
+        self.assertFalse(self.store.base.exists())
 
     def test_decisions_require_operator_entry_and_trusted_stage_policy(self):
         before = self.cli("inspect")

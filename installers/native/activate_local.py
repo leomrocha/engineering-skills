@@ -15,6 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from harness.commands import slash  # noqa: E402
 from harness.state import digest, private, require, save  # noqa: E402
 
 MANIFEST = "package-manifest.json"
@@ -95,16 +96,31 @@ def changes(home, project, source, stamp):
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
     old_script = 'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\n'
-    script = (
+    prior_script = (
         'case "${1-}" in\n'
         '    /eng_sk_plan) shift; set -- plan "$@" ;;\n'
         '    /eng_sk_*) set -- control "$*" ;;\n'
         "esac\n"
     )
-    previous = MARK + (old_script + "exec " + command + ' "$@"\n').encode()
-    current = MARK + (script + "exec " + command + ' "$@"\n').encode()
+    script = (
+        'session_selected=false\n'
+        'if [ "${1-}" = --session ]; then\n'
+        '    case "${2-}" in ""|-*|/eng_sk_*) printf "%s\\n" "supply a session ID" >&2; exit 2 ;; esac\n'
+        '    session_selected=true\n'
+        '    session_id=$2\n'
+        '    shift 2\n'
+        'fi\n'
+        'case "${1-}" in\n'
+        f'    {slash("plan")}) shift; set -- plan "$@" ;;\n'
+        '    /eng_sk_*) set -- control "$*" ;;\n'
+        "esac\n"
+        'if [ "$session_selected" = true ]; then set -- --session "$session_id" "$@"; fi\n'
+    )
+    launch = "exec " + command + ' "$@"\n'
+    previous, prior, current = (MARK + (body + launch).encode()
+                                for body in (old_script, prior_script, script))
     require(
-        before is None or before in (previous, current),
+        before is None or before in (previous, prior, current),
         "unmanaged eng_sk executable",
     )
     yield binary, current, 0o700

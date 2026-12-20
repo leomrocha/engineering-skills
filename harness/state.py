@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import tempfile
 
@@ -106,6 +107,34 @@ class Store:
             budget={},
         )
 
+    def read_state(self):
+        path = self.base / "state.json"
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            require(not self.base.is_symlink(), "invalid state directory")
+            return self.empty()
+        with os.fdopen(fd, "rb") as stream:
+            directory = self.base.stat()
+            journal = os.fstat(stream.fileno())
+            require(
+                self.base.resolve() == self.base
+                and stat.S_ISREG(journal.st_mode)
+                and all(item.st_uid == os.getuid() and not item.st_mode & 0o077
+                        for item in (directory, journal)),
+                "state must be direct and owner-private",
+            )
+            state = json.load(stream)
+        require(state["version"] == 1, "unsupported journal version")
+        return state
+
+    def snapshot(self):
+        """Read a complete journal revision without creating or migrating state files."""
+        state = self.read_state()
+        for key in STAGE_JOURNAL:
+            state.setdefault(key, {})
+        return state
+
     @contextmanager
     def transaction(self):
         private(self.base)
@@ -115,9 +144,7 @@ class Store:
         with os.fdopen(fd, "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             path = self.base / "state.json"
-            require(not path.is_symlink(), "invalid state path")
-            state = json.loads(path.read_bytes()) if path.exists() else self.empty()
-            require(state["version"] == 1, "unsupported journal version")
+            state = self.read_state()
             before = digest(state)
             for key in STAGE_JOURNAL:
                 state.setdefault(key, {})

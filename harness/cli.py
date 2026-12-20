@@ -2,34 +2,150 @@
 
 import argparse
 import json
+from pathlib import Path
+import re
+import secrets
 import subprocess
 import sys
-from . import action_mcp, dispatch, operations, policy, providers, registry
+from . import action_mcp, commands as catalogue, dispatch, operations, policy, providers, registry
 from .state import Store, require
 
 
-def control(store, command, record=None):
-    group, action, key = policy.parse_control(command, origin="operator")
-    with store.transaction() as state:
-        if group in policy.ORDERS:
-            return policy.change(store, state, group, action)
-        if group in policy.GROUPS:
-            return providers.catalogue(state, group, action, key, record)
-        if group == "usage":
-            return dispatch.usage(state)
-        effective = policy.resolve(store, state)
-        routes = {
-            k: providers.eligibility(state, effective, k) for k in state["models"]
+def system_status(store, state):
+    effective = policy.resolve(store, state)
+    settings = ("harness", "llm", "vpn", "location")
+    service_observations = {}
+    for key, service in state["services"].items():
+        enabled, available = service.get("enabled"), service.get("available")
+        service_observations[key] = {
+            "enabled": enabled if type(enabled) is bool else "UNKNOWN",
+            "declared_available": available if type(available) is bool else "UNKNOWN",
+            "observed": "UNKNOWN",
         }
-        if group == "refresh":
+    return dict(
+        project=store.project.name,
+        scope="session" if store.session else "project",
+        preferences={
+            "project": {key: state["preferences"][key] for key in settings if key in state["preferences"]},
+            "session": {key: value for key, value in state["sessions"].get(store.session, {}).items()
+                        if key in settings},
+        },
+        effective={key: effective[key] for key in (*settings, "locations")},
+        restrictions=[
+            {"rule": item["rule"],
+             "source": "system policy" if item["source"] == "/etc/engineering-skills/policy.json"
+             else "project policy" if Path(item["source"]).name == "policy.json"
+             else "project or ancestor instructions"}
+            for item in effective["restrictions"]
+        ],
+        handlers={"terminal": "ACTIVE", "prompt_hook": "UNKNOWN", "skills": "UNKNOWN", "mcp": "UNKNOWN"},
+        disabled={key: [item_id for item_id, item in state[key].items() if item.get("enabled") is False]
+                  for key in ("providers", "services", "models")},
+        active_readers=state["active"],
+        service_observations=service_observations,
+    )
+
+
+def apply_command(store, state, command, record):
+    group, action, key = command.family, command.action, command.argument
+    if command.handler == "policy":
+        return policy.change(store, state, group, action)
+    if command.handler == "registry":
+        return providers.catalogue(state, group, action, key, record)
+    if command.handler == "usage":
+        return dispatch.usage(state)
+    if command.handler in ("routing", "refresh"):
+        effective = policy.resolve(store, state)
+        routes = {k: providers.eligibility(state, effective, k) for k in state["models"]}
+        if command.handler == "refresh":
             previous = state.get("availability", {})
             current = {k: r["exclusions"] for k, r in routes.items()}
             state["availability"] = current
-            return dict(
-                changed=[k for k in current if previous.get(k) != current[k]],
-                routes=routes,
-            )
+            return dict(changed=[k for k in current if previous.get(k) != current[k]], routes=routes)
         return routes
+    raise ValueError("missing command handler")
+
+
+def control(store, command, record=None, *, preview_revision=None):
+    command = catalogue.parse(command)
+    require(record is None or command.accepts_record, "this command accepts no registration record")
+    if command.handler == "help":
+        return catalogue.help_result(command.argument)
+    if command.handler == "system_status":
+        return system_status(store, store.snapshot())
+    if command.handler == "component":
+        return dict(status="UNAVAILABLE", component=command.family, action=command.action,
+                    id=command.argument, reason="Component enforcement is unavailable.")
+    if command.handler == "plan":
+        return plan_request(store, command.argument)
+    if command.effect == "read" or (command.accepts_record and record is None):
+        return apply_command(store, store.snapshot(), command, record)
+    with store.transaction() as state:
+        if preview_revision is not None:
+            require(policy.resolve(store, state)["revision"] == preview_revision, "command preview expired")
+        return apply_command(store, state, command, record)
+
+
+def menu_state(name, status):
+    if name in status["effective"]:
+        return str(status["effective"][name]).lower()
+    if name in ("skills", "hook", "mcp"):
+        return "Unavailable. Component enforcement is unavailable."
+    if name == "plan":
+        return "Use the terminal planning command for a case or planning record."
+    if name in ("providers", "services", "models"):
+        return f'{len(status["disabled"][name])} disabled'
+    return "Available"
+
+
+def menu(store):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        for family in catalogue.help_result()["families"]:
+            print(f'{family["example"]}  {family["description"]}')
+        return 0
+    try:
+        import readline
+    except ImportError:
+        pass
+    else:
+        readline.parse_and_bind("set enable-bracketed-paste on")
+    while True:
+        state = store.snapshot()
+        status = system_status(store, state)
+        print(f'Engineering Skills project {status["project"]}, scope {status["scope"]}')
+        for name, family in catalogue.FAMILIES.items():
+            print(f'{family["slash"]}  {menu_state(name, status)}')
+            print("  " + "  ".join(catalogue.terminal_examples(name, session=store.session)))
+        try:
+            line = input("Paste one command, or enter exit: ")
+        except EOFError:
+            return 0
+        if line == "exit":
+            return 0
+        try:
+            require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
+            command = catalogue.parse(line)
+            if command.handler == "plan":
+                print(catalogue.FAMILIES["plan"]["recovery"])
+                continue
+            if command.accepts_record:
+                print("Supply the registration record through the terminal control command with --record.")
+                continue
+            if command.effect == "write" and command.handler != "component":
+                revision = policy.resolve(store, state)["revision"]
+                scope = status["scope"] if "session" in catalogue.FAMILIES[command.family]["scopes"] else "project"
+                print(f'Preview for {status["project"]}, {scope} scope: {line}')
+                confirmation = "apply " + secrets.token_hex(4)
+                if input(f"Type {confirmation} to confirm: ") != confirmation:
+                    continue
+                value = control(store, line, preview_revision=revision)
+            else:
+                value = control(store, line)
+            print(json.dumps(value, ensure_ascii=False))
+        except EOFError:
+            return 0
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            print(str(exc))
 
 
 def read():
@@ -41,8 +157,7 @@ def read():
 def plan_request(store, value):
     from .planning import case_request, plan
 
-    with store.transaction() as state:
-        require(policy.resolve(store, state)["harness"], "harness off")
+    require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     return plan(case_request(store.project, value))
 
 
@@ -74,6 +189,7 @@ def invoke(store, args):
             try:
                 argument = prompt_argument(prompt)
                 if isinstance(argument, str) and not argument.endswith(".json"):
+                    require(policy.resolve(store, store.snapshot())["harness"], "harness off")
                     return dict(
                         hookSpecificOutput=dict(
                             hookEventName="UserPromptSubmit",
@@ -95,7 +211,7 @@ def invoke(store, args):
         except ValueError:
             if prompt.startswith("/eng_sk_"):
                 return dict(
-                    decision="block", reason="unknown control or invalid arguments"
+                    decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}"
                 )
             return operations.prompt_route(store, prompt, event.get("task_context"))
         return dict(
@@ -183,6 +299,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session")
     commands = parser.add_subparsers(dest="action", required=True)
+    commands.add_parser("menu", help="view engineering controls and preview a local change")
     cmd = commands.add_parser("control")
     cmd.add_argument("command")
     cmd.add_argument(
@@ -237,6 +354,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         store = Store(session=args.session)
+        if args.action == "menu":
+            return menu(store)
         if args.action == "mcp":
             action_mcp.serve(store)
             return 0
