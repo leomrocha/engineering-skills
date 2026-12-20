@@ -47,7 +47,7 @@ Choose a role from the [12-profile catalogue](profiles/README.md).
 2. **Start a discussion.** “Use the mechanical engineer profile to review the evidence for this design decision.”
 3. **Retrieve local knowledge.** “Use the mechanical engineer profile and Knowledge Search to find the procedure for this verification question.”
 
-For direct profile routing from the repository root, use `uv run python -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md) and [implementation plan](PLAN.md).
+For direct profile routing from the repository root, use `uv run python -B scripts/package.py route mechanical-engineer`. It returns `mode: wait`. Add `--mode discussion` to load the discussion procedure or `--mode local-retrieval` to load Knowledge Search. See the [package commands and configuration](contracts/package.md).
 
 ## Skills
 

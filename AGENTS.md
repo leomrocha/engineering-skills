@@ -336,7 +336,7 @@ assignments.
 ## Engineering Skills repository scope
 
 
-1. Own generic engineering personas, discipline procedures, skill selection, evidence handoffs and independent review here. Read the [profile catalogue](profiles/README.md) and the applicable [plan item](PLAN.md) before changing their content. Reuse the [listed sibling skills](README.md) for CAD operations and catalogue access. Store project-specific designs, calculations and decisions in the owning project.
+1. Own generic engineering personas, discipline procedures, skill selection, evidence handoffs and independent review here. Read the [profile catalogue](profiles/README.md) before changing profile content. Reuse the [listed sibling skills](README.md) for CAD operations and catalogue access. Store project-specific designs, calculations and decisions in the owning project.
 
 
 2. A request to load a persona selects the named profile, acknowledges it and waits. Load specialties and tools only for a requested task.
