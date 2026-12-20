@@ -110,7 +110,7 @@ For the manuals, professional guidance and investigated cases behind these metho
 
 For selection, use the decision, project stage, requirements, dependencies, available evidence and consequences of error. Find candidates by their documented use conditions. Keep rare resources with a valid use case available. Load only what the decision calls for. Start with a detailed check if it can invalidate today's decision, including when its usual stage comes later. Examples illustrate a context; they do not rank methods globally.
 
-For a handoff, carry the owner’s decisions, assumptions, source editions, completed checks and deferred questions. Pin each decision to every input it depends on, including indirect dependencies. Run the read-only review-case operation described in contracts/package.md for a recorded selection or revision. Send changed dependencies to the decision owner and reuse unaffected work.
+For a handoff, carry the owner’s decisions, assumptions, source editions, completed checks and deferred questions. Pin each decision to every input it depends on, including indirect dependencies. For a changed input, follow the [change impact review](references/change-impact.md). Run the read-only review-case operation described in contracts/package.md for a recorded selection or revision. Send changed dependencies to the decision owner and reuse unaffected work.
 
 ## Structural engineer review of a worked calculation
 
