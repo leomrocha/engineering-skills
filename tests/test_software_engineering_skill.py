@@ -2,13 +2,16 @@
 import json
 import re
 import sqlite3
+import sys
 import unittest
 from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tests'))
+import old_schema  # noqa: E402
+
 SKILL = ROOT / 'skills/software-engineering/SKILL.md'
-ENGINEERING_DB = ROOT / 'kb/engineering/engineering.sqlite3'
 PARTS = ('Trigger', 'Inputs', 'Dependencies', 'Outputs', 'Check', 'Failure behavior')
 
 
@@ -75,14 +78,13 @@ class SoftwareEngineeringSkillTests(unittest.TestCase):
             if not target.startswith('http'):
                 self.assertTrue((SKILL.parent / target).resolve().is_file(), target)
 
+    @old_schema.needs_old_schema
     def test_each_resource_id_exists_in_the_engineering_alias(self):
-        if not ENGINEERING_DB.is_file():
-            self.skipTest('kb/engineering/engineering.sqlite3 is absent')
         cited = re.findall(r'`(R-[A-Z0-9-]+)`, revision (\d+)', self.text)
         named = set(re.findall(r'\bR-[A-Z0-9][A-Z0-9-]*[A-Z0-9]\b', self.text))
         self.assertTrue(cited)
         self.assertEqual(named, {resource_id for resource_id, _ in cited})
-        with closing(sqlite3.connect(ENGINEERING_DB.as_uri() + '?mode=ro', uri=True)) as db:
+        with closing(sqlite3.connect(old_schema.OLD_SCHEMA_DB.as_uri() + '?mode=ro', uri=True)) as db:
             for resource_id, revision in cited:
                 revisions = {row[0] for row in db.execute(
                     'SELECT revision FROM resource_revision WHERE resource_id=?', (resource_id,))}

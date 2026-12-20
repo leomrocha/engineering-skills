@@ -27,7 +27,8 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         self.assertEqual(self.lines[3], '---')
 
     def test_step_11_names_gate_and_checks_json(self):
-        steps = [line for line in self.lines if line.startswith('11. **')]
+        build = self.lines[self.lines.index('## Building an ontology'):]
+        steps = [line for line in build if line.startswith('11. **')]
         self.assertEqual(len(steps), 1)
         step = steps[0]
         for text in ('`gate`', '`checks.json`', '`NONSTANDARD`', '`closure`', '`coverage`', '`structure`',
