@@ -76,6 +76,69 @@ class Catalog(unittest.TestCase):
         self.assertIn('page.snapshot', description)
         self.assertTrue({'offset', 'snapshot', 'mode'} <= set(keys.split()))
 
+    def test_impact_tool_lists_dependents_through_the_catalog_dispatch(self):
+        from resource_mcp import tools_list, validate_arguments
+        schema = next(tool for tool in tools_list(CATALOG_TOOLS) if tool['name'] == 'impact')
+        self.assertEqual(len(CATALOG_TOOLS), 18)
+        self.assertEqual(schema['inputSchema']['properties']['relations']['type'], 'array')
+        self.assertEqual(schema['inputSchema']['properties']['depth']['type'], 'integer')
+        self.assertEqual(schema['inputSchema']['required'], ['kb', 'kind', 'id'])
+        self.assertTrue(schema['annotations']['readOnlyHint'])
+        validate_arguments('impact', dict(kb='k', kind='statement', id='A', relations=['uses'], depth=1), CATALOG_TOOLS)
+        with self.assertRaisesRegex(ValueError, 'invalid type for depth'):
+            validate_arguments('impact', dict(kb='k', kind='statement', id='A', depth='1'), CATALOG_TOOLS)
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript((KB/'schema.sql').read_text())
+            db.execute("INSERT INTO source_document VALUES('D','Fixture','Impact fixture',NULL,NULL)")
+            db.execute("INSERT INTO document_edition VALUES('E','D','1','fixture','urn:impact',NULL,NULL)")
+            db.execute("INSERT INTO document_section VALUES('S','E','1',NULL,NULL)")
+            db.executemany(
+                "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,"
+                "acquisition) VALUES(?,'S','definition','Fixture','fixture','','active','fixture')",
+                [('A',), ('B',), ('C',)])
+            db.executemany("INSERT INTO statement_relationship VALUES(?,'uses',?,'fixture',NULL,NULL)",
+                           [('B', 'A'), ('C', 'B')])
+            db.commit()
+            db.execute('PRAGMA query_only=ON')
+            dispatch = catalog_dispatch({'k': {'kb': 'k', 'tools': ['statements', 'statement_source']}}, None)
+            reply = dispatch({'k': db}, 'impact', dict(kb='k', kind='statement', id='A', relations=['uses'], depth=1))
+            self.assertEqual(reply['kb'], 'k')
+            result = reply['result']
+            self.assertEqual([(row['id'], row['depth']) for row in result['dependents']], [('B', 1)])
+            self.assertEqual((result['outcome'], result['reasons'], result['relations']),
+                             ('incomplete', ['depth limit'], ['uses']))
+            full = dispatch({'k': db}, 'impact', dict(kb='k', kind='statement', id='A', relations=['uses']))['result']
+            self.assertEqual([row['id'] for row in full['dependents']], ['B', 'C'])
+            self.assertEqual(full['outcome'], 'complete')
+            with self.assertRaisesRegex(ValueError, 'private-impact'):
+                dispatch({'k': db}, 'impact', dict(kb='k', kind='private', id='A'))
+            self.assertFalse(db.in_transaction)
+
+    def test_impact_command_reads_one_file_read_only(self):
+        path = self.root/'impact.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript((KB/'schema.sql').read_text())
+            db.execute("INSERT INTO source_document VALUES('D','Fixture','Impact fixture',NULL,NULL)")
+            db.execute("INSERT INTO document_edition VALUES('E','D','1','fixture','urn:impact',NULL,NULL)")
+            db.execute("INSERT INTO document_section VALUES('S','E','1',NULL,NULL)")
+            db.executemany(
+                "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,"
+                "acquisition) VALUES(?,'S','definition','Fixture','fixture','','active','fixture')", [('A',), ('B',)])
+            db.execute("INSERT INTO statement_relationship VALUES('B','depends_on','A','fixture',NULL,NULL)")
+            db.commit()
+        before = digest(path)
+        done = subprocess.run([sys.executable, '-B', KB/'resources.py', '--db', path, 'impact'],
+                              input=json.dumps(dict(kind='statement', id='A', relations=['depends_on'])),
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual(result['root']['kb'], 'impact')
+        self.assertEqual([row['id'] for row in result['dependents']], ['B'])
+        self.assertEqual(result['outcome'], 'complete')
+        self.assertEqual(digest(path), before)
+        self.assertEqual(sorted(item.name for item in self.root.iterdir()), ['impact.sqlite3'])
+
     def test_fact_search_without_form_tables_keeps_matching_fact_fields(self):
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row

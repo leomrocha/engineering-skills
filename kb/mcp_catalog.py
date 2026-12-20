@@ -14,7 +14,7 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
                                 public_annotations, validate_annotation_fields)
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import SCHEMAS, serve
+from resource_mcp import FIELD_TYPES, SCHEMAS, serve
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 
@@ -84,7 +84,15 @@ CATALOG_TOOLS = {
     'discovery_record': ('Read source discovery metadata and bounded page or row evidence by source ID.',
                          'kb source_id edition_id page limit', 'kb source_id'),
     **{name: ('Read the source record and citation by exact ID in the selected KB.', 'kb id', 'kb id') for name in SOURCES},
+    'impact': ('List the records that depend on one record of the selected KB through stored links, level by level, '
+               'to 200 records and 500 links. kind is statement, passage, fact, resource or media. relations selects '
+               'the link names; the default set is depends_on, uses, verifies, applies_to and the evidence links. '
+               'depth limits the levels. Continue with page.next_offset.',
+               'kb kind id rev relations depth limit offset', 'kb kind id'),
 }
+# The impact tool takes a list of link names and an integer depth.
+FIELD_TYPES.setdefault('relations', ('array', list))
+FIELD_TYPES.setdefault('depth', ('integer', int))
 
 
 def table_names(db):
@@ -560,6 +568,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         info = catalog[alias]
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
+        if name == 'impact':
+            from catalog_search import impact
+            return {'kb': alias, 'result': impact(databases, catalog, dispatch, read_records, args, observe)}
         if name not in info['tools'] and not (name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']):
             raise ValueError(alias + ' does not support ' + name)
         params = {key: value for key, value in args.items() if key != 'kb'}

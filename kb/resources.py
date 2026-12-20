@@ -161,6 +161,7 @@ def command_parser(argv):
     for name in ('private-init','private-add','private-list','private-impact'):
         sub.add_parser(name).add_argument('private_file',type=Path)
     for name in ('discover','get','evaluate','select','source'):sub.add_parser(name)
+    sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
     mcp=sub.add_parser('mcp')
@@ -172,6 +173,17 @@ def command_parser(argv):
 def query_command(options, db, raw):
     require(options.op in ('discover','get','evaluate','select','source'), 'expected a read-only resource query')
     return query(db,options.op,parse_json(raw))
+
+
+def impact_command(db, path, args):
+    """Run the impact query on one knowledge base file. The alias defaults to the file name without suffix."""
+    from catalog_search import impact
+    from mcp_catalog import capabilities, catalog_dispatch, records
+    require(isinstance(args,dict),'expected a JSON object')
+    alias=args.get('kb') or path.stem
+    _,tools=capabilities(db)
+    catalog={alias:dict(kb=alias,tools=tools)}
+    return impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
 
 
 def main():
@@ -204,6 +216,7 @@ def main():
                 return
             if a.op=='markdown':result=render(db,a.destination)
             elif a.op=='verify-provenance':result=verify_provenance(db,a.snapshot)
+            elif a.op=='impact':result=impact_command(db,a.db,parse_json(sys.stdin.read()))
             elif a.op.startswith('private-'):
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
             else:result=query_command(a,db,sys.stdin.read())
