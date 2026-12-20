@@ -121,12 +121,22 @@ Commands (the first argument; the default is extract):
       entry holds no extraction value or names a copy that does not exist. The command prints "N entries listed,
       K kept".
       Invalid source mark: the command appends one line to the log OUT/extract-log.jsonl (JSON Lines) for each
-      entry that it cannot read, and leaves the entry out of the manifest. The line holds time, id, path,
-      "status": "invalid-source" and reason. Causes: the entry holds the mark of kb/acquire.py (the line copies
-      its reason), the local path holds no file (reason "file missing"), the file holds no byte (reason "empty
-      file"), or a read of the file fails (reason "read failed: ..."). The command writes the mark into no other
-      file than the log and the error document, and into no database row. After a mark, the command continues
-      with the next entry.
+      entry that it cannot read or convert, and leaves the entry out of the manifest. The line holds time, id,
+      path, "status": "invalid-source", reason and run. Causes: the entry holds the mark of kb/acquire.py (the
+      line copies its reason), the local path holds no file (reason "file missing"), the file holds no byte
+      (reason "empty file"), a read of the file fails (reason "read failed: ..."), or the conversion raises an
+      exception (reason "conversion failed: CLASS: ..." with the class name of the exception). The command
+      writes the mark into no other file than the log and the error document, and into no database row. After a
+      mark, the command continues with the next entry.
+      Run log: the key run holds the start time of the run (UTC, ISO 8601), in each log line of the run and in
+      OUT/manifest.json. After each new manifest entry, the command appends one log line with time, id, path,
+      "status": "extracted", reason null, run and entry (the manifest entry). The command writes
+      OUT/manifest.json once, at the end of the run. First step of a run (check_log): the command reads the log,
+      drops each line that does not parse as a JSON object and rewrites the log with the other lines. Then it
+      takes the entry of each "extracted" line whose run is later than the run of OUT/manifest.json (a stopped
+      run) as an earlier entry for the keep rule. A later line of one id replaces an earlier line, and a later
+      "invalid-source" line removes the entry. A run after a stop therefore converts only the sources with no
+      valid log line, and lists the entries of the log lines under "kept".
       Error document: the command first removes the lines of step extract from OUT/errors.jsonl
       (kb/error_document.py). Then it appends one line of step extract for each invalid source mark (record null),
       and after the manifest one line for each error of a manifest entry (entry_errors): a class unsupported, a
@@ -189,7 +199,8 @@ import paths  # noqa: E402
 import settings  # noqa: E402
 
 DOCLING_DIR = "docling"
-EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of the invalid sources, one JSON object per line
+EXTRACT_LOG = "extract-log.jsonl"  # log OUT/extract-log.jsonl of a run, one JSON object per line
+EXTRACTED = "extracted"  # status of the log line of a finished conversion
 PDF_DIR = "pdf"
 WINDOW_DIR = "windows"  # folder OUT/pdf/<id>/windows/ of the window files; code removes it when it is empty
 ROWS_DIR = "rows"  # folder OUT/rows/ of the row files of the database sources and the table sources
@@ -1566,16 +1577,90 @@ def record_extractions(source_list, documents, extractions):
     return locations
 
 
-def log_invalid_source(out_dir, entry_id, path, reason):
-    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG, and one line of an error of the whole
-    file to the error document OUT/errors.jsonl (kb/error_document.py, step extract). Returns the line of
-    OUT/EXTRACT_LOG as a dict."""
-    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
-              "status": acquire.INVALID_SOURCE, "reason": reason}
+def append_log_line(out_dir, record):
+    """Append the dict record as one line to OUT/EXTRACT_LOG and flush it to the file."""
     with (Path(out_dir) / EXTRACT_LOG).open("a", encoding="utf-8") as stream:
         stream.write(paths.dumps(record, ensure_ascii=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def log_invalid_source(out_dir, entry_id, path, reason, run=None):
+    """Append the invalid source mark of the entry entry_id to OUT/EXTRACT_LOG, and one line of an error of the whole
+    file to the error document OUT/errors.jsonl (kb/error_document.py, step extract). run: the start time of the run
+    (key run of the line). Returns the line of OUT/EXTRACT_LOG as a dict."""
+    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry_id, "path": str(path),
+              "status": acquire.INVALID_SOURCE, "reason": reason, "run": run}
+    append_log_line(out_dir, record)
     error_document.append(out_dir, "extract", entry_id, [(None, reason or acquire.INVALID_SOURCE)])
     return record
+
+
+def log_extracted(out_dir, entry, path, run):
+    """Append the log line of the finished conversion of the manifest entry entry to OUT/EXTRACT_LOG: keys time, id,
+    path, "status": EXTRACTED, reason null, run and entry. Returns the line as a dict."""
+    record = {"time": datetime.now(timezone.utc).isoformat(), "id": entry["id"], "path": str(path),
+              "status": EXTRACTED, "reason": None, "run": run, "entry": entry}
+    append_log_line(out_dir, record)
+    return record
+
+
+def check_log(out_dir):
+    """First step of a run: read OUT/EXTRACT_LOG and return its lines that parse as a JSON object, in file order.
+    The function rewrites the log with these lines when a line does not parse or the last line has no line end
+    (the line of a stopped run). It returns [] when the log does not exist."""
+    path = Path(out_dir) / EXTRACT_LOG
+    if not path.is_file():
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # Split at "\n" only: json.dumps with ensure_ascii=False writes U+2028, U+2029 and U+0085 unescaped, and
+    # str.splitlines splits at these characters too. The last part is empty when the text ends with "\n".
+    parts = text.split("\n")
+    if parts[-1] == "":
+        parts.pop()
+    lines, dropped = [], False
+    for line in parts:
+        try:
+            record = json.loads(line)
+        except ValueError:
+            record = None
+        if isinstance(record, dict):
+            lines.append(record)
+        else:
+            dropped = True
+    if dropped or (text and not text.endswith("\n")):
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text("".join(paths.dumps(record, ensure_ascii=False) + "\n" for record in lines),
+                        encoding="utf-8")
+        temp.replace(path)
+    return lines
+
+
+def _run_time(value):
+    """The datetime of the run value value, or None when value is no ISO 8601 time."""
+    try:
+        time = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return time if time is not None and time.tzinfo is not None else None
+
+
+def stopped_run_entries(lines, manifest_run):
+    """{id: entry} of the log lines lines (check_log) of a stopped run: each line whose run is later than
+    manifest_run, the run of OUT/manifest.json (each line with a run when manifest_run is None). An EXTRACTED line
+    with an entry sets the entry of its id. A later line of the same id replaces it; a later invalid-source line
+    removes it."""
+    after = _run_time(manifest_run)
+    entries = {}
+    for line in lines:
+        run = _run_time(line.get("run"))
+        if run is None or (after is not None and run <= after):
+            continue
+        if line.get("status") == EXTRACTED and isinstance(line.get("entry"), dict):
+            entries[line.get("id")] = line["entry"]
+        elif line.get("status") == acquire.INVALID_SOURCE:
+            entries.pop(line.get("id"), None)
+    return entries
 
 
 def entry_errors(entry):
@@ -1717,6 +1802,41 @@ def kept_entry(earlier, item, src, digest, kind, out_dir):
     return entry
 
 
+def earlier_run(out_dir):
+    """The key run of OUT/manifest.json of the earlier run, or None when the file or the key does not exist."""
+    path = Path(out_dir) / "manifest.json"
+    return read_json(path).get("run") if path.is_file() else None
+
+
+def convert_source(src, source_id, digest, out_dir, entry, version):
+    """Convert the source file src of a PDF, TeX, text, HTML or Markdown entry and write the conversion keys into the
+    manifest entry entry. version: importlib.metadata.version. A PDF gets the key pdf (pdf_record) and no
+    DoclingDocument file. Each other source gets OUT/docling/<source_id>.json and the keys tools, docling and
+    docling_sha256. Returns the path of the DoclingDocument file, or None for a PDF. An exception of a converter
+    reaches the caller."""
+    suffix = src.suffix.lower()
+    if suffix == ".pdf":
+        entry["tools"] = {"pypdfium2": version("pypdfium2")}
+        entry["pdf"] = pdf_record(src)
+        return None
+    target = Path(out_dir) / DOCLING_DIR / f"{source_id}.json"
+    if suffix in {".tex", ".bbl"}:
+        import tex_source
+        document, inventory = tex_source.extract(src, source_id, digest)
+        document.save_as_json(target)
+        entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
+        entry["source_gaps"] = inventory["gaps"]
+    elif suffix == TEXT_SUFFIX:
+        text_document(src, source_id, digest).save_as_json(target)
+        entry["tools"] = {"docling-core": version("docling-core")}
+    else:
+        convert_other(src).save_as_json(target)
+        entry["tools"] = {"docling": "Docling, no OCR"}
+    entry["docling"] = str(target.relative_to(out_dir))
+    entry["docling_sha256"] = sha256_file(target)
+    return target
+
+
 def copy_missing(source_list, item):
     """True when the source list entry item holds no extraction value or names a copy that does not exist."""
     location = item.get("extraction")
@@ -1817,7 +1937,13 @@ def main(source_list, out_dir, extractions=None):
     (record_extractions). Returns the manifest. An entry with the invalid source mark of kb/acquire.py, a missing
     file, an empty file or a file that code cannot read gets one line in OUT/EXTRACT_LOG (log_invalid_source) and
     no manifest entry, also when the earlier manifest holds the entry. A sqlite3 error of the read of a database
-    source gives the same line with the reason "read failed: ...". The function then continues with the next entry.
+    source gives the same line with the reason "read failed: ...". An exception of a conversion (convert_source)
+    gives the same line with the reason "conversion failed: CLASS: ...". The function then continues with the next
+    entry. Run log: the first step reads OUT/EXTRACT_LOG and drops each line that does not parse (check_log). Each
+    log line of the run and the manifest hold the key run (the start time of the run). Each new manifest entry gets
+    one log line with "status": EXTRACTED and the entry (log_extracted). The entries of the log lines of a stopped
+    run (stopped_run_entries: run later than the run of the earlier manifest) replace the entries of the earlier
+    manifest for the keep rule. The function writes manifest.json once, at the end of the run.
     Docling reads no structured source. A text document (TEXT_SUFFIX) gets one DoclingDocument file from
     text_document. A database source (database_rows) and a table source (table_rows) get class
     structured, the row file OUT/rows/<id>.jsonl (write_row_file), the keys rows and rows_sha256 and docling null.
@@ -1841,8 +1967,12 @@ def main(source_list, out_dir, extractions=None):
     errors of each manifest entry (log_entry_errors)."""
     from importlib.metadata import version
     out_dir = Path(out_dir)
+    run = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    lines = check_log(out_dir)
     entries = acquire.read_source_list(source_list)
-    earlier = earlier_entries(out_dir)
+    # The entries of the log lines of a stopped run replace the entries of the earlier manifest for the keep rule.
+    recovered = stopped_run_entries(lines, earlier_run(out_dir))
+    earlier = {**earlier_entries(out_dir), **recovered}
     out_dir.mkdir(parents=True, exist_ok=True)
     error_document.clear(out_dir, "extract")
     (out_dir / DOCLING_DIR).mkdir(parents=True, exist_ok=True)
@@ -1852,14 +1982,14 @@ def main(source_list, out_dir, extractions=None):
         # rewrite an embedded home-directory component as `~` while leaving the prefix before it intact.
         src = acquire.entry_path(source_list, item).resolve(strict=False)
         if item.get("status") == acquire.INVALID_SOURCE:
-            log_invalid_source(out_dir, item["id"], src, item.get("reason"))
+            log_invalid_source(out_dir, item["id"], src, item.get("reason"), run)
             continue
         if not src.is_file():
-            log_invalid_source(out_dir, item["id"], src, "file missing")
+            log_invalid_source(out_dir, item["id"], src, "file missing", run)
             continue
         reason, digest = read_reason(src)
         if reason is not None:
-            log_invalid_source(out_dir, item["id"], src, reason)
+            log_invalid_source(out_dir, item["id"], src, reason, run)
             continue
         errors = []
         kind = entry_class(src)
@@ -1879,7 +2009,7 @@ def main(source_list, out_dir, extractions=None):
                 try:
                     parsed, class_reason = table_class(src)
                 except Exception as error:  # the readers raise errors of several unrelated classes
-                    log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
+                    log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
                     continue
                 if class_reason is not None:
                     kind = "unsupported"
@@ -1888,7 +2018,9 @@ def main(source_list, out_dir, extractions=None):
         if entry is not None:
             files.append(entry)
             kept.append(item["id"])
-            if extractions is not None and entry.get("docling") and copy_missing(source_list, item):
+            # A stopped run wrote the DoclingDocument file of a recovered entry and copied it to no folder.
+            if extractions is not None and entry.get("docling") and (
+                    item["id"] in recovered or copy_missing(source_list, item)):
                 documents[item["id"]] = out_dir / entry["docling"]
             continue
         database_record = None
@@ -1898,10 +2030,10 @@ def main(source_list, out_dir, extractions=None):
             try:
                 database_record = database_rows(src, target)
             except OSError as error:
-                log_invalid_source(out_dir, item["id"], src, f"database output failed: {error}")
+                log_invalid_source(out_dir, item["id"], src, f"database output failed: {error}", run)
                 continue
             except sqlite3.Error as error:
-                log_invalid_source(out_dir, item["id"], src, f"read failed: {error}")
+                log_invalid_source(out_dir, item["id"], src, f"read failed: {error}", run)
                 continue
         table_record = None
         if table and kind == "structured":
@@ -1909,10 +2041,10 @@ def main(source_list, out_dir, extractions=None):
             try:
                 table_record = table_rows(src, target, parsed)
             except TableOutputError as error:
-                log_invalid_source(out_dir, item["id"], src, f"table output failed: {error_text(error)}")
+                log_invalid_source(out_dir, item["id"], src, f"table output failed: {error_text(error)}", run)
                 continue
             except Exception as error:  # the readers raise errors of several unrelated classes
-                log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}")
+                log_invalid_source(out_dir, item["id"], src, f"read failed: {error_text(error)}", run)
                 continue
             parsed = NOT_PARSED
         entry = {"id": item["id"], "file": src.name, "class": kind, "source_sha256": digest,
@@ -1945,36 +2077,20 @@ def main(source_list, out_dir, extractions=None):
             entry["tools"] = {"rdflib": "metadata only, listed for kb/rdfimport.py"}
         elif kind == "unsupported":
             entry["tools"] = {}
-        elif src.suffix.lower() == ".pdf":
-            entry["tools"] = {"pypdfium2": version("pypdfium2")}
-            entry["pdf"] = pdf_record(src)
-        elif src.suffix.lower() in {".tex", ".bbl"}:
-            import tex_source
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            document, inventory = tex_source.extract(src, item["id"], digest)
-            document.save_as_json(target)
-            entry["tools"] = {"docling-core": version("docling-core"), "reader": "tex_source"}
-            entry["source_gaps"] = inventory["gaps"]
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
-        elif src.suffix.lower() == TEXT_SUFFIX:
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            text_document(src, item["id"], digest).save_as_json(target)
-            entry["tools"] = {"docling-core": version("docling-core")}
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
         else:
-            target = out_dir / DOCLING_DIR / f"{item['id']}.json"
-            convert_other(src).save_as_json(target)
-            entry["tools"] = {"docling": "Docling, no OCR"}
-            entry["docling"] = str(target.relative_to(out_dir))
-            entry["docling_sha256"] = sha256_file(target)
-            documents[item["id"]] = target
+            try:
+                converted = convert_source(src, item["id"], digest, out_dir, entry, version)
+            except Exception as error:  # Docling, docling-core and pypdfium2 raise errors of unrelated classes
+                log_invalid_source(out_dir, item["id"], src,
+                                   f"conversion failed: {type(error).__name__}: {error_text(error)}", run)
+                continue
+            if converted is not None:
+                documents[item["id"]] = converted
         files.append(entry)
         extracted.append(item["id"])
-    manifest = {"run_date": date.today().isoformat(), "extracted": extracted, "kept": kept, "files": files}
+        log_extracted(out_dir, entry, src, run)
+    manifest = {"run_date": date.today().isoformat(), "run": run, "extracted": extracted, "kept": kept,
+                "files": files}
     write_json(out_dir / "manifest.json", manifest, 2)
     log_entry_errors(out_dir, files)
     if extractions is not None and documents:

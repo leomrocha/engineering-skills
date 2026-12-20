@@ -151,11 +151,17 @@ def make_sources(tmp, with_pdf=True):
     return listing, base / "out"
 
 
+def invalid_lines(out):
+    """The lines of OUT/extract-log.jsonl with the invalid source mark, as dicts in file order."""
+    lines = [json.loads(line) for line in (Path(out) / extract.EXTRACT_LOG).read_text().splitlines()]
+    return [line for line in lines if line["status"] == acquire.INVALID_SOURCE]
+
+
 class ExtractTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.tmp = Path(tmp.name)
+        self.tmp = Path(tmp.name).resolve()  # main resolves each source path, for example /var to /private/var
 
     def batch_command(self, *args):
         import build
@@ -274,7 +280,7 @@ class ExtractTest(unittest.TestCase):
         self.assertEqual(listing.read_bytes(), before)
         self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "c"])
         self.assertFalse((out / "docling" / "b.json").exists())
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        lines = invalid_lines(out)
         self.assertEqual([(r["id"], r["status"], r["reason"], r["path"]) for r in lines],
                          [("b", "invalid-source", "file missing", str(missing))])
 
@@ -296,7 +302,7 @@ class ExtractTest(unittest.TestCase):
             manifest = extract.main(listing, out)
         self.assertEqual(listing.read_bytes(), before)
         self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "b", "c"])
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        lines = invalid_lines(out)
         self.assertEqual([(r["id"], r["status"], r["reason"]) for r in lines],
                          [("e", "invalid-source", "empty file"), ("f", "invalid-source", "empty file")])
         self.assertEqual(lines[0]["path"], str(empty))
@@ -329,7 +335,7 @@ class ExtractTest(unittest.TestCase):
             manifest = extract.main(listing, out)
         self.assertEqual(listing.read_bytes(), before)
         self.assertEqual(sorted(e["id"] for e in manifest["files"]), ["D", "a", "b", "c"])
-        lines = [json.loads(line) for line in (out / extract.EXTRACT_LOG).read_text().splitlines()]
+        lines = invalid_lines(out)
         self.assertEqual([(r["id"], r["status"], r["reason"], r["path"]) for r in lines],
                          [("g", "invalid-source", "HTTP status 404", str(missing))])
 
