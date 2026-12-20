@@ -24,6 +24,8 @@ A case review can pin indirect decisions under each prior decision's `dependenci
 
 Version 0.5.29 exports `eng_sk stage-cad OPERATION --manifest PATH` for the installed CAD reader package. The launcher checks its reader descriptor and bundles only the declared dependencies. It runs the regression cases for the isolated projection and purpose readers before offering a revision for review. The other descriptors identify a project runner. The reader consumes an `operation` and `inputs` envelope and returns the same operation, the result and the exact request digest.
 
+Version 0.5.30 adds the profile `software-engineer` and the skill `software-engineering`. Engineering Discussion includes the reference `references/change-impact.md`. The command `kb/resources.py impact` and the MCP tool `impact` list the records that depend on one knowledge base record. The command `kb/extract.py inventory` reports a source list before an extraction run. An extraction run continues after one failed conversion and records each entry in `extract-log.jsonl`.
+
 Action MCP execute and resume accept `request_id` and optional `response_mode` of `full` or `compact`. `eng_sk_summary` reads a compact result by request ID. `eng_sk_status` reads the whole record. The compact result separates the software status, engineering verdict, approval rule and authorization reference.
 
 The project README and source profile citations use the sibling checkout layout for browsing. Runtime component and operation lookup uses the manifest and the selected local bindings.
