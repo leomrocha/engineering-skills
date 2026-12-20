@@ -1,5 +1,8 @@
 """Verify the native package layout and execute its shared MCP registration."""
+import asyncio
 import json
+import sqlite3
+import time
 import os
 from pathlib import Path
 import subprocess
@@ -57,6 +60,16 @@ class NativeMarketplace(unittest.TestCase):
                     for relative, data in verify(ROOT, manifest).items():
                         self.assertEqual((plugin / relative).read_bytes(), data)
         self.assertEqual(len(commands.FAMILIES), 15)
+
+    def assert_catalog(self, rows, expected):
+        self.assertCountEqual([row['kb'] for row in rows], expected)
+        self.assertFalse([row for row in rows if 'error' in row])
+
+    def test_inventory_rejects_an_extra_or_duplicate_alias(self):
+        names = {'engineering', 'ontology-engineering', 'controlled-language'}
+        for extra in ('unknown', 'engineering'):
+            with self.assertRaises(AssertionError):
+                self.assert_catalog([{'kb': key} for key in [*names,extra]], names)
 
     def test_host_layouts_share_read_only_catalog_launcher(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -147,7 +160,12 @@ class NativeMarketplace(unittest.TestCase):
             self.assertEqual(spec['args'][:4], ['run', '--no-sync', '--offline', '--no-cache'])
             bad_cache = work / 'cache-file'
             bad_cache.touch()
-            env = dict(os.environ, UV_CACHE_DIR=str(bad_cache))
+            home = work / 'home'
+            home.mkdir()
+            env = dict(os.environ, UV_CACHE_DIR=str(bad_cache), HOME=str(home), XDG_CONFIG_HOME=str(home/'config'),
+                       XDG_STATE_HOME=str(home/'state'), XDG_DATA_HOME=str(home/'data'))
+            for key in ('PYTHONPATH', 'ENGINEERING_SKILLS_BINDING', 'ENGINEERING_SKILLS_RUNTIME'):
+                env.pop(key, None)
             requests = [
                 dict(jsonrpc='2.0', id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
                 dict(jsonrpc='2.0', method='notifications/initialized'),
@@ -157,14 +175,41 @@ class NativeMarketplace(unittest.TestCase):
             ]
             project_subdir = work / 'user_project' / 'subdirectory'
             project_subdir.mkdir(parents=True)
-            def verify(cwd):
-                stream = subprocess.run([spec['command'], *spec['args']], cwd=cwd,
-                                        input='\n'.join(map(json.dumps, requests)) + '\n',
-                                        capture_output=True, text=True, timeout=20, check=True, env=env)
-                _, inventory, resource = [json.loads(line)['result'] for line in stream.stdout.splitlines()]
+            canonical = {'engineering', 'ontology-engineering', 'controlled-language'}
+            timeout = 20
+
+            async def launch(cwd):
+                start = time.monotonic()
+                process = await asyncio.create_subprocess_exec(
+                    spec['command'], *spec['args'], cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE)
+                try:
+                    process.stdin.write(('\n'.join(map(json.dumps, requests))+'\n').encode())
+                    await process.stdin.drain()
+                    process.stdin.close()
+                    replies = {}
+                    for _ in range(3):
+                        line = await process.stdout.readline()
+                        self.assertTrue(line, 'launcher stopped before a reply')
+                        reply = json.loads(line)
+                        self.assertIn('result', reply, reply)
+                        replies[reply['id']] = reply['result']
+                        if reply['id'] == 2:
+                            self.assertFalse(reply['result']['isError'], reply)
+                            elapsed = time.monotonic() - start
+                    self.assertEqual(await process.wait(), 0)
+                    return replies[2], replies[3], elapsed
+                finally:
+                    if process.returncode is None:
+                        process.kill()
+                        await process.wait()
+
+            def verify(cwd, expected):
+                inventory, resource, elapsed = asyncio.run(asyncio.wait_for(launch(cwd), timeout))
                 result = inventory['structuredContent']['result']
-                self.assertEqual({entry['kb'] for entry in result}, {
-                    'engineering', 'ontology-engineering', 'controlled-language'})
+                self.assert_catalog(result, expected)
+                print(f'list_kbs cwd={cwd.name} aliases={len(expected)} elapsed_s={elapsed:.3f} timeout_s={timeout}',
+                      file=sys.stderr, flush=True)
                 detail = resource['structuredContent']['result']['result']
                 self.assertEqual((detail['id'], detail['rev'], detail['source']),
                                  ('R-JRC-B2-PRESSURE', 1, 'JRC-B2-PRESSURE'))
@@ -172,11 +217,22 @@ class NativeMarketplace(unittest.TestCase):
                 self.assertIn('printed pp. 140–141', detail['citation']['locator'])
                 return detail['citation']
 
-            default_citation = verify(project_subdir)
+            default_citation = verify(project_subdir, canonical)
             project = project_subdir.parent
             subprocess.run([sys.executable, '-B', ROOT/'installers/multiclient/adapter/bind_runtime.py',
                             '--project', project, '--runtime', ROOT], check=True, capture_output=True)
             (project/'.engineering-skills/data.json').write_text(json.dumps({'data_root': str(ROOT)}))
             self.assertFalse(list(project.rglob('*.sqlite*')))
-            self.assertEqual(verify(project), default_citation)
-            self.assertEqual(verify(project_subdir), default_citation)
+            for cwd in (project, project_subdir):
+                self.assertEqual(verify(cwd, canonical), default_citation)
+            fixture = work / 'fixture.sqlite3'
+            db = sqlite3.connect(fixture)
+            try:
+                db.executescript((ROOT/'kb/schema.sql').read_text())
+            finally:
+                db.close()
+            (project/'extra.json').write_text(json.dumps({'fixture':str(fixture)}))
+            (project/'.engineering-skills/data.json').write_text(
+                json.dumps({'data_root':str(ROOT),'catalog':'extra.json'}))
+            for cwd in (project, project_subdir):
+                self.assertEqual(verify(cwd, canonical | {'fixture'}), default_citation)

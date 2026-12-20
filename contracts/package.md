@@ -36,6 +36,12 @@ A case has case, stage, owner, decision, inputs, resources and prior_decisions. 
 
 When both avoided_rework_minutes and cost_minutes are supplied, the receipt gives their difference as net_minutes. Keep measured and estimated values labelled in the project. Without comparable observations the net value stays null.
 
+### Engineering review and extraction in version 0.5.30
+
+The `software-engineer` profile uses `software-engineering` when the project permits software work. Active routes include the specialist digest. Engineering Discussion includes `references/change-impact.md`. The command `kb/resources.py impact` and MCP tool `impact` list dependents within the reported scope. Clients continue with both the next offset and the snapshot. See the [query contract](../docs/kb-search-interface.md).
+
+The command `kb/extract.py inventory` reports scan coverage. Extraction continues after a malformed input, logs individual results in `extract-log.jsonl` and stops publication on output failure. See the [retry procedure](../kb/EXTRACT.md).
+
 ### Engineering command catalogue and discovery
 
 Version 0.5.30 distributes `contracts/engineering-commands.json` as the command catalogue. The package manifest's `command_skills` list names 15 generated explicit-only skill directories. Each directory contains `SKILL.md` and `agents/openai.yaml`. The distribution build verifies that the generated files match the catalogue. The procedure component list continues to supply automatic role routing.

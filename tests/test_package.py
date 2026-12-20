@@ -352,6 +352,17 @@ db.close()
         save(path,self.manifest)
         invoke(self.install,self.work,'resolve',entry['id'],error='expected one heading')
 
+    def test_package_lists_each_file_that_a_skill_page_links_to(self):
+        files = set(json.loads((ROOT / 'engineering-package.json').read_text())['files'])
+        pages = sorted((ROOT / 'skills').glob('*/SKILL.md'))
+        self.assertTrue(pages)
+        for page in pages:
+            for target in re.findall(r'\]\(([^)#\s]+)', page.read_text(encoding='utf-8')):
+                if re.match(r'[a-z]+:', target):
+                    continue
+                linked = (page.parent / target).resolve().relative_to(ROOT).as_posix()
+                self.assertIn(linked, files, f'{page.relative_to(ROOT)} links to {target}')
+
     def test_software_engineer_profile_route_and_catalogue_row(self):
         result = invoke(self.install, self.work, 'route', 'software-engineer')
         self.assertEqual((result['role'], result['mode']), ('software-engineer', 'wait'))
